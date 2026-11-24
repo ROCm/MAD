@@ -6,14 +6,17 @@
 # with the container's status.
 . "$(dirname "${BASH_SOURCE[0]}")/../common/node/node_lib.sh"
 echo "Rank $SLURM_PROCID on $(hostname)";
-# Leftover containers of this launcher (any job) only, by name; any other container
-# on the node is not ours to stop.
-docker ps -q --filter "name=^container_" | xargs --no-run-if-empty docker stop;
+# Leftover containers of this launcher and this user only (any earlier job), by the labels
+# every container it starts carries; a container of another user or another launcher is
+# not ours to stop, whatever its name.
+docker ps -q --filter "label=mad.launcher=sglang_disagg" --filter "label=mad.user=${USER:-}" | xargs --no-run-if-empty docker stop;
 node_site_mounts
 # This node's part of the run (topology.py), passed in as MAD_TOPO_*.
 node_topology sglang_disagg
 _node_docker_run() {
 docker run --rm \
+    --label mad.launcher=sglang_disagg \
+    --label "mad.user=${USER:-}" \
     --device /dev/dri \
     --device /dev/kfd \
     --device /dev/infiniband \

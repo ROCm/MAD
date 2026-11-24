@@ -51,6 +51,8 @@
     "docker": {
      "flags": [
       "--rm",
+      "--label mad.launcher=vllm_disagg",
+      "--label mad.user=t",
       "--device /dev/dri",
       "--device /dev/kfd",
       "--device /dev/infiniband",
@@ -171,6 +173,8 @@
     "docker": {
      "flags": [
       "--rm",
+      "--label mad.launcher=vllm_disagg",
+      "--label mad.user=t",
       "--device /dev/dri",
       "--device /dev/kfd",
       "--device /dev/infiniband",

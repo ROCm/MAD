@@ -41,6 +41,8 @@
     "docker": {
      "flags": [
       "--rm",
+      "--label mad.launcher=sglang_disagg",
+      "--label mad.user=t",
       "--device /dev/dri",
       "--device /dev/kfd",
       "--device /dev/infiniband",
@@ -90,7 +92,7 @@
       "SKIP_CURL_TEST=0",
       "BENCHMARK_COMBINATIONS=1024/1024",
       "DOCKER_IMAGE_NAME=img:snapshot",
-      "USE_CX7_NICS=1",
+      "USE_CX7_NICS=0",
       "PERF_GPU_ARCH=gfx942",
       "BENCHMARK_SCRIPT=sweep",
       "BENCHMARK_SCRIPT_FILE=benchmark_xPyD.sh",
@@ -120,7 +122,7 @@
         "round_robin",
         "--prefill-round-robin-balance",
         "--disaggregation-ib-device",
-        "mlx5_0,mlx5_2,mlx5_3,mlx5_4,mlx5_5,mlx5_7,mlx5_8,mlx5_9",
+        "mlx5_1",
         "--host",
         "10.0.0.1",
         "--port",
@@ -168,6 +170,8 @@
     "docker": {
      "flags": [
       "--rm",
+      "--label mad.launcher=sglang_disagg",
+      "--label mad.user=t",
       "--device /dev/dri",
       "--device /dev/kfd",
       "--device /dev/infiniband",
@@ -217,7 +221,7 @@
       "SKIP_CURL_TEST=0",
       "BENCHMARK_COMBINATIONS=1024/1024",
       "DOCKER_IMAGE_NAME=img:snapshot",
-      "USE_CX7_NICS=1",
+      "USE_CX7_NICS=0",
       "PERF_GPU_ARCH=gfx942",
       "BENCHMARK_SCRIPT=sweep",
       "BENCHMARK_SCRIPT_FILE=benchmark_xPyD.sh",
@@ -247,7 +251,7 @@
         "round_robin",
         "--prefill-round-robin-balance",
         "--disaggregation-ib-device",
-        "mlx5_0,mlx5_2,mlx5_3,mlx5_4,mlx5_5,mlx5_7,mlx5_8,mlx5_9",
+        "mlx5_1",
         "--host",
         "10.0.0.2",
         "--port",
