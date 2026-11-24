@@ -292,8 +292,10 @@ def resolve(catalog, recipe, arch, build=None, roles=None, engine="vllm", platfo
             res = resolve(catalog, recipe, arch, b, roles, engine, platform)
             if not any(r["problems"] for r in res) and not disagreements(recipe, res, catalog, engine):
                 for r in res:
-                    r["notes"].insert(0, f"no engine build given: resolves with {b} (the first catalog build "
-                                         f"for {arch} that does; MAD_ENGINE_BUILD names the image's)")
+                    r["notes"].insert(0, f"WARN: the image's own build is unknown (no MAD_ENGINE_BUILD or "
+                                         f"MAD_IMAGE_COMPONENTS reached the run): resolves with {b}, the "
+                                         f"first catalog build for {arch} that does; the image that runs "
+                                         f"may be another")
                 return res
     declared = [r for r in ROLES if r in ((recipe or {}).get("roles") or {})]
     roles = roles or declared or ["prefill", "decode"]
@@ -354,9 +356,10 @@ def supported_archs(recipe):
     return str(((recipe or {}).get("env") or {}).get("GPU_ARCHS", "")).replace(",", " ").split()
 
 
-def requirement_problems(catalog, recipe, arch, platform=None):
+def requirement_problems(catalog, recipe, arch, platform=None, gpu_memory_bytes=None):
     """The recipe's `requires:` against the hardware. min_gpu_memory_gb: against the platform's
-    product when the run names one, else the accelerator's largest product (unknown: no refusal)."""
+    product when the run names one, else one GPU's memory as probed (MAD_GPU_MEMORY_BYTES), else
+    the accelerator's smallest product -- the GPU could be any of them (unknown: no refusal)."""
     req = ((recipe or {}).get("roles") or {}).get("requires") or (recipe or {}).get("requires") or {}
     need = req.get("min_gpu_memory_gb")
     if not need:
@@ -366,11 +369,13 @@ def requirement_problems(catalog, recipe, arch, platform=None):
     plat = (catalog.get("platforms") or {}).get(platform) if platform else None
     if plat and plat.get("product") in products:
         have, what = products[plat["product"]].get("hbm_gb"), f"{plat['product']} ({platform})"
+    elif gpu_memory_bytes:
+        have, what = round(int(gpu_memory_bytes) / 1e9), "this GPU (probed)"
     else:
         sizes = {p: d.get("hbm_gb") for p, d in products.items() if d.get("hbm_gb")}
         if not sizes:
             return []
-        what = max(sizes, key=sizes.get)
+        what = min(sizes, key=sizes.get)
         have = sizes[what]
     if have is not None and have < need:
         return [f"needs {need} GB per GPU; {what} has {have} GB"]
@@ -387,13 +392,14 @@ def accuracy_problems(recipe):
     return out
 
 
-def check(catalog, recipe, arch, build=None, roles=None, engine="vllm", flags=None, platform=None):
+def check(catalog, recipe, arch, build=None, roles=None, engine="vllm", flags=None, platform=None,
+          gpu_memory_bytes=None):
     """(resolution, problems): the roles' resolution and everything that stops the recipe
     running on `arch` -- its declared accelerators, requirements, unmet needs, contradicting flags."""
     only = supported_archs(recipe)
     if only and arch not in only:
         return [], [f"the recipe is written for {', '.join(only)} (GPU_ARCHS), not {arch}"]
-    pre = requirement_problems(catalog, recipe, arch, platform) + accuracy_problems(recipe)
+    pre = requirement_problems(catalog, recipe, arch, platform, gpu_memory_bytes) + accuracy_problems(recipe)
     if pre:
         return [], pre
     res = resolve(catalog, recipe, arch, build, roles, engine, platform)
@@ -571,7 +577,7 @@ def main(argv=None):
         print(f"ERROR: {a.model}: the image's build {a.build} is not a {a.engine} build", file=sys.stderr)
         return 1
     res, problems = check(catalog, recipe, a.arch, a.build, a.roles.split(",") if a.roles else None, engine,
-                          a.flags, a.platform)
+                          a.flags, a.platform, os.environ.get("MAD_GPU_MEMORY_BYTES") or None)
     if a.exports and not problems:
         with open(a.exports, "w") as f:
             f.write(shell_exports(res))

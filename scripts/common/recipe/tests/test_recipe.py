@@ -252,11 +252,22 @@ class RequiresAccuracyPlatform(unittest.TestCase):
         r = copy.deepcopy(DQ); r["requires"] = {"min_gpu_memory_gb": 250}
         _, problems = R.check(CAT, r, "gfx942", KIMI_BUILD, platform="mi300x-oam-8")
         self.assertEqual(problems, ["needs 250 GB per GPU; MI300X (mi300x-oam-8) has 192 GB"])
-        _, problems = R.check(CAT, r, "gfx942", KIMI_BUILD)      # no platform: the largest gfx942 (MI325X)
+        # No platform and no probe: the GPU could be any gfx942, so the smallest (MI300X) is checked.
+        _, problems = R.check(CAT, r, "gfx942", KIMI_BUILD)
+        self.assertEqual(problems, ["needs 250 GB per GPU; MI300X has 192 GB"])
+        # The launcher's probe (MAD_GPU_MEMORY_BYTES) says which: an MI325X passes 250 GB...
+        _, problems = R.check(CAT, r, "gfx942", KIMI_BUILD, gpu_memory_bytes="256000000000")
         self.assertNotIn("needs 250", " ".join(problems))
         r["requires"]["min_gpu_memory_gb"] = 300
-        _, problems = R.check(CAT, r, "gfx942", KIMI_BUILD)
-        self.assertEqual(problems, ["needs 300 GB per GPU; MI325X has 256 GB"])
+        _, problems = R.check(CAT, r, "gfx942", KIMI_BUILD, gpu_memory_bytes="256000000000")
+        self.assertEqual(problems, ["needs 300 GB per GPU; this GPU (probed) has 256 GB"])
+        # ...and a named platform is its product, whatever the probe.
+        _, problems = R.check(CAT, r, "gfx942", KIMI_BUILD, platform="mi325x-oam-8", gpu_memory_bytes="1")
+        self.assertEqual(problems, ["needs 300 GB per GPU; MI325X (mi325x-oam-8) has 256 GB"])
+
+    def test_an_unknown_image_build_is_a_warning(self):
+        res = R.resolve(CAT, R.models.effective(_RAW, "Kimi-K3-MXFP4", "gfx942"), "gfx942")
+        self.assertTrue(any(n.startswith("WARN: the image's own build is unknown") for r in res for n in r["notes"]))
 
     def test_accuracy_records_say_what_and_when(self):
         r = copy.deepcopy(DQ); r["accuracy"] = [{"task": "gsm8k", "score": 0.91}]
