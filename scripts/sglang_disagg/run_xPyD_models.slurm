@@ -506,9 +506,10 @@ SELECTED_NODELIST_SRUN=$(echo "$SELECTED_NODES" | paste -sd,)
 
 srun --nodelist="$SELECTED_NODELIST_SRUN" bash -c '
 echo "Rank $SLURM_PROCID on $(hostname)";
-# Leftover containers of this launcher (any job) only, by name; any other container
-# on the node is not ours to stop.
-docker ps -q --filter "name=^container_" | xargs --no-run-if-empty docker stop;
+# Leftover containers of this launcher and this user only (any earlier job), by the labels
+# every container it starts carries; a container of another user or another launcher is
+# not ours to stop, whatever its name.
+docker ps -q --filter "label=mad.launcher=sglang_disagg" --filter "label=mad.user=${USER}" | xargs --no-run-if-empty docker stop;
 # Stop this node container when the task is signalled. scancel sends SIGTERM here, but
 # the container belongs to the docker daemon and its PID 1 is a plain bash that ignores
 # SIGTERM, so a cancelled job left its container running and holding every GPU: one
@@ -533,6 +534,8 @@ done
 _SITE_MOUNTS="$(for _m in $_SITE_MOUNTS; do printf -- " -v %s" "$_m"; done)"
 echo "[mounts] site storage:${_SITE_MOUNTS:- none}"
 docker run --rm \
+    --label mad.launcher=sglang_disagg \
+    --label "mad.user=${USER}" \
     --device /dev/dri \
     --device /dev/kfd \
     --device /dev/infiniband \
