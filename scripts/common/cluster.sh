@@ -648,6 +648,17 @@ cluster_check_recipe() {
         echo "  per-role artifacts they would give)"; return 0
     fi
     if [ -z "${MAD_GPU_ARCH:-}" ]; then
+        # A recipe with a variant per GPU picks its default variant when the GPU is unknown, so a
+        # failed probe on one GPU would run another GPU's settings (e.g. the gfx942 int4
+        # conversion on an MI355X). Refuse; a recipe without variants runs as before.
+        if python3 -c 'import sys, yaml; sys.path.insert(0, sys.argv[1]); import models
+sys.exit(0 if models.has_variants(yaml.safe_load(open(sys.argv[2])) or {}, sys.argv[3]) else 1)' \
+                "$(dirname "$tool")" "$yaml" "$model" 2>/dev/null; then
+            echo "x GPU arch unknown, and ${model}'s recipe has different settings per GPU: not running" >&2
+            echo "  one GPU's settings on a GPU that may be another. Set MAD_GPU_ARCH (e.g. gfx942," >&2
+            echo "  gfx950) or fix the probe; RECIPE_CHECK=0 runs it anyway." >&2
+            return 1
+        fi
         echo "WARN: GPU arch unknown: ${model}'s roles are NOT resolved (no added engine arguments)" >&2
         return 0
     fi

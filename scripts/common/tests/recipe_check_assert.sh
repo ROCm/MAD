@@ -25,6 +25,16 @@ gate() {
         bash "$TMP/gate.sh" "$DIR" "${GATE_YAML:-$YAML}" "$model" "$roles"
 }
 
+echo "=== GPU arch unknown (a failed probe) ==="
+out="$(gate Kimi-K3-MXFP4 "")"
+_has "$out" "rc=1" "a recipe with a variant per GPU is refused..."
+_has "$out" "different settings per GPU" "...saying why"
+_has "$out" "Set MAD_GPU_ARCH" "...and what to do"
+_has "$(gate Kimi-K3-MXFP4 "" RECIPE_CHECK=0)" "rc=0" "...unless RECIPE_CHECK=0"
+_has "$(gate Kimi-K3-MXFP4-MI355X "")" "rc=0" "an alias that pins its GPU is not GPU-dependent: warns, runs"
+_has "$(gate DeepSeek-V3 "")" "rc=0" "a recipe without variants: warns, runs as before"
+
+echo ""
 echo "=== resolves ==="
 out="$(gate Kimi-K3-MXFP4 "" MAD_GPU_ARCH=gfx942 MAD_ENGINE_BUILD=vllm@vllm-kimi-k3)"
 _has "$out" "rc=0" "the MI300X recipe on gfx942 with its build"
@@ -82,7 +92,6 @@ _has "$(GATE_YAML="$SG" gate DeepSeek-V3 "" MAD_GPU_ARCH=gfx942 GATE_ENGINE=sgla
 echo ""
 echo "=== does not gate ==="
 _has "$(gate Kimi-K3-MXFP4 "" MAD_GPU_ARCH=gfx950 RECIPE_CHECK=0)" "rc=0" "RECIPE_CHECK=0"
-_has "$(gate Kimi-K3-MXFP4 "")" "rc=0" "GPU not detected"
 _has "$(gate gpt-oss-120b "" MAD_GPU_ARCH=gfx950)" "rc=0" "a recipe that declares no roles"
 _has "$(gate No-Such-Model "" MAD_GPU_ARCH=gfx942)" "rc=0" "a model with no recipe (the launcher's own check)"
 out="$(gate Kimi-K3-MXFP4 "" MAD_GPU_ARCH=gfx950 MAD_CATALOG="$TMP/none.yaml")"

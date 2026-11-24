@@ -82,6 +82,20 @@ def effective(models, name, arch=None, _seen=()):
     return _overlay(out, variant)
 
 
+def has_variants(models, name, _seen=()):
+    """Whether NAME's recipe (through its aliases) takes different settings per GPU: with the GPU
+    unknown, running it would mean running one GPU's settings on a GPU that may be another. An
+    alias that pins its arch is not GPU-dependent."""
+    recipe = (models or {}).get(name)
+    if not isinstance(recipe, dict):
+        return False
+    if recipe.get("variants"):
+        return True
+    if "alias" in recipe and not recipe.get("arch") and name not in _seen:
+        return has_variants(models, recipe["alias"], _seen + (name,))
+    return False
+
+
 def memory_needed(recipe):
     """The `memory:` entries the recipe's env does not set explicitly (an explicit value wins)."""
     env = (recipe or {}).get("env") or {}
