@@ -88,21 +88,20 @@ pip install -qqq lm-eval[api] hf-transfer
 
 # install profiling dependencies only when needed
 if $PROFILE; then
-    TRACELENS_BRANCH=${TRACELENS_BRANCH:-"main"}
-    #pip install -qqq rocm-trace-lite-*.whl --find-links https://github.com/sunway513/rocm-trace-lite/releases/latest
-
-    # TODO: Convert to support centos later
     apt install libsqlite3-dev g++
-    git clone https://github.com/amathews-amd/rocm-trace-lite.git
+
+    git clone https://github.com/sunway513/rocm-trace-lite.git
     cd rocm-trace-lite
-    git checkout amathews-amd/sig_handle
-    sed -i 's/sys.exit(result.returncode if result is not None else 0)/sys.exit(getattr(result, "returncode", 0) if "result" in dir() else 0)/g' rocm_trace_lite/cmd_trace.py
-    sed -i 's/    _generate_perfetto(output, json_file)/    pass  # perfetto JSON export disabled: 300+ GB penalty on Kimi K2, unused (kernels read from the .db)/' rocm_trace_lite/cmd_trace.py
+    sed -i 's/    _generate_perfetto(output, json_file)/    pass  # perfetto JSON export disabled: 300+ GB penalty, unused (kernels read from the .db)/' rocm_trace_lite/cmd_trace.py
     make -j
     make install
     pip install -e .
     cd ..
-    #pip install -qqq "git+https://github.com/amathews-amd/TraceLens.git@${TRACELENS_BRANCH}"
+
+    # Patch vLLM's env_override.py to prevent RTLD_GLOBAL libtorch_cpu.so
+    # from breaking HSA tool registration (OnLoad callback) when HSA_TOOLS_LIB is set
+    python3 profiling/patch_libkineto_conflict.py
+
 fi
 
 # Run benchmark; use -u to make python prints unbuffered
