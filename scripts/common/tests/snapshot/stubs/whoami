@@ -1,0 +1,4 @@
+#!/bin/bash
+# Stand-in for whoami: the snapshot runs as the harness user (USER=t), whoever runs it,
+# so a recorded case does not depend on the account (the launchers set USER_NAME from it).
+echo "${USER:-t}"
