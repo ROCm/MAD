@@ -904,8 +904,7 @@
             "pyt",
             "e2e_example",
             "reproduction",
-            "any_gpu",
-            "vllm_disagg"
+            "any_gpu"
         ],
         "timeout": -1,
         "distributed": {
@@ -936,8 +935,7 @@
             "pyt",
             "e2e_example",
             "demo",
-            "any_gpu",
-            "vllm_disagg"
+            "any_gpu"
         ],
         "timeout": -1,
         "distributed": {
@@ -968,8 +966,7 @@
             "pyt",
             "e2e_example",
             "demo",
-            "any_gpu",
-            "vllm_disagg"
+            "any_gpu"
         ],
         "timeout": -1,
         "distributed": {
@@ -999,11 +996,10 @@
         "tags": [
             "pyt",
             "e2e_example",
-            "demo",
-            "any_gpu",
-            "vllm_disagg"
+            "demo"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx942,gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 36
@@ -1034,8 +1030,7 @@
         "tags": [
             "pyt",
             "e2e_example",
-            "reproduction",
-            "vllm_disagg"
+            "reproduction"
         ],
         "timeout": -1,
         "distributed": {
@@ -1066,8 +1061,7 @@
         "tags": [
             "pyt",
             "e2e_example",
-            "reproduction",
-            "vllm_disagg"
+            "reproduction"
         ],
         "timeout": -1,
         "skip_gpu_arch": "gfx950",
@@ -1099,8 +1093,7 @@
         "tags": [
             "pyt",
             "e2e_example",
-            "reproduction",
-            "vllm_disagg"
+            "reproduction"
         ],
         "timeout": -1,
         "skip_gpu_arch": "gfx950",

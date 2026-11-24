@@ -303,7 +303,7 @@ the nodes, the image and the workload; nothing about the model's tuning, the GPU
   "name": "pyt_e2e_deepseek-v3_disagg_mtp",
   "image_spec": "${images.vllm-per-gpu}",
   "scripts": "run_xPyD_models.slurm",
-  "tags": ["pyt", "e2e_example", "demo", "any_gpu", "vllm_disagg"],
+  "tags": ["pyt", "e2e_example", "demo", "any_gpu"],
   "distributed": {"launcher": "slurm_multi", "nnodes": 2},
   "slurm": {"nodes": 2, "time": "06:00:00"},
   "env_vars": {"DOCKER_IMAGE_NAME": "<supply-your-image>", "MAD_CONFIG": "workloads/e2e/deepseek-v3-mtp.yaml"}
@@ -514,7 +514,8 @@ context, `MAD_PLATFORM`), so one workload runs on every site.
 | [`pyt_e2e_deepseek-v4-pro_validate`](../scripts/vllm_dissag/workloads/e2e/deepseek-v4-pro-validate.yaml) | DeepSeek-V4-Pro, MoE FP8, 4P4D (EP32) | family/deepseek-v4 + bench/validate | gfx942 | reproduction of `run_wideep.sh validate dsv4pro ep32` |
 | [`pyt_e2e_qwen3-embedding_replicas`](../scripts/vllm_multinode/workloads/e2e/qwen3-embedding-replicas.yaml) | Qwen3-Embedding-8B, embeddings | serve/replicas + bench/embeddings | gfx942, gfx950 | demo |
 
-The cards (tags `e2e_example`, `reproduction` or `demo`, and `any_gpu` where they run on any GPU) hold only what registers a run -- name, image, node
+The cards (tags `e2e_example`, `reproduction` or `demo`, and `any_gpu` where they run on any GPU; not the
+catalogs' group tags such as `vllm_disagg`, so the existing sweeps do not pick them up) hold only what registers a run -- name, image, node
 count, `MAD_CONFIG` (in [`vllm_dissag/models.json`](../scripts/vllm_dissag/models.json),
 [`vllm_multinode/models.json`](../scripts/vllm_multinode/models.json),
 [`sglang_disagg/models.json`](../scripts/sglang_disagg/models.json)); no GPU name or GPU fact. Each card

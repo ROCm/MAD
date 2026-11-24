@@ -298,8 +298,7 @@
             "pyt",
             "e2e_example",
             "demo",
-            "any_gpu",
-            "vllm_multinode"
+            "any_gpu"
         ],
         "timeout": -1,
         "distributed": {
@@ -330,8 +329,7 @@
             "pyt",
             "e2e_example",
             "demo",
-            "any_gpu",
-            "vllm_multinode"
+            "any_gpu"
         ],
         "timeout": -1,
         "distributed": {

@@ -719,8 +719,7 @@
             "pyt",
             "e2e_example",
             "reproduction",
-            "any_gpu",
-            "sglang_disagg"
+            "any_gpu"
         ],
         "timeout": -1,
         "distributed": {
@@ -751,8 +750,7 @@
             "pyt",
             "e2e_example",
             "reproduction",
-            "any_gpu",
-            "sglang_disagg"
+            "any_gpu"
         ],
         "timeout": -1,
         "distributed": {
