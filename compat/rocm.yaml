@@ -135,7 +135,7 @@ components:
         steps:
           - rm -rf /usr/local/go
           - bash dependencies.sh -y
-          - mkdir build && cd build && cmake .. -DBUILD_SHARED_LIBS=ON -DUSE_HIP=ON -DENABLE_MULTI_PROTOCOL=ON -DUSE_HTTP=ON -DUSE_ETCD=ON -DSTORE_USE_ETCD=ON -DBUILD_UNIT_TESTS=OFF && make -j16 && make install
+          - mkdir build && cd build && cmake .. -DBUILD_SHARED_LIBS=ON -DUSE_HIP=ON -DENABLE_MULTI_PROTOCOL=ON -DUSE_HTTP=ON -DUSE_ETCD=ON -DSTORE_USE_ETCD=ON -DBUILD_UNIT_TESTS=OFF && make -j16 && make install && cd ..
           - pip install uv && uv venv --seed /tmp/mooncake-wheel-venv
           - PATH="/tmp/mooncake-wheel-venv/bin:$PATH" LD_LIBRARY_PATH="$MOONCAKE_HOME/build/mooncake-asio:$LD_LIBRARY_PATH" ./scripts/build_wheel.sh
           - rm -rf /tmp/mooncake-wheel-venv
@@ -155,7 +155,7 @@ components:
         steps:
           - if dpkg -s libabsl-dev >/dev/null 2>&1; then apt-get remove -y libabsl-dev; fi
           - ./autogen.sh
-          - mkdir build && cd build && ../configure --prefix=$UCX_HOME --enable-shared --disable-static --disable-doxygen-doc --enable-optimizations --enable-devel-headers --with-rocm=/opt/rocm --with-verbs --with-dm --enable-mt --without-go && make -j && make install
+          - mkdir build && cd build && ../configure --prefix=$UCX_HOME --enable-shared --disable-static --disable-doxygen-doc --enable-optimizations --enable-devel-headers --with-rocm=/opt/rocm --with-verbs --with-dm --enable-mt --without-go && make -j && make install && cd ..
 
   nixl:
     "1.4.1+pr2191@kvcache":
