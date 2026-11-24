@@ -294,6 +294,8 @@ def snapshot_card(catalog, card, dispatch="slurm-srun", spooled=False, keep_outp
         shutil.copytree(COMPAT, work / "compat")
         for d in ("home", "logs", "stub", "nvme", "shared", "model", "job", "jit"):
             (work / d).mkdir()
+        for iface in ("eth0", "eno0", "fenic0"):
+            (work / "net" / iface).mkdir(parents=True)
         nodes = node_count(card)
         env = {
             "PATH": f"{STUBS}:{os.environ['PATH']}",
@@ -307,6 +309,9 @@ def snapshot_card(catalog, card, dispatch="slurm-srun", spooled=False, keep_outp
             "MODEL_PATH": str(work / "model"),
             "MAD_GPU_ARCH": gpu_arch(card),
             "CLUSTER_SYSFS_IB": str(work / "none"),     # no RDMA devices: fabric "unknown"
+            # The interfaces the fabric catalog names, never the host's: a site's interface is
+            # found whatever machine the snapshot runs on (stubs/ip gives the default route).
+            "CLUSTER_SYSFS_NET": str(work / "net"),
             "NVME_ROOT": str(work / "nvme"),
             "SHARED_MOUNT": str(work / "shared"),
             "JIT_CACHE_HOST": str(work / "jit"),
