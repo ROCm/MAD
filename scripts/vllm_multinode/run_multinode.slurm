@@ -5,8 +5,6 @@
 #SBATCH --spread-job
 #SBATCH --gres=gpu:8
 #SBATCH --time=24:00:00
-#SBATCH --output="/shared_inference/%u/model_blog_logs/slurm-%j.out"
-#SBATCH --error="/shared_inference/%u/model_blog_logs/slurm-%j.err"
 ###############################################################################
 #
 # MIT License
