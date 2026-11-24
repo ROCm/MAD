@@ -31,7 +31,12 @@
 #               (joining) waits MAD_RENDEZVOUS_JOIN_TIMEOUT (default
 #               MAD_RENDEZVOUS_TIMEOUT when set, else 3600 s); MAD_RENDEZVOUS_TIMEOUT
 #               (default 900 s) bounds each later wait, except the wait for a run
-#               step, which lasts as long as the run. A task that gives up leaves an
+#               step, which lasts as long as the run -- as long as every rank still
+#               running its step keeps its heartbeat (a counter it rewrites every
+#               MAD_RENDEZVOUS_HEARTBEAT s, default 10): a rank killed outright (OOM,
+#               preemption, eviction, a lost node) publishes no status, so rank 0 ends
+#               the run once that rank's heartbeat has not changed for
+#               MAD_RENDEZVOUS_HEARTBEAT_TIMEOUT s (default 300). A task that gives up leaves an
 #               `abort` file with its reason, and every other task's waits stop on it
 #               at once. Two ranks on one node (a later task started on the node an
 #               earlier one left) end the run at once: every rank must be its own
@@ -108,14 +113,22 @@ dispatch_run() {  # STEP NODELIST CMD...
             me="$_DISPATCH_SELF"
             for node in ${nodelist//,/ }; do
                 if [ "$node" = "$me" ]; then
+                    # A heartbeat while this node's part runs: a task that is killed outright
+                    # (SIGKILL, OOM, eviction, a lost node) publishes no status, and the leader
+                    # would otherwise wait for it until the wall time.
+                    # Started detached (not a child of this shell), so a node program that is a
+                    # shell function and ends with a bare `wait` does not wait for it too.
+                    local _beat
+                    _beat="$( ( _dispatch_heartbeat "beat_run_${step}_rank${i}" </dev/null >/dev/null 2>&1 & echo $! ) )"
                     SLURMD_NODENAME="$node" SLURM_PROCID="$i" "$@" || rc=$?
+                    kill "$_beat" 2>/dev/null
                     _dispatch_publish "run_${step}_rank${i}" "$rc"
                 fi
                 i=$((i + 1))
             done
             n=$i
             dispatch_is_leader || return "$rc"
-            _dispatch_wait_all "run_${step}_rank" "$n" 0 || return 1
+            _dispatch_wait_all "run_${step}_rank" "$n" 0 "beat_run_${step}_rank" || return 1
             for r in $(seq 0 $((n - 1))); do
                 rc="$(cat "$_DISPATCH_DIR/run_${step}_rank$r")"
                 [ "$rc" -gt "$worst" ] 2>/dev/null && worst="$rc"
@@ -189,8 +202,29 @@ _dispatch_abort() {
     echo "dispatch: $(cat "$_DISPATCH_DIR/abort")" >&2
 }
 
-_dispatch_wait_all() {  # PREFIX N TIMEOUT_S (0: no limit): every PREFIX0..PREFIX(N-1)
-    local prefix="$1" n="$2" timeout="$3" start=$SECONDS r missing
+# _dispatch_heartbeat NAME: publish a counter that changes every MAD_RENDEZVOUS_HEARTBEAT
+# seconds (default 10) until killed. A counter, not a timestamp: the reader times it with its
+# own clock, so clocks that differ between nodes do not matter.
+_dispatch_heartbeat() {
+    local k=0
+    # $$ is the task's shell (this runs in a background subshell): beat only while it lives,
+    # so a task killed outright does not leave an orphaned heartbeat that keeps it "alive".
+    local nap=""
+    trap '[ -n "$nap" ] && kill "$nap" 2>/dev/null; exit 0' TERM    # leave no sleep behind
+    while kill -0 "$$" 2>/dev/null; do
+        k=$((k + 1))
+        _dispatch_publish "$1" "$k"
+        sleep "${MAD_RENDEZVOUS_HEARTBEAT:-10}" & nap=$!
+        wait "$nap"
+    done
+}
+
+_dispatch_wait_all() {  # PREFIX N TIMEOUT_S (0: no limit) [BEAT_PREFIX]: every PREFIX0..PREFIX(N-1)
+    # With BEAT_PREFIX, a rank still missing whose heartbeat (BEAT_PREFIX<r>) has not changed
+    # for MAD_RENDEZVOUS_HEARTBEAT_TIMEOUT seconds (default 300) is gone: the run is ended.
+    local prefix="$1" n="$2" timeout="$3" beats="${4:-}" start=$SECONDS r missing beat
+    local stale="${MAD_RENDEZVOUS_HEARTBEAT_TIMEOUT:-300}"
+    local -A seen=() since=()
     while :; do
         if [ -e "$_DISPATCH_DIR/abort" ]; then
             echo "dispatch: the run was ended by $(cat "$_DISPATCH_DIR/abort")" >&2
@@ -198,7 +232,17 @@ _dispatch_wait_all() {  # PREFIX N TIMEOUT_S (0: no limit): every PREFIX0..PREFI
         fi
         missing=""
         for r in $(seq 0 $((n - 1))); do
-            [ -e "$_DISPATCH_DIR/${prefix}$r" ] || missing="$missing $r"
+            [ -e "$_DISPATCH_DIR/${prefix}$r" ] && continue
+            missing="$missing $r"
+            [ -n "$beats" ] || continue
+            beat="$(cat "$_DISPATCH_DIR/${beats}$r" 2>/dev/null)"
+            if [ "${seen[$r]-unset}" != "$beat" ]; then
+                seen[$r]="$beat"; since[$r]=$SECONDS
+            elif [ $((SECONDS - since[$r])) -ge "$stale" ]; then
+                _dispatch_abort "rank $r stopped without reporting ${prefix}$r: no heartbeat for ${stale}s" \
+                                "(its task was killed or its node lost; ${_DISPATCH_DIR})"
+                return 1
+            fi
         done
         [ -z "$missing" ] && return 0
         if [ "$timeout" -gt 0 ] && [ $((SECONDS - start)) -ge "$timeout" ]; then
