@@ -615,7 +615,7 @@ done
 
 echo ""
 echo "=== a bad VLLM_MORIIO_* value stops the run (not a server with no connector) ==="
-_bad_out="$(env -i PATH="$PATH" HOME="$HOME" NIXL_COOKBOOK_PATH="$DIR" DRY_RUN=1 NODE_RANK=0 xP=1 yD=1 \
+_bad_out="$(env -i ${MADFAB} PATH="$PATH" HOME="$HOME" NIXL_COOKBOOK_PATH="$DIR" DRY_RUN=1 NODE_RANK=0 xP=1 yD=1 \
     CONNECTOR=moriio WIDE_EP=1 EP_BACKEND=mori MODEL_NAME=DeepSeek-V3 MODEL_PATH=/m/M \
     MASTER_ADDR=10.0.0.1 IPADDRS=10.0.0.1,10.0.0.2 GPUS_PER_NODE=8 SLURM_JOB_ID=ASSERT \
     PROXY_TYPE=vllm_router ROUTER_PORT=30000 VLLM_MORIIO_NUM_WORKERS=four \
