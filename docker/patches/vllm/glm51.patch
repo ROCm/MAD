@@ -1,4 +1,4 @@
-MAD pin-set patch: vLLM changes for GLM-5.1 disaggregated serving
+MAD patch: vLLM changes for GLM-5.1 disaggregated serving
 Upstream: https://github.com/vllm-project/vllm.git @ d626108b1841888ec90aced33367149a6bbc7e4b
 Reproduces: fork commit 094820b5deeb1b93733586ca8942589e385a25dc of vllm.git (applying this to the upstream commit gives its tree exactly)
 Fork commits:

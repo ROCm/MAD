@@ -192,6 +192,55 @@ if __name__ == "__main__":
     unittest.main()
 
 
+def _submit_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("mad_k8s_submit", SUBMIT)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class _FakeKube:
+    ns = "ns"
+
+    def __init__(self, job):
+        self.job, self.calls = job, []
+
+    def get(self, kind, name):
+        self.calls.append(("get", kind, name))
+        return self.job if kind == "job" else None
+
+    def run(self, *args, **kw):
+        self.calls.append(args)
+
+
+class TestSameCardTwice(unittest.TestCase):
+    """A second submit of the same card must not delete a run that is still going."""
+
+    def test_a_running_job_is_not_replaced(self):
+        S = _submit_module()
+        kube = _FakeKube({"metadata": {"labels": {"app": "mad"}}, "status": {"active": 2}})
+        with self.assertRaises(SystemExit) as e:
+            S.refuse_if_running(kube, "mad-card")
+        self.assertEqual(e.exception.code, 1)
+        self.assertFalse([c for c in kube.calls if c and c[0] == "delete"])
+
+    def test_a_finished_job_is_a_leftover(self):
+        S = _submit_module()
+        for cond in ("Complete", "Failed"):
+            with self.subTest(cond=cond):
+                kube = _FakeKube({"metadata": {"labels": {"app": "mad"}},
+                                  "status": {"conditions": [{"type": cond, "status": "True"}]}})
+                S.refuse_if_running(kube, "mad-card")      # returns: replace_ours may delete it
+
+    def test_no_job_of_that_name(self):
+        _submit_module().refuse_if_running(_FakeKube(None), "mad-card")
+
+    def test_it_runs_before_anything_is_deleted(self):
+        src = SUBMIT.read_text()
+        self.assertLess(src.index("refuse_if_running(kube, built"), src.index("        replace_ours(kube, obj)"))
+
+
 class TestCreateNotApply(unittest.TestCase):
     def test_objects_are_created_not_applied(self):
         # kubectl apply stores the whole object in an annotation capped at 256 KiB;

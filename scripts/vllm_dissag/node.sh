@@ -6,10 +6,11 @@
 # with the container's status.
 . "$(dirname "${BASH_SOURCE[0]}")/../common/node/node_lib.sh"
 echo "Rank $SLURM_PROCID on $(hostname)";
-# Leftover containers of this launcher (any job) only, by name; any other container
-# on the node is not ours to stop. A node whose GPUs are still held fails the start-up
+# Leftover containers of this launcher and this user only (any earlier job), by the labels
+# every container it starts carries; a container of another user or another launcher is
+# not ours to stop, whatever its name. A node whose GPUs are still held fails the start-up
 # GPU check with the reason (vllm_disagg.sh _check_gpus_clean).
-docker ps -q --filter "name=^container_" | xargs --no-run-if-empty docker stop;
+docker ps -q --filter "label=mad.launcher=vllm_disagg" --filter "label=mad.user=${USER:-}" | xargs --no-run-if-empty docker stop;
 docker rm -f $DOCKER_CONT_NAME 2>/dev/null || true;
 if [ "${FORCE_FRESH_IMAGE:-0}" = "1" ]; then
   echo "[image] FORCE_FRESH_IMAGE=1: pulling latest $DOCKER_IMAGE_NAME on $(hostname), stale cache will NOT be used";
@@ -77,6 +78,8 @@ if [ "${GPU_MEM_TRACE:-0}" = "1" ] && [ -f "$NIXL_REPO_DIR/gpu_mem_trace.sh" ]; 
 fi
 _node_docker_run() {
 docker run --rm \
+    --label mad.launcher=vllm_disagg \
+    --label "mad.user=${USER:-}" \
     --device /dev/dri \
     --device /dev/kfd \
     --device /dev/infiniband \

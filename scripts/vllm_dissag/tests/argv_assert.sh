@@ -613,6 +613,18 @@ for _l in run_xPyD_models.slurm ../sglang_disagg/run_xPyD_models.slurm ../vllm_m
       "$(basename "$(dirname "$DIR/$_l")") launcher gives the verdict through launcher_verdict"
 done
 
+echo ""
+echo "=== a bad VLLM_MORIIO_* value stops the run (not a server with no connector) ==="
+_bad_out="$(env -i PATH="$PATH" HOME="$HOME" NIXL_COOKBOOK_PATH="$DIR" DRY_RUN=1 NODE_RANK=0 xP=1 yD=1 \
+    CONNECTOR=moriio WIDE_EP=1 EP_BACKEND=mori MODEL_NAME=DeepSeek-V3 MODEL_PATH=/m/M \
+    MASTER_ADDR=10.0.0.1 IPADDRS=10.0.0.1,10.0.0.2 GPUS_PER_NODE=8 SLURM_JOB_ID=ASSERT \
+    PROXY_TYPE=vllm_router ROUTER_PORT=30000 VLLM_MORIIO_NUM_WORKERS=four \
+    bash "$DIR/vllm_disagg.sh" 2>&1)"; _bad_rc=$?
+_has    "$_bad_out" "is not an integer" "VLLM_MORIIO_NUM_WORKERS=four -> says why"
+_hasnot "$_bad_out" "===DRYRUN" "VLLM_MORIIO_NUM_WORKERS=four -> no server command"
+if [[ "$_bad_rc" != "0" ]]; then echo "  PASS  VLLM_MORIIO_NUM_WORKERS=four -> non-zero exit"; pass=$((pass+1));
+else echo "  FAIL  VLLM_MORIIO_NUM_WORKERS=four -> exit 0"; fail=$((fail+1)); fi
+
 echo "======================================================"
 echo "  argv_assert: ${pass} passed, ${fail} failed"
 echo "======================================================"

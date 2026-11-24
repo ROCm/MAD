@@ -16,8 +16,8 @@
 # meet in a rendezvous directory on the shared results volume, each starts its own
 # node's part, and pod 0 makes the verdict. Nothing fans out from one pod to the
 # others; `docker run` runs in the pod and `scontrol show hostnames` lists the pods
-# (mad_k8s.py). A card whose scripts predate dispatch.sh (an older MAD checkout)
-# is refused: update MAD.
+# (mad_k8s.py). A card whose script does not use dispatch.sh -- it predates it (an
+# older MAD checkout) or calls srun itself -- is refused on every pod.
 set -u
 
 WORKSPACE="${MAD_K8S_WORKSPACE:-/workspace}"
@@ -32,9 +32,19 @@ export MAD_K8S_IMAGE_WORKDIR="$PWD"
 python3 -c 'import json, os, sys; json.dump(dict(os.environ), open(sys.argv[1], "w"))' "$STATE/base_env.json"
 
 script="${WORKSPACE}/${MAD_K8S_SCRIPT}"
-if [ ! -f "$(dirname "$script")/../common/dispatch/dispatch.sh" ]; then
+# The card's own script has to reach its nodes through dispatch.sh: it sources
+# common/cluster.sh (which sources dispatch.sh) or dispatch.sh itself, or calls its
+# functions. There is no srun in a pod, so a script that calls srun itself would
+# fail on pod 0 alone, half-way through; it is refused on every pod instead.
+uses_dispatch() {
+    [ -f "$(dirname "$script")/../common/dispatch/dispatch.sh" ] || return 1
+    grep -Eq '^[[:space:]]*(\.|source)[[:space:]].*common/(cluster|dispatch/dispatch)\.sh|^[^#]*\<dispatch_(run|gather)\>' \
+        "$script" 2>/dev/null
+}
+if ! uses_dispatch; then
     echo "[mad-k8s] ${MAD_K8S_SCRIPT} does not reach its nodes through common/dispatch/dispatch.sh" \
-         "(a MAD checkout from before per-pod dispatch); update MAD to run it on Kubernetes" >&2
+         "(it calls srun itself, or is from a MAD checkout before per-pod dispatch); update MAD to run" \
+         "it on Kubernetes (a launcher that calls srun itself has to be ported to dispatch.sh first)" >&2
     mkdir -p "${RESULTS}/${MAD_K8S_NODE_PREFIX}-${JOB_COMPLETION_INDEX:-0}" && \
         echo 2 > "${RESULTS}/${MAD_K8S_NODE_PREFIX}-${JOB_COMPLETION_INDEX:-0}/exit_code"
     exit 2

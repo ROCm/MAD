@@ -27,9 +27,8 @@
 # fabric device names, port numbers, timeouts.
 #
 # What has to be known BEFORE a job is submitted -- the partition to ask for, GPUs per
-# node, exclusivity -- is the submitter's: madengine's SLURM presets (amd-rccl, 8 GPUs per
-# node, exclusive) or the sbatch options you pass. The partition here is only a default for
-# running a launcher by hand outside sbatch (see the slurm section below).
+# node, exclusivity -- is the submitter's: madengine's SLURM presets (partition, GPUs per
+# node, exclusive) or the sbatch options you pass.
 # WHAT DOES NOT: model-specific performance flags. Those live in models.yaml,
 # keyed by model name, and are the launcher's business rather than the site's.
 #
@@ -51,6 +50,11 @@ if [ -n "${MAD_CLUSTER:-}${MAD_CLUSTER_FILE:-}" ]; then
     fi
 fi
 
+# SITE DEFAULTS: the filesystem roots (NVME_ROOT, SHARED_MOUNT) and the fabric subnet
+# (FABRIC_SUBNET_PREFIX) below default to one reference site's layout. On any other site set
+# them in the submit environment or the site's profile (MAD_CLUSTER / MAD_CLUSTER_FILE); a set
+# value always wins.
+#
 # --------------------------------------------------------------- weights
 # Local NVMe first, shared NFS second. /mnt/m2m_nobackup is per-node and NOT
 # uniform across this cluster; /shared_inference is one NFS export that every
@@ -95,13 +99,13 @@ export REQUIRE_LOCAL_WEIGHTS="${REQUIRE_LOCAL_WEIGHTS:-0}"
 export LOG_PATH="${LOG_PATH:-${SHARED_MOUNT}/${USER:-$(id -un)}/model_blog_logs}"
 
 # --------------------------------------------------------------- slurm
-# These mirror what the scheduler already tells a running job; they matter when
-# a launcher is run by hand outside sbatch, where the SLURM_* names are unset.
-export SBATCH_PARTITION="${SBATCH_PARTITION:-amd-rccl}"
+# The scheduler tells a running job these; outside sbatch (a launcher run by hand) they are
+# left empty rather than given one site's names. Set them if a run needs them.
+export SBATCH_PARTITION="${SBATCH_PARTITION:-}"
 export SLURM_JOB_PARTITION="${SLURM_JOB_PARTITION:-${SBATCH_PARTITION}}"
-export SLURM_JOB_ACCOUNT="${SLURM_JOB_ACCOUNT:-amd-rccl}"
-export SLURM_JOB_QOS="${SLURM_JOB_QOS:-normal}"
-export SLURM_CLUSTER_NAME="${SLURM_CLUSTER_NAME:-m2m}"
+export SLURM_JOB_ACCOUNT="${SLURM_JOB_ACCOUNT:-}"
+export SLURM_JOB_QOS="${SLURM_JOB_QOS:-}"
+export SLURM_CLUSTER_NAME="${SLURM_CLUSTER_NAME:-}"
 export SLURM_CONF="${SLURM_CONF:-/etc/slurm/slurm.conf}"
 # Deliberately the invoking user's cwd, not a person's home directory. A
 # hardcoded home only ever works for the one account it names.

@@ -138,10 +138,15 @@ else
     serve_args+=(--headless)
 fi
 # Per-variant serve flags (reasoning parser, max-model-len, quantization-config...).
-# Word-split like the disagg driver does, so JSON values must carry their own quotes.
+# Split with Python's shlex, as the disagg driver does (no eval of an env value), so JSON
+# values must carry their own quotes.
 if [[ -n "${COLOCATED_EXTRA_ARGS:-}" ]]; then
-    eval "extra_args=(${COLOCATED_EXTRA_ARGS})"
-    serve_args+=("${extra_args[@]}")
+    _extra_words="$(python3 -c 'import os, shlex; print("\n".join(shlex.split(os.environ["COLOCATED_EXTRA_ARGS"])))')" \
+        || { echo "Error: COLOCATED_EXTRA_ARGS does not split as shell words: ${COLOCATED_EXTRA_ARGS}" >&2; exit 1; }
+    if [[ -n "${_extra_words}" ]]; then
+        mapfile -t extra_args <<< "${_extra_words}"
+        serve_args+=("${extra_args[@]}")
+    fi
 fi
 # Replicas (REPLICAS=1; topology parallel mode "replicas"): GPUS_PER_NODE / TP_SIZE independent
 # servers on every node, each on its own GPUs and port, behind a round-robin router on SERVE_PORT

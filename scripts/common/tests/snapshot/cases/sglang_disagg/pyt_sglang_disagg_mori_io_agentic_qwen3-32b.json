@@ -41,6 +41,8 @@
     "docker": {
      "flags": [
       "--rm",
+      "--label mad.launcher=sglang_disagg",
+      "--label mad.user=t",
       "--device /dev/dri",
       "--device /dev/kfd",
       "--device /dev/infiniband",
@@ -81,7 +83,7 @@
       "xP=1",
       "yD=1",
       "DP_MODE=0",
-      "USER_NAME=root",
+      "USER_NAME=t",
       "MODEL_NAME=Qwen3-32B",
       "BENCHMARK_FILE=",
       "IPADDRS=10.0.0.1,10.0.0.2",
@@ -178,6 +180,8 @@
     "docker": {
      "flags": [
       "--rm",
+      "--label mad.launcher=sglang_disagg",
+      "--label mad.user=t",
       "--device /dev/dri",
       "--device /dev/kfd",
       "--device /dev/infiniband",
@@ -218,7 +222,7 @@
       "xP=1",
       "yD=1",
       "DP_MODE=0",
-      "USER_NAME=root",
+      "USER_NAME=t",
       "MODEL_NAME=Qwen3-32B",
       "BENCHMARK_FILE=",
       "IPADDRS=10.0.0.1,10.0.0.2",

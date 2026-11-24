@@ -547,8 +547,6 @@ _kimik3_recipe_env: &kimik3_recipe_env
   # MFMA, and the image is built for gfx942. Native MXFP4 on MI355X is its own recipe.
   GPU_ARCHS: "gfx942"
   VLLM_USE_V1: "1"
-  NCCL_DEBUG: "WARN"
-  NCCL_DEBUG_SUBSYS: "INIT,NET"
   # No fabric settings here (rail list, GID index, socket interface): they are facts
   # about the cluster, not the model. scripts/common/cluster.sh derives them from the
   # adapters present, connectors/moriio.env and moriio.sh fill the rest, and any of

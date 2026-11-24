@@ -84,6 +84,17 @@ _has "$out" "container barrier failed" "...and says so"
 _is "$(grep -c 'stand-in vllm' <<<"$out")" "0" "...no server was started"
 
 echo ""
+echo "=== COLOCATED_EXTRA_ARGS: split as shell words, never evaluated ==="
+out="$(_run 0 DRY_RUN=1 COLOCATED_EXTRA_ARGS="--quantization-config '{\"moe\": {\"weight\": \"int4\"}}' --tag \"a b\" \$(touch $TMP/ran)" 2>&1)"
+_has "$out" $'--quantization-config\n{"moe": {"weight": "int4"}}\n' "a quoted JSON value stays one argument"
+_has "$out" $'--tag\na b\n' "a quoted value with a space stays one argument"
+_has "$out" '$(touch' "command substitution is passed as text..."
+_is "$([ -e "$TMP/ran" ] && echo ran || echo not-run)" "not-run" "...and never runs"
+out="$(_run 0 DRY_RUN=1 COLOCATED_EXTRA_ARGS='--a "b' 2>&1)"; rc=$?
+_is "$rc" "1" "an unbalanced quote fails the node"
+_has "$out" "does not split as shell words" "...and says so"
+
+echo ""
 echo "======================================================"
 echo "  colocated_worker_assert: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

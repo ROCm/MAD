@@ -102,6 +102,7 @@ class PerPod(unittest.TestCase):
         import time
         card = self.ws / "scripts" / "card" / "run.slurm"
         card.write_text('#!/bin/bash\n'
+                        '. ../common/dispatch/dispatch.sh\n'
                         'trap \'kill "$s"; echo "launcher got TERM" >> "$LOG_PATH/term"; exit 143\' TERM\n'
                         'sleep 60 & s=$!\n'
                         'echo started >> "$LOG_PATH/started"\n'
@@ -137,6 +138,17 @@ class PerPod(unittest.TestCase):
         self.assertEqual(rcs, [2, 2], outs)
         self.assertIn("update MAD to run it on Kubernetes", outs[0])
         self.assertEqual((self.tmp / "results" / "run-0" / "exit_code").read_text().strip(), "2")
+        self.assertFalse((self.tmp / "logs" / "ran").exists())
+
+    def test_a_card_that_calls_srun_itself_is_refused(self):
+        """dispatch.sh in the checkout is not enough: a launcher that calls srun itself
+        (no srun in a pod) is refused on every pod, not failed on pod 0 alone."""
+        (self.ws / "scripts" / "card" / "run.slurm").write_text(
+            '#!/bin/bash\necho ran >> "$LOG_PATH/ran"\nsrun bash -c "hostname -I"\n')
+        rcs, outs = self.run_pods()
+        self.assertEqual(rcs, [2, 2], outs)
+        self.assertIn("calls srun itself", outs[0])
+        self.assertEqual((self.tmp / "results" / "run-1" / "exit_code").read_text().strip(), "2")
         self.assertFalse((self.tmp / "logs" / "ran").exists())
 
 

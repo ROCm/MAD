@@ -63,6 +63,22 @@ for k in 0 1; do env -i PATH="$B:$PATH" SLURMD_NODENAME="node$((k + 1))" SLURM_A
     bash -c '. "$0"; _dispatch_array_init >/dev/null || exit 9; echo "$SLURM_NNODES $SLURM_JOB_NODELIST"' "$LIB" > "$TMP/w$k.out" & done; wait
 _is "$(cat "$TMP/w0.out")" "2 node1,node2" "run size from a wrapper's SLURM_NNODES (madengine)"
 
+# A task killed outright publishes no status: its heartbeat stops, and the leader ends the
+# run instead of waiting for it until the wall time.
+R="$TMP/beat-killed"
+_t0=$SECONDS
+for k in 0 1; do \
+    _task $k 2 "$R" 'MAD_RENDEZVOUS_HEARTBEAT=1 MAD_RENDEZVOUS_HEARTBEAT_TIMEOUT=3; dispatch_run node node1,node2 bash -c "[ \$SLURM_PROCID = 1 ] && kill -9 \$PPID; sleep 2"; echo "rc=$?"' \
+    > "$TMP/h$k.out" 2>&1 & done; wait
+_has "$(cat "$TMP/h0.out")" "rc=1" "a killed node fails the run on rank 0..."
+_has "$(cat "$TMP/h0.out")" "rank 1 stopped without reporting" "...naming the rank that is gone"
+_is "$([ $((SECONDS - _t0)) -lt 30 ] && echo soon || echo late)" "soon" "...within the heartbeat timeout, not the wall time"
+R="$TMP/beat-long"
+for k in 0 1; do \
+    _task $k 2 "$R" 'MAD_RENDEZVOUS_HEARTBEAT=1 MAD_RENDEZVOUS_HEARTBEAT_TIMEOUT=2; dispatch_run node node1,node2 bash -c "sleep \$(( SLURM_PROCID * 6 ))"; echo "rc=$?"' \
+    > "$TMP/s$k.out" 2>&1 & done; wait
+_is "$(cat "$TMP/s0.out")" "rc=0" "a node that runs longer than the heartbeat timeout is not mistaken for a dead one"
+
 echo ""
 echo "=== k8s-indexed: the pods of an Indexed Job ==="
 # Every pod's hostname is the same Kubernetes node here (host networking): the node

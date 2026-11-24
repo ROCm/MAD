@@ -533,7 +533,9 @@ LMCACHE_BROADCAST_PATCH
         (( _ep_tp > 1 )) && _tp_flag=(--tensor-parallel-size "${_ep_tp}")
 
         local extra_args=() kv_args=()
-        local kv_config; kv_config=$(_moriio_build_kv_transfer_config "${kv_role}")
+        # || exit 1: the builder exits non-zero on a bad VLLM_MORIIO_* value, but only its own
+        # command-substitution subshell would end; without this the server starts with no connector.
+        local kv_config; kv_config=$(_moriio_build_kv_transfer_config "${kv_role}") || exit 1
         if [[ "$role" == "master" ]]; then
             # api-server-count MUST be <= data-parallel-size: the frontend DP
             # load-balancer round-robins over data_parallel_rank [0, count), so a
@@ -546,7 +548,8 @@ LMCACHE_BROADCAST_PATCH
             extra_args+=(--api-server-count=${_api_servers})
             # KV_OFFLOAD wrap; the offload pool is split per DP rank of EP_TP_SIZE GPUs.
             local _OFFLOAD_TP_WORLD="${_ep_tp}"
-            kv_args+=(--kv-transfer-config "$(kv_offload_wrap "${kv_config}")")
+            local _wrapped; _wrapped="$(kv_offload_wrap "${kv_config}")" || exit 1
+            kv_args+=(--kv-transfer-config "${_wrapped}")
         else
             extra_args+=(--data-parallel-start-rank "${dp_start_rank}" --headless)
             # TP-within-EP (EP_TP_SIZE>1) headless workers host real DP ranks that the router
@@ -563,7 +566,10 @@ LMCACHE_BROADCAST_PATCH
                 _child_kv="$(sed -E 's/"proxy_ip":"[^"]*"/"proxy_ip":""/' <<<"${kv_config}")"
             fi
             local _OFFLOAD_TP_WORLD="${_ep_tp}"
-            [[ -n "${_child_kv}" ]] && kv_args+=(--kv-transfer-config "$(kv_offload_wrap "${_child_kv}")")
+            if [[ -n "${_child_kv}" ]]; then
+                local _wrapped; _wrapped="$(kv_offload_wrap "${_child_kv}")" || exit 1
+                kv_args+=(--kv-transfer-config "${_wrapped}")
+            fi
         fi
 
         local _prefix_cache_arg; _prefix_cache_arg="$(kv_prefix_cache_arg)"
@@ -641,12 +647,12 @@ LMCACHE_BROADCAST_PATCH
     # MoRIIO KV transfer over a plain tensor-parallel server (no EP). Every node
     # is a full server; the kv-transfer-config is attached on all nodes (no DP
     # master/child split). kv-cache-dtype/block-size come from models.yaml.
-    local kv_config; kv_config=$(_moriio_build_kv_transfer_config "${kv_role}")
+    local kv_config; kv_config=$(_moriio_build_kv_transfer_config "${kv_role}") || exit 1
     local _tp_size="${IO_TP_SIZE:-${GENERIC_TP_SIZE:-${GPUS_PER_NODE}}}"
 
     # KV_OFFLOAD wrap; one TP engine spans _tp_size ranks. (moriio+TP offload: not yet validated.)
     local _OFFLOAD_TP_WORLD="${_tp_size}"
-    kv_config=$(kv_offload_wrap "${kv_config}")
+    kv_config=$(kv_offload_wrap "${kv_config}") || exit 1
     local _pc_arg=()
     kv_offload_enabled && _pc_arg=(--enable-prefix-caching)
     # Per-rank HBM KV cap (forces eviction into the offload tier); same knob as the rixl TP path.

@@ -67,6 +67,8 @@
     "docker": {
      "flags": [
       "--rm",
+      "--label mad.launcher=vllm_disagg",
+      "--label mad.user=t",
       "--device /dev/dri",
       "--device /dev/kfd",
       "--device /dev/infiniband",
@@ -117,7 +119,7 @@
       "EP_TP_SIZE=1",
       "PERF_GPU_ARCH=gfx950",
       "GPUS_PER_NODE=8",
-      "USER_NAME=root",
+      "USER_NAME=t",
       "MODEL_NAME=Kimi-K3-MXFP4-MI355X",
       "BENCHMARK_ITR=1",
       "BENCHMARK_CON=",
@@ -237,6 +239,8 @@
     "docker": {
      "flags": [
       "--rm",
+      "--label mad.launcher=vllm_disagg",
+      "--label mad.user=t",
       "--device /dev/dri",
       "--device /dev/kfd",
       "--device /dev/infiniband",
@@ -287,7 +291,7 @@
       "EP_TP_SIZE=1",
       "PERF_GPU_ARCH=gfx950",
       "GPUS_PER_NODE=8",
-      "USER_NAME=root",
+      "USER_NAME=t",
       "MODEL_NAME=Kimi-K3-MXFP4-MI355X",
       "BENCHMARK_ITR=1",
       "BENCHMARK_CON=",
@@ -407,6 +411,8 @@
     "docker": {
      "flags": [
       "--rm",
+      "--label mad.launcher=vllm_disagg",
+      "--label mad.user=t",
       "--device /dev/dri",
       "--device /dev/kfd",
       "--device /dev/infiniband",
@@ -457,7 +463,7 @@
       "EP_TP_SIZE=1",
       "PERF_GPU_ARCH=gfx950",
       "GPUS_PER_NODE=8",
-      "USER_NAME=root",
+      "USER_NAME=t",
       "MODEL_NAME=Kimi-K3-MXFP4-MI355X",
       "BENCHMARK_ITR=1",
       "BENCHMARK_CON=",
@@ -587,6 +593,8 @@
     "docker": {
      "flags": [
       "--rm",
+      "--label mad.launcher=vllm_disagg",
+      "--label mad.user=t",
       "--device /dev/dri",
       "--device /dev/kfd",
       "--device /dev/infiniband",
@@ -637,7 +645,7 @@
       "EP_TP_SIZE=1",
       "PERF_GPU_ARCH=gfx950",
       "GPUS_PER_NODE=8",
-      "USER_NAME=root",
+      "USER_NAME=t",
       "MODEL_NAME=Kimi-K3-MXFP4-MI355X",
       "BENCHMARK_ITR=1",
       "BENCHMARK_CON=",
