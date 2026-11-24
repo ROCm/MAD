@@ -157,6 +157,7 @@ class ModelConfigValidator:
 
         # Level 6: File references, Dockerfile header, output contract
         self._check_file_references(model_entry)
+        self._check_image_spec(model_entry)
         self._check_output_contract(model_entry)
 
         if self.verbose:
@@ -338,6 +339,79 @@ class ModelConfigValidator:
                     self.warnings.append(f"{message} (OK if generating a new model)")
                 else:
                     self.errors.append(message)
+
+    def _check_image_spec(self, model_entry: dict):
+        """A card's image_spec in place of its Dockerfile: every reference it makes resolves
+        (`${image_spec}` to the folder's image_spec.yaml, `${images.<name>}` to
+        compat/images/<name>.yaml, through `extends` chains), and every build it selects
+        (`components: {name: key}`, per-GPU variants included) is one compat/rocm.yaml
+        authorizes. madengine composes the spec at build time; this catches a typo here."""
+        spec = model_entry.get('image_spec')
+        if spec in (None, {}, ''):
+            return
+        if not isinstance(spec, (str, dict)):
+            self.errors.append(f"image_spec must be an object or a ${{...}} reference, got {type(spec).__name__}")
+            return
+        root = os.path.abspath(self.base_dir)
+        while not os.path.isfile(os.path.join(root, 'compat', 'rocm.yaml')):
+            parent = os.path.dirname(root)
+            if parent == root:
+                self.errors.append("image_spec: no compat/rocm.yaml above the card's models.json")
+                return
+            root = parent
+        try:
+            import yaml
+        except ImportError:
+            self.warnings.append("image_spec: PyYAML not installed; spec references not checked")
+            return
+        with open(os.path.join(root, 'compat', 'rocm.yaml')) as f:
+            matrix = (yaml.safe_load(f) or {}).get('components') or {}
+
+        def load(ref):
+            if ref == 'image_spec':
+                path = os.path.join(self.base_dir, 'image_spec.yaml')
+            elif ref.startswith('images.') and ref.count('.') == 1:
+                path = os.path.join(root, 'compat', 'images', ref.split('.', 1)[1] + '.yaml')
+            elif ref == 'compat' or ref.startswith('compat.'):
+                return None                      # the matrix itself: interpolated by madengine
+            else:
+                self.errors.append(f"image_spec: unknown reference ${{{ref}}}")
+                return None
+            if not os.path.isfile(path):
+                self.errors.append(f"image_spec: ${{{ref}}} names {os.path.relpath(path, root)}, which does not exist")
+                return None
+            with open(path) as f:
+                return yaml.safe_load(f) or {}
+
+        seen = set()
+
+        def walk(node, where):
+            if isinstance(node, str):
+                for ref in re.findall(r'\$\{([^}]+)\}', node):
+                    if ref in seen:
+                        continue
+                    seen.add(ref)
+                    loaded = load(ref)
+                    if loaded is not None:
+                        walk(loaded, f"${{{ref}}}")
+            elif isinstance(node, list):
+                for item in node:
+                    walk(item, where)
+            elif isinstance(node, dict):
+                for sel in [node.get('components')] + [v.get('components') for v in
+                                                         (node.get('variants') or {}).values()
+                                                         if isinstance(v, dict)]:
+                    for name, key in (sel or {}).items() if isinstance(sel, dict) else []:
+                        builds = matrix.get(name)
+                        if not isinstance(builds, dict):
+                            self.errors.append(f"image_spec ({where}): component '{name}' is not in compat/rocm.yaml")
+                        elif str(key) not in builds:
+                            self.errors.append(f"image_spec ({where}): {name} build '{key}' is not in compat/rocm.yaml "
+                                               f"(it has: {', '.join(sorted(map(str, builds)))})")
+                for value in node.values():
+                    walk(value, where)
+
+        walk(spec, 'card')
 
     def _check_output_contract(self, model_entry: dict):
         """Check the model reports a result madengine can record.
