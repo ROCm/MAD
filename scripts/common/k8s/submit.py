@@ -291,6 +291,17 @@ def replace_ours(kube, obj):
     kube.run("delete", kind, name, "--wait=true", "--ignore-not-found")
 
 
+def refuse_if_running(kube, name):
+    """Object names come from the card (run_name), so a second submit of the same card in the
+    same namespace would delete the first run's Job and results volume. Refuse while that Job
+    has not finished; a finished one is a leftover and is replaced as before."""
+    job = kube.get("job", name)
+    if job is not None and job_outcome(job) is None:
+        die(f"Job {name} from an earlier submit of this card is still running in namespace {kube.ns}; "
+            f"wait for it to finish, or delete it (kubectl -n {kube.ns} delete job {name}), "
+            "then submit again", 1)
+
+
 def job_outcome(job):
     for c in (job.get("status") or {}).get("conditions") or []:
         if c.get("status") == "True" and c.get("type") in ("Complete", "SuccessCriteriaMet"):
@@ -392,6 +403,7 @@ def main(argv=None):
     print(f"[mad-k8s submit] {a.card}: {built['nnodes']} pod(s) x {built['gpus']} GPU(s), image {image}, "
           f"namespace {built['namespace']}, context {k8s.get('context') or ctx}", flush=True)
 
+    refuse_if_running(kube, built["name"])
     for obj in reversed(built["objects"]):
         replace_ours(kube, obj)
     # create, not apply: apply copies the whole object into a last-applied annotation,
