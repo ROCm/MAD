@@ -1,4 +1,4 @@
-MAD pin-set patch: AITER gqa64 fix (ROCm/aiter#4957)
+MAD patch: AITER gqa64 fix (ROCm/aiter#4957)
 Upstream: https://github.com/ROCm/aiter.git @ 1d872fa07aadfcbb199851fe17e6822efaceca61
 Reproduces: fork commit 624e43586bbdb33617812ff1de5abce83d42db65 of aiter.git (applying this to the upstream commit gives its tree exactly)
 Fork commits:

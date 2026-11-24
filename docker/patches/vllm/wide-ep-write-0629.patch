@@ -1,4 +1,4 @@
-MAD pin-set patch: Wide-EP multi-pod PD WRITE mode with MoRIIO disagg fixes (06/29 validated mori121 stack)
+MAD patch: Wide-EP multi-pod PD WRITE mode with MoRIIO disagg fixes (06/29 validated mori121 stack)
 Upstream: https://github.com/vllm-project/vllm.git @ dccb412e2c72a0c147166c14b25c01f045a74163
 Reproduces: fork commit 1ba8a2a905a4dac96f74a6f0fba8f39ef8e94a31 of vllm.git (applying this to the upstream commit gives its tree exactly)
 Fork commits:

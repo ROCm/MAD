@@ -1,4 +1,4 @@
-MAD pin-set patch: vllm-router DP-rank round-robin + 2P2D KV-notify fix (vllm-project/router PR #181)
+MAD patch: vllm-router DP-rank round-robin + 2P2D KV-notify fix (vllm-project/router PR #181)
 Upstream: https://github.com/vllm-project/router.git @ 1d10e71fb7bb4c0adc9f2c16ec77bf5dd4aa1586
 Reproduces: fork commit 82dc9811af17412e6e24b5942a5486bc502df23a of router.git (applying this to the upstream commit gives its tree exactly)
 Fork commits:

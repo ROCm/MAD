@@ -1,4 +1,4 @@
-MAD pin-set patch: vLLM changes for Kimi-K3 disaggregated / colocated serving
+MAD patch: vLLM changes for Kimi-K3 disaggregated / colocated serving
 Upstream: https://github.com/vllm-project/vllm.git @ 9a7ae4b80866a322678ece31ca2854d9a174ab8d
 Reproduces: fork commit 862bfd8ca4db78b9cbcbcf9ec6013638e3ae6543 of vllm.git (applying this to the upstream commit gives its tree exactly)
 Fork commits:

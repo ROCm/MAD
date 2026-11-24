@@ -116,7 +116,7 @@ components:
         - cd / && rm -rf /tmp/aiter-src /opt/vllm_cache/aiter_jit /root/.aiter
         patches:
         - file: aiter/gqa64.patch
-          sha256: a5b9c3e4b2c823c21fb24ee81ff7f1993571b52ad88b15d02124264687b85b5f
+          sha256: b0e2e63f6164e88326482384bca99d3aaa0aee77a9a05fa83f9fa17c8469981e
           upstream: ROCm/aiter#4957
       note: AITER with ROCm/aiter#4957 (gqa64). Carried as a patch on upstream until it is merged there.
       fork_commit: 624e43586bbdb33617812ff1de5abce83d42db65
@@ -148,7 +148,7 @@ components:
         path: /tmp/vllm-src
         patches:
         - file: vllm/kimi-k3.patch
-          sha256: 182bb4361cdf38c2558283a8d6f47bdc6d43cf3c7ee5913b1ddd46612d65ce30
+          sha256: 7ef5cb0607311bb37fe0f9a7ee9ba0c5b9857ec2b78f965bbb68ea7e9f6df26c
           upstream: not yet proposed upstream
         steps:
         - pip uninstall -y vllm 2>/dev/null || true
@@ -166,7 +166,7 @@ components:
         path: /tmp/vllm-src
         patches:
         - file: vllm/wide-ep-write-0629.patch
-          sha256: a0d954ff0af8b229251cbe1967e5ca2f94e6d4063cf2ecf5142007f294d2c729
+          sha256: 34c0379e4d8c8b332f1d34548c12fffe9d4b68d217ebe2138ea37afe79b4408d
           upstream: not yet proposed upstream
         steps:
         - pip uninstall -y vllm 2>/dev/null || true
@@ -184,7 +184,7 @@ components:
         path: /tmp/vllm-src
         patches:
         - file: vllm/glm51.patch
-          sha256: 589467a471532a9750a7eccbc488cdb02d71649a463d4a29fe64923af9586bc5
+          sha256: 7592968bd9d0b56f989f084f912b25eaaf29958d6334541f1ad691127f6ca993
           upstream: not yet proposed upstream
         steps:
         - pip uninstall -y vllm 2>/dev/null || true
@@ -366,7 +366,7 @@ components:
         path: /tmp/vllm-router-src
         patches:
         - file: router/dp-rank-kv-notify.patch
-          sha256: 4c8531f15317601e25cf72b5a2bef6790a1fcfd49f9d9ca606adaa6db0c19ed0
+          sha256: 700999a11441744b622365cc69f62145f85f643c5f8c950950700d97e5da747e
           upstream: vllm-project/router#181
         steps:
         - command -v cargo >/dev/null 2>&1 || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.88.0
