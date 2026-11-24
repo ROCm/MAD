@@ -1,7 +1,7 @@
 #!/bin/bash
 # Every GPU-free check of the distributed-inference launchers, in one command: the static
 # checks (scripts/common/check_*.py), every *_assert.sh suite, the vllm_dissag offline suites,
-# and the unittest directories under scripts/common. Each suite is found by its location, so a
+# the unittest directories under scripts/common, and the snapshot harness in each of its modes. Each suite is found by its location, so a
 # suite added later runs without editing this file or the CI workflow that calls it.
 #
 #   bash scripts/common/tests/run_offline.sh          # from the MAD root
@@ -38,6 +38,17 @@ done
 for f in scripts/common/tests/test_*.py; do
     [ -f "$f" ] && run "$f" python3 "$f"
 done
+
+# The snapshot harness: every card through the real launchers (recorded cases, then each
+# dispatch and input form against the card's own run). Each mode runs if this checkout has it.
+snap=scripts/common/tests/snapshot/snapshot.py
+if [ -f "$snap" ]; then
+    run "snapshot" python3 "$snap"
+    help="$(python3 "$snap" --help 2>&1)"
+    for mode in --spooled --spec-file "--equivalence spur-array" "--equivalence k8s-indexed" --from-emitted; do
+        case "$help" in *"${mode%% *}"*) run "snapshot $mode" python3 "$snap" $mode ;; esac
+    done
+fi
 
 if [ ${#failed[@]} -gt 0 ]; then
     echo "${#failed[@]} failed: ${failed[*]}"
