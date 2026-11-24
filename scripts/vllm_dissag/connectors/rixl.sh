@@ -249,10 +249,10 @@ _rixl_launch_tp() {
 
     local engine_id
     if [[ "$log_prefix" == "prefill" ]]; then engine_id="pd-run"; else engine_id="pd-decode"; fi
-    local kv_config; kv_config=$(_rixl_kv_config_tp "${kv_role}" "${engine_id}")
+    local kv_config; kv_config=$(_rixl_kv_config_tp "${kv_role}" "${engine_id}") || exit 1
     # KV_OFFLOAD wrap; one TP engine spans the node's GPUs.
     local _OFFLOAD_TP_WORLD="${DP_PARALLEL_SIZE_LOCAL:-8}"
-    kv_config=$(kv_offload_wrap "${kv_config}")
+    kv_config=$(kv_offload_wrap "${kv_config}") || exit 1
 
     local _prefix_cache_arg; _prefix_cache_arg="$(kv_prefix_cache_arg)"
 
@@ -335,10 +335,10 @@ _rixl_launch_deepep() {
         compile_args+=(--enforce-eager)
     fi
 
-    local kv_config; kv_config=$(_rixl_kv_config_deepep "${kv_role}" "${engine_id}" "${dp_size}")
+    local kv_config; kv_config=$(_rixl_kv_config_deepep "${kv_role}" "${engine_id}" "${dp_size}") || exit 1
     # KV_OFFLOAD wrap; wideEP is tp1 per DP rank, so the pool is split per rank.
     local _OFFLOAD_TP_WORLD=1
-    kv_config=$(kv_offload_wrap "${kv_config}")
+    kv_config=$(kv_offload_wrap "${kv_config}") || exit 1
 
     local _prefix_cache_arg; _prefix_cache_arg="$(kv_prefix_cache_arg)"
 

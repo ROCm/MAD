@@ -275,6 +275,8 @@ ENV _ROCM_DIR=/opt/rocm \
     _RIXL_INSTALL_DIR=/usr/local/RIXL/install \
     _NIXLBENCH_INSTALL_DIR=/usr/local/RIXL
 ARG ROCSHMEM_REF=9c43b23229cf2f835b838f72c0d1af3d4876167c
+# DeepEP at a fixed commit, like rocSHMEM: its default branch moves.
+ARG DEEPEP_REF=0f63d3e97f0e43b47926179d7f3f304b3bc9554e
 RUN if [ "${WITH_NIXL}" != "1" ]; then \
       echo "WITH_NIXL=${WITH_NIXL}: skipping UCX/RIXL/rocSHMEM/DeepEP (MoRI-EP only)"; \
     else set -e && \
@@ -307,7 +309,8 @@ RUN if [ "${WITH_NIXL}" != "1" ]; then \
         mkdir -p /tmp/rocshmem-build && cd /tmp/rocshmem-build && \
         /tmp/rocm-systems/projects/rocshmem/scripts/build_configs/all_backends \
           -DUSE_EXTERNAL_MPI=OFF -DGPU_TARGETS="${K3_GFX_ARCH}" && \
-      cd /tmp && git clone https://github.com/ROCm/DeepEP.git && cd DeepEP && \
+      cd /tmp && git clone https://github.com/ROCm/DeepEP.git && cd DeepEP && git checkout "${DEEPEP_REF}" && \
+        echo "DEEPEP_REF=${DEEPEP_REF}" >> /app/versions.txt && \
         PYTORCH_ROCM_ARCH="${K3_GFX_ARCH}" CFLAGS="-O3 -fPIC" \
           CXXFLAGS="-O3 -fPIC --offload-arch=${K3_GFX_ARCH}" HIP_CXX_FLAGS="-O3 -fPIC" \
           python3 setup.py --variant rocm --nic "${NIC_COMPILATION_ARCH}" build develop && \
