@@ -212,6 +212,16 @@ print(p.agentic_perf_rows('$TMP/agentic/wl/conc16/agg.json')[0][1])")" \
    "tok/s total (agentic wl conc16, 70/72 requests)" "a sweep cell's rows name the workload and its concurrency"
 _t "$(_rows | cut -d' ' -f3- | grep -o 'agentic wl,')" "agentic wl," "...a single-concurrency run's, the workload alone"
 
+# The perf rows' backend tag is the EP backend the run resolved, not only the legacy RUN_* flags.
+_tags() { env -i PATH="$PATH" "$@" python3 -c "
+import sys; sys.path.insert(0, '$DIR')
+import parse_to_csv as p
+print(p._get_run_metadata()['tags'])"; }
+_t "$(_tags WIDE_EP=1 EP_BACKEND=deepep RUN_DEEPEP=0 RUN_MORI=0)" "vllm_disagg,deepep" "WIDE_EP=1 with DeepEP (no RUN_DEEPEP) is tagged deepep"
+_t "$(_tags RUN_DEEPEP=1)" "vllm_disagg,deepep" "...as RUN_DEEPEP=1 is"
+_t "$(_tags WIDE_EP=1 EP_BACKEND=mori)" "vllm_disagg,mori" "WIDE_EP=1 with MoRI is tagged mori"
+_t "$(_tags WIDE_EP=0)" "vllm_disagg,nixl" "rixl + TP stays nixl"
+
 echo "======================================================"
 echo "  parse_to_csv_assert: ${pass} passed, ${fail} failed"
 echo "======================================================"
