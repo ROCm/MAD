@@ -13,6 +13,7 @@
             "vllm",
             "vllm_disagg",
             "nixl",
+            "deepep",
             "inference"
         ],
         "timeout": -1,
@@ -51,6 +52,7 @@
             "vllm",
             "vllm_disagg",
             "nixl",
+            "deepep",
             "inference"
         ],
         "timeout": -1,
@@ -89,6 +91,7 @@
             "vllm",
             "vllm_disagg",
             "nixl",
+            "deepep",
             "inference"
         ],
         "timeout": -1,
