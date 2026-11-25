@@ -258,10 +258,13 @@ def _get_run_metadata(pipeline: str = "vllm"):
     run_deepep = os.environ.get('RUN_DEEPEP', '0')
     gpus = os.environ.get('GPUS_PER_NODE', '8')
 
-    # Determine backend tag
-    if run_mori == '1':
+    # Determine backend tag: the EP backend the run resolved (vllm_disagg.sh exports WIDE_EP and
+    # EP_BACKEND), so a wide-EP run named by WIDE_EP=1 alone is not labelled nixl.
+    wide_ep = os.environ.get('WIDE_EP', '0')
+    ep_backend = os.environ.get('EP_BACKEND', '')
+    if run_mori == '1' or (wide_ep == '1' and ep_backend == 'mori'):
         backend = 'mori'
-    elif run_deepep == '1':
+    elif run_deepep == '1' or (wide_ep == '1' and ep_backend == 'deepep'):
         backend = 'deepep'
     else:
         backend = 'nixl'
