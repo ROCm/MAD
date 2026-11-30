@@ -42,7 +42,10 @@ node_site_mounts() {
 # vLLM loads its plugins during startup, so this kills the server about ten seconds
 # in, with a traceback that names a quantization plugin and not the mount.
 node_rdma_mounts() {
-    local _lib _vlib _pattern _libdir=/usr/lib/x86_64-linux-gnu
+    # Where the host keeps its RDMA userspace: parameters only so the offline tests can point
+    # them at their own tree (a machine with rdma-core installed would otherwise change them).
+    local _lib _vlib _pattern _libdir="${CLUSTER_RDMA_LIBDIR:-/usr/lib/x86_64-linux-gnu}"
+    local _confdir="${CLUSTER_RDMA_CONFDIR:-/etc/libibverbs.d}"
     _RDMA_MOUNTS=""
     # DISABLE_HOST_RDMA_MOUNTS=1: the image's own rdma-core (host and container ABI differ).
     [ "${DISABLE_HOST_RDMA_MOUNTS:-0}" = "1" ] && return 0
@@ -58,7 +61,7 @@ node_rdma_mounts() {
         done
     done
     [ -d "$_libdir/libibverbs" ] && _RDMA_MOUNTS="$_RDMA_MOUNTS -v $_libdir/libibverbs:$_libdir/libibverbs:ro"
-    [ -d /etc/libibverbs.d ]     && _RDMA_MOUNTS="$_RDMA_MOUNTS -v /etc/libibverbs.d:/etc/libibverbs.d:ro"
+    [ -d "$_confdir" ]           && _RDMA_MOUNTS="$_RDMA_MOUNTS -v $_confdir:$_confdir:ro"
     return 0
 }
 

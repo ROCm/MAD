@@ -226,6 +226,9 @@ def snapshot_card(catalog, card, dispatch="slurm-srun", spooled=False):
             "MODEL_PATH": str(work / "model"),
             "MAD_GPU_ARCH": gpu_arch(card),
             "CLUSTER_SYSFS_IB": str(work / "none"),     # no RDMA devices: fabric "unknown"
+            # No host RDMA userspace to mount, whether or not this machine has rdma-core.
+            "CLUSTER_RDMA_LIBDIR": str(work / "none"),
+            "CLUSTER_RDMA_CONFDIR": str(work / "none"),
             "NVME_ROOT": str(work / "nvme"),
             "SHARED_MOUNT": str(work / "shared"),
             "JIT_CACHE_HOST": str(work / "jit"),
