@@ -29,8 +29,8 @@ while [[ $# -gt 0 ]]; do
 done
 backend="${backend:-${AGENTIC_BACKEND:-}}"
 case "$backend" in
-    sglang|vllm|sglang_single) : ;;
-    "") echo "[agentic][ERROR] --backend or AGENTIC_BACKEND required (sglang|vllm|sglang_single)" >&2; exit 2;;
+    sglang|vllm|sglang_single|vllm_single) : ;;
+    "") echo "[agentic][ERROR] --backend or AGENTIC_BACKEND required (sglang|vllm|sglang_single|vllm_single)" >&2; exit 2;;
     *) echo "[agentic][ERROR] unknown backend '$backend'" >&2; exit 2;;
 esac
 
@@ -78,6 +78,10 @@ case "$backend" in
     sglang_single)
         : "${AGENTIC_PORT:=8000}"   # monolith sglang.launch_server port (scripts/sglang/run_sglang.py)
         ctx_endpoints=("/v1/models|models" "/get_server_info|serverinfo")
+        ;;
+    vllm_single)
+        : "${AGENTIC_PORT:=8000}"
+        ctx_endpoints=("/v1/models|models")
         ;;
 esac
 RESULT_DIR="${RESULT_DIR:-/run_logs/${SLURM_JOB_ID:-0}}"
