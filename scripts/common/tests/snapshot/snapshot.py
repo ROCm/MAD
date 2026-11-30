@@ -312,6 +312,9 @@ def snapshot_card(catalog, card, dispatch="slurm-srun", spooled=False, keep_outp
             # The interfaces the fabric catalog names, never the host's: a site's interface is
             # found whatever machine the snapshot runs on (stubs/ip gives the default route).
             "CLUSTER_SYSFS_NET": str(work / "net"),
+            # No host RDMA userspace to mount, whether or not this machine has rdma-core.
+            "CLUSTER_RDMA_LIBDIR": str(work / "none"),
+            "CLUSTER_RDMA_CONFDIR": str(work / "none"),
             "NVME_ROOT": str(work / "nvme"),
             "SHARED_MOUNT": str(work / "shared"),
             "JIT_CACHE_HOST": str(work / "jit"),
