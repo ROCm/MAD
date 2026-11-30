@@ -13,7 +13,7 @@ Run it before large MoE training or inference jobs, or after a driver, ROCm, MoR
 
 ## Prerequisites
 
-- Slurm cluster with AMD Instinct nodes (the default image targets gfx942)
+- Slurm cluster with AMD Instinct nodes (the default image targets gfx942; see [Build Docker image](#1-build-docker-image) for MI350X / MI355X)
 - RDMA NICs on each node (MoRI supports Mellanox `mlx5`, Broadcom `bnxt_re` and AMD `ionic`)
 - Docker on the compute nodes, with RDMA device access
 - This checkout on storage every node can see (logs go to `slurm_output/` under it)
@@ -123,7 +123,7 @@ From the repository root:
 docker build --network=host -f docker/large_ep_benchmark.ubuntu.amd.Dockerfile -t ep-benchmarking:latest ./docker
 ```
 
-The image is built on the SGLang ROCm 10 base `lmsysorg/sglang:v0.5.20-rocm10-mi30x` (override with `--build-arg BASE_DOCKER=...`), with each component pinned by a Dockerfile `ARG` and gated by an `INSTALL_*` flag (any value other than `1` skips that build):
+The image is built on the SGLang ROCm 10 base `lmsysorg/sglang:v0.5.20-rocm10-mi30x` (override with `--build-arg BASE_DOCKER=...`; for MI350X / MI355X use `lmsysorg/sglang:v0.5.20-rocm10-mi35x`, or with madengine `--additional-context '{"docker_build_arg": {"BASE_DOCKER": "lmsysorg/sglang:v0.5.20-rocm10-mi35x"}}'` on `build`), with each component pinned by a Dockerfile `ARG` and gated by an `INSTALL_*` flag (any value other than `1` skips that build):
 
 | Component | Pin (`ARG`)                                               | Commit     | Flag (default)         |
 | --------- | --------------------------------------------------------- | ---------- | ---------------------- |

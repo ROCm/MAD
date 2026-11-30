@@ -14,6 +14,22 @@ SKIP_DEEPEP="${SKIP_DEEPEP:-1}"
 host_ip=$(hostname -I | awk '{print $1}')
 host_name=$(hostname)
 
+# The GPU's fp8 type for the MoRI low-latency run: gfx942 (MI300) has fnuz kernels,
+# gfx95x (MI350/MI355) the OCP e4m3 ones, and MoRI aborts on a type it has no kernel for.
+export PERF_GPU_ARCH="${PERF_GPU_ARCH:-$(python3 -c "import torch; print(torch.cuda.get_device_properties(0).gcnArchName.split(':')[0])" 2>/dev/null)}"
+case "$PERF_GPU_ARCH" in
+    gfx95*) MORI_FP8_DTYPE=fp8_e4m3 ;;
+    *)      MORI_FP8_DTYPE=fp8_e4m3_fnuz ;;
+esac
+echo "GPU arch: ${PERF_GPU_ARCH:-unknown}; MoRI fp8 dtype: ${MORI_FP8_DTYPE}"
+
+# The control-plane interface: GLOO_SOCKET_IFNAME if set, else the IPv4 default route's
+# device -- the word after "dev"; the last word is the metric when the route has one.
+_gloo_ifname() {
+    [ -n "${GLOO_SOCKET_IFNAME:-}" ] && { echo "$GLOO_SOCKET_IFNAME"; return; }
+    ip route | awk '/^default/ {for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit }}'
+}
+
 #echo "Waiting at the container creation barrier on $host_name"
 #python $MAD_REPO_PATH/utils/socket_barrier.py --local-ip ${host_ip} --local-port 2200 --enable-port --node-ips ${IPADDRS} --node-ports 2200
 
@@ -47,11 +63,11 @@ if [ "$NNODES" -eq 1 ]; then
     echo "----- Performing Intranode MoRI -----"
     cd $MORI_PATH
     export PYTHONPATH=$PYTHONPATH:$MORI_PATH
-    export GLOO_SOCKET_IFNAME=${GLOO_SOCKET_IFNAME:-$(ip route | grep '^default' | awk '{print $NF}' | head -n 1)}
+    export GLOO_SOCKET_IFNAME=$(_gloo_ifname)
     python tests/python/ops/bench_dispatch_combine.py 2>&1 | tee /run_logs/mori_intranode_results.log || BENCH_RC=1
 
     echo "----- Performing low latency mori ----"
-    python tests/python/ops/bench_dispatch_combine.py --dtype fp8_e4m3_fnuz 2>&1 | tee /run_logs/mori_1N_ll_results.log || BENCH_RC=1
+    python tests/python/ops/bench_dispatch_combine.py --dtype "${MORI_FP8_DTYPE}" 2>&1 | tee /run_logs/mori_1N_ll_results.log || BENCH_RC=1
 
 else
     LOG_FILE=internode_${NODE_RANK}.txt
@@ -86,7 +102,7 @@ else
 
     echo "---- Running mori internode tests -------"
     cd $MORI_PATH
-    export GLOO_SOCKET_IFNAME=${GLOO_SOCKET_IFNAME:-$(ip route | grep '^default' | awk '{print $NF}' | head -n 1)}
+    export GLOO_SOCKET_IFNAME=$(_gloo_ifname)
     torchrun --nnodes=$NNODES \
         --node_rank=$NODE_RANK \
         --nproc_per_node=1 \

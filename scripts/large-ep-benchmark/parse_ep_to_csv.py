@@ -216,7 +216,7 @@ def save_perf_csv(results: List[Dict], output_file: str):
         'docker_image': os.environ.get('DOCKER_IMAGE', ''),
         'machine_name': os.environ.get('SLURM_JOB_NODELIST', ''),
         'launcher': 'slurm_multi',
-        'gpu_architecture': os.environ.get('GPU_ARCH_LIST', 'gfx942'),
+        'gpu_architecture': os.environ.get('PERF_GPU_ARCH') or os.environ.get('GPU_ARCH_LIST', 'gfx942'),
     }
 
     fieldnames = [
