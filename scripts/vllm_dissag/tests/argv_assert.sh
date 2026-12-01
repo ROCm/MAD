@@ -49,7 +49,7 @@ _argv_off() { # connector wide_ep ep_backend model model_path kv_offload [backen
 
 # emit argv for one node of a multi-node (2P2D) cell
 _argv_node() { # connector wide_ep ep_backend model model_path xP yD node_rank   (_ARGV_EXTRA: more env)
-  env -i PATH="$PATH" HOME="$HOME" NIXL_COOKBOOK_PATH="$DIR" ${_ARGV_EXTRA:-} \
+  env -i ${MADFAB} PATH="$PATH" HOME="$HOME" NIXL_COOKBOOK_PATH="$DIR" ${_ARGV_EXTRA:-} \
     DRY_RUN=1 NODE_RANK="$8" xP="$6" yD="$7" CONNECTOR="$1" WIDE_EP="$2" EP_BACKEND="$3" \
     MODEL_NAME="$4" MODEL_PATH="$5" MASTER_ADDR=10.0.0.1 IPADDRS=10.0.0.1,10.0.0.2,10.0.0.3,10.0.0.4 \
     GPUS_PER_NODE=8 SLURM_JOB_ID=ASSERT PROXY_TYPE=vllm_router ROUTER_PORT=30000 \
@@ -652,7 +652,7 @@ _has "$(cat "$SLURM" "$DIR/node.sh" 2>/dev/null)" '${MORI_PROXY_PING_PORT:+-e MO
 echo ""
 echo "=== wideEP master gets --enable-scale-out when asked (cache_aware token keys); child and ENABLE_SCALE_OUT=0 do not ==="
 _argv_so() { # node_rank enable_scale_out
-  env -i PATH="$PATH" HOME="$HOME" NIXL_COOKBOOK_PATH="$DIR" ENABLE_SCALE_OUT="$2" \
+  env -i ${MADFAB} PATH="$PATH" HOME="$HOME" NIXL_COOKBOOK_PATH="$DIR" ENABLE_SCALE_OUT="$2" \
     DRY_RUN=1 NODE_RANK="$1" xP=2 yD=2 CONNECTOR=moriio WIDE_EP=1 EP_BACKEND=mori \
     MODEL_NAME=DeepSeek-V3 MODEL_PATH=/m/DSV3 MASTER_ADDR=10.0.0.1 IPADDRS=10.0.0.1,10.0.0.2,10.0.0.3,10.0.0.4 \
     GPUS_PER_NODE=8 SLURM_JOB_ID=ASSERT PROXY_TYPE=vllm_router ROUTER_PORT=30000 \
