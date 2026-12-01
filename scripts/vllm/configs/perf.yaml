@@ -53,6 +53,9 @@
 - model: zai-org/GLM-5-FP8
   env:
     VLLM_ROCM_USE_AITER: 1
+    VLLM_ROCM_USE_AITER_FP8BMM: 1
+    VLLM_ROCM_USE_AITER_TRITON_SPARSE_MLA: 1
+    VLLM_ROCM_USE_AITER_FUSION_SHARED_EXPERTS: 1
   extra_args:
     --kv-cache-dtype: fp8
 
