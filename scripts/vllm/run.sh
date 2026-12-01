@@ -64,6 +64,8 @@ if [[ -z "$BENCHMARK" ]]; then
     # Infer benchmark from tag name if not explicitly set
     if [[ "$MAD_MODEL_NAME" == *"-accuracy"* ]]; then
         BENCHMARK=${BENCHMARK_ARG:-"accuracy"}
+    elif [[ "$MAD_MODEL_NAME" == *"agentic"* || "$MAD_MODEL_NAME" == *"agentx"* ]]; then
+        BENCHMARK=${BENCHMARK_ARG:-"agentic"}
     elif [[ "$MAD_MODEL_NAME" == *"-perf"* ]]; then
         BENCHMARK=${BENCHMARK_ARG:-"serving"}
     else
