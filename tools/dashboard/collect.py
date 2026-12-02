@@ -21,6 +21,7 @@ import sys
 import yaml
 
 import image_registry
+import oob
 
 REPO_ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 STATUS_PATH = os.path.join(REPO_ROOT, "dashboard", "status.yaml")
@@ -592,7 +593,7 @@ def roadmap_items(status, rows, warnings, github=True, required=False):
 
 
 def build_snapshot(status, version=None, state="live", repo_root=REPO_ROOT, source_repo=None, github=True,
-                   inspect_images=True, require_roadmap=False):
+                   inspect_images=True, require_roadmap=False, oob_enabled=True):
     """Everything the site shows. `repo_root` is the MAD tree to describe (models, docker/, Primus);
     `status` (the curated data) can come from a different checkout. `inspect_images` reads base
     images' ROCm versions from their registries where the tag does not encode one.
@@ -628,6 +629,8 @@ def build_snapshot(status, version=None, state="live", repo_root=REPO_ROOT, sour
     for r in [r for r in rows if not r["skus"]]:
         warn(f"{r['name']}: runs on none of {', '.join(SKUS)}; left out", warnings)
     rows = [r for r in rows if r["skus"]]
+    if oob_enabled:
+        oob.attach(rows, repo_root, warnings)
     merge_one_page(rows, status["frameworks"])
     order = {name: i for i, name in enumerate(status["frameworks"])}
     ranks = priority_ranks(rows, status.get("priority") or {}, warnings)

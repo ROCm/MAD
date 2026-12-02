@@ -465,7 +465,7 @@ def roadmap_report(status, repo_root):
     if not source.get("repo") or not token:
         sys.exit("ERROR: --roadmap-report needs roadmap_source in status.yaml and a GitHub token")
     raw = github_roadmap.fetch(source["repo"], source.get("label", "new-model"), token)
-    rows = collect.build_snapshot(status, repo_root=repo_root, github=False, inspect_images=False)["models"]
+    rows = collect.build_snapshot(status, repo_root=repo_root, github=False, inspect_images=False, oob_enabled=False)["models"]
     files = github_roadmap.Files(token)
     oncoming, landed = github_roadmap.build_roadmap(raw, rows, status["frameworks"], source.get("label", "new-model"), files)
     print(f"Roadmap from {source['repo']} (label '{source.get('label', 'new-model')}'): {len(oncoming)} oncoming")
@@ -504,6 +504,8 @@ def main():
     parser.add_argument("--repo-root", default=collect.REPO_ROOT,
                         help="MAD checkout to describe (default: this one); dashboard/ data always comes from here")
     parser.add_argument("--source-repo", help="GitHub owner/name of --repo-root for links and recipes (default: its origin)")
+    parser.add_argument("--no-oob", action="store_true",
+                        help="skip the out-of-box recipes (they run madengine --dry-run per GPU architecture, and run_vllm.py --recipe for vLLM)")
     parser.add_argument("--offline", action="store_true",
                         help="do not read the roadmap from GitHub or base images' ROCm versions from their registries")
     parser.add_argument("--logos", choices=["official", "neutral"],
@@ -528,7 +530,8 @@ def main():
     if args.require_roadmap and args.offline:
         parser.error("--require-roadmap reads the roadmap from GitHub; it cannot be combined with --offline")
     snapshot_args = {"repo_root": repo_root, "source_repo": args.source_repo, "github": not args.offline,
-                     "inspect_images": not args.offline, "require_roadmap": args.require_roadmap}
+                     "inspect_images": not args.offline, "require_roadmap": args.require_roadmap,
+                     "oob_enabled": not args.no_oob}
 
     if args.roadmap_report:
         roadmap_report(status, repo_root)
@@ -536,7 +539,8 @@ def main():
 
     if args.list_pages:
         list_pages(collect.build_snapshot(status, **snapshot_args | {"github": False, "inspect_images": False,
-                                                                     "require_roadmap": False}),
+                                                                     "require_roadmap": False,
+                                                                     "oob_enabled": False}),
                    status["priority"])
         return
 

@@ -14,6 +14,10 @@ recipe builds and pushes the image and submits that script with sbatch, as the
 framework READMEs document. Opt-in multi-node configs (hidden from discovery by default)
 get madengine's primus launcher on SLURM; registries that document a manual per-node run
 (status.yaml k8s: manual) get that run as their Kubernetes recipe.
+
+A third method, out-of-box (`oob`), lays the same run out by hand for single-node models: build
+the image, start a container, then run the model inside it (vLLM also gets its server and
+benchmark as separate steps). It exists only where `row["oob"]` has data for the GPU's architecture.
 """
 import json
 import os
@@ -252,6 +256,82 @@ def docker_steps(row, sku, ref=None, repo=DEFAULT_REPO):
     ]
 
 
+# --------------------------------------------------------------------------- out of the box
+
+OOB_CONTAINER = "mad-oob"
+
+
+def _model_run(row):
+    """The card's script inside the container, as madengine runs it: copy the script directory
+    next to the MAD checkout, then run the script with the card's args."""
+    import oob  # oob imports this module for ISA_OF, so it cannot be imported at the top
+
+    run = row["run"]
+    script_dir, invoke = script_invocation(run["scripts"])
+    if run["url"]:
+        model_dir = run["url"].rstrip("/").split("/")[-1]
+        setup = [f"git clone {run['url']}"]
+    else:
+        model_dir = "run_directory"
+        setup = [f"mkdir -p {model_dir}"]
+    setup += [f"cp -vLR {script_dir}/. {model_dir}/", f"cd {model_dir}"]
+    groups = [" ".join(shlex.quote(t) for t in g) for g in oob.option_groups(shlex.split(run["args"] or ""))]
+    return "\n".join(setup) + "\n" + continued(invoke, groups)
+
+
+def oob_steps(row, sku, ref=None, repo=DEFAULT_REPO):
+    """The run by hand: build the image, start a container, then run the model inside it.
+
+    A model with a recipe mode (vLLM) gets its server and benchmark as separate steps; any other
+    model runs its own script. The commands are the ones oob.extract took from madengine's dry
+    runs and the model's recipe mode; this only lays them out."""
+    import oob  # oob imports this module for ISA_OF, so it cannot be imported at the top
+
+    data = row["oob"][ISA_OF[sku]]
+    image = image_name(row)
+    container = continued(f"docker run -it --rm --name {OOB_CONTAINER}", [
+        *data["run_options"],
+        '-v "$PWD":/myworkspace -w /myworkspace',
+        "-e HF_TOKEN",
+        '-e MAD_SECRETS_HFTOKEN="$HF_TOKEN"',
+        image,
+        "bash",
+    ])
+    steps = [
+        {"title": "Get MAD", "code": get_mad(row, ref, repo)},
+        {"title": "Dockerfile", "code": data["dockerfile"].rstrip("\n"),
+         "note": f"{data['dockerfile_path']} in the MAD checkout. It is the image the benchmark runs in."},
+        {"title": "Build the image", "code": oob.build_command(data["build_command"], data["built_image"], image)},
+        {"title": "Start a container",
+         "code": f"export HF_TOKEN=<your-hf-token>   {HF_TOKEN_NOTE}\n{container}",
+         "note": "Gives the container all GPUs and mounts the current directory at /myworkspace."},
+    ]
+    if "server_cmd" not in data:
+        steps.append({
+            "title": "Run the model",
+            "code": _model_run(row),
+            "note": "The script prints a `performance: <value> <unit>` line, which is the result. "
+                    f"Its results file is {row['run']['multiple_results']}.",
+        })
+        return steps
+    server_note = ("Run this inside the container, in the shell the previous step opened. It stays in the "
+                   "foreground: start the benchmark once the log shows `Application startup complete.`")
+    if data["omitted"]:
+        server_note += (f" The card's config has {data['omitted']} more server "
+                        f"setup{'s' if data['omitted'] > 1 else ''}, not shown here.")
+    benchmark = "\n\n".join(oob.format_command(c) for c in data["bench_cmds"])
+    steps += [
+        {"title": "Start the model server", "code": oob.format_command(data["server_cmd"]), "note": server_note},
+        {"title": "Run the benchmark",
+         "code": ("# In a second terminal, open a shell in the running container:\n"
+                  f"docker exec -it {OOB_CONTAINER} bash\n\n"
+                  "# Then, in that shell:\n" + benchmark),
+         "note": f"Results are saved as {', '.join(data['result_filenames'])} in /myworkspace, which is the "
+                 "directory you started the container from."},
+    ]
+    return steps
+
+
 def slurm_steps(row, sku, ref=None, repo=DEFAULT_REPO):
     run = row["run"]
     image = "<registry>/<repo>:" + image_name(row).split("/", 1)[1]
@@ -372,6 +452,8 @@ def recipe(row, sku, ref=None, repo=DEFAULT_REPO):
             "madengine": madengine_steps(row, sku, ref, repo),
             "docker": docker_steps(row, sku, ref, repo),
         }}
+        if ISA_OF[sku] in row.get("oob", {}):
+            out[clusters(row)[0]]["oob"] = oob_steps(row, sku, ref, repo)
     if dep["k8s"] == "manual":
         out["k8s"] = {"docker": MANUAL_STEPS[row["registry"]](row, sku, ref, repo)}
     return out
