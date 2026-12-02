@@ -46,7 +46,7 @@ path).
 
 | Model | Type | Combos (by #) | Notes |
 |-------|------|---------------|-------|
-| `amd-Llama-3.3-70B-Instruct-FP8-KV` | dense | 1, 2 (TP) | validated serving (moriio+TP) |
+| `amd-Llama-3.3-70B-Instruct-FP8-KV` | dense | 1, 2 (TP) | validated serving (moriio+TP) on the `dsv4` image; the shared image returns incorrect output |
 | `Llama-3.1-405B-Instruct-FP8-KV` | dense | 1, 2 (TP) | |
 | `Qwen3-32B` | dense | 1, 2 (TP) | validated serving (MoRIIO + TP) |
 | `gpt-oss-120b` | MoE | 1, 2 (TP) | |
@@ -54,6 +54,8 @@ path).
 | `DeepSeek-V3` | MoE | 3, 4 (wideEP only) | validated serving (moriio+MoRI-EP) |
 | `DeepSeek-V3-5layer` | MoE | 3, 4 (wideEP only) | smoke/dev variant |
 | `DeepSeek-R1` | MoE | 3, 4 (wideEP only) | needs a co-versioned AITER image (see Caveats) |
+| `DeepSeek-V4-Flash-FP8` | MoE | 3 (moriio wideEP) | own image (`dsv4` Dockerfile); MoRI-EP only; submit via `run_wideep.sh` |
+| `DeepSeek-V4-Pro-FP8` | MoE | 3 (moriio wideEP) | own image (`dsv4` Dockerfile); MoRI-EP only; submit via `run_wideep.sh` |
 | `GLM-5.1-FP8` | MoE + DSA | 3 (moriio wideEP only) | own image (`glmv5.1` Dockerfile); 2P/2D EP16 and 4P/4D EP32 validated on the current pins (NIAH ~93-97%) |
 
 ## Prerequisites
@@ -77,9 +79,11 @@ docker build -t <your-registry>/vllm-disagg:local \
 ```
 
 That image serves all connectors for every model in the table above **except**
-`GLM-5.1-FP8`. `WITH_NIXL=1` (default) builds every transport (moriio TP/wideEP + rixl
-NIXL TP + DeepEP wideEP); add `--build-arg WITH_NIXL=0` for a lean MoRI-EP-only image
-(moriio + deepep-from-base, faster build).
+`GLM-5.1-FP8`, and `amd-Llama-3.3-70B-Instruct-FP8-KV`, which boots and benchmarks
+on it but answers incorrectly (see the `dsv4` image below). `WITH_NIXL=1` (default)
+builds every transport (moriio TP/wideEP + rixl NIXL TP + DeepEP wideEP); add
+`--build-arg WITH_NIXL=0` for a lean MoRI-EP-only image (moriio + deepep-from-base,
+faster build).
 
 `GLM-5.1-FP8` needs its own per-model image, because its vLLM/AITER/MoRI pins differ
 from the DeepSeek-V3/R1 stack the shared Dockerfile is pinned to:
@@ -95,6 +99,58 @@ for model fixes (the only patches are the two temporary, non-fatal KV-offload on
 `KV_OFFLOAD` below), so every GLM DSA fix has to be in-source in that image. Add a
 `vllm_disagg_inference.<model>.ubuntu.amd.Dockerfile` per future model that needs its
 own pins rather than repinning the shared one.
+
+`DeepSeek-V4-Flash-FP8` / `DeepSeek-V4-Pro-FP8` need their own image for the same
+reason, and follow the same per-model naming:
+
+```bash
+docker build -t <your-registry>/vllm-disagg:dsv4 \
+  -f docker/vllm_disagg_gfx942_inference.dsv4.ubuntu.amd.Dockerfile .
+```
+
+The DSV4 source patches are applied at image build, so nothing patches at job
+start; `connectors/moriio.sh` only checks that `/app/versions.txt` carries
+`DSV4_PATCHES_BAKED=`.
+
+The same image is the one to use for `amd-Llama-3.3-70B-Instruct-FP8-KV` on
+moriio + TP. On its newer vLLM, Llama answers the smoke curl correctly at
+2P/2D, where the shared image returns repetitive, off-topic text. Submit it the
+usual way, pointing at that image:
+
+```bash
+export DOCKER_IMAGE_NAME=<your-registry>/vllm-disagg:dsv4
+export CONNECTOR=moriio WIDE_EP=0 MODEL_NAME=amd-Llama-3.3-70B-Instruct-FP8-KV
+```
+
+### Launching DSV4 jobs
+
+DSV4 submits through `./run_wideep.sh <bench> <model> <topology>`, which
+derives every dependent knob from those three arguments. Set the image with
+`DOCKER_IMAGE_NAME` or `--image`:
+
+```bash
+cd MAD/scripts/vllm_dissag
+export DOCKER_IMAGE_NAME=<your-registry>/vllm-disagg:dsv4
+
+# curl + NIAH ladder + concurrency sweep in one allocation (the usual first run)
+./run_wideep.sh validate dsv4fls ep16
+
+# a single bench
+./run_wideep.sh niah  dsv4pro 2p2d
+./run_wideep.sh smoke dsv4fls 1p1d
+
+# print the sbatch line without submitting
+./run_wideep.sh validate dsv4fls ep32 --dry-run
+```
+
+`dsv4fls` / `dsv4pro` are shorthand for the two `MODEL_NAME` values; topology is
+`xPyD` (`2p2d`) or an EP width (`ep16`, `ep32`). Useful flags: `--time HH:MM:SS`,
+`--exclude <nodelist>`, `--after JOBID` to queue behind a running job. Site
+settings come from the environment: `PARTITION`, `ACCOUNT`, `QOS`.
+
+Prompt defaults are handled per model and should not be set by hand — the Flash
+NIAH branch primes the answer stem (`NIAH_LIST_PRIME=1.`) and the Pro branch runs
+unprimed. The MoRI dispatch trim and `DSV4_ENABLE_HMA=0` are hardcoded and cannot be overridden.
 
 Then `export DOCKER_IMAGE_NAME=<tag>` (or a published image) before submitting. The slurm
 `docker pull`s the image on every node, so a local-only tag must be pushed to a registry the nodes
@@ -226,11 +282,33 @@ once the images you use ship the upstream fix:
 The MLA broadcast fix only matters when `save_only_first_rank` is on (default for MLA models) and DP > 1.
 Setting `LMCACHE_EXTRA_CONFIG='{"save_only_first_rank":false}'` also avoids it, as it skips that path.
 
-**Multi-node roles (e.g. 2P2D EP16).** The router must be built from
-[vllm-project/router #458](https://github.com/vllm-project/router/pull/458) (`--moriio-dp-size-local`,
-`--moriio-prefill-hosts`, `--moriio-decode-hosts`). A stock `vllm-router` lacks these flags: the
-launcher then warns and only the master node's DP ranks 0-7 of each role serve. The PR is open; point
-`ROUTER_BINARY` at a binary built from it.
+**Multi-node roles (e.g. 2P2D EP16).** Each role is one DP group spanning its nodes; only the master
+registers with the router, and the router dispatches to every DP rank of the registered `dp_size`
+([vllm-project/router #386](https://github.com/vllm-project/router/pull/386)). For the MoRI-IO
+connector to reach DP ranks on the child nodes, the launcher gives every node's connector config the
+peer role's node IPs (`remote_hosts`, DP-rank order) and `remote_dp_size_local` (GPUs per node); the
+connector copies them into each request when the router sends none
+([vLLM #65098](https://github.com/vllm-project/vllm/pull/65098), merged 2026-11-14). This needs a
+vLLM image with that PR (`vllm/vllm-openai-rocm:nightly` from 2026-11-15 on). Older images cannot
+serve child-node ranks and the request hangs on the KV handshake. A stock `vllm-router` works; no
+router flags or runtime patch are involved. `MORIIO_CONFIG_PEER_HOSTS=0` drops the keys. READ mode
+is unsupported for multi-node roles (the connector's READ handshake ignores per-node hosts).
+
+**Router policy.** For MoRI-IO the router's prefill policy defaults to `cache_aware` when the engines run with
+prefix caching (KV offload, `ENABLE_PREFIX_CACHING=1` or the agentic benchmark) and to `round_robin` otherwise,
+since a returning conversation gains nothing from landing on the same rank without a prefix cache. Global and
+decode policies stay `round_robin`; override with `ROUTER_PREFILL_POLICY`, `ROUTER_POLICY`, `ROUTER_DECODE_POLICY`.
+With [vllm-project/router #386](https://github.com/vllm-project/router/pull/386) (v0.1.17+) each DP rank is
+its own worker, so a conversation's next turn returns to the rank that holds its prefix KV; the decode
+leg is pinned to the prefill rank. This needs a router with #386: an older router sees one worker per
+role and the policy has no effect. On 1P1D EP8/DP8 (DeepSeek-V3, 64 prompts) `cache_aware` gave a 94%
+prefill cache hit against 41% for `round_robin`. NIXL (`rixl.sh`) honours the same variables but keeps
+`round_robin` as its default.
+
+The router discovery port defaults to 31367 (`MORI_PROXY_PING_PORT`), below the ephemeral range,
+because the router starts after the vLLM servers and a random vLLM listener can otherwise take the
+port. If the router cannot bind it, or prefill and decode do not register in time, the launcher
+aborts the run instead of benchmarking into 503s.
 
 ### Back-compat
 
@@ -313,7 +391,7 @@ but each combo also needs the connector's transport built into the image:
 
 | Combo | Live-validated | Image requirement |
 |-------|----------------|-------------------|
-| moriio + TP | ✅ | MoRI (mori121 image) |
+| moriio + TP | ✅ | MoRI (`dsv4` image for Llama-3.3-70B; the mori121 image answers incorrectly) |
 | moriio + wideEP (mori) | ✅ 1P/1D + 2P/2D | MoRI (mori121 image) |
 | rixl + TP | needs a NIXL-validated image | NixlConnector + working NCCL TP path |
 | rixl + wideEP (deepep) | needs a DeepEP-validated image | DeepEP all2all kernels |

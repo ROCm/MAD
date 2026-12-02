@@ -27,10 +27,12 @@
 import os
 import sys
 import csv
+import copy
 import glob
 import json
 import time
 import yaml
+import functools
 import psutil
 import shutil
 import signal
@@ -38,6 +40,7 @@ import argparse
 import itertools
 import subprocess
 import shlex
+import tempfile
 from typing import List, Dict
 
 # Import vllm-specific accuracy runner
@@ -48,6 +51,7 @@ CSV_HEADER = [
     "hf_pipeline_tag",
     "model",
     "benchmark",
+    "workload",
     "tp",
     "inp",
     "out",
@@ -390,6 +394,11 @@ def parse_args():
                             required=False,
                             default=None,
                         )
+    parser.add_argument('--warmup',
+                            action='store_true',
+                            help='Enable pre-benchmark warmup: sends 1×concurrency requests with '
+                                 'OSL=1 to trigger Triton JIT compilation before measurement',
+                        )
     parser.add_argument('--profile',
                             action='store_true',
                             help='Profile workload',
@@ -400,9 +409,20 @@ def parse_args():
                             required=False,
                             default=None,
                         )
+    parser.add_argument('--recipe',
+                            type=str,
+                            metavar='PATH',
+                            help='Write the commands this run would execute to PATH as JSON, '
+                                 'then exit. Nothing is downloaded, started or benchmarked, and '
+                                 'no perf_config.yaml or CSV is written.',
+                            required=False,
+                            default=None,
+                        )
     args = parser.parse_args()
     if args.dcp is not None and args.dcp < 1:
         parser.error("--dcp must be a positive integer")
+    if args.recipe and args.profile:
+        parser.error("--recipe cannot be combined with --profile")
     return args
 
 def expand_configs(args, configs: List[Dict]):
@@ -562,6 +582,27 @@ def _kill_server(server):
     del server
 
 
+def _kill_server_now(server):
+    try:
+        parent = psutil.Process(server.pid)
+        procs = parent.children(recursive=True) + [parent]
+    except (psutil.NoSuchProcess, ProcessLookupError):
+        procs = []
+    for proc in procs:
+        try:
+            proc.kill()
+        except (psutil.NoSuchProcess, ProcessLookupError):
+            pass
+    try:
+        server.kill()
+    except (OSError, ProcessLookupError):
+        pass
+    try:
+        server.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        pass
+
+
 def _wait_for_server(server, timeout=1800, poll_interval=15):
     """Wait for the vllm server to be ready. Returns True on success.
 
@@ -607,6 +648,60 @@ def _build_server_cmd(model, config, env="", extra_args="", extra_flags=""):
     return f"{env} {cmd} {extra_args}".strip()
 
 
+def _warmup(model, config):
+    """Send 1×concurrency prefill-only requests (OSL=1) to trigger Triton JIT compilation.
+
+    Modeled after InferenceX's warmup phase: exercise the full prefill path at
+    the benchmark's ISL and concurrency so that all Triton kernels are compiled
+    before measurement begins. OSL=1 keeps each request fast (prefill-dominated)
+    while naturally scaling warmup time with workload complexity.
+    """
+    concurrency = int(config['max_concurrency'])
+    inp = int(config['inp'])
+    num_warmups = concurrency
+    print(f"Warmup: sending {num_warmups} prefill-only requests "
+          f"(ISL={inp}, OSL=1, concurrency={concurrency})...")
+    warmup_script = (
+        "import asyncio, aiohttp, random, string, sys, time\n"
+        "VOCAB = [c + d for c in string.ascii_lowercase for d in string.ascii_lowercase]\n"
+        "failed = 0\n"
+        "async def send_one(session, model, inp):\n"
+        "    global failed\n"
+        "    words = ' '.join(random.choices(VOCAB, k=max(1, inp // 4)))\n"
+        "    payload = {'model': model, 'prompt': words, 'max_tokens': 1, 'temperature': 0, 'stream': False}\n"
+        "    try:\n"
+        "        async with session.post('http://localhost:8000/v1/completions', json=payload,\n"
+        "                                timeout=aiohttp.ClientTimeout(total=600)) as r:\n"
+        "            if r.status != 200:\n"
+        "                failed += 1\n"
+        "                body = await r.text()\n"
+        "                print(f'Warmup request failed (HTTP {r.status}): {body[:200]}', flush=True)\n"
+        "            else:\n"
+        "                await r.read()\n"
+        "    except Exception as e:\n"
+        "        failed += 1\n"
+        "        print(f'Warmup request exception: {e}', flush=True)\n"
+        "async def main():\n"
+        f"    conn = aiohttp.TCPConnector(limit={concurrency})\n"
+        "    async with aiohttp.ClientSession(connector=conn) as session:\n"
+        "        start = time.time()\n"
+        f"        tasks = [asyncio.create_task(send_one(session, '{model}', {inp})) for _ in range({num_warmups})]\n"
+        "        await asyncio.gather(*tasks, return_exceptions=True)\n"
+        f"        elapsed = time.time()-start\n"
+        f"        if failed == {num_warmups}:\n"
+        f"            print(f'WARNING: All {num_warmups} warmup requests failed — benchmark may measure cold performance', flush=True)\n"
+        f"            sys.exit(1)\n"
+        f"        elif failed > 0:\n"
+        f"            print(f'Warmup done with {{failed}}/{num_warmups} failures in {{elapsed:.1f}}s', flush=True)\n"
+        f"        else:\n"
+        f"            print(f'Warmup complete: {num_warmups} requests in {{elapsed:.1f}}s', flush=True)\n"
+        "asyncio.run(main())\n"
+    )
+    result = subprocess.run([sys.executable, "-c", warmup_script], check=False)
+    if result.returncode != 0:
+        print("WARNING: Warmup subprocess failed — proceeding with benchmark anyway")
+
+
 def _build_bench_serve_cmd(model, config, bench_args=None, extra_flags=""):
     """Build a vllm bench serve command string."""
     cmd = (
@@ -634,17 +729,43 @@ def _build_bench_serve_cmd(model, config, bench_args=None, extra_flags=""):
     return cmd.strip()
 
 
-def run_serving(model, config):
+def plan_serving(model, config):
+    """Return the commands `run_serving` executes for one config, running nothing.
+
+    Shared by `run_serving` and `--recipe`, so a recipe cannot drift from a real
+    run. `config` is not modified.
+
+    Returns a dict with `num_prompts`, `output_json`, `server_cmd` and `bench_cmd`.
+    """
     # by default use num_prompts = 10 * max_concurrency if not specified
-    if not config.get("num_prompts"):
-        config["num_prompts"] = str(10 * int(config["max_concurrency"]))
+    num_prompts = config.get("num_prompts") or str(10 * int(config["max_concurrency"]))
     output_json = (
-        f"{config['model']}_serving_{config['tp']}_{config['inp']}_{config['out']}_{config['num_prompts']}_{config['max_concurrency']}.json"
+        f"{config['model']}_serving_{config['tp']}_{config['inp']}_{config['out']}_{num_prompts}_{config['max_concurrency']}.json"
     )
+    planned = {**config, "num_prompts": num_prompts}
+    server_cmd = _build_server_cmd(
+        model, planned, config.get('env', ""), config.get('extra_args', "")
+    )
+    bench_cmd = _build_bench_serve_cmd(
+        model, planned, config.get('bench_args', {}),
+        extra_flags=f"--save-result --result-filename {output_json}",
+    )
+    return {
+        "num_prompts": num_prompts,
+        "output_json": output_json,
+        "server_cmd": server_cmd,
+        "bench_cmd": bench_cmd,
+    }
+
+
+def run_serving(model, config):
+    plan = plan_serving(model, config)
+    config["num_prompts"] = plan["num_prompts"]
+    output_json = plan["output_json"]
     # pop env and extra args from config
-    env = config.pop('env', "")
-    extra_args = config.pop('extra_args', "")
-    server_cmd = _build_server_cmd(model, config, env, extra_args)
+    config.pop('env', "")
+    config.pop('extra_args', "")
+    server_cmd = plan["server_cmd"]
     config["cmd"] = server_cmd
 
     # start server
@@ -663,13 +784,14 @@ def run_serving(model, config):
         else:
             print(f"Server at {server.pid} contacted successfully", flush=True)
 
+        # warmup
+        if config.pop('warmup', False):
+            _warmup(model, config)
+
         # run benchmark
-        bench_args = config.pop('bench_args', {})
-        bench_cmd = _build_bench_serve_cmd(
-            model, config, bench_args,
-            extra_flags=f"--save-result --result-filename {output_json}",
-        )
-        
+        config.pop('bench_args', {})
+        bench_cmd = plan["bench_cmd"]
+
         config["cmd"] = f"{server_cmd};{bench_cmd}"
         print(bench_cmd)
         subprocess.run(bench_cmd, shell=True, check=True)
@@ -704,6 +826,230 @@ def run_serving(model, config):
 
     finally:
         _kill_server(server)
+
+
+AGENTIC_PORT = 8000
+AGENTIC_BACKEND = 'vllm_single'
+
+
+def _agentic_common_dir():
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidates = [
+        os.environ.get('AGENTIC_COMMON_DIR'),
+        os.path.join(here, os.pardir, 'common'),
+        os.path.join(here, os.pardir, 'scripts', 'common'),
+        '/myworkspace/scripts/common',
+    ]
+    for cand in candidates:
+        if cand and os.path.isfile(os.path.join(cand, 'benchmark_agentic.sh')):
+            return os.path.abspath(cand)
+    raise FileNotFoundError(
+        "scripts/common/benchmark_agentic.sh not found; tried "
+        + ", ".join(repr(c) for c in candidates if c)
+        + " (set AGENTIC_COMMON_DIR)"
+    )
+
+
+def _write_agentic_suite_config(config, dest):
+    block = copy.deepcopy(config.get('agentic') or {})
+    if not block.get('workloads'):
+        raise ValueError(
+            "benchmark: agentic requires an 'agentic.workloads' list "
+            "(see scripts/common/agentx/agentic.example.yaml)"
+        )
+    serving = block.setdefault('serving', {})
+    serving.setdefault('model', 'auto')
+    if serving.get('port') in (None, '', 'auto'):
+        serving['port'] = AGENTIC_PORT
+    if serving.get('server_metrics') in (None, '', 'auto'):
+        serving['server_metrics'] = f"127.0.0.1:{serving['port']}"
+    with open(dest, 'w') as f:
+        yaml.safe_dump(block, f, sort_keys=False, default_flow_style=False)
+    return block
+
+
+def _drop_cli_flag(extra_args, flag):
+    if not extra_args:
+        return ""
+    kept = [
+        token for token in shlex.split(extra_args)
+        if token != flag and not token.startswith(flag + "=")
+    ]
+    return " ".join(shlex.quote(token) for token in kept)
+
+
+def _cli_flag_value(extra_args, flag):
+    if not extra_args:
+        return None
+    tokens = shlex.split(extra_args)
+    for i, token in enumerate(tokens):
+        if token == flag:
+            nxt = tokens[i + 1] if i + 1 < len(tokens) else None
+            return nxt if nxt is not None and not nxt.startswith('-') else None
+        if token.startswith(flag + "="):
+            return token.split("=", 1)[1]
+    return None
+
+
+@functools.lru_cache(maxsize=1)
+def _detect_arch():
+    try:
+        out = subprocess.run(['rocm_agent_enumerator'], capture_output=True,
+                             text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return ''
+    targets = [t for t in out.stdout.split() if t.startswith('gfx') and t != 'gfx000']
+    return targets[0] if targets else ''
+
+
+def current_arch():
+    return os.environ.get('MAD_SYSTEM_GPU_ARCHITECTURE') or _detect_arch() or 'unknown'
+
+
+def _agentic_precision(config, extra_args):
+    return str(
+        config.get('kv_cache_dtype')
+        or _cli_flag_value(extra_args, '--kv-cache-dtype')
+        or config.get('quantization')
+        or _cli_flag_value(extra_args, '--quantization')
+        or config['dtype']
+    )
+
+
+def _collect_agentic_results(result_dir, config):
+    results = []
+    for agg_path in sorted(glob.glob(os.path.join(result_dir, '**', '*.json'), recursive=True)):
+        base = os.path.basename(agg_path)
+        if base in ('suite_summary.json', 'RUN_INVALID.json'):
+            continue
+        rel_parts = os.path.relpath(agg_path, result_dir).split(os.sep)
+        if any(
+            os.path.isfile(os.path.join(result_dir, *rel_parts[:i], 'RUN_INVALID.json'))
+            for i in range(len(rel_parts))
+        ):
+            continue
+        try:
+            with open(agg_path) as f:
+                doc = json.load(f)
+        except (OSError, ValueError):
+            continue
+        rm = doc.get('request_metrics') or {}
+        if not rm.get('throughput'):
+            continue
+        tput = rm.get('throughput') or {}
+        lat = rm.get('latency') or {}
+        cache = rm.get('cache') or {}
+        srv_cache = (doc.get('server_metrics') or {}).get('cache') or {}
+        conc = doc.get('conc') or doc.get('concurrency') or ''
+        workload = doc.get('workload') or doc.get('workload_name') or ''
+        for i, part in enumerate(rel_parts):
+            if part.startswith('conc') and part[4:].isdigit():
+                conc = part[4:]
+                if not workload and i > 0:
+                    workload = rel_parts[i - 1]
+                break
+        if not workload and len(rel_parts) > 1:
+            workload = rel_parts[0]
+        metrics = {
+            'throughput_tot': ((tput.get('total') or {}).get('tokens_per_second'), 'tok/sec'),
+            'throughput_gen': ((tput.get('output') or {}).get('tokens_per_second'), 'tok/sec'),
+            'median_ttft': ((lat.get('ttft') or {}).get('p50'), 'sec'),
+            'median_tpot': ((lat.get('tpot') or {}).get('p50'), 'sec'),
+            'median_itl': ((lat.get('itl') or {}).get('p50'), 'sec'),
+            'median_e2el': ((lat.get('e2el') or {}).get('p50'), 'sec'),
+            'gpu_cache_hit_rate': (srv_cache.get('gpu_cache_hit_rate'), 'ratio'),
+            'theoretical_cache_hit_rate': (cache.get('theoretical_cache_hit_rate'), 'ratio'),
+        }
+        row_cfg = {k: v for k, v in config.items() if k != 'agentic'}
+        if conc:
+            row_cfg['max_concurrency'] = str(conc)
+        if workload:
+            row_cfg['workload'] = workload
+        for metric, (perf, unit) in metrics.items():
+            if perf is None:
+                continue
+            results.append({
+                'performance': str(perf),
+                'metric': metric,
+                'unit': unit,
+                **row_cfg,
+            })
+    return results
+
+
+def run_agentic(model, config):
+    hook = os.path.join(_agentic_common_dir(), 'benchmark_agentic.sh')
+    print(f"AGENTIC: using hook {hook}", flush=True)
+    suite_cfg_path = os.path.abspath(f"agentic_{config['model'].replace('/', '_')}.yaml")
+    suite_block = _write_agentic_suite_config(config, suite_cfg_path)
+    result_root = os.path.abspath(
+        config.get('result_dir') or f"agentx_results_{os.path.basename(model)}"
+    )
+    os.makedirs(result_root, exist_ok=True)
+    result_dir = tempfile.mkdtemp(prefix='run_', dir=result_root)
+    print(f"AGENTIC: results for this invocation: {result_dir}", flush=True)
+
+    env = config.pop('env', "")
+    extra_args = _drop_cli_flag(config.pop('extra_args', ""), "--no-enable-prefix-caching")
+    config.pop('bench_args', None)
+    server_cmd = (
+        "vllm serve "
+        f"{model} "
+        f"--dtype {config['dtype']} "
+        f"-tp {config['tp']} "
+        f"--host 0.0.0.0 "
+        f"--port {AGENTIC_PORT} "
+        "--enable-prefix-caching "
+        "--disable-uvicorn-access-log "
+    )
+    server_cmd = f"{env} {server_cmd} {extra_args}".strip()
+    config['cmd'] = server_cmd
+
+    print(server_cmd, flush=True)
+    server = subprocess.Popen(server_cmd, shell=True)
+
+    try:
+        if not _wait_for_server(server, timeout=5400):
+            raise RuntimeError("AGENTIC: server failed to start")
+        print(f"Server at {server.pid} contacted successfully", flush=True)
+
+        hook_env = dict(os.environ)
+        hook_env.pop('AGENTIC_OUTPUT_DIR', None)
+        hook_env.update({
+            'MODEL_PATH': str(model),
+            'AGENTIC_CONFIG': suite_cfg_path,
+            'RESULT_DIR': result_dir,
+            'AGENTIC_PORT': str(AGENTIC_PORT),
+            'AGENTIC_SERVER_METRICS': str(suite_block['serving']['server_metrics']),
+            'MODEL_NAME': os.path.basename(str(model)),
+            'SUITE_CORPUS_DIR': hook_env.get('SUITE_CORPUS_DIR', '/myworkspace/.agentx_corpora'),
+            'TP_SIZE': str(config['tp']),
+            'FRAMEWORK': 'vllm',
+            'PRECISION': _agentic_precision(config, extra_args),
+            'MODEL_PREFIX': os.path.basename(str(model)),
+            'RUNNER_TYPE': current_arch(),
+        })
+        if config.get('agentic_harness'):
+            hook_env['AGENTIC_HARNESS'] = str(config['agentic_harness'])
+
+        bench_cmd = f"bash {shlex.quote(hook)} --backend {AGENTIC_BACKEND}"
+        config['cmd'] = f"{server_cmd};{bench_cmd}"
+        print(bench_cmd, flush=True)
+        rc = subprocess.run(bench_cmd, shell=True, env=hook_env).returncode
+
+        if rc != 0:
+            invalid = sorted(glob.glob(os.path.join(result_dir, '**', 'RUN_INVALID.json'), recursive=True))
+            detail = f"; invalid markers: {invalid}" if invalid else ""
+            raise RuntimeError(f"AGENTIC: suite exited {rc}{detail}")
+        results = _collect_agentic_results(result_dir, config)
+        if not results:
+            raise RuntimeError(
+                f"AGENTIC: successful suite produced no valid aggregate JSON under {result_dir}"
+            )
+        return results
+
+    finally:
+        _kill_server_now(server)
 
 
 def run_serving_profile(model, config):
@@ -792,6 +1138,57 @@ def run_serving_profile(model, config):
     return [result]
 
 
+RECIPE_UNSUPPORTED = "recipe mode covers the serving benchmark only"
+
+
+def build_recipe(args, configs):
+    """Return one recipe entry per expanded config, running nothing.
+
+    A serving entry carries the `vllm serve` and `vllm bench serve` commands from
+    `plan_serving`, the same ones a real run executes. The model is the repo id:
+    no download, MAD_DATAHOME substitution or token is involved. Any other
+    benchmark gets an entry with `supported` false.
+    """
+    recipes = []
+    for config in configs:
+        repo = config['model']
+        entry = {
+            "model": repo,
+            "benchmark": config["benchmark"],
+        }
+        # "all" runs serving first, then accuracy; only serving has a recipe
+        if config["benchmark"] not in ("serving", "all"):
+            recipes.append({**entry, "supported": False, "reason": RECIPE_UNSUPPORTED})
+            continue
+
+        env_vars = config.get("env", {}) or {}
+        extra_args = apply_optional_dcp(config.get("extra_args", {}), args.dcp)
+        require_valid_dcp(
+            extra_args.get("--decode-context-parallel-size"),
+            config.get("tp"),
+            repo,
+        )
+        planned = {
+            **config,
+            "model": os.path.basename(repo),
+            "env": " ".join(f"{k}={v}" for k, v in env_vars.items()),
+            "extra_args": _extra_args_to_str(extra_args),
+        }
+        plan = plan_serving(repo, planned)
+        recipes.append({
+            **entry,
+            "benchmark": "serving",
+            "supported": True,
+            **{k: planned[k] for k in ("tp", "inp", "out", "dtype", "max_concurrency")},
+            "num_prompts": plan["num_prompts"],
+            "env": env_vars,
+            "server_cmd": plan["server_cmd"],
+            "bench_cmd": plan["bench_cmd"],
+            "result_filename": plan["output_json"],
+        })
+    return recipes
+
+
 def run_accuracy(model, config):
     """Run accuracy evaluation using vllm-specific accuracy framework.
 
@@ -836,12 +1233,13 @@ def main():
                         f"    env added:          {s['env_added']}\n"
                         f"    env skipped:        {s['env_skipped']} (already set in base)"
                     )
-                with open(perf_output, 'w') as f:
-                    yaml.safe_dump(configs, f, sort_keys=False, default_flow_style=False)
-                print(
-                    f"Wrote merged config to {perf_output} "
-                    f"(original {args.config} left untouched)"
-                )
+                if not args.recipe:
+                    with open(perf_output, 'w') as f:
+                        yaml.safe_dump(configs, f, sort_keys=False, default_flow_style=False)
+                    print(
+                        f"Wrote merged config to {perf_output} "
+                        f"(original {args.config} left untouched)"
+                    )
             else:
                 print(
                     f"No perf entries matched any model in {args.config}; "
@@ -857,6 +1255,13 @@ def main():
     # Expand and filter configs
     configs = expand_configs(args, configs)
     print(f"Running configs: ", *configs, sep='\n')
+
+    if args.recipe:
+        recipes = build_recipe(args, configs)
+        with open(args.recipe, 'w') as f:
+            json.dump(recipes, f, indent=2)
+        print(f"Wrote {len(recipes)} recipe(s) to {args.recipe}; nothing was run")
+        return
 
     # Track which models have had accuracy run (to avoid duplicates when benchmark: all)
     accuracy_completed = set()
@@ -977,6 +1382,9 @@ def main():
             config["env"] = env_vars_str
             config["extra_args"] = extra_args_str
             
+            if getattr(args, 'warmup', False):
+                config["warmup"] = True
+
             # run benchmark
             results = []
             benchmark = config["benchmark"]
@@ -1137,6 +1545,13 @@ def main():
                     results = run_serving(model, config)
                 else:
                     results = run_serving_profile(model, config)
+                for result in results:
+                    writer.writerow(result)
+            elif benchmark == "agentic":
+                config["extra_args"] = _extra_args_to_str(
+                    apply_optional_dcp(config.get("extra_args_dict"), args.dcp)
+                )
+                results = run_agentic(model, config)
                 for result in results:
                     writer.writerow(result)
             elif benchmark == "accuracy":

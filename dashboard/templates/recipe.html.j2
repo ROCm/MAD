@@ -1,6 +1,10 @@
 {% extends "base.html.j2" %}
 {% import "macros.html.j2" as ui with context %}
 {% set methods = [("madengine", "madengine CLI", "one command; madengine builds, runs and records the result"), ("docker", "Docker", "plain docker build + docker run, no madengine")] %}
+{# The out-of-box method exists only for models whose commands were extracted (tools/dashboard/oob.py). #}
+{% set has = namespace(oob=false) %}
+{% for v in f.variants %}{% for sku, rec in recipes[v.index | int].items() %}{% for c, by_method in rec.items() %}{% if "oob" in by_method %}{% set has.oob = true %}{% endif %}{% endfor %}{% endfor %}{% endfor %}
+{% if has.oob %}{% set methods = methods + [("oob", "Out-of-box", "the step-by-step run: build the image, start a container, then run the model by hand")] %}{% endif %}
 {% set mn = f.variants[0].rows[0] %}
 {% block title %}{{ f.name }} on AMD Instinct — {{ f.framework }} | MAD Recipes{% endblock %}
 {% block style %}
@@ -194,7 +198,7 @@
         <div>
           <div class="opts" role="group" aria-label="Method">
           {% for m, mlabel, mhelp in methods %}
-            <button class="pill" type="button" data-pick="m" data-value="{{ m }}" aria-pressed="false">{% if m == "docker" %}{{ icons.mark("docker", 16) }}{% else %}{{ icons.glyph("terminal", 16) }}{% endif %}{{ mlabel }}</button>
+            <button class="pill" type="button" data-pick="m" data-value="{{ m }}" aria-pressed="false">{% if m == "docker" %}{{ icons.mark("docker", 16) }}{% elif m == "oob" %}{{ icons.glyph("box", 16) }}{% else %}{{ icons.glyph("terminal", 16) }}{% endif %}{{ mlabel }}</button>
           {% endfor %}
           </div>
           {% for m, mlabel, mhelp in methods %}<div class="help" data-m-info="{{ m }}" hidden>{{ mhelp | capitalize }}.</div>{% endfor %}
