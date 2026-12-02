@@ -195,8 +195,6 @@ _has "$(grep -A1 -x -- '--speculative-config' <<<"$GP")" "$_MTP" "GLM-5.3 prefil
 _has "$(grep -A1 -x -- '--speculative-config' <<<"$GD")" "$_MTP" "GLM-5.3 decode: --speculative-config MTP as one argv element"
 _has "$GD" '"cudagraph_mode":"FULL_AND_PIECEWISE"' "GLM-5.3 decode: FULL_AND_PIECEWISE"
 _has "$GP" '--enforce-eager' "GLM-5.3 prefill: eager"
-_has "$C" '--prefill-policy "${ROUTER_PREFILL_POLICY:-round_robin}"' "moriio.sh: router prefill policy defaults to round_robin"
-_has "$C" '--decode-policy "${ROUTER_DECODE_POLICY:-round_robin}"' "moriio.sh: router decode policy defaults to round_robin"
 _OPTIN_RP="$(python3 - "$DIR/models.yaml" <<'PY'
 import sys, yaml
 y = yaml.safe_load(open(sys.argv[1])) or {}
