@@ -98,9 +98,10 @@ if $PROFILE; then
     pip install -e .
     cd ..
 
-    # Patch vLLM's env_override.py to prevent RTLD_GLOBAL libtorch_cpu.so
-    # from breaking HSA tool registration (OnLoad callback) when HSA_TOOLS_LIB is set
-    python3 profiling/patch_libkineto_conflict.py
+    # Apply upstream HSA fix for older vLLM (vllm-project/vllm#64752)
+    VLLM_ROOT=$(python3 -c "import vllm, os; print(os.path.dirname(vllm.__path__[0]))")
+    curl -sL https://github.com/vllm-project/vllm/pull/64752.diff \
+      | patch -p1 -d "$VLLM_ROOT" --include='vllm/env_override.py' --forward 2>/dev/null || true
 
 fi
 
