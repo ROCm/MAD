@@ -87,6 +87,24 @@ if $PROFILE; then
     make install
     pip install -e .
     cd ..
+
+    # Apply upstream HSA fix for older vLLM (vllm-project/vllm#64752)
+    python3 -c "
+import vllm.env_override as m, inspect, os
+src = inspect.getsource(m._maybe_promote_torch_symbols_for_rocm)
+if 'HSA_TOOLS_LIB' not in src:
+    p = os.path.abspath(inspect.getfile(m))
+    t = open(p).read()
+    old = 'if _get_torch_version_attr(\"hip\") is None:'
+    new = old.rstrip(':') + ' or os.environ.get(\"HSA_TOOLS_LIB\"):'
+    if old in t:
+        open(p,'w').write(t.replace(old, new, 1))
+        print(f'Patched: {p}')
+    else:
+        print(f'Pattern not found in {p}')
+else:
+    print('HSA_TOOLS_LIB guard already present')
+"
 fi
 
 # Run benchmark; use -u to make python prints unbuffered
