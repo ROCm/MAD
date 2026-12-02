@@ -33,7 +33,6 @@ import json
 import time
 import yaml
 import functools
-import psutil
 import shutil
 import signal
 import argparse
@@ -571,6 +570,7 @@ def run_throughput(model, config):
 
 def _kill_server(server):
     """Kill a vllm serve subprocess and all its children."""
+    import psutil  # only a real run needs it; --recipe must work without it
     try:
         parent = psutil.Process(server.pid)
         for child in parent.children(recursive=True):
@@ -583,6 +583,7 @@ def _kill_server(server):
 
 
 def _kill_server_now(server):
+    import psutil
     try:
         parent = psutil.Process(server.pid)
         procs = parent.children(recursive=True) + [parent]
