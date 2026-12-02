@@ -184,6 +184,16 @@ def run_options(raw, built_image):
     return kept
 
 
+PRODUCT_ENV = re.compile(r"(MAD_SYSTEM_GPU_PRODUCT_NAME=)[^\s'\"]+")
+
+
+def for_product(options, sku):
+    """The run options with the GPU named `sku`. One dry run covers every GPU of an architecture,
+    so its options name only one of them (MI350X for an MI355X page), and the Primus scripts pick
+    their GPU settings from that name."""
+    return [PRODUCT_ENV.sub(rf"\g<1>{sku}", option) for option in options]
+
+
 def strip_license(dockerfile):
     """Drop the MIT header (the block between the two '####' rules); the build needs none of it."""
     lines = dockerfile.splitlines()

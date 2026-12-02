@@ -499,3 +499,33 @@ class TestAttach:
         oob.attach([other], str(mad_tree), [], run=FakeTools())
         assert json.dumps(other, sort_keys=True) == before
         assert "oob" not in other
+
+
+class TestForProduct:
+    """One dry run covers every GPU of an architecture and names only one of them."""
+
+    OPTIONS = [
+        "--network host",
+        "--env MAD_SYSTEM_GPU_ARCHITECTURE=gfx950",
+        "--env MAD_SYSTEM_GPU_PRODUCT_NAME=MI350X",
+        "--env MAD_GUEST_OS=UBUNTU",
+    ]
+
+    def test_the_gpu_name_becomes_the_one_asked_for(self):
+        got = oob.for_product(self.OPTIONS, "MI355X")
+        assert "--env MAD_SYSTEM_GPU_PRODUCT_NAME=MI355X" in got
+        assert not any("MI350X" in option for option in got)
+
+    def test_every_other_option_is_untouched_and_in_order(self):
+        got = oob.for_product(self.OPTIONS, "MI355X")
+        assert [o for o in got if "PRODUCT_NAME" not in o] == [o for o in self.OPTIONS if "PRODUCT_NAME" not in o]
+        assert len(got) == len(self.OPTIONS)
+
+    def test_the_options_it_was_given_are_not_changed(self):
+        before = list(self.OPTIONS)
+        oob.for_product(self.OPTIONS, "MI355X")
+        assert self.OPTIONS == before
+
+    def test_options_without_a_gpu_name_come_back_as_they_were(self):
+        options = ["--network host", "--env MAD_GUEST_OS=UBUNTU"]
+        assert oob.for_product(options, "MI355X") == options

@@ -290,7 +290,7 @@ def oob_steps(row, sku, ref=None, repo=DEFAULT_REPO):
     data = row["oob"][ISA_OF[sku]]
     image = image_name(row)
     container = continued(f"docker run -it --rm --name {OOB_CONTAINER}", [
-        *data["run_options"],
+        *oob.for_product(data["run_options"], sku),
         '-v "$PWD":/myworkspace -w /myworkspace',
         "-e HF_TOKEN",
         '-e MAD_SECRETS_HFTOKEN="$HF_TOKEN"',

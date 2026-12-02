@@ -267,3 +267,29 @@ class TestContainerRecipe:
         methods = recipes.recipe(row, "MI300X", "main", "ROCm/MAD")["local"]
         assert "oob" in methods
         assert "Run the model" in [s["title"] for s in methods["oob"]]
+
+
+class TestGpuNameInTheContainer:
+    """The data is per architecture and its dry run names one GPU of it; each tab must name its own."""
+
+    NAME = "MAD_SYSTEM_GPU_PRODUCT_NAME"
+    DRY_RUN_NAME = {"gfx942": "MI300X", "gfx950": "MI350X"}
+
+    def container(self, sku):
+        row = vllm_row()
+        isa = recipes.ISA_OF[sku]
+        row["oob"][isa]["run_options"].append(f"--env {self.NAME}={self.DRY_RUN_NAME[isa]}")
+        steps = recipes.oob_steps(row, sku, "main", "ROCm/MAD")
+        return {s["title"]: s for s in steps}["Start a container"]["code"]
+
+    def test_each_gpu_tab_names_its_own_gpu(self):
+        for sku in ("MI300X", "MI325X", "MI350X", "MI355X"):
+            code = self.container(sku)
+            assert code.count(f"{self.NAME}=") == 1
+            assert f"--env {self.NAME}={sku} \\\n" in code
+
+    def test_the_architectures_data_keeps_the_name_its_dry_run_used(self):
+        row = vllm_row()
+        row["oob"]["gfx950"]["run_options"].append(f"--env {self.NAME}=MI350X")
+        recipes.oob_steps(row, "MI355X", "main", "ROCm/MAD")
+        assert f"--env {self.NAME}=MI350X" in row["oob"]["gfx950"]["run_options"]
