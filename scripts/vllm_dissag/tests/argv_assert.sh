@@ -637,6 +637,14 @@ P0="$(_ARGV_EXTRA=MORIIO_MULTINODE=1 _argv_node moriio 1 mori DeepSeek-V3 /m/DSV
 P1="$(_ARGV_EXTRA=MORIIO_MULTINODE=1 _argv_node moriio 1 mori DeepSeek-V3 /m/DSV3 2 2 1)"
 D2="$(_ARGV_EXTRA=MORIIO_MULTINODE=1 _argv_node moriio 1 mori DeepSeek-V3 /m/DSV3 2 2 2)"
 _hasnot "$(_argv_node moriio 1 mori DeepSeek-V3 /m/DSV3 2 2 0)" "remote_hosts" "DSV3 2P2D by default: master-node ranks, no peer hosts"
+# The layout follows the image's stack (feature moriio.config_peer_hosts), not the model name.
+_has    "$(_ARGV_EXTRA=MAD_STACK_FEATURES=moriio.config_peer_hosts _argv_node moriio 1 mori DeepSeek-V3 /m/DSV3 2 2 1)" '"proxy_ip":""' \
+        "a stack with moriio.config_peer_hosts: the DSV3 child takes the multi-node layout"
+_has    "$(_ARGV_EXTRA=MAD_STACK_FEATURES=moriio.config_peer_hosts _argv_node moriio 1 mori DeepSeek-V3 /m/DSV3 2 2 0)" '"remote_hosts":["10.0.0.3","10.0.0.4"]' \
+        "...and carries the peer hosts"
+_hasnot "$(_ARGV_EXTRA="MAD_STACK_FEATURES=moriio.config_peer_hosts MORIIO_MULTINODE=0" _argv_node moriio 1 mori DeepSeek-V3 /m/DSV3 2 2 0)" "remote_hosts" \
+        "MORIIO_MULTINODE=0 still turns it off"
+_has "$(cat "$SLURM" "$DIR/node.sh")" '${MAD_STACK_FEATURES:+-e "MAD_STACK_FEATURES=$MAD_STACK_FEATURES"}' "node.sh forwards the stack's features"
 B1="$(_argv moriio 1 mori DeepSeek-V3 /m/DSV3)"
 _has    "$P0" '"remote_hosts":["10.0.0.3","10.0.0.4"]' "prefill master: remote_hosts = decode nodes"
 _has    "$P0" '"remote_dp_size_local":8' "prefill master: remote_dp_size_local = GPUs per node"

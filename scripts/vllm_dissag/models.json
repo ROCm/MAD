@@ -698,6 +698,7 @@
             "time": "24:00:00"
         },
         "env_vars": {
+            "MAD_STACK": "vllm-kimi-k3",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "Kimi-K3",
             "xP": "2",
@@ -740,6 +741,7 @@
             "time": "24:00:00"
         },
         "env_vars": {
+            "MAD_STACK": "vllm-kimi-k3",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "Kimi-K3-MXFP4",
             "xP": "2",
@@ -782,6 +784,7 @@
             "time": "24:00:00"
         },
         "env_vars": {
+            "MAD_STACK": "vllm-kimi-k3",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "Kimi-K3-MXFP4-MI355X",
             "MODEL_WEIGHTS_NAME": "Kimi-K3-MXFP4",

@@ -321,6 +321,14 @@ echo "Nodes: $(echo "$ALL_NODES" | tr '\n' ' ')"
 
 # Before the weights probe: the wrong GPU should cost seconds, not a checkpoint read.
 cluster_require_gpu_arch "${MODEL_NAME}" "${GPU_ARCHS}" || exit 1
+
+# The image's stack (compat/rocm.yaml stacks; MAD_STACK names it) says what the image can do; the role
+# scripts branch on these features, never on model names. Set MAD_STACK_FEATURES to state them yourself.
+if [ -n "${MAD_STACK:-}" ] && [ -z "${MAD_STACK_FEATURES:-}" ]; then
+    MAD_STACK_FEATURES="$(python3 "${SCRIPT_DIR}/../common/stack/stack.py" features "${MAD_STACK}")" || exit 1
+    echo "Stack ${MAD_STACK}: features ${MAD_STACK_FEATURES:-<none>}"
+fi
+export MAD_STACK_FEATURES="${MAD_STACK_FEATURES:-}"
 cluster_report_rdma_rails
 # MoRI JIT-compiles its EP kernels for MORI_GPU_ARCHS. connectors/moriio.env pins it to
 # gfx942, which on MI355X builds kernels for the wrong GPU. Follow the detected arch

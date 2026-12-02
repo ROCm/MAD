@@ -142,12 +142,30 @@ connector_setup_env() {
 # with any model; =0 turns it off): each role is ONE DP group spanning nodes behind its master's URL.
 # Child nodes get the MoRI-IO connector, and every node's connector config carries the peer role's
 # node IPs (_moriio_build_kv_transfer_config), so the router can dispatch to DP ranks on every node.
-# Needs vLLM with PR #65098 (nightly from 2026-11-15). 1P1D is unchanged. Our other cards keep
-# master-node ranks (their images predate #65098). TP-within-EP (EP_TP_SIZE>1) reaches its nodes
-# through the connector's pod-host list and --moriio-dp-size instead, so it is not this layout.
+# Needs vLLM with PR #65098: the stack's feature moriio.config_peer_hosts (compat/rocm.yaml
+# features), so a card takes this layout as soon as its image can. 1P1D is unchanged.
+# TP-within-EP (EP_TP_SIZE>1) reaches its nodes through the connector's pod-host list and
+# --moriio-dp-size instead, so it is not this layout. MORIIO_MULTINODE=1/0 forces it either way.
+#
+# _mad_feature NAME: the image's stack has NAME (MAD_STACK_FEATURES from the launcher, else the
+# image's own record, /opt/mad/stack.json, written when it was built from a stack).
+_mad_feature() {
+    local _f="${MAD_STACK_FEATURES:-}"
+    if [[ -z "${_f}" && -f /opt/mad/stack.json ]]; then
+        _f="$(python3 -c 'import json; print(" ".join(json.load(open("/opt/mad/stack.json")).get("features", [])))' 2>/dev/null)"
+    fi
+    [[ " ${_f} " == *" $1 "* ]]
+}
 _moriio_multi_node() {
     local _want="${MORIIO_MULTINODE:-}"
-    [[ -z "${_want}" ]] && case "${MODEL_NAME:-}" in DeepSeek-V4-*) _want=1 ;; *) _want=0 ;; esac
+    if [[ -z "${_want}" ]]; then
+        if _mad_feature moriio.config_peer_hosts; then _want=1
+        else
+            # KNOWN DEBT (stack.py ledger): DeepSeek-V4 by name, as develop runs it, until its stack
+            # declares moriio.config_peer_hosts; then this branch goes.
+            case "${MODEL_NAME:-}" in DeepSeek-V4-*) _want=1 ;; *) _want=0 ;; esac
+        fi
+    fi
     [[ "${_want}" == "1" ]] && parallelism_is_wide_ep && (( ${EP_TP_SIZE:-1} <= 1 )) \
         && { [ "${xP}" -gt 1 ] || [ "${yD}" -gt 1 ]; }
 }
