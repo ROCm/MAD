@@ -1,8 +1,7 @@
 [
     {
         "name": "pyt_vllm_disagg_nixl_deepseek-v3",
-        "image_spec": "${images.vllm-mori121}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/vllm_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -19,7 +18,6 @@
             "inference"
         ],
         "timeout": -1,
-        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -43,8 +41,7 @@
     },
     {
         "name": "pyt_vllm_disagg_nixl_deepseek-r1",
-        "image_spec": "${images.vllm-mori121}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/vllm_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -61,7 +58,6 @@
             "inference"
         ],
         "timeout": -1,
-        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -85,8 +81,7 @@
     },
     {
         "name": "pyt_vllm_disagg_nixl_deepseek-v3-5layer",
-        "image_spec": "${images.vllm-mori121}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/vllm_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -103,7 +98,6 @@
             "inference"
         ],
         "timeout": -1,
-        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -127,8 +121,7 @@
     },
     {
         "name": "pyt_vllm_disagg_nixl_llama-3.1-405b-fp8",
-        "image_spec": "${images.vllm-mori121}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/vllm_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -144,7 +137,6 @@
             "inference"
         ],
         "timeout": -1,
-        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -167,8 +159,7 @@
     },
     {
         "name": "pyt_vllm_disagg_nixl_llama-3.3-70b-fp8",
-        "image_spec": "${images.vllm-mori121}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/vllm_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -184,7 +175,6 @@
             "inference"
         ],
         "timeout": -1,
-        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -207,8 +197,7 @@
     },
     {
         "name": "pyt_vllm_disagg_nixl_gpt-oss-120b",
-        "image_spec": "${images.vllm-mori121}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/vllm_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -224,7 +213,6 @@
             "inference"
         ],
         "timeout": -1,
-        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -247,8 +235,7 @@
     },
     {
         "name": "pyt_vllm_disagg_mori_deepseek-v3",
-        "image_spec": "${images.vllm-mori121}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/vllm_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -264,7 +251,6 @@
             "inference"
         ],
         "timeout": -1,
-        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -288,8 +274,7 @@
     },
     {
         "name": "pyt_vllm_disagg_mori_tp_deepseek-v3",
-        "image_spec": "${images.vllm-mori121}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/vllm_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -305,7 +290,6 @@
             "inference"
         ],
         "timeout": -1,
-        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -329,8 +313,7 @@
     },
     {
         "name": "pyt_vllm_disagg_mori_deepseek-r1",
-        "image_spec": "${images.vllm-mori121}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/vllm_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -346,7 +329,6 @@
             "inference"
         ],
         "timeout": -1,
-        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -370,8 +352,7 @@
     },
     {
         "name": "pyt_vllm_disagg_mori_deepseek-v3-5layer",
-        "image_spec": "${images.vllm-mori121}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/vllm_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -387,7 +368,6 @@
             "inference"
         ],
         "timeout": -1,
-        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -411,8 +391,7 @@
     },
     {
         "name": "pyt_vllm_disagg_mori_glm-5.1-fp8",
-        "image_spec": "${images.vllm-glm51}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/vllm_disagg_inference.glmv5.1",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -428,7 +407,6 @@
             "inference"
         ],
         "timeout": -1,
-        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -453,8 +431,7 @@
     },
     {
         "name": "pyt_vllm_disagg_mori_glm-5.1-fp8_niah",
-        "image_spec": "${images.vllm-glm51}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/vllm_disagg_inference.glmv5.1",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -471,7 +448,6 @@
             "niah"
         ],
         "timeout": -1,
-        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -496,8 +472,7 @@
     },
     {
         "name": "pyt_vllm_disagg_deepep_deepseek-v3",
-        "image_spec": "${images.vllm-mori121}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/vllm_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -513,7 +488,6 @@
             "inference"
         ],
         "timeout": -1,
-        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -537,8 +511,7 @@
     },
     {
         "name": "pyt_vllm_disagg_deepep_deepseek-r1",
-        "image_spec": "${images.vllm-mori121}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/vllm_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -554,7 +527,6 @@
             "inference"
         ],
         "timeout": -1,
-        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -578,8 +550,7 @@
     },
     {
         "name": "pyt_vllm_disagg_deepep_deepseek-v3-5layer",
-        "image_spec": "${images.vllm-mori121}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/vllm_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -595,7 +566,6 @@
             "inference"
         ],
         "timeout": -1,
-        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -619,8 +589,7 @@
     },
     {
         "name": "pyt_vllm_disagg_mori_agentic_deepseek-v3",
-        "image_spec": "${images.vllm-mori121}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/vllm_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -637,7 +606,6 @@
             "agentic"
         ],
         "timeout": -1,
-        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -662,8 +630,7 @@
     },
     {
         "name": "pyt_vllm_disagg_mori_agentic_deepseek-v3-5layer",
-        "image_spec": "${images.vllm-mori121}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/vllm_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -680,7 +647,6 @@
             "agentic"
         ],
         "timeout": -1,
-        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -706,7 +672,7 @@
     {
         "name": "pyt_vllm_disagg_mori_kimi-k3",
         "url": "",
-        "image_spec": "${images.vllm-kimi-k3}",
+        "dockerfile": "../../docker/vllm_kimi_k3",
         "scripts": "run_xPyD_models.slurm",
         "data": "huggingface",
         "n_gpus": "-1",
@@ -748,7 +714,7 @@
     {
         "name": "pyt_vllm_disagg_mori_kimi-k3-mxfp4",
         "url": "",
-        "image_spec": "${images.vllm-kimi-k3}",
+        "dockerfile": "../../docker/vllm_kimi_k3",
         "scripts": "run_xPyD_models.slurm",
         "data": "huggingface",
         "n_gpus": "-1",
@@ -790,7 +756,7 @@
     {
         "name": "pyt_vllm_disagg_mori_kimi-k3-mxfp4_mi355x",
         "url": "",
-        "image_spec": "${images.vllm-kimi-k3}",
+        "dockerfile": "../../docker/vllm_kimi_k3",
         "scripts": "run_xPyD_models.slurm",
         "data": "huggingface",
         "n_gpus": "-1",

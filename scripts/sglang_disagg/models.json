@@ -1,7 +1,7 @@
 [
     {
         "name": "pyt_sglang_disagg_mori_io_llama-3.1-8b",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/sglang_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -40,7 +40,7 @@
     },
     {
         "name": "pyt_sglang_disagg_mori_io_qwen3-32b",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/sglang_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -79,7 +79,7 @@
     },
     {
         "name": "pyt_sglang_disagg_mori_io_llama-3.3-70b-fp8",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/sglang_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -118,7 +118,7 @@
     },
     {
         "name": "pyt_sglang_disagg_mori_io_llama-3.1-405b-fp8",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/sglang_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -157,7 +157,7 @@
     },
     {
         "name": "pyt_sglang_disagg_mori_io_mixtral-8x7b",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/sglang_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -196,7 +196,7 @@
     },
     {
         "name": "pyt_sglang_disagg_mori_io_deepseek-v3",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/sglang_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -235,7 +235,7 @@
     },
     {
         "name": "pyt_sglang_disagg_mori_io_deepseek-r1",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/sglang_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -274,7 +274,7 @@
     },
     {
         "name": "pyt_sglang_disagg_mori_dp_deepseek-v3",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/sglang_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -313,7 +313,7 @@
     },
     {
         "name": "pyt_sglang_disagg_mori_dp_deepseek-r1",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/sglang_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -352,7 +352,7 @@
     },
     {
         "name": "pyt_sglang_disagg_mooncake_llama-3.1-8b",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/sglang_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -391,7 +391,7 @@
     },
     {
         "name": "pyt_sglang_disagg_mooncake_qwen3-32b",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/sglang_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -430,7 +430,7 @@
     },
     {
         "name": "pyt_sglang_disagg_mooncake_llama-3.3-70b-fp8",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/sglang_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -469,7 +469,7 @@
     },
     {
         "name": "pyt_sglang_disagg_mooncake_llama-3.1-405b-fp8",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/sglang_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -508,7 +508,7 @@
     },
     {
         "name": "pyt_sglang_disagg_mooncake_mixtral-8x7b",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/sglang_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -547,7 +547,7 @@
     },
     {
         "name": "pyt_sglang_disagg_mooncake_deepseek-v3",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/sglang_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -586,7 +586,7 @@
     },
     {
         "name": "pyt_sglang_disagg_mooncake_deepseek-r1",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/sglang_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -625,7 +625,7 @@
     },
     {
         "name": "pyt_sglang_disagg_mori_io_agentic_qwen3-32b",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/sglang_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -666,7 +666,7 @@
     },
     {
         "name": "pyt_sglang_disagg_mori_dp_agentic_deepseek-v3",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/sglang_disagg_inference",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",

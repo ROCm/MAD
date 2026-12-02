@@ -30,7 +30,6 @@ for f in scripts/common/tests/*_assert.sh scripts/sglang_disagg/tests/*_assert.s
          scripts/vllm_multinode/tests/*_assert.sh; do
     [ -f "$f" ] && run "$f" bash "$f"
 done
-[ -f docker/patches/verify.py ] && run "docker/patches/verify.py --offline" python3 docker/patches/verify.py --offline
 [ -f scripts/vllm_dissag/tests/run_all.sh ] && run "vllm_dissag offline suites" bash scripts/vllm_dissag/tests/run_all.sh
 for d in scripts/common/*/tests; do
     ls "$d"/test_*.py >/dev/null 2>&1 && run "unittest $d" python3 -m unittest discover -s "$d" -t "$d"

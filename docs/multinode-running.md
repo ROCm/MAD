@@ -52,7 +52,7 @@ path set, so a card runs the same either way.
 |---|---|
 | The card: launcher, node count, image recipe, environment | `scripts/<dir>/models.json` |
 | The recipe: serve flags and env per model (vLLM disagg; the colocated launcher reads its `env:` block) | [`scripts/vllm_dissag/models.yaml`](../scripts/vllm_dissag/models.yaml) |
-| The image | The image spec the card names (`"image_spec": "${images.<stack>}"`, a file in [`compat/images/`](../compat/images/README.md)) over the compatibility matrix [`compat/rocm.yaml`](../compat/rocm.yaml); madengine generates the Dockerfile from it |
+| The image | `docker/<name>.ubuntu.amd.Dockerfile`, named by the card's `dockerfile` |
 | The allocation defaults: partition, GPUs per node, exclusive | madengine's SLURM presets (`amd-rccl`, 8, exclusive); override in `--additional-context` |
 | The cluster's in-job facts: weights, fabric, ports | [`scripts/common/cluster.sh`](../scripts/common/cluster.sh) |
 
@@ -553,17 +553,8 @@ container with the same engine command on every node (checked by
   `docker save` to shared storage, then `docker load` on each node. That works and
   needs no registry.
 
-Every distributed-inference image is built from an image spec in
-[`compat/images/`](../compat/images/README.md). To build one by hand, from the MAD root:
-
-```bash
-madengine build --tags <card> --additional-context '{"docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"}}'
-madengine build --tags <card> --explain ...     # print the generated Dockerfile and the resolved plan, without building
-```
-
-Per launcher, see
-[vllm-disagg.md](vllm-disagg.md#building-the-docker-image),
-[sglang-disagg.md](sglang-disagg.md#building-the-image) and [kimi-k3.md](kimi-k3.md#the-image).
+Build instructions for each image are in [vllm-disagg.md](vllm-disagg.md#building-the-docker-image),
+[sglang-disagg.md](sglang-disagg.md) and [kimi-k3.md](kimi-k3.md).
 
 ## Logs
 
@@ -709,7 +700,7 @@ which. Run a card at one of those shapes before suspecting the recipe.
 | `OSError: libibverbs.so.1: version IBVERBS_PRIVATE_57 not found (required by libmlx5.so.1)`, about ten seconds into start-up | Only the versioned host `libibverbs` was mounted, so the image copy was still loaded while the host `libmlx5` needed the host one. | Fixed: the launchers mount the SONAME files and the versioned files. |
 | `RuntimeError: The memory capacity is unbalanced. Some GPUs may be occupied by other processes.` | A previous job's container still holds GPU memory. | Fixed going forward (cancelled jobs stop their containers). On an affected node, stop the leftover container. |
 | `LLVM ERROR: Do not know how to expand this operator's operand!` in `determine_available_memory`, with `quantization_config=None` | gfx942 cannot codegen the a16w4 SiTUv2 heuristic kernel; the MoE must be requantised to int4. | All Kimi-K3 gfx942 cards set `AITER_SITUV2_A8W4=1` and `--quantization-config '{"moe":{"weight":"int4_per_group_32"}}'`. See [kimi-k3.md](kimi-k3.md). |
-| `AssertionError: run() must precede build_extension()` building `amd_mori` | Unpinned build toolchain (setuptools 80 or later). | The spec's `setup` writes `setuptools<80` to `/etc/pip-constraints.txt`, applied as `PIP_CONSTRAINT` (as `vllm-kimi-k3` does). See [kimi-k3.md](kimi-k3.md#the-image). |
+| `AssertionError: run() must precede build_extension()` building `amd_mori` | Unpinned build toolchain (setuptools 80 or later). | `PIP_CONSTRAINT` in the Dockerfile. See [kimi-k3.md](kimi-k3.md). |
 | Engine init fails with a `module_gemm_common` import error, or `device_gemm ... does not support this GEMM problem` | A MoE model on an image whose AITER is not co-versioned for its MoE GEMM path. | Use the purpose-built MoRI-EP image for MoE serving. Dense models serve on the standard image. |
 | Every request returns 500 after the first disagg write; MoRI `RegisterRdmaMemoryRegion` fails with EFAULT (errno 14) | ROCm 7.2.3 cannot dmabuf-export HIP-VMM memory, and `expandable_segments` was on. | `connectors/<connector>.env` sets `expandable_segments:False` on both allocators and forwards it at container start. Do not override it. |
 | `Error: vllm-router not found` | The image has no router on `PATH`. | Set `ROUTER_BINARY=<path>` to a built `vllm-router` on a shared mount, or use the toy proxy (`PROXY_TYPE`). |
@@ -764,23 +755,6 @@ bash scripts/vllm_dissag/tests/parse_to_csv_assert.sh # perf.csv rows and FAILUR
 python3 scripts/common/check_srun_quotes.py           # no apostrophe truncates an srun body
 python3 scripts/common/check_continuations.py         # no comment inside a backslash continuation
 python3 scripts/common/check_gpu_arch_declarations.py # cards and recipes agree on GPUs
-python3 scripts/common/tests/snapshot/snapshot.py     # every card runs; each path's docker run and engine command per node, against its case
-python3 scripts/common/tests/snapshot/snapshot.py --equivalence spur-array  # every card as a job array = its srun run
-python3 scripts/common/tests/snapshot/snapshot.py --equivalence k8s-indexed # every card as Kubernetes pods = its srun run
-bash scripts/common/tests/launcher_verdict_assert.sh  # job verdict, exit status, cancel, ports, env
-bash scripts/common/tests/log_names_assert.sh         # /run_logs/<job>/<role>_NODE<rank>.log names (a contract)
-bash scripts/common/tests/node_lib_assert.sh          # the per-node library (mounts, JIT cache, run/trap)
-bash scripts/common/tests/dispatch_assert.sh          # dispatch selection, failing nodes, missing tasks
-bash scripts/common/tests/launcher_lib_assert.sh      # node selection, addresses, node program, verdict
-bash scripts/common/tests/config_layers_assert.sh     # the configuration layers and config.resolved.json
-bash scripts/common/tests/cluster_fabric_assert.sh    # cluster.sh's fabric fallback on fake sysfs trees
-python3 scripts/common/tests/snapshot/snapshot.py --spooled    # each launcher run as sbatch runs it, from a spool copy
-python3 scripts/common/tests/snapshot/snapshot.py --spec-file  # every card run from a topology spec file
-python3 -m unittest discover -s scripts/common/topology/tests -v
-python3 -m unittest discover -s scripts/common/config/tests -v
-python3 -m unittest discover -s scripts/common/k8s/tests -v
-madengine build --tags <card> --explain \
-  --additional-context '{"docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"}}'   # the card's image spec composes
 ```
 
 What is recorded is one snapshot per case, a distinct path through the launcher code
