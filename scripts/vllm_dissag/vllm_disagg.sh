@@ -395,8 +395,8 @@ if [ "$NODE_RANK" -eq 0 ]; then
     # resolution on GET /v1/models, so start a tiny side-port shim that answers
     # /v1/models (gated on the router's /health) and stream-proxies everything else
     # to the router, then point AGENTIC_PORT at the shim. aiperf traffic still goes to the
-    # router directly (AGENTIC_TRAFFIC_PORT): the shim relays SSE in 8 KB blocks, which
-    # delays TTFT by ~35 tokens. Byte-for-byte no-op for the default sweep (guarded by
+    # router directly (AGENTIC_TRAFFIC_PORT), so measured TTFT/ITL do not depend on the
+    # shim's relay. Byte-for-byte no-op for the default sweep (guarded by
     # BENCHMARK_SCRIPT_FILE).
     _agentic_shim_pid=""
     if [[ "${BENCHMARK_SCRIPT:-}" == "agentic" ]]; then
