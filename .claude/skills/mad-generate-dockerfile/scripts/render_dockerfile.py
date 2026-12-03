@@ -44,18 +44,20 @@ REFERENCE_DOCKERFILES = {
     "vllm": "docker/pyt_vllm.ubuntu.amd.Dockerfile",
     "xdit": "docker/pyt_xdit.ubuntu.amd.Dockerfile",
 }
-# The distributed-inference images are image specs over the compatibility matrix
-# (compat/images/<stack>.yaml), which name their base per architecture. The default
-# `base_image` is the spec's gfx942 base, the architecture these templates were modeled on.
-REFERENCE_SPECS = {
-    "sglang_disagg": "compat/images/sglang-disagg.yaml",
-    "vllm_disagg": "compat/images/vllm-mori121.yaml",
+# The distributed-inference images are stacks in compat/rocm.yaml (docs/stacks.md), which name
+# their base per architecture. The default `base_image` is the stack's gfx942 base, the
+# architecture these templates were modeled on.
+REFERENCE_STACKS = {
+    "sglang_disagg": "sglang-disagg",
+    "vllm_disagg": "vllm-mori121",
 }
 
 
 def reference_source(framework: str) -> str:
     """Where the framework's default base image is read from."""
-    return REFERENCE_SPECS.get(framework) or REFERENCE_DOCKERFILES.get(framework, "-")
+    if framework in REFERENCE_STACKS:
+        return f"the {REFERENCE_STACKS[framework]} stack in compat/rocm.yaml"
+    return REFERENCE_DOCKERFILES.get(framework, "-")
 
 
 def available_frameworks() -> List[str]:
@@ -91,14 +93,15 @@ def template_variables(env, framework: str) -> List[str]:
 
 
 def reference_base_image(framework: str) -> Optional[str]:
-    """Return the base image of the framework's reference Dockerfile or image spec, or None."""
-    if framework in REFERENCE_SPECS:
+    """Return the base image of the framework's reference Dockerfile or stack, or None."""
+    if framework in REFERENCE_STACKS:
         import yaml
         try:
-            with open(os.path.join(REPO_ROOT, REFERENCE_SPECS[framework])) as f:
-                base = (yaml.safe_load(f) or {}).get("base") or {}
+            with open(os.path.join(REPO_ROOT, "compat", "rocm.yaml")) as f:
+                stacks = (yaml.safe_load(f) or {}).get("stacks") or {}
         except (OSError, yaml.YAMLError):
             return None
+        base = (stacks.get(REFERENCE_STACKS[framework]) or {}).get("base") or {}
         return (base.get("gfx942") if isinstance(base, dict) else base) or None
     path = os.path.join(REPO_ROOT, REFERENCE_DOCKERFILES.get(framework, ""))
     try:

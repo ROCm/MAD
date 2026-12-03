@@ -478,27 +478,31 @@ explicit `MODEL_PATH` skips the probe.
 ### The image
 
 Every multinode Kimi-K3 vLLM card, colocated and disaggregated, MI300X and MI355X, builds one
-Dockerfile:
-[`docker/vllm_kimi_k3.ubuntu.amd.Dockerfile`](../docker/vllm_kimi_k3.ubuntu.amd.Dockerfile). The card
-field is `"dockerfile": "../../docker/vllm_kimi_k3"`. It replaced three earlier per-arch and
-per-launcher Dockerfiles that were the same stack apart from the GPU arch and a few pins.
+stack, `vllm-kimi-k3` in [`compat/rocm.yaml`](../compat/rocm.yaml), with the generic
+[`docker/mad_stack.ubuntu.amd.Dockerfile`](../docker/mad_stack.ubuntu.amd.Dockerfile)
+([stacks.md](stacks.md)). The cards say `"dockerfile": "../../docker/mad_stack"` and name the stack
+and its base in `docker_build_arg`. The stack replaced a Kimi-K3 Dockerfile, which had itself
+replaced three per-arch and per-launcher Dockerfiles that were the same stack apart from the GPU
+arch and a few pins.
 
-It is built for exactly one GPU, `MAD_SYSTEM_GPU_ARCHITECTURE` (`gfx942` or `gfx950`). There is no
-default; any other value fails the build. madengine passes it (see
+It is built for one GPU, `MAD_SYSTEM_GPU_ARCHITECTURE` (`gfx942` or `gfx950`; the stack has a base
+for each). madengine passes it (see
 [configuration.md](configuration.md#8-mad_system_gpu_architecture-for-images-built-per-gpu)).
-MoRI's JIT target, the vLLM compile, and (with `WITH_NIXL=1`) rocSHMEM and DeepEP follow it.
-Runtime differences between the arches (AITER MLA on gfx950 only, the int4 MoE requant on gfx942)
-are recipe settings in `models.yaml`, not build steps.
+MoRI's JIT target, the vLLM compile, rocSHMEM and DeepEP follow it. Runtime differences between the
+arches (AITER MLA on gfx950 only, the int4 MoE requant on gfx942) are recipe settings in
+`models.yaml`, not build steps.
 
-Build by hand, from the repository root:
+Build by hand, from the repository root (`stack.py docker` prints the command with the stack's
+base; `stack.py show vllm-kimi-k3` lists what it installs):
 
 ```bash
-docker build -f docker/vllm_kimi_k3.ubuntu.amd.Dockerfile \
-  --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 \
-  -t <registry>/vllm-kimi-k3:gfx942 .
+python3 scripts/common/stack/stack.py docker vllm-kimi-k3 --arch gfx942
+docker build -f docker/mad_stack.ubuntu.amd.Dockerfile -t <registry>/vllm-kimi-k3:gfx942 \
+  --build-arg BASE_DOCKER=<the stack's base> \
+  --build-arg MAD_STACK=vllm-kimi-k3 --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
 ```
 
-Build once per cluster, and again after a vLLM pin change. Operators building by hand tag the image
+Build once per cluster, and again after a stack change. Operators building by hand tag the image
 themselves and pass `DOCKER_IMAGE_NAME` to the slurm script.
 
 What the stack builds, on the open ROCm vLLM CI base
@@ -509,9 +513,9 @@ What the stack builds, on the open ROCm vLLM CI base
 | MoRI | `fe12a11a` | The `vllm-mori121` stack builds v1.2.1. Do not disable NIC backends (`USE_IONIC=OFF`, `USE_BNXT=OFF`): that produced a MoRI that deadlocked at the cross-node EP all-to-all init. |
 | AITER | `ROCm/aiter` `68e42f5f`, built from source | Carries the Kimi-K3 tuned MoE configs (`kimik3_{a8w4,fp4}_tuned_fmoe`), `aiter.ops.triton.conv` (K3's vision tower), and the top_k_top_p fix DP-EP disaggregation needs. |
 | flydsl | 0.2.4 | K3's int4 SiTUv2 path on gfx942 needs flydsl 0.2.4 or later. |
-| vLLM | fork commit `862bfd8` (branch `kimi-k3-wideep-disagg-fullsource-v3`) | Full source compile of the K3 + MoRIIO branch, with all K3 connector fixes committed (see [The three fixes](#the-three-fixes-behind-these-numbers)). |
+| vLLM | fork commit `862bfd8` (branch `kimi-k3-wideep-disagg-fullsource-v3`) | Full source compile of the K3 + MoRIIO branch, with all K3 connector fixes committed (see [The three fixes](#the-three-fixes-behind-these-numbers)). A declared delta: `stack.py ledger` says why and what retires it. |
 | vllm-router | commit `82dc9811` | DP-rank round robin plus the 2P2D KV-notify fix (`remote_dp_rank_override`, `remote_dp_size`). Without it a 2P2D EP16 run wedges on "remote blocks never arrived" expiries, because decode's notify targets the wrong DP rank. |
-| UCX / RIXL / rocSHMEM / DeepEP | with `WITH_NIXL=1` (default) | For the rixl connector. The Kimi recipes use moriio, so `WITH_NIXL=0` is a faster build with the same serving path. |
+| UCX / RIXL / rocSHMEM / DeepEP | `da3fac2a` / `f33a5599` / `9c43b232` / `0f63d3e9` | For the rixl connector. The Kimi recipes use moriio; a stack without these four builds is a faster build with the same serving path. |
 
 Why the AITER commit matters: without the K3 tuned MoE configs, K3's MoE profiling shape finds no
 tuned FlyDSL config, falls back to a heuristic kernel, and aborts LLVM inside
@@ -534,21 +538,21 @@ Other build facts:
   sources have not moved. setuptools 80 added `assert isinstance(self.compiler, CCompiler)` to
   distutils' `build_ext.build_extension`, which MoRI's legacy `Cython.Distutils.build_ext` path
   violates: the `amd_mori` wheel failed with `AssertionError: run() must precede build_extension()`
-  while every pinned SHA was still correct. The Dockerfile sets `PIP_CONSTRAINT` globally
+  while every pinned SHA was still correct. The stack sets `PIP_CONSTRAINT` globally
   (`setuptools<80`). That is the only mechanism that reaches inside pip's build isolation; a plain
   `pip install setuptools==X` in the image does not.
 
-Build arguments:
+Build arguments (of the generic Dockerfile; everything else is in the stack):
 
-| Arg | Default | Meaning |
-|---|---|---|
-| `MAD_SYSTEM_GPU_ARCHITECTURE` | none (required) | `gfx942` or `gfx950` |
-| `BASE_IMAGE` | `rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491` | Open ROCm vLLM CI base |
-| `WITH_NIXL` | `1` | Build UCX/RIXL/rocSHMEM/DeepEP |
-| `NIC_COMPILATION_ARCH` | `cx7` | |
-| `MAX_JOBS`, `NVCC_THREADS` | `32`, `8` | Build parallelism |
-| `SETUPTOOLS_CONSTRAINT` | `setuptools<80` | Written to the global pip constraint |
-| `MORI_REF`, `AITER_REF`, `VLLM_REF`, `ROUTER_REF`, `ROCSHMEM_REF` | the pins above | Commit pins |
+| Arg | Meaning |
+|---|---|
+| `MAD_SYSTEM_GPU_ARCHITECTURE` | `gfx942` or `gfx950`; required, the stack builds for both |
+| `BASE_DOCKER` | the stack's base, `rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491` by digest (the offline check keeps the cards equal to the stack) |
+| `MAD_STACK` | `vllm-kimi-k3` |
+
+The pins (MoRI, AITER, vLLM, router, UCX, RIXL, rocSHMEM, DeepEP), the `setuptools<80` constraint,
+`MAX_JOBS=32`, `NVCC_THREADS=8` and the DeepEP NIC (`cx7`) are in the stack and its builds in
+`compat/rocm.yaml`.
 
 **Status.** gfx942 (MI300X) is the stack the Kimi-K3 cards run today; single-needle NIAH passed
 from 10K to 900K on 2 prefill and 2 decode nodes with these pins (PR #193), with AITER from the same
@@ -575,7 +579,7 @@ intermittent multinode failure. A node that has never run the launcher works; on
 lacked the library, fails every time after.
 
 **Open: recall at concurrency above 1 on the disaggregated recipes.** The image's vLLM
-(the Kimi-K3 fork commit `862bfd8`, 2026-08-11, which the stack's patch reproduces) predates four fixes for requests that share a decode
+(the Kimi-K3 fork commit `862bfd8`, 2026-08-11, which the stack builds) predates four fixes for requests that share a decode
 batch:
 - zeroing KDA (mamba) state blocks when they are recycled;
 - de-aliasing the KDA decode state-index view;
@@ -637,7 +641,7 @@ three Kimi models are wideEP only and moriio only; the slurm gate rejects any ot
 | `Kimi-K3-MXFP4` | MI300X gfx942 | 2P/2D, TP2 x DP8 (`EP_TP_SIZE=2`) | `pyt_vllm_disagg_mori_kimi-k3-mxfp4` | Recipe from the out-of-tree standalone launcher (PR #241) |
 | `Kimi-K3-MXFP4-MI355X` | MI355X gfx950 | 2P/2D, TP1 x DP16 (`EP_TP_SIZE=1`) | `pyt_vllm_disagg_mori_kimi-k3-mxfp4_mi355x` | Bring-up, not yet run |
 
-All three cards: `dockerfile ../../docker/vllm_kimi_k3`, launcher `run_xPyD_models.slurm`,
+All three cards: the `vllm-kimi-k3` stack (`dockerfile ../../docker/mad_stack`), launcher `run_xPyD_models.slurm`,
 `slurm_multi` with 4 nodes, `slurm.time 24:00:00`, and `env_vars` `xP=2`, `yD=2`, `RUN_MORI=1`,
 `WIDE_EP=1`, `BENCHMARK_SCRIPT=niah`, `NIAH_WORDS=10000,50000,100000,200000`,
 `REQUIRE_LOCAL_WEIGHTS=1`. The MI355X card also sets `MODEL_WEIGHTS_NAME=Kimi-K3-MXFP4`. Results

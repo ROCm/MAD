@@ -72,21 +72,23 @@ Standalone reference launcher (debug / OCI): the Kimi-K3 disagg recipe in PR#241
 
 See [ARCHITECTURE.md — Kimi-K3 worker taxonomy](ARCHITECTURE.md#5-kimi-k3-mxfp4-worker-taxonomy-w1w5) for W1–W5 ↔ `NODE_RANK` mapping.
 
-**Docker image:** every Kimi-K3 card builds the `vllm-kimi-k3` image spec
-([compat/images/vllm-kimi-k3.yaml](../../compat/images/vllm-kimi-k3.yaml)), for the GPU given as
-`MAD_SYSTEM_GPU_ARCHITECTURE` (gfx942 or gfx950). The vLLM, AITER and connector fixes are builds
-authorized by commit in [compat/rocm.yaml](../../compat/rocm.yaml), with patches on upstream.
+**Docker image:** every Kimi-K3 card builds the `vllm-kimi-k3` stack
+([compat/rocm.yaml](../../compat/rocm.yaml), [docs/stacks.md](../../docs/stacks.md)) with the generic
+Dockerfile, for the GPU given as `MAD_SYSTEM_GPU_ARCHITECTURE` (gfx942 or gfx950). The vLLM, AITER
+and connector fixes are builds pinned by commit in the stack; the vLLM fork commit is a declared
+delta (`stack.py ledger`).
 
 ```bash
 # Build (once per cluster / after the stack moves), from the MAD repo root, then tag the
 # image as kimik3-wideep-disagg:latest (or push it where the nodes can pull it):
+python3 ../common/stack/stack.py docker vllm-kimi-k3 --arch gfx942     # the plain docker build command
 madengine build --tags pyt_vllm_disagg_mori_kimi-k3 \
   --additional-context '{"docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"}}'
 
 # Run via unified launcher (sbatch options, --export included, go BEFORE the script;
 # anything after it is passed to the script as an argument and silently ignored):
 sbatch -N 4 \
-  --export=ALL,MODEL_NAME=Kimi-K3-MXFP4,CONNECTOR=moriio,WIDE_EP=1,xP=2,yD=2,DOCKER_IMAGE_NAME=kimik3-wideep-disagg:latest \
+  --export=ALL,MODEL_NAME=Kimi-K3-MXFP4,CONNECTOR=moriio,WIDE_EP=1,xP=2,yD=2,MAD_STACK=vllm-kimi-k3,DOCKER_IMAGE_NAME=kimik3-wideep-disagg:latest \
   run_xPyD_models.slurm
 ```
 
@@ -116,19 +118,23 @@ come from `scripts/common/cluster.sh`, which detects the fabric from the adapter
 
 ## Building the Docker image
 
-No public prebuilt image ships. Every card names an image spec (a stack) and madengine
-generates the Dockerfile from it:
+No public prebuilt image ships. Every card builds a stack from
+[compat/rocm.yaml](../../compat/rocm.yaml) with the one generic Dockerfile,
+[docker/mad_stack.ubuntu.amd.Dockerfile](../../docker/mad_stack.ubuntu.amd.Dockerfile): the card's
+base image, then the stack's builds in order -- wheels where they exist, source builds at pinned
+commits otherwise ([docs/stacks.md](../../docs/stacks.md)). The card says which:
 
 ```json
-"image_spec": "${images.vllm-mori121}",
-"docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+"dockerfile": "../../docker/mad_stack",
+"dockercontext": ".",
+"docker_build_arg": {"BASE_DOCKER": "<the stack's base>", "MAD_STACK": "vllm-mori121"},
 ```
 
-| Stack | Spec | Models | Transport stack (rixl, DeepEP) |
-|-------|------|--------|--------------------------------|
-| `vllm-mori121` | [compat/images/vllm-mori121.yaml](../../compat/images/vllm-mori121.yaml) | every model above except `GLM-5.1-FP8` and the Kimi-K3 models | on |
-| `vllm-glm51` | [compat/images/vllm-glm51.yaml](../../compat/images/vllm-glm51.yaml) | `GLM-5.1-FP8` | off (MoRI-EP only) |
-| `vllm-kimi-k3` | [compat/images/vllm-kimi-k3.yaml](../../compat/images/vllm-kimi-k3.yaml) | the Kimi-K3 models | on |
+| Stack | Models | Transport stack (rixl, DeepEP) |
+|-------|--------|--------------------------------|
+| `vllm-mori121` | every model above except `GLM-5.1-FP8` and the Kimi-K3 models | on |
+| `vllm-glm51` | `GLM-5.1-FP8` | off (MoRI-EP only) |
+| `vllm-kimi-k3` | the Kimi-K3 models | on |
 
 `amd-Llama-3.3-70B-Instruct-FP8-KV` boots and benchmarks on `vllm-mori121` but answers incorrectly;
 it runs on the DeepSeek-V4 image instead. The DeepSeek-V4 models are not on a stack yet: they build
@@ -138,17 +144,16 @@ submitted with `run_wideep.sh`.
 From the MAD root:
 
 ```bash
+python3 scripts/common/stack/stack.py show vllm-mori121     # what it installs, its deltas and features
+python3 scripts/common/stack/stack.py docker vllm-mori121   # the plain docker build command
 madengine build --tags <card> --additional-context '{"docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"}}'
-madengine build --tags <card> --explain ...     # print the generated Dockerfile and the resolved plan, without building
 ```
 
-The three specs extend [compat/images/di-vllm.yaml](../../compat/images/di-vllm.yaml) (build
-prerequisites, env, cache locations, the smoke check) and select component builds authorized in
-[compat/rocm.yaml](../../compat/rocm.yaml), where each build's commit, patches and notes are kept.
-MAD ships no runtime patchers, so every fix a model needs is in its stack's builds. To change what
-a stack builds, add the build to `compat/rocm.yaml` (or reuse one) and select it in the stack's
-spec; a future model that needs other sources gets its own spec (usually a few lines extending
-`di-vllm`), not a new Dockerfile.
+The three stacks extend `vllm-di` (build prerequisites, env, cache locations, the smoke check) and
+list builds from `compat/rocm.yaml`, where each build's commit, steps and notes are kept; a build
+from a fork commit is a declared delta (`stack.py ledger`). MAD ships no runtime patchers and no
+patch files, so every fix a model needs is a commit in its stack's builds. A future model that needs
+other builds gets its own stack (usually a few lines extending `vllm-di`), not a new Dockerfile.
 
 `DeepSeek-V4-Flash-FP8` / `DeepSeek-V4-Pro-FP8` need their own image for the same
 reason, and follow the same per-model naming:
