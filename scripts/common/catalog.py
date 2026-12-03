@@ -6,8 +6,9 @@
                            (how a format is asked for), kernels (engines an image's base provides)
     compat/hardware.yaml   formats, accelerators, fabrics, scale-up fabrics, platforms
     compat/sites/*.yaml    example site profiles (one per file: `clusters.<file name>`)
-    compat/images/*.yaml   named image specs (under IMAGES_KEY), each with its `extends` chain merged
-                           in, as madengine composes them
+    compat/stacks/*.yaml   MAD's images (docs/stacks.md): under IMAGES_KEY, each stack as the builds
+                           it installs, per GPU (`components`, and `variants.<arch>` for its other GPUs)
+    compat/images/*.yaml   named madengine image specs, if any, the same way
 
 MAD_CATALOG naming a file reads that one file as the whole catalog (tests point it at a fixture).
 Standard library and PyYAML only.
@@ -84,14 +85,51 @@ def load(compat=None):
     images = _dir(os.path.join(base, "images"))
     if images:
         out[IMAGES_KEY] = {n: _flatten(images, n) for n in images}
+    stacks = _stacks(base, out)
+    if stacks:
+        out.setdefault(IMAGES_KEY, {}).update(stacks)
+    return out
+
+
+def _stack_module():
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "stack"))
+    try:
+        import stack
+    finally:
+        sys.path.pop(0)
+    return stack
+
+
+def _stacks(base, catalog):
+    """Every stack in <base>/stacks/ (or `stacks:` in a one-file catalog) in the named-image shape:
+    {base, components: the builds on its first GPU, variants: {arch: {components}} for the others}."""
+    S = _stack_module()
+    matrix = dict(catalog)
+    if os.path.isdir(os.path.join(base, "stacks")):
+        matrix["stacks"] = {**(catalog.get("stacks") or {}),
+                            **{n: v for n, v in _dir(os.path.join(base, "stacks")).items()}}
+    out = {}
+    for name, raw in (matrix.get("stacks") or {}).items():
+        if (raw or {}).get("abstract"):
+            continue
+        st = S.stack(matrix, name)
+        archs = list(st.get("base") or {})
+        sel = {a: {c: k for c, k, _ in S.items(matrix, S.stack(matrix, name, a), a)} for a in archs}
+        if not archs:
+            continue
+        out[name] = {"stack": True, "base": st["base"], "components": sel[archs[0]],
+                     "variants": {a: {"components": sel[a]} for a in archs[1:]}}
     return out
 
 
 def spec_components(spec, arch=None):
-    """{component: build key} a named spec selects (its variants.<arch> laid over it when given)."""
+    """{component: build key} an image selects (its variants.<arch> laid over it when given)."""
     comps = dict((spec or {}).get("components") or {})
     if arch:
-        comps.update(((spec or {}).get("variants") or {}).get(arch, {}).get("components") or {})
+        var = ((spec or {}).get("variants") or {}).get(arch, {}).get("components")
+        if var is not None and (spec or {}).get("stack"):
+            comps = {}                     # a stack's other GPU: exactly its own builds, not an overlay
+        comps.update(var or {})
     return {str(k): str(v) for k, v in comps.items()}
 
 
@@ -106,7 +144,11 @@ def selections(spec):
 
 
 def image_of_card(card, catalog=None):
-    """The named spec a card builds from ("image_spec": "${images.<name>}", or extending one), or None."""
+    """The image a card builds: its stack (MAD_STACK in docker_build_arg or env_vars), else the named
+    spec it names ("image_spec": "${images.<name>}", or extending one), or None."""
+    stack = (card.get("docker_build_arg") or {}).get("MAD_STACK") or (card.get("env_vars") or {}).get("MAD_STACK")
+    if stack:
+        return stack
     value = card.get("image_spec")
     if isinstance(value, dict):
         value = value.get("extends")
@@ -115,8 +157,8 @@ def image_of_card(card, catalog=None):
 
 
 def components_of_card(card, arch=None, catalog=None):
-    """MAD_IMAGE_COMPONENTS for a card built from a named spec (name=key,...), as madengine passes an
-    image_spec image's builds to the run; None for a card with a hand-written Dockerfile."""
+    """MAD_IMAGE_COMPONENTS for a card built from a stack or named spec (name=key,...): the builds its
+    image holds on that GPU; None for a card with a hand-written Dockerfile."""
     catalog = catalog if catalog is not None else load(COMPAT)
     name = image_of_card(card)
     spec = (catalog.get(IMAGES_KEY) or {}).get(name) if name else None

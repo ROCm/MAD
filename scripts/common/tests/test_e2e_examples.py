@@ -140,7 +140,7 @@ class Reproductions(unittest.TestCase):
 
 # Reproductions of a submit script rather than a card: develop runs DeepSeek-V4 through
 # run_wideep.sh (BENCH MODEL TOPO -> env -> sbatch run_xPyD_models.slurm) with its own Dockerfile;
-# the example cards run the same workload from workload files on the shared layers and an image spec.
+# the example cards run the same workload from workload files on the shared layers and a stack.
 SUBMITS = {
     ("vllm_dissag", "pyt_e2e_deepseek-v4-flash_validate"): ("validate", "dsv4fls", "ep32"),
     ("vllm_dissag", "pyt_e2e_deepseek-v4-pro_validate"): ("validate", "dsv4pro", "ep32"),
@@ -181,7 +181,7 @@ def container_env(rank):
 
 class DeepSeekV4BothPaths(unittest.TestCase):
     """DeepSeek-V4 two ways: develop's submit script and its Dockerfile, and the migrated cards
-    (workload files on the shared layers, compat/images/vllm-dsv4.yaml). Every node runs the same
+    (workload files on the shared layers, the vllm-dsv4 stack, compat/stacks/vllm-dsv4.yaml). Every node runs the same
     container and the same engine command either way (docs/context_as_code_developer_guide.md,
     "One workload, two paths: DeepSeek-V4")."""
 
@@ -207,164 +207,26 @@ class DeepSeekV4BothPaths(unittest.TestCase):
                     self.assertEqual({k: ea[k] for k in ONLY_SUBMIT_SCRIPT}, {k: str(recipe_env[k]) for k in ONLY_SUBMIT_SCRIPT})
                     self.assertEqual({k: v for k, v in ea.items() if k in eb and eb[k] != v}, {})
 
-    def test_the_image_spec_is_the_dockerfile(self):
-        """What the DeepSeek-V4 Dockerfile pins, the spec selects: the same base, router and patches."""
+    def test_the_stack_is_the_dockerfile(self):
+        """What the DeepSeek-V4 Dockerfile pins, the stack installs: the same base, router and patches."""
         dockerfile = (SCRIPTS.parent / "docker" / "vllm_disagg_gfx942_inference.dsv4.ubuntu.amd.Dockerfile").read_text()
-        spec = yaml.safe_load((SCRIPTS.parent / "compat" / "images" / "vllm-dsv4.yaml").read_text())
+        stack = yaml.safe_load((SCRIPTS.parent / "compat" / "stacks" / "vllm-dsv4.yaml").read_text())
         matrix = yaml.safe_load((SCRIPTS.parent / "compat" / "rocm.yaml").read_text())["components"]
-        self.assertIn(f"ARG BASE_IMAGE={spec['base']['gfx942']}\n", dockerfile)
+        builds = dict(ref.split() for ref in stack["components"])
+        self.assertIn(f"ARG BASE_IMAGE={stack['base']['gfx942']}\n", dockerfile)
         for name, arg in (("vllm-router", "ROUTER_REF"), ("vllm-dsv4-patches", "PATCHES_REF")):
-            commit = matrix[name][spec["components"][name]]["source"]["commit"]
+            commit = matrix[name][builds[name]]["source"]["commit"]
             self.assertIn(f"ARG {arg}={commit}\n", dockerfile)
-        self.assertIn(f"ARG PATCHES_REPO={matrix['vllm-dsv4-patches'][spec['components']['vllm-dsv4-patches']]['source']['repo']}\n",
+        self.assertIn(f"ARG PATCHES_REPO={matrix['vllm-dsv4-patches'][builds['vllm-dsv4-patches']]['source']['repo']}\n",
                       dockerfile)
-        for k, v in spec["env"].items():
+        for k, v in stack["env"].items():
             self.assertRegex(dockerfile, rf"\b{k}={v}\b")
 
 
-try:
-    from madengine.deployment.slurm_multi_env import emit_config
-    from madengine.execution import image_spec as madengine_image_spec
-    from madengine.stack.wheels import Wheel
-except ImportError:  # madengine is optional: the generalization is madengine's build step
-    emit_config = None
-
+# madengine's build can generalize a hand-built image (emit-config); it still writes an image spec over
+# compat/images, which MAD's images no longer are (they are stacks, compat/stacks/). Its tests return
+# when madengine writes stacks.
 MAD = SCRIPTS.parent
-# A Kimi-K3 image someone built with a Dockerfile of their own, on the Kimi-K3 stack's base: the
-# stack's MoRI (from source, at its commit) and FlyDSL, AITER from source at a newer commit, and a
-# vLLM wheel from the frameworks index in place of the patched source build. This is what the build's
-# probe reads -- the Python packages of the image and of its base (versions illustrative).
-KIMI_BASE = "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491"
-BASE_INFO = {"python": "3.12.11", "rocm_version": "7.1.0",
-             "packages": {"torch": "2.9.0+rocm7.1.0", "triton": "3.5.0", "numpy": "2.2.6"}}
-NEW_VLLM = "0.12.1.dev0+rocm7.1.0.g5e3f9a01"
-HAND_BUILT = {"python": "3.12.11", "rocm_version": "7.1.0", "packages": dict(
-    BASE_INFO["packages"], **{"mori": "1.2.3.dev12+gfe12a11a", "flydsl": "0.2.4",
-                              "amd-aiter": "0.1.17.dev40+g1a2b3c4d", "vllm": NEW_VLLM, "msgspec": "0.19.0"})}
-NEW_VLLM_URL = "https://rocm.frameworks.amd.com/whl-multi-arch/vllm/vllm/vllm-0.12.1.dev0-cp312-cp312-linux_x86_64.whl"
-
-
-def served(name, version):
-    """The matrix's frameworks index, as madengine's build reads it: it serves the newer vLLM, whose
-    metadata asks for a newer AITER than the working image has."""
-    if (name, version) == ("vllm", NEW_VLLM):
-        return "frameworks_vllm", Wheel(name=name, version=version, python="cp312", platform="linux_x86_64",
-                                        url=NEW_VLLM_URL, requires=["torch==2.9.0+rocm7.1.0", "amd-aiter>=0.1.18",
-                                                                    "mori", "transformers>=4.57"])
-    return None
-
-
-@unittest.skipIf(emit_config is None, "madengine not importable: the generalization runs in its build")
-class FromABuildToItsGeneralizedForm(unittest.TestCase):
-    """The build manifest is the specific instance; what the build writes beside it is the
-    generalized form: the card on the shared layers, its image as a spec over compat, and what compat
-    lacks merged into a copy of the matrix (docs/context_as_code_developer_guide.md, "From a build to the matrix")."""
-
-    def setUp(self):
-        (MAD / ".madengine").mkdir(exist_ok=True)              # where madengine writes (ignored by git)
-        self.out = Path(tempfile.mkdtemp(dir=MAD / ".madengine"))
-        self._cwd = os.getcwd()
-        os.chdir(MAD)                          # madengine builds from the MAD root
-        c = card("vllm_dissag", "pyt_e2e_kimi-k3_disagg_niah")
-        self.model = dict(c, name="vllm_dissag/" + c["name"], scripts="scripts/vllm_dissag/" + c["scripts"])
-
-    def tearDown(self):
-        os.chdir(self._cwd)
-        shutil.rmtree(self.out)
-
-    def written(self, got):
-        return yaml.safe_load(Path(got["path"]).read_text())
-
-    def test_a_card_built_from_its_spec_is_already_general(self):
-        spec = madengine_image_spec.effective_image_spec(self.model, {}, str(MAD))
-        for arch in ("gfx942", "gfx950"):
-            with self.subTest(arch=arch):
-                plan = madengine_image_spec.resolve(spec, "AMD", arch, root=str(MAD), name=self.model["name"])
-                got = emit_config(self.model, self.out, {"build_plan": plan.to_dict()})
-                d = self.written(got)
-                self.assertEqual(d["defaults"], ["../../../scripts/common/workloads/base.yaml",
-                                                 "../../../scripts/common/workloads/family/kimi-k3.yaml",
-                                                 "../../../scripts/common/workloads/bench/niah.yaml"])
-                self.assertEqual(d["model"]["env"], {"MODEL_NAME": "Kimi-K3-MXFP4", "xP": "2", "yD": "2",
-                                                     "MAD_BEST_REGISTRY": "vllm_dissag/workloads/e2e/best_known.example.jsonl"})
-                self.assertEqual(d["image"]["spec"], {"extends": "\\${images.vllm-kimi-k3}"})  # the stack itself
-                self.assertNotIn("compat", got)                                       # nothing to add
-
-    def test_a_hand_built_image_adds_what_it_proves_to_compat(self):
-        build = {"base_docker": KIMI_BASE, "image_info": HAND_BUILT, "base_info": BASE_INFO}
-        got = emit_config(self.model, self.out, build, served)
-        d = self.written(got)
-        # Placed under the stack it is closest to: the Kimi-K3 stack's MoRI (matched by the commit in
-        # its version), FlyDSL (by its version), base and native libraries are inherited; only what
-        # differs is written. torch, triton, numpy are the base's and msgspec is pip's job: none of them
-        # is the image's to record.
-        self.assertEqual(d["image"]["spec"], {
-            "extends": "\\${images.vllm-kimi-k3}",
-            "components": {"amd-aiter": "1a2b3c4d@di",                  # drafted below
-                           "vllm": NEW_VLLM + "@frameworks_vllm"}})     # new: added to the matrix below
-        unresolved = {u["component"]: u for u in d["image"]["unresolved"]}
-        aiter = unresolved["amd-aiter"]                    # a source build at a commit compat lacks
-        self.assertEqual(aiter["commit"], "1a2b3c4d")
-        [(key, entry)] = aiter["draft"].items()
-        self.assertEqual(key, "1a2b3c4d@di")
-        self.assertEqual(entry["source"]["repo"], "https://github.com/ROCm/aiter.git")
-        self.assertEqual(unresolved["vllm"]["requires"], "amd-aiter>=0.1.18")   # the working run says otherwise
-        self.assertEqual(unresolved["vllm"]["ran_with"], "amd-aiter==0.1.17.dev40+g1a2b3c4d")
-        matrix = yaml.safe_load(Path(got["compat"]).read_text())
-        new = matrix["components"]["vllm"][NEW_VLLM + "@frameworks_vllm"]
-        self.assertEqual((new["url"], new["requires"], new["python"]),
-                         (NEW_VLLM_URL, ["mori"], ["3.12"]))         # torch is the base's
-        self.assertNotIn("1a2b3c4d@di", matrix["components"]["amd-aiter"])    # a draft is confirmed by a person
-        self.assertNotIn("msgspec", matrix["components"])
-
-
-@unittest.skipIf(emit_config is None, "madengine not importable: the generalization runs in its build")
-class CompatOverTime(unittest.TestCase):
-    """docs/context_as_code_developer_guide.md, "How compat gets more accurate over time": run 1 writes what it proved,
-    its PR merges it, and run 2 on the same stack adds nothing -- its image now a spec that composes
-    into the whole stack on every GPU."""
-
-    def setUp(self):
-        (MAD / ".madengine").mkdir(exist_ok=True)
-        self.work = Path(tempfile.mkdtemp(dir=MAD / ".madengine"))      # a checkout the PR merges into
-        shutil.copytree(MAD / "compat", self.work / "compat")
-        for d in ("common", "vllm_dissag"):
-            shutil.copytree(SCRIPTS / d, self.work / "scripts" / d, symlinks=True)
-        self._cwd = os.getcwd()
-        os.chdir(self.work)
-        c = card("vllm_dissag", "pyt_e2e_kimi-k3_disagg_niah")
-        self.model = dict(c, name="vllm_dissag/" + c["name"], scripts="scripts/vllm_dissag/" + c["scripts"])
-        self.build = {"base_docker": KIMI_BASE, "image_info": HAND_BUILT, "base_info": BASE_INFO}
-
-    def tearDown(self):
-        os.chdir(self._cwd)
-        shutil.rmtree(self.work)
-
-    def test_a_merged_run_makes_the_next_one_general(self):
-        from madengine.stack import compose, generalize
-        run1 = emit_config(dict(self.model), self.work / "run1", self.build, served)
-        image = yaml.safe_load(Path(run1["path"]).read_text())["image"]
-        # The PR: the matrix the run wrote, and the drafted AITER build its author confirmed.
-        draft = next(u["draft"] for u in image["unresolved"] if u.get("draft"))
-        text = generalize.insert_builds(Path(run1["compat"]).read_text(), {"amd-aiter": draft})
-        (self.work / "compat" / "rocm.yaml").write_text(text)
-        run2 = emit_config(dict(self.model), self.work / "run2", self.build, served)
-        again = yaml.safe_load(Path(run2["path"]).read_text())["image"]
-        self.assertNotIn("compat", run2)                                  # nothing new to add
-        self.assertNotIn("unresolved", again)                             # nothing left for a person
-        spec = madengine_image_spec.effective_image_spec(
-            {"name": "next", "_fs_rel_path": "vllm_dissag",
-             "image_spec": {"extends": "${images.vllm-kimi-k3}", **{k: v for k, v in again["spec"].items()
-                                                                     if k != "extends"}}}, {}, str(self.work))
-        kimi = madengine_image_spec.named_specs(str(self.work))["vllm-kimi-k3"]
-        matrix = madengine_image_spec.load_matrix(str(self.work))
-        for arch in ("gfx942", "gfx950"):
-            with self.subTest(arch=arch):
-                got = {i["name"]: i["key"] for i in compose.compose(spec, matrix, arch)["items"]}
-                was = {i["name"]: i["key"] for i in compose.compose(kimi, matrix, arch)["items"]}
-                self.assertEqual({k: v for k, v in got.items() if was.get(k) != v},
-                                 {"amd-aiter": "1a2b3c4d@di", "vllm": NEW_VLLM + "@frameworks_vllm"})
-                self.assertEqual(set(got), set(was))                      # the whole stack: native libraries too
 
 
 class FromACardToItsExample(unittest.TestCase):
@@ -381,11 +243,12 @@ class FromACardToItsExample(unittest.TestCase):
         self.assertEqual(["../../../common/workloads/base.yaml"] + got["defaults"], example["defaults"])
         self.assertEqual(dict(got["model"]["env"], MAD_BEST_REGISTRY=example["model"]["env"]["MAD_BEST_REGISTRY"]),
                          example["model"]["env"])
-        self.assertEqual(got["image"], {"image_spec": "\\${images.vllm-kimi-k3}"})
+        self.assertEqual(got["image"]["dockerfile"], "../../docker/mad_stack")
+        self.assertEqual(got["image"]["docker_build_arg"]["MAD_STACK"], "vllm-kimi-k3")
 
 
 class PerGpuStack(unittest.TestCase):
-    """compat/images/vllm-per-gpu.yaml: composed from the stacks the matrix has, one per GPU."""
+    """compat/stacks/vllm-per-gpu.yaml: on each GPU, that GPU's validated stack."""
 
     def test_each_gpu_gets_the_stack_validated_there(self):
         sys.path.insert(0, str(SCRIPTS / "common"))
@@ -393,26 +256,23 @@ class PerGpuStack(unittest.TestCase):
         import catalog
         import recipe
         c = catalog.load()
-        demo = {"image_spec": "${images.vllm-per-gpu}"}
+        demo = {"docker_build_arg": {"MAD_STACK": "vllm-per-gpu"}}
         for arch, source in (("gfx942", "vllm-mori121"), ("gfx950", "vllm-kimi-k3")):
             with self.subTest(arch=arch):
                 self.assertEqual(catalog.components_of_card(demo, arch, c),
-                                 catalog.components_of_card({"image_spec": "${images.%s}" % source}, arch, c))
+                                 catalog.components_of_card({"docker_build_arg": {"MAD_STACK": source}}, arch, c))
         caps = recipe.engine_builds(c)["vllm@vllm-per-gpu"]
         self.assertEqual(sorted(caps), ["gfx942", "gfx950"])
 
-    @unittest.skipIf(emit_config is None, "madengine not importable: it composes the specs")
-    def test_composed_for_each_gpu_it_is_that_gpus_stack(self):
-        from madengine.stack import compose
-        specs = madengine_image_spec.named_specs(str(MAD))
-        matrix = madengine_image_spec.load_matrix(str(MAD))
+    def test_built_for_each_gpu_it_is_that_gpus_stack(self):
+        sys.path.insert(0, str(SCRIPTS / "common" / "stack"))
+        import stack as S
+        m = S.load()
         for arch, source in (("gfx942", "vllm-mori121"), ("gfx950", "vllm-kimi-k3")):
             with self.subTest(arch=arch):
-                mine, theirs = (compose._for_arch(specs[n], arch) for n in ("vllm-per-gpu", source))
-                self.assertEqual({k: v for k, v in mine.items() if k != "base"},
-                                 {k: v for k, v in theirs.items() if k != "base"})
-                self.assertEqual(compose.compose(specs["vllm-per-gpu"], matrix, arch)["base"],
-                                 compose.compose(specs[source], matrix, arch)["base"])
+                mine, theirs = S.resolve(m, "vllm-per-gpu", arch), S.resolve(m, source, arch)
+                for f in ("env.sh", "setup.sh", "packages.sh", "install.sh", "finish.sh"):
+                    self.assertEqual(mine[f].replace("vllm-per-gpu", source), theirs[f], f)
 
 
 class Examples(unittest.TestCase):

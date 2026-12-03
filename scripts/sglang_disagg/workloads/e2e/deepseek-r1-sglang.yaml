@@ -4,4 +4,4 @@
 version: 2
 defaults: [../../../common/workloads/base.yaml, ../../../common/workloads/serve/sglang-disagg-dp-ep.yaml, ../../../common/workloads/bench/sweep.yaml]
 model:
-  env: {MODEL_NAME: DeepSeek-R1, BENCHMARK_COMBINATIONS: "1024/1024"}
+  env: {MAD_STACK: sglang-disagg, MODEL_NAME: DeepSeek-R1, BENCHMARK_COMBINATIONS: "1024/1024"}

@@ -1,8 +1,12 @@
 [
     {
         "name": "pyt_vllm_disagg_nixl_deepseek-v3",
-        "image_spec": "${images.vllm-mori121}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-mori121"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -25,6 +29,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-mori121",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-V3",
             "xP": "1",
@@ -43,8 +48,12 @@
     },
     {
         "name": "pyt_vllm_disagg_nixl_deepseek-r1",
-        "image_spec": "${images.vllm-mori121}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-mori121"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -67,6 +76,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-mori121",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-R1",
             "xP": "1",
@@ -85,8 +95,12 @@
     },
     {
         "name": "pyt_vllm_disagg_nixl_deepseek-v3-5layer",
-        "image_spec": "${images.vllm-mori121}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-mori121"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -109,6 +123,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-mori121",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-V3-5layer",
             "xP": "1",
@@ -127,8 +142,12 @@
     },
     {
         "name": "pyt_vllm_disagg_nixl_llama-3.1-405b-fp8",
-        "image_spec": "${images.vllm-mori121}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-mori121"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -150,6 +169,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-mori121",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "Llama-3.1-405B-Instruct-FP8-KV",
             "xP": "1",
@@ -167,8 +187,12 @@
     },
     {
         "name": "pyt_vllm_disagg_nixl_llama-3.3-70b-fp8",
-        "image_spec": "${images.vllm-mori121}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-mori121"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -190,6 +214,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-mori121",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "amd-Llama-3.3-70B-Instruct-FP8-KV",
             "xP": "1",
@@ -207,8 +232,12 @@
     },
     {
         "name": "pyt_vllm_disagg_nixl_gpt-oss-120b",
-        "image_spec": "${images.vllm-mori121}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-mori121"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -230,6 +259,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-mori121",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "gpt-oss-120b",
             "xP": "1",
@@ -247,8 +277,12 @@
     },
     {
         "name": "pyt_vllm_disagg_mori_deepseek-v3",
-        "image_spec": "${images.vllm-mori121}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-mori121"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -270,6 +304,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-mori121",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-V3",
             "xP": "1",
@@ -288,8 +323,12 @@
     },
     {
         "name": "pyt_vllm_disagg_mori_tp_deepseek-v3",
-        "image_spec": "${images.vllm-mori121}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-mori121"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -311,6 +350,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-mori121",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-V3",
             "xP": "1",
@@ -329,8 +369,12 @@
     },
     {
         "name": "pyt_vllm_disagg_mori_deepseek-r1",
-        "image_spec": "${images.vllm-mori121}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-mori121"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -352,6 +396,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-mori121",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-R1",
             "xP": "1",
@@ -370,8 +415,12 @@
     },
     {
         "name": "pyt_vllm_disagg_mori_deepseek-v3-5layer",
-        "image_spec": "${images.vllm-mori121}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-mori121"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -393,6 +442,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-mori121",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-V3-5layer",
             "xP": "1",
@@ -411,8 +461,12 @@
     },
     {
         "name": "pyt_vllm_disagg_mori_glm-5.1-fp8",
-        "image_spec": "${images.vllm-glm51}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-dedbf6be8b1afa17a6220473b9c8c98242ac1c03@sha256:c513ec5e374842bc85b6757dac120385303cad7cbf1882907eb26f2d33b66d56",
+            "MAD_STACK": "vllm-glm51"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -434,6 +488,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-glm51",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "GLM-5.1-FP8",
             "xP": "1",
@@ -453,8 +508,12 @@
     },
     {
         "name": "pyt_vllm_disagg_mori_glm-5.1-fp8_niah",
-        "image_spec": "${images.vllm-glm51}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-dedbf6be8b1afa17a6220473b9c8c98242ac1c03@sha256:c513ec5e374842bc85b6757dac120385303cad7cbf1882907eb26f2d33b66d56",
+            "MAD_STACK": "vllm-glm51"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -477,6 +536,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-glm51",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "GLM-5.1-FP8",
             "xP": "1",
@@ -496,8 +556,12 @@
     },
     {
         "name": "pyt_vllm_disagg_deepep_deepseek-v3",
-        "image_spec": "${images.vllm-mori121}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-mori121"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -519,6 +583,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-mori121",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-V3",
             "xP": "1",
@@ -537,8 +602,12 @@
     },
     {
         "name": "pyt_vllm_disagg_deepep_deepseek-r1",
-        "image_spec": "${images.vllm-mori121}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-mori121"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -560,6 +629,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-mori121",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-R1",
             "xP": "1",
@@ -578,8 +648,12 @@
     },
     {
         "name": "pyt_vllm_disagg_deepep_deepseek-v3-5layer",
-        "image_spec": "${images.vllm-mori121}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-mori121"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -601,6 +675,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-mori121",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-V3-5layer",
             "xP": "1",
@@ -619,8 +694,12 @@
     },
     {
         "name": "pyt_vllm_disagg_mori_agentic_deepseek-v3",
-        "image_spec": "${images.vllm-mori121}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-mori121"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -643,6 +722,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-mori121",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-V3",
             "xP": "1",
@@ -662,8 +742,12 @@
     },
     {
         "name": "pyt_vllm_disagg_mori_agentic_deepseek-v3-5layer",
-        "image_spec": "${images.vllm-mori121}",
-        "docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"},
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-mori121"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -686,6 +770,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-mori121",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-V3-5layer",
             "xP": "1",
@@ -706,7 +791,12 @@
     {
         "name": "pyt_vllm_disagg_mori_kimi-k3",
         "url": "",
-        "image_spec": "${images.vllm-kimi-k3}",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-kimi-k3"
+        },
         "scripts": "run_xPyD_models.slurm",
         "data": "huggingface",
         "n_gpus": "-1",
@@ -732,6 +822,7 @@
             "time": "24:00:00"
         },
         "env_vars": {
+            "MAD_STACK": "vllm-kimi-k3",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "Kimi-K3",
             "xP": "2",
@@ -748,7 +839,12 @@
     {
         "name": "pyt_vllm_disagg_mori_kimi-k3-mxfp4",
         "url": "",
-        "image_spec": "${images.vllm-kimi-k3}",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-kimi-k3"
+        },
         "scripts": "run_xPyD_models.slurm",
         "data": "huggingface",
         "n_gpus": "-1",
@@ -774,6 +870,7 @@
             "time": "24:00:00"
         },
         "env_vars": {
+            "MAD_STACK": "vllm-kimi-k3",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "Kimi-K3-MXFP4",
             "xP": "2",
@@ -790,7 +887,12 @@
     {
         "name": "pyt_vllm_disagg_mori_kimi-k3-mxfp4_mi355x",
         "url": "",
-        "image_spec": "${images.vllm-kimi-k3}",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-kimi-k3"
+        },
         "scripts": "run_xPyD_models.slurm",
         "data": "huggingface",
         "n_gpus": "-1",
@@ -816,6 +918,7 @@
             "time": "24:00:00"
         },
         "env_vars": {
+            "MAD_STACK": "vllm-kimi-k3",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "Kimi-K3-MXFP4-MI355X",
             "MODEL_WEIGHTS_NAME": "Kimi-K3-MXFP4",
@@ -833,7 +936,12 @@
     {
         "name": "pyt_vllm_disagg_mori_kimi-k3_auto",
         "url": "",
-        "image_spec": "${images.vllm-kimi-k3}",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-kimi-k3"
+        },
         "scripts": "run_xPyD_models.slurm",
         "data": "huggingface",
         "n_gpus": "-1",
@@ -858,6 +966,7 @@
             "time": "24:00:00"
         },
         "env_vars": {
+            "MAD_STACK": "vllm-kimi-k3",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "Kimi-K3",
             "xP": "2",
@@ -873,7 +982,12 @@
     {
         "name": "pyt_vllm_disagg_mori_kimi-k3-mxfp4_auto",
         "url": "",
-        "image_spec": "${images.vllm-kimi-k3}",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-kimi-k3"
+        },
         "scripts": "run_xPyD_models.slurm",
         "data": "huggingface",
         "n_gpus": "-1",
@@ -898,6 +1012,7 @@
             "time": "24:00:00"
         },
         "env_vars": {
+            "MAD_STACK": "vllm-kimi-k3",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "Kimi-K3-MXFP4",
             "xP": "2",
@@ -913,7 +1028,12 @@
     {
         "name": "pyt_e2e_kimi-k3_disagg_niah",
         "url": "",
-        "image_spec": "${images.vllm-kimi-k3}",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-kimi-k3"
+        },
         "scripts": "run_xPyD_models.slurm",
         "data": "huggingface",
         "n_gpus": "-1",
@@ -936,6 +1056,7 @@
             "time": "06:00:00"
         },
         "env_vars": {
+            "MAD_STACK": "vllm-kimi-k3",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MAD_CONFIG": "workloads/e2e/kimi-k3-disagg-niah.yaml"
         },
@@ -944,7 +1065,12 @@
     {
         "name": "pyt_e2e_deepseek-v3_disagg_mtp",
         "url": "",
-        "image_spec": "${images.vllm-per-gpu}",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-per-gpu"
+        },
         "scripts": "run_xPyD_models.slurm",
         "data": "huggingface",
         "n_gpus": "-1",
@@ -967,6 +1093,7 @@
             "time": "06:00:00"
         },
         "env_vars": {
+            "MAD_STACK": "vllm-per-gpu",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MAD_CONFIG": "workloads/e2e/deepseek-v3-mtp.yaml"
         },
@@ -975,7 +1102,12 @@
     {
         "name": "pyt_e2e_deepseek-v3_dq",
         "url": "",
-        "image_spec": "${images.vllm-per-gpu}",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-per-gpu"
+        },
         "scripts": "run_xPyD_models.slurm",
         "data": "huggingface",
         "n_gpus": "-1",
@@ -998,6 +1130,7 @@
             "time": "06:00:00"
         },
         "env_vars": {
+            "MAD_STACK": "vllm-per-gpu",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MAD_CONFIG": "workloads/e2e/deepseek-v3-dq.yaml"
         },
@@ -1006,7 +1139,12 @@
     {
         "name": "pyt_e2e_kimi-k3_helios",
         "url": "",
-        "image_spec": "${images.vllm-kimi-k3}",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-kimi-k3"
+        },
         "scripts": "run_xPyD_models.slurm",
         "data": "huggingface",
         "n_gpus": "-1",
@@ -1029,6 +1167,7 @@
             "time": "06:00:00"
         },
         "env_vars": {
+            "MAD_STACK": "vllm-kimi-k3",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MAD_CONFIG": "workloads/e2e/kimi-k3-helios.yaml"
         },
@@ -1036,8 +1175,11 @@
     },
     {
         "name": "pyt_e2e_llama-3.1-405b_disagg",
-        "image_spec": "${images.vllm-mori121}",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
         "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-mori121",
             "MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"
         },
         "scripts": "run_xPyD_models.slurm",
@@ -1053,11 +1195,13 @@
             "reproduction"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-mori121",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MAD_CONFIG": "workloads/e2e/llama-405b-disagg.yaml"
         },
@@ -1071,7 +1215,12 @@
     {
         "name": "pyt_e2e_deepseek-v4-flash_validate",
         "url": "",
-        "image_spec": "${images.vllm-dsv4}",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "vllm/vllm-openai-rocm:nightly-rocm72-83c078d955cd6e0c63d3b12abe669c8de936a370",
+            "MAD_STACK": "vllm-dsv4"
+        },
         "scripts": "run_xPyD_models.slurm",
         "data": "huggingface",
         "n_gpus": "-1",
@@ -1095,6 +1244,7 @@
             "time": "08:00:00"
         },
         "env_vars": {
+            "MAD_STACK": "vllm-dsv4",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MAD_CONFIG": "workloads/e2e/deepseek-v4-flash-validate.yaml"
         },
@@ -1103,7 +1253,12 @@
     {
         "name": "pyt_e2e_deepseek-v4-pro_validate",
         "url": "",
-        "image_spec": "${images.vllm-dsv4}",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "vllm/vllm-openai-rocm:nightly-rocm72-83c078d955cd6e0c63d3b12abe669c8de936a370",
+            "MAD_STACK": "vllm-dsv4"
+        },
         "scripts": "run_xPyD_models.slurm",
         "data": "huggingface",
         "n_gpus": "-1",
@@ -1127,6 +1282,7 @@
             "time": "08:00:00"
         },
         "env_vars": {
+            "MAD_STACK": "vllm-dsv4",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MAD_CONFIG": "workloads/e2e/deepseek-v4-pro-validate.yaml"
         },

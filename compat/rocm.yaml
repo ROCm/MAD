@@ -1,9 +1,10 @@
 # Compatibility matrix: the ROCm capabilities MAD authorizes.
 #
-# A workload's scripts/<dir>/image_spec.yaml selects from this file; what a spec
-# selects is what that workload is locked to. madengine adds every build a
-# selection requires (requires:), orders all of them so each installs after what
-# it requires, and fails before building if a requirement has no authorized build.
+# MAD's stacks (compat/stacks/) install builds from this file. madengine reads it
+# too: a workload's scripts/<dir>/image_spec.yaml selects from it, and madengine
+# adds every build a selection requires (requires:), orders them so each installs
+# after what it requires, and fails before building if a requirement has no
+# authorized build.
 #
 # Component builds are keyed "<version>@<origin>": the same version can exist as
 # different builds, one per framework stack, and each is a separate capability.
@@ -12,15 +13,14 @@
 # becomes the target (TheRock "device-all" when unknown). Shell variables in
 # source steps are written $VAR, or \${VAR:-default}: ${...} is interpolation.
 #
-# A source build may carry patches (files under docker/patches/, each with its
-# sha256 and upstream status), applied after the checkout: a stack pinned to
-# upstream commits plus changes not merged yet. A build may also say what it
-# runs on each GPU (capabilities: formats run and converted), which MAD's recipe
-# check reads, and the fork commit its patches reproduce (fork_commit).
+# MAD holds no patch files: a change not merged upstream yet is built from the
+# commit that carries it (any fork) and declared under `deltas` below; MAD's
+# stack check fails on a build with `patches`. A build may also say what it runs
+# on each GPU (capabilities: formats run and converted), which MAD's recipe check
+# reads.
 #
-# Specs several workloads share are named: compat/images/<name>.yaml, reached
-# from a card as ${images.<name>} (madengine), e.g.
-#   "image_spec": {"extends": "${images.<name>}", "gpu_arch": "gfx950"}
+# MAD's own images are stacks (compat/stacks/, docs/stacks.md): a base image plus
+# builds from here, built with one generic Dockerfile and no madengine.
 #
 # Index locations: https://github.com/ROCm/TheRock/blob/main/RELEASES.md and
 # docs/packaging/legacy_multi_arch_releases.md; frameworks wheels from
@@ -105,21 +105,16 @@ components:
       - pip install --no-deps /tmp/amd_aiter-0.1.16.post3+rocm7.2.manylinux.2.28-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl && rm -f /tmp/amd_aiter-0.1.16.post3+rocm7.2.manylinux.2.28-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
       - rm -rf /opt/vllm_cache/aiter_jit /root/.aiter
       note: the AITER release wheel
-    1d872fa0+a511bf4b@di:
+    624e4358@glm51:
       source:
-        repo: https://github.com/ROCm/aiter.git
-        commit: 1d872fa07aadfcbb199851fe17e6822efaceca61
+        repo: https://github.com/raviguptaamd/aiter.git
+        commit: 624e43586bbdb33617812ff1de5abce83d42db65
         path: /tmp/aiter-src
         steps:
         - pip uninstall -y amd_aiter amd-aiter aiter 2>/dev/null || true
         - pip install --no-build-isolation --no-deps -v .
         - cd / && rm -rf /tmp/aiter-src /opt/vllm_cache/aiter_jit /root/.aiter
-        patches:
-        - file: aiter/gqa64.patch
-          sha256: b0e2e63f6164e88326482384bca99d3aaa0aee77a9a05fa83f9fa17c8469981e
-          upstream: ROCm/aiter#4957
-      note: AITER with ROCm/aiter#4957 (gqa64). Carried as a patch on upstream until it is merged there.
-      fork_commit: 624e43586bbdb33617812ff1de5abce83d42db65
+      note: Built from the commit that carries the change (see deltas). AITER with ROCm/aiter#4957 (gqa64)
 
   flash-attn:
     "2.8.3@frameworks-vllm":
@@ -141,15 +136,15 @@ components:
       exclude:
         - name: amd-quark
           reason: vllm pins amd-quark==0.12.post1, whose only build requires python <3.14, and this vllm exists only for cp314; Quark-quantized models fail until a 3.14-compatible amd-quark is published
-    9a7ae4b8+cd0d2656@di:
+
+  # KV-cache transfer backends, built from source on the SGLang ROCm 10 image
+  # (see scripts/kvcache_transfer_bench/image_spec.yaml).
+    862bfd8c@k3:
       source:
-        repo: https://github.com/vllm-project/vllm.git
-        commit: 9a7ae4b80866a322678ece31ca2854d9a174ab8d
+        repo: https://github.com/raviguptaamd/vllm.git
+        commit: 862bfd8ca4db78b9cbcbcf9ec6013638e3ae6543
+        submodules: false
         path: /tmp/vllm-src
-        patches:
-        - file: vllm/kimi-k3.patch
-          sha256: 7ef5cb0607311bb37fe0f9a7ee9ba0c5b9857ec2b78f965bbb68ea7e9f6df26c
-          upstream: not yet proposed upstream
         steps:
         - pip uninstall -y vllm 2>/dev/null || true
         - pip install --no-deps --no-build-isolation -v .
@@ -157,8 +152,7 @@ components:
       requires:
       - mori
       - amd-aiter
-      note: vLLM for Kimi-K3. Carried as a patch on upstream.
-      fork_commit: 862bfd8ca4db78b9cbcbcf9ec6013638e3ae6543
+      note: Built from the commit that carries the change (see deltas). vLLM for Kimi-K3
       capabilities:
         gfx942:
           weights:
@@ -191,15 +185,12 @@ components:
           placement:
           - hbm
           evidence: Kimi-K3-MXFP4-MI355X (bring-up recipe, not validated)
-    dccb412e+5ebb40fa@di:
+    1ba8a2a9@wide-ep:
       source:
-        repo: https://github.com/vllm-project/vllm.git
-        commit: dccb412e2c72a0c147166c14b25c01f045a74163
+        repo: https://github.com/shikamd123/vllm.git
+        commit: 1ba8a2a905a4dac96f74a6f0fba8f39ef8e94a31
+        submodules: false
         path: /tmp/vllm-src
-        patches:
-        - file: vllm/wide-ep-write-0629.patch
-          sha256: 34c0379e4d8c8b332f1d34548c12fffe9d4b68d217ebe2138ea37afe79b4408d
-          upstream: not yet proposed upstream
         steps:
         - pip uninstall -y vllm 2>/dev/null || true
         - pip install --no-deps --no-build-isolation -v .
@@ -207,8 +198,7 @@ components:
       requires:
       - mori
       - amd-aiter
-      note: 'Wide-EP multi-pod PD WRITE mode with the MoRIIO disagg fixes (#39276 notify, #41751 LL split, DP-rank hash-failsafe) native. Branch tip on 2026-11-03 (last commit 2026-06-26). Carried as a patch on upstream until it is merged there.'
-      fork_commit: 1ba8a2a905a4dac96f74a6f0fba8f39ef8e94a31
+      note: 'Built from the commit that carries the change (see deltas). Wide-EP multi-pod PD WRITE mode with the MoRIIO disagg fixes (#39276 notify, #41751 LL split, DP-rank hash-failsafe) native. Branch tip on 2026-11-03 (last commit 2026-06-26)'
       capabilities:
         gfx942:
           weights:
@@ -223,15 +213,12 @@ components:
           placement:
           - hbm
           evidence: DeepSeek-V3/R1 and Llama FP8 disagg cards on MI300X
-    d626108b+e055be85@di:
+    094820b5@glm51:
       source:
-        repo: https://github.com/vllm-project/vllm.git
-        commit: d626108b1841888ec90aced33367149a6bbc7e4b
+        repo: https://github.com/raviguptaamd/vllm.git
+        commit: 094820b5deeb1b93733586ca8942589e385a25dc
+        submodules: false
         path: /tmp/vllm-src
-        patches:
-        - file: vllm/glm51.patch
-          sha256: 7592968bd9d0b56f989f084f912b25eaaf29958d6334541f1ad691127f6ca993
-          upstream: not yet proposed upstream
         steps:
         - pip uninstall -y vllm 2>/dev/null || true
         - pip install --no-deps --no-build-isolation -v .
@@ -239,8 +226,7 @@ components:
       requires:
       - mori
       - amd-aiter
-      note: vLLM for GLM-5.1 disaggregated serving. Carried as a patch on upstream.
-      fork_commit: 094820b5deeb1b93733586ca8942589e385a25dc
+      note: Built from the commit that carries the change (see deltas). vLLM for GLM-5.1 disaggregated serving
       capabilities:
         gfx942:
           weights:
@@ -255,9 +241,6 @@ components:
           placement:
           - hbm
           evidence: GLM-5.1-FP8 2P/2D and 4P/4D on MI300X
-
-  # KV-cache transfer backends, built from source on the SGLang ROCm 10 image
-  # (see scripts/kvcache_transfer_bench/image_spec.yaml).
   mori:
     "1.2.3.post1@kvcache":
       source:
@@ -348,6 +331,7 @@ components:
       source:
         repo: https://github.com/ROCm/ucx.git
         commit: da3fac2afcb55df7605f619ee19b37f4505bd4e4
+        submodules: false
         path: /tmp/ucx
         steps:
         - ./autogen.sh
@@ -404,6 +388,8 @@ components:
           - mkdir -p /usr/local/bin/etcd && tar -xf /tmp/etcd.tar.gz -C /usr/local/bin/etcd --strip-components=1 && rm /tmp/etcd.tar.gz
       note: v1.4.1 plus ai-dynamo/nixl#2191 (ROCm fix, not in v1.4.1). Replaces any NIXL the base ships.
 
+  # Distributed-inference builds the stacks in compat/stacks/ select (scripts/vllm_dissag, sglang_disagg,
+  # vllm_multinode). A build from a fork commit is a delta (see deltas:).
   flydsl:
     0.2.4@di:
       run:
@@ -419,23 +405,19 @@ components:
       note: flydsl as AITER's builds expect it (installed after AITER)
 
   vllm-router:
-    1d10e71f+0cc1c443@di:
+    82dc9811@di:
       source:
-        repo: https://github.com/vllm-project/router.git
-        commit: 1d10e71fb7bb4c0adc9f2c16ec77bf5dd4aa1586
+        repo: https://github.com/raviguptaamd/router.git
+        commit: 82dc9811af17412e6e24b5942a5486bc502df23a
+        submodules: false
         path: /tmp/vllm-router-src
-        patches:
-        - file: router/dp-rank-kv-notify.patch
-          sha256: 700999a11441744b622365cc69f62145f85f643c5f8c950950700d97e5da747e
-          upstream: vllm-project/router#181
         steps:
         - command -v cargo >/dev/null 2>&1 || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.88.0
         - export PATH=/root/.cargo/bin:$PATH
         - cargo build --release
         - install -m 755 target/release/vllm-router /usr/local/bin/vllm-router
         - cd / && rm -rf /tmp/vllm-router-src
-      note: vllm-router with DP-rank round-robin (11841c0d) and the 2P2D KV-notify fix (remote_dp_rank_override + remote_dp_size); without the latter 2P2D EP=16 wedges with 'remote blocks never arrived'. Carried as a patch on upstream until it is merged there.
-      fork_commit: 82dc9811af17412e6e24b5942a5486bc502df23a
+      note: Built from the commit that carries the change (see deltas). vllm-router with DP-rank round-robin (11841c0d) and the 2P2D KV-notify fix (remote_dp_rank_override + remote_dp_size); without the latter 2P2D EP=16 wedges with 'remote blocks never arrived'
 
     37b37a43@dsv4:
       source:
@@ -480,6 +462,7 @@ components:
       source:
         repo: https://github.com/ROCm/RIXL.git
         commit: f33a5599400eb8da47ecdad20111ccb35b41a709
+        submodules: false
         path: /tmp/RIXL
         steps:
         - meson setup build/ --prefix=/usr/local/RIXL/install -Ducx_path=/usr/local/ucx/ -Ddisable_gds_backend=true -Dcudapath_inc=/opt/rocm/include -Dcudapath_lib=/opt/rocm/lib
@@ -507,6 +490,7 @@ components:
       source:
         repo: https://github.com/ROCm/DeepEP.git
         commit: 0f63d3e97f0e43b47926179d7f3f304b3bc9554e
+        submodules: false
         path: /tmp/DeepEP
         steps:
         - PYTORCH_ROCM_ARCH={gpu_arch} CFLAGS='-O3 -fPIC' CXXFLAGS='-O3 -fPIC --offload-arch={gpu_arch}' HIP_CXX_FLAGS='-O3 -fPIC' python3 setup.py --variant rocm --nic cx7 build develop
@@ -590,3 +574,66 @@ engines:
       modules: --lora-paths
       max_loras: --max-loras-per-batch
       max_rank: --max-lora-rank
+
+# =============================================================================================
+# MAD stacks: what MAD's own images are, one file each in compat/stacks/<name>.yaml (the file name
+# is the stack name, MAD_STACK). A stack keeps its workload's base image and installs on it, in
+# order, builds from `components` above; it is built with the one generic Dockerfile,
+# docker/mad_stack.ubuntu.amd.Dockerfile. The builds, their deltas and the features stay here,
+# shared by every stack. See compat/stacks/README.md and docs/stacks.md.
+# =============================================================================================
+
+# Owners whose repositories count as upstream or a project organization. A build from any other
+# owner's repository is a personal fork: allowed (engineers on other teams carry fixes there first),
+# never anonymous -- `stack.py ledger` lists it and every one needs a delta.
+organizations: [vllm-project, ROCm, ROCmSoftwarePlatform, AMD-AGI, ai-dynamo, pytorch, sgl-project,
+                openucx, Dao-AILab, kvcache-ai, triton-lang, deepseek-ai, google]
+
+# Deltas: every build that is not upstream's, keyed "<component> <build>": why it exists, the upstream
+# PR that carries it (or "not yet proposed upstream"), and what retires it. Where it lives (upstream,
+# organization, personal fork) is read from its repository.
+deltas:
+  amd-aiter 624e4358@glm51:
+    why: AITER with the gqa64 fix GLM-5.1 needs
+    upstream: ROCm/aiter#4957
+    retires_when: an AITER release with ROCm/aiter#4957
+  vllm 862bfd8c@k3:
+    why: Kimi-K3 serving (KDA gather OOB guard and others), one commit on upstream 9a7ae4b8
+    upstream: not yet proposed upstream
+    retires_when: a vLLM release that carries the Kimi-K3 changes
+  vllm 1ba8a2a9@wide-ep:
+    why: "Wide-EP multi-pod PD WRITE mode with the MoRI-IO disagg fixes (#39276 notify, #41751 LL split,
+      DP-rank hash failsafe)"
+    upstream: not yet proposed upstream
+    retires_when: a vLLM release with Wide-EP WRITE mode
+  vllm 094820b5@glm51:
+    why: vLLM for GLM-5.1 disaggregated serving
+    upstream: not yet proposed upstream
+    retires_when: a vLLM release that carries the GLM-5.1 changes
+  vllm-dsv4-patches 64fe5a00@dsv4:
+    why: the four DeepSeek-V4 fixes, baked by their own bake.sh into the base's installed vLLM (83c078d)
+      -- SWA MLA bounded_replay drop, MoRI dispatch trim, the MoRI-IO DSV4 attention-backend fix and
+      the mixed-block-size fix -- kept on a vLLM branch cut from 83c078d so they are tested against
+      exactly that tree
+    upstream: vllm-project/vllm#63411, vllm-project/vllm#63412, vllm-project/vllm#62311 (the
+      mixed-block-size fix not yet proposed)
+    retires_when: each fix reaches the base nightly; then the build drops it
+  vllm-router 82dc9811@di:
+    why: DP-rank round-robin and the 2P2D KV-notify fix (remote_dp_rank_override + remote_dp_size);
+      without it 2P2D EP=16 wedges with "remote blocks never arrived"
+    upstream: vllm-project/router#181
+    retires_when: a vllm-router release with vllm-project/router#181
+
+# Features: what an image can do, one rule per feature. A stack has a feature when one of its builds
+# matches: `builds` (exact "<component> <build>", for a change carried before a release) or `min` (the
+# build's version is at least this; versions are read from the build key at plan time and from the
+# installed packages in the image). Launchers branch on features (MAD_STACK_FEATURES), never on model
+# names.
+features:
+  moriio.config_peer_hosts:
+    why: the MoRI-IO connector reads remote_hosts / remote_dp_size_local from kv_connector_extra_config,
+      so DP ranks on child nodes are reachable with a stock router (vllm-project/vllm#65098)
+    min: {vllm: "0.34.0rc1.dev571"}
+  router.moriio_dp_size:
+    why: vllm-router takes --moriio-dp-size and remote_dp_rank_override (vllm-project/router#181)
+    builds: ["vllm-router 82dc9811@di"]

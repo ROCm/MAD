@@ -20,8 +20,9 @@ This is unchanged:
 
 ```json
 {"name": "pyt_vllm_disagg_mori_deepseek-v3", "scripts": "run_xPyD_models.slurm",
- "image_spec": "${images.vllm-mori121}",
- "env_vars": {"MODEL_NAME": "DeepSeek-V3", "xP": "1", "yD": "1"}, ...}
+ "dockerfile": "../../docker/mad_stack", "dockercontext": ".",
+ "docker_build_arg": {"BASE_DOCKER": "<the stack's base>", "MAD_STACK": "vllm-mori121"},
+ "env_vars": {"MAD_STACK": "vllm-mori121", "MODEL_NAME": "DeepSeek-V3", "xP": "1", "yD": "1"}, ...}
 ```
 
 ```yaml
@@ -109,16 +110,17 @@ model:
 [context_as_code_developer_guide.md](context_as_code_developer_guide.md) has nine worked examples; the ones marked *reproduction* run exactly what
 an existing card runs, the ones marked *demo* show a mechanism.
 
-**An image described, not written.** Keep building your image your way (a Dockerfile). Once a
-run with it works, the build generalizes it: the image is placed under the named stack it is
-closest to (`extends: ${images.<stack>}` and only what differs), and what it proved is added to
-`compat/rocm.yaml`, the dependency state of what works together
-([context_as_code_developer_guide.md](context_as_code_developer_guide.md#from-a-build-to-the-matrix)). A card can then select an image
-spec composed from those authorized builds instead of a Dockerfile (a folder's `image_spec.yaml`,
-or a shared one in `compat/images/`):
+**An image described, not written.** A distributed-inference card does not get a Dockerfile of
+its own: it names a stack, one small file in `compat/stacks/` (the base per GPU and the builds to
+install on it, in order), built with the one generic Dockerfile. A model that needs other builds
+gets a new stack, usually `extends:` an existing one and listing what differs; the builds live in
+`compat/rocm.yaml`, the dependency state of what works together ([stacks.md](stacks.md)):
 
-```json
-"image_spec": {"extends": "${image_spec}", "gpu_arch": "gfx950"}
+```yaml
+# compat/stacks/vllm-glm51.yaml
+extends: vllm-di
+base: {gfx942: rocm/vllm-dev:ci_base-dedbf6be...@sha256:...}
+components: [mori 624002c8@di, amd-aiter 624e4358@glm51, flydsl 0.3.1@di, vllm 094820b5@glm51, vllm-router 82dc9811@di]
 ```
 
 **The best-known configuration.** A recorded best configuration for the model, platform and
@@ -142,7 +144,7 @@ What platform and CI owners maintain, and runs read on their own:
 |---|---|
 | Software matrix, engine builds and what each runs per GPU | `compat/rocm.yaml` |
 | GPUs, fabrics, node platforms | `compat/hardware.yaml` |
-| Shared image specs | `compat/images/` |
+| Stacks (what each image installs on its base) | `compat/stacks/` |
 | Example sites | `compat/sites/` (a site keeps its own outside the repository: `MAD_CLUSTER_FILE`) |
 | Topology specs | `scripts/common/topology/specs/` |
 | Best-known configurations | `scripts/common/perf/best_known.jsonl` |

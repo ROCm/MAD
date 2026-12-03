@@ -51,7 +51,7 @@ verdict  launcher_verdict -> cluster_job_verdict (cluster.sh), on rank 0
 
 | Step | What happens | Implemented in | Details |
 |---|---|---|---|
-| Card and environment | The card names the launcher, node count, image (its image spec) and `env_vars`. madengine generates a wrapper that exports them and runs the launcher with `bash`; under plain `sbatch` you export them yourself. | `scripts/<launcher>/models.json` | [multinode-overview.md](multinode-overview.md#how-madengine-runs-a-launcher-slurm_multi), [configuration.md](configuration.md#1-the-model-card) |
+| Card and environment | The card names the launcher, node count, image (its base and stack) and `env_vars`. madengine generates a wrapper that exports them and runs the launcher with `bash`; under plain `sbatch` you export them yourself. | `scripts/<launcher>/models.json` | [multinode-overview.md](multinode-overview.md#how-madengine-runs-a-launcher-slurm_multi), [configuration.md](configuration.md#1-the-model-card) |
 | Launcher | One batch script per workload. It finds its own directory (also when `sbatch` runs a spooled copy), validates the model and topology, and drives the steps below. | `scripts/vllm_dissag/run_xPyD_models.slurm`, `scripts/sglang_disagg/run_xPyD_models.slurm`, `scripts/vllm_multinode/run_multinode.slurm` | [vllm-disagg.md](vllm-disagg.md#architecture-at-a-glance), [sglang-disagg.md](sglang-disagg.md#how-a-run-works) |
 | Configuration layers | `config_begin` records every name set at submit time before anything else runs; each later layer is labelled as it is applied. Order, weakest first: site (`cluster.sh`) < connector `.env` < recipe (`models.yaml` `env:`) < topology spec < workload file (`MAD_CONFIG`, read by MAD itself when madengine did not) < submit time. A workload file may also replace the recipe file, the connector `.env` files and the topology spec (`recipes:`, `connectors:`, `topology:`), so one file holds a card's whole configuration; `config/emit.py` generates it from any card. madengine says where each submitted value came from in `MAD_ENV_SOURCES`. | `scripts/common/config/layers.sh` | [configuration.md](configuration.md#precedence) |
 | Topology spec | With `MAD_TOPOLOGY` naming a JSON spec, the launcher's own settings (`xP`, `yD`, `WIDE_EP`, `EP_TP_SIZE`, `TP_SIZE`, `PP_SIZE`, `ROUTER_NODE`, ...) are set from it before the defaults; a setting also given directly must agree. A `router` role (`ROUTER_NODE=1`) puts the router and the benchmark client on a node of their own after decode. | `scripts/common/topology/apply.sh`, `scripts/common/topology/topology.py`, examples in `scripts/common/topology/specs/` | [configuration.md](configuration.md#topology-spec-files) |
@@ -81,44 +81,47 @@ launcher applies no recipe `env:` block (SGLang recipes have none); its containe
 
 ## How an image is built
 
-The distributed-inference images have no hand-written Dockerfile. Each stack is a named **image spec** over the compatibility
-matrix, and madengine generates the Dockerfile from it:
+Every distributed-inference image is built by one generic Dockerfile from a **stack**
+([stacks.md](stacks.md)):
 
 ```
-card: "image_spec": "${images.<stack>}"   (optionally docker_build_arg.MAD_SYSTEM_GPU_ARCHITECTURE)
-  |  compat/images/<stack>.yaml: a base per GPU architecture (by digest) and the component builds
-  |  it selects; the vLLM stacks extend compat/images/di-vllm.yaml
+card: "dockerfile": "../../docker/mad_stack", "dockercontext": ".",
+      docker_build_arg {BASE_DOCKER (per GPU when they differ), MAD_STACK}, env_vars.MAD_STACK
+  |
   v
-compat/rocm.yaml (components:): each selected build authorized at its upstream commit, with its
-  |  patches from docker/patches/ (digest-checked when applied); a build missing there stops
-  |  the build before it starts
+compat/stacks/<MAD_STACK>.yaml: the base per GPU and the builds to install on it, in order
+  |  (extends / variants), with env, setup and finish checks
   v
-.madengine/build/ generated Dockerfile: the spec's base for this architecture, one layer per
-  |  component in dependency order, build context ./docker; ends with the spec's smoke check (finish)
+compat/rocm.yaml components: each build -- a wheel, an index requirement, or a source build at a
+  |  pinned commit with its steps; a fork commit is declared under deltas
   v
-image  /opt/mad/build_info.json (the installed stack); the build manifest records build_plan
+docker/mad_stack.ubuntu.amd.Dockerfile: resolve stage (scripts/common/stack/stack.py resolve,
+  |  refuses another base) -> setup, packages, components in order, finish
+  v
+image  /opt/mad/stack/*.sh (what was run) and /opt/mad/stack.json (builds, deltas, features,
+       installed versions)
 ```
 
-| Stack | Spec | Used by |
-|---|---|---|
-| `vllm-mori121` | [`compat/images/vllm-mori121.yaml`](../compat/images/vllm-mori121.yaml) | The vLLM disaggregated cards except GLM-5.1 and Kimi-K3 |
-| `vllm-glm51` | [`compat/images/vllm-glm51.yaml`](../compat/images/vllm-glm51.yaml) | The GLM-5.1 cards |
-| `vllm-kimi-k3` | [`compat/images/vllm-kimi-k3.yaml`](../compat/images/vllm-kimi-k3.yaml) | Every Kimi-K3 vLLM multinode card, disaggregated and colocated |
-| `sglang-disagg` | [`compat/images/sglang-disagg.yaml`](../compat/images/sglang-disagg.yaml) | The SGLang disaggregated cards |
+| Stack | Used by |
+|---|---|
+| `vllm-mori121` | The vLLM disaggregated cards except GLM-5.1 and Kimi-K3 |
+| `vllm-glm51` | The GLM-5.1 cards |
+| `vllm-kimi-k3` | Every Kimi-K3 vLLM multinode card, disaggregated and colocated |
+| `sglang-disagg` | The SGLang disaggregated cards |
+| `vllm-per-gpu` | The end-to-end examples that run on either GPU: `vllm-mori121` on gfx942, `vllm-kimi-k3` on gfx950 (`gpu_stacks`) |
+| `vllm-dsv4` | The DeepSeek-V4 cards: the upstream vLLM ROCm nightly as base, vllm-router and the DeepSeek-V4 fixes baked in |
 
-Build by hand, from the MAD root:
+Build by hand, from the MAD root (`stack.py docker` prints the plain `docker build` command with the
+stack's base), or through madengine with the card:
 
 ```bash
+python3 scripts/common/stack/stack.py docker <stack> --arch gfx942
 madengine build --tags <card> --additional-context '{"docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"}}'
-madengine build --tags <card> --explain ...     # print the generated Dockerfile and the resolved plan, without building
 ```
 
 The image carries no recipe, tuning or platform environment: those are applied at launch from
-`models.yaml` and the connector `.env` files. To change what a stack builds (another MoRI or vLLM
-commit, another base), add the build to `compat/rocm.yaml` (or reuse one) and select it in the
-stack's `compat/images/<stack>.yaml`. The matrix's header comment documents its keys, and each
-build carries a note on why it is pinned and what its patches wait on upstream; the spec format
-is in madengine's `docs/configuration.md` (section "Declarative Image Spec (image_spec)").
+`models.yaml` and the connector `.env` files. At launch, the stack's features (`stack.py features`)
+reach the role scripts as `MAD_STACK_FEATURES`; they branch on features, not model names.
 
 ## What a recipe needs from the hardware
 
@@ -153,9 +156,9 @@ The capability catalog is `compat/` (read as one by `scripts/common/catalog.py`)
 
 | File | Holds |
 |---|---|
-| `compat/rocm.yaml` | the image-spec matrix (#295): ROCm releases, indexes, authorized component builds -- an engine build with the `capabilities` it has per GPU (the weight, activation and KV-cache formats it runs, the conversions it makes, where weights may live); `kernels` for engines an image's base provides; `engines` (the arguments and variables that select a format) |
+| `compat/rocm.yaml` | the compatibility matrix: ROCm releases, indexes, component builds (what the stacks install; a fork build is declared under `deltas`) -- an engine build with the `capabilities` it has per GPU (the weight, activation and KV-cache formats it runs, the conversions it makes, where weights may live); `kernels` for engines an image's base provides; `engines` (the arguments and variables that select a format) |
 | `compat/hardware.yaml` | `formats`; `accelerators` (what each GPU's matrix cores compute on, memory, wave size, scale-up domain); fabrics; scale-up fabrics; platforms |
-| `compat/images/*.yaml` | shared image specs, reached as `${images.<name>}`; the recipe check names an image's engine build `<engine>@<image>` |
+| `compat/stacks/*.yaml` | the stacks (one per image: its base per GPU and the builds it installs); the recipe check names an image's engine build `<engine>@<stack>` |
 | `compat/sites/*.yaml` | example site profiles (`MAD_CLUSTER`) |
 
 Nothing absent from the catalog is assumed.
@@ -189,7 +192,7 @@ python3 scripts/common/recipe/recipe.py validate      # the catalog's own refere
 
 Every vLLM and SGLang recipe declares its roles, except gpt-oss-120b (whose MXFP4 support in
 the v1.2.1 vLLM build on gfx942 is not yet recorded in the catalog). The tests require each
-card's recipe to resolve, with the engine build of the card's image spec, on exactly the GPUs the
+card's recipe to resolve, with the engine build of the card's stack, on exactly the GPUs the
 card runs on.
 
 The launchers run the same check right after the GPU-architecture gate
@@ -362,7 +365,7 @@ whose weights do not fit. It ignores overlap and kernels: it ranks, it does not 
 exist, `perf/calibration.yaml` (per platform: `efficiency`, measured / modelled) corrects it.
 
 `scripts/common/perf/registry.py` records measured runs (model, platform, launcher, the card's
-shape, image (the named spec), serving type, SLO, accuracy, throughput, what reproduces them, and `apply`: the
+shape, image (its stack), serving type, SLO, accuracy, throughput, what reproduces them, and `apply`: the
 recipe keys that made them). `best` returns the highest throughput meeting its SLO and an accuracy
 floor; `promote` copies it into `scripts/common/perf/best_known.jsonl`.
 
@@ -406,6 +409,6 @@ None of these need GPUs; run them from the MAD root. The full list is in
 | Node program | `bash scripts/common/tests/node_lib_assert.sh` |
 | Site fabric, platform | `bash scripts/common/tests/cluster_fabric_assert.sh`, `bash scripts/common/tests/platform_assert.sh` |
 | Kubernetes | `python3 -m unittest discover -s scripts/common/k8s/tests` |
-| Image specs | `madengine build --tags <card> --explain`: the spec composes against the matrix |
+| Stacks | `python3 scripts/common/stack/stack.py check`; `python3 -m unittest discover -s scripts/common/stack/tests` |
 | Performance model, registry | `python3 -m unittest discover -s scripts/common/perf/tests` |
 | Recipe roles, variants, capability catalog | `python3 scripts/common/recipe/recipe.py validate`; `python3 -m unittest discover -s scripts/common/recipe/tests`; `bash scripts/common/tests/recipe_check_assert.sh` |

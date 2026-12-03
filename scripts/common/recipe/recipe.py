@@ -55,7 +55,7 @@ NEEDS = ("weights", "activations", "kv_cache")
 sys.path.insert(0, os.path.join(HERE, ".."))
 import catalog as _catalog  # noqa: E402  (scripts/common/catalog.py: compat/ as one dict)
 
-IMAGES_KEY = _catalog.IMAGES_KEY      # the named image specs (compat/images)
+IMAGES_KEY = _catalog.IMAGES_KEY      # the images: stacks (compat/stacks) and any named madengine specs
 
 
 def load_catalog(path=CATALOG):
@@ -66,8 +66,8 @@ def load_catalog(path=CATALOG):
 def engine_builds(catalog):
     """{build: {arch: capabilities}}: every engine build that states what it runs.
 
-    An image built from a named spec (compat/images/<image>.yaml) that selects an engine build
-    with `capabilities` in the matrix is <engine>@<image> (e.g. vllm@vllm-kimi-k3); a matrix build with capabilities that no named spec selects is <component>=<key>;
+    An image built from a stack (compat/stacks/<image>.yaml) that installs an engine build
+    with `capabilities` in the matrix is <engine>@<image> (e.g. vllm@vllm-kimi-k3); a matrix build with capabilities that no stack installs is <component>=<key>;
     an engine the image's base provides keeps its entry in `kernels` (<engine>@<image>)."""
     out = dict(catalog.get("kernels") or {})
     comps = catalog.get("components") or {}
@@ -115,7 +115,7 @@ def build_of_components(catalog, components, engine):
                 return f"{name}@{image}"
         if f"{name}={key}" in builds:
             return f"{name}={key}"
-    # An engine the image's base provides: the named spec whose builds the image holds.
+    # An engine the image's base provides: the stack whose builds the image holds.
     image = _catalog.image_of_components(catalog, components)
     return build_of_image(catalog, image, engine) if image else None
 
@@ -269,7 +269,7 @@ def resolve_role(catalog, recipe, role, arch, build=None, engine="vllm", platfor
 
 
 def build_of_image(catalog, image, engine=None):
-    """The engine build (<engine>@<image>) of the image built from named spec `image`, or None."""
+    """The engine build (<engine>@<image>) of the image built from stack `image`, or None."""
     found = [b for b in engine_builds(catalog) if "=" not in b and b.split("@", 1)[-1] == image
              and (engine is None or engine_of(b) == engine)]
     return found[0] if len(found) == 1 else None
@@ -474,8 +474,8 @@ def validate(catalog):
 
 
 def bringup(catalog, arch):
-    """What stands between an accelerator and a run: its compiler target, the image specs that
-    build for it (compat/images: a base for it) and the builds they select there, the engine builds
+    """What stands between an accelerator and a run: its compiler target, the stacks that build
+    for it (compat/stacks: a base for it) and the builds they install there, the engine builds
     the catalog lists for it.
     {"arch", "target", "images": {name: [components]}, "builds": [...], "missing": [...]}"""
     acc = (catalog.get("accelerators") or {}).get(arch)
@@ -492,7 +492,7 @@ def bringup(catalog, arch):
             out["images"][name] = list(_catalog.spec_components(spec, arch))
     out["builds"] = [b for b, per in engine_builds(catalog).items() if arch in (per or {})]
     if not out["images"]:
-        out["missing"].append("no image spec builds for it (compat/images: a base for it)")
+        out["missing"].append("no stack builds for it (compat/stacks: a base for it)")
     if not out["builds"]:
         out["missing"].append("no engine build lists what it runs there (compat/rocm.yaml capabilities or kernels)")
     return out
@@ -510,7 +510,7 @@ def main(argv=None):
         p.add_argument("--platform", default=os.environ.get("MAD_PLATFORM") or None,
                        help="the run's platform (MAD_PLATFORM): platform variants and memory requirements")
         p.add_argument("--build", help="ENGINE@BUILD, e.g. vllm@vllm-kimi-k3")
-        p.add_argument("--image", help="the image's named spec (compat/images/<name>.yaml): its engine build")
+        p.add_argument("--image", help="the image's stack (compat/stacks/<name>.yaml): its engine build")
         p.add_argument("--image-components", default=os.environ.get("MAD_IMAGE_COMPONENTS") or None,
                        help="the image's component builds (name=key,...; MAD_IMAGE_COMPONENTS): its engine build")
         p.add_argument("--roles", help="comma-separated (default: the roles the recipe declares)")

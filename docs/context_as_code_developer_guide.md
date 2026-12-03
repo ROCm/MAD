@@ -13,10 +13,11 @@ generation, each written as a few lines on shared layers. Each is either a **rep
 runs exactly the engine commands of an existing card (or, for DeepSeek-V4, of `develop`'s submit
 script), and a test holds them equal -- or a **demo**
 of a mechanism, with no invented setting presented as tuned. Their tests run each one through the
-real launchers on each GPU it targets. Every example builds its image from an image spec over the
-compatibility matrix, on each GPU with the stack validated there. The last sections follow the
-Kimi-K3 example both ways: from its build to the generalized configuration and matrix additions the
-build writes, and from the existing card to the example.
+real launchers on each GPU it targets. Every example builds its image from a stack
+([`compat/stacks/`](../compat/stacks/README.md)) with the one generic Dockerfile, on each GPU with
+the stack validated there. The last sections follow the Kimi-K3 example from the existing card to
+the example, and say where madengine's generalization of a hand-built image stands. How images are
+built: [stacks.md](stacks.md).
 
 How to configure a model this way, step by step: [configuring-a-model.md](configuring-a-model.md).
 
@@ -41,7 +42,7 @@ How to configure a model this way, step by step: [configuring-a-model.md](config
 ## Follow along
 
 Every file this guide names is linked; open it beside the guide. Every command below runs from the
-MAD root on a laptop -- no cluster, no GPU, no madengine needed (except the last).
+MAD root on a laptop -- no cluster, no GPU, no Docker or madengine needed.
 
 | To see | Run |
 |---|---|
@@ -52,8 +53,10 @@ MAD root on a laptop -- no cluster, no GPU, no madengine needed (except the last
 | **what every node of a run does** -- the real launchers, with SLURM, Docker and the GPUs stood in for | `python3 scripts/common/tests/snapshot/snapshot.py --show --card pyt_e2e_kimi-k3_disagg_niah --env MAD_GPU_ARCH=gfx950` (`--env NAME=VALUE` as at submit, `--nodes N`, `--print-env NAME,...` for container env) |
 | the recorded paths through the launchers | [`scripts/common/tests/snapshot/cases/`](../scripts/common/tests/snapshot/cases/): one case per distinct path (connector, EP backend, DP mode, multi-node pool, ...), per node the container's env and the engine command; a card on a recorded path records nothing |
 | an existing card as a workload file on the shared layers | `python3 scripts/common/config/emit.py vllm_dissag pyt_vllm_disagg_mori_kimi-k3-mxfp4` |
-| the whole catalog (`compat/` as one document: matrix, hardware, sites, named specs) | `python3 scripts/common/catalog.py dump` |
-| the Dockerfile an image spec generates (madengine) | `madengine build --tags pyt_e2e_kimi-k3_disagg_niah --explain` |
+| the whole catalog (`compat/` as one document: matrix, deltas, features, hardware, sites) | `python3 scripts/common/catalog.py dump` |
+| what a stack installs on each GPU: base, each build (wheel / source / steps), deltas, features | `python3 scripts/common/stack/stack.py show vllm-kimi-k3` |
+| the plain `docker build` command for a stack | `python3 scripts/common/stack/stack.py docker vllm-kimi-k3 --arch gfx950` |
+| every delta from upstream: where it lives, why, the upstream PR, what retires it | `python3 scripts/common/stack/stack.py ledger` |
 
 ## How it fits together: Kimi-K3, end to end
 
@@ -61,18 +64,29 @@ One run -- the card [`pyt_e2e_kimi-k3_disagg_niah`](../scripts/vllm_dissag/model
 described by these files. Each is owned by whoever knows that part, and each inherits what it does
 not change; nothing is copied, so a fix in any of them reaches every run built on it.
 
-**The card** registers the run: its name, launcher, node count, image and workload. Nothing about the
-GPU, the model's tuning or the site is here.
+**The card** registers the run: its name, launcher, node count, image and workload. The image is
+the generic Dockerfile with the stack's base and name as build arguments. Nothing about the model's
+tuning or the site is here.
 
 ```json
 {
   "name": "pyt_e2e_kimi-k3_disagg_niah",
-  "image_spec": "${images.vllm-kimi-k3}",
+  "dockerfile": "../../docker/mad_stack",
+  "dockercontext": ".",
+  "docker_build_arg": {
+    "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99...@sha256:c08a4e70...",
+    "MAD_STACK": "vllm-kimi-k3"
+  },
   "scripts": "run_xPyD_models.slurm",
   "distributed": {"launcher": "slurm_multi", "nnodes": 4},
-  "env_vars": {"MAD_CONFIG": "workloads/e2e/kimi-k3-disagg-niah.yaml", "DOCKER_IMAGE_NAME": "<supply-your-image>"}
+  "env_vars": {"MAD_STACK": "vllm-kimi-k3", "DOCKER_IMAGE_NAME": "<supply-your-image>",
+               "MAD_CONFIG": "workloads/e2e/kimi-k3-disagg-niah.yaml"}
 }
 ```
+
+`BASE_DOCKER` must equal the stack's base (`stack.py check` holds every card to it). `MAD_STACK` in
+`env_vars` tells the launcher which stack the image is, so it can pass the stack's features to the
+containers.
 
 The inheritance, at a glance -- each arrow is "inherits", and a value set lower overrides one set
 higher:
@@ -80,7 +94,7 @@ higher:
 ```
 THE CARD (scripts/vllm_dissag/models.json: pyt_e2e_kimi-k3_disagg_niah)
   MAD_CONFIG ──────────────▶ WHAT TO RUN
-  image_spec ──────────────▶ WHAT IT RUNS IN
+  MAD_STACK ───────────────▶ WHAT IT RUNS IN (built by docker/mad_stack.ubuntu.amd.Dockerfile)
   scripts ─────────────────▶ the launcher (run_xPyD_models.slurm)
 
 WHAT TO RUN (workload, scripts/vllm_dissag/workloads/e2e/kimi-k3-disagg-niah.yaml)
@@ -89,7 +103,8 @@ WHAT TO RUN (workload, scripts/vllm_dissag/workloads/e2e/kimi-k3-disagg-niah.yam
     common/workloads/family/kimi-k3.yaml .. REQUIRE_LOCAL_WEIGHTS=1
       └─ serve/vllm-disagg-wide-ep.yaml ... RUN_MORI=1, WIDE_EP=1
     common/workloads/bench/niah.yaml ...... BENCHMARK_SCRIPT=niah, NIAH_WORDS=10000..200000
-  model.env (its own) ..................... MODEL_NAME=Kimi-K3-MXFP4, xP=2, yD=2, its best-known registry
+  model.env (its own) ..................... MAD_STACK=vllm-kimi-k3, MODEL_NAME=Kimi-K3-MXFP4, xP=2, yD=2,
+                                            its best-known registry
           │ MODEL_NAME selects
           ▼
 HOW THE ENGINE RUNS ON EACH GPU (recipe, scripts/vllm_dissag/models.yaml: Kimi-K3-MXFP4)
@@ -99,15 +114,18 @@ HOW THE ENGINE RUNS ON EACH GPU (recipe, scripts/vllm_dissag/models.yaml: Kimi-K
   + the best-known record for this model, platform and shape (MAD_BEST_REGISTRY), laid over it
   + the connector env (connectors/moriio.env), under it
 
-WHAT IT RUNS IN (image spec, compat/images/vllm-kimi-k3.yaml; the card: "image_spec": "${images.vllm-kimi-k3}")
-  extends: di-vllm.yaml ..... build prerequisites, runtime env, cache locations, smoke check
+WHAT IT RUNS IN (stack, compat/stacks/vllm-kimi-k3.yaml; the card: MAD_STACK=vllm-kimi-k3)
+  extends: vllm-di .......... build prerequisites, runtime env, cache locations, the image's checks
   base ...................... one per GPU (gfx942, gfx950), by digest
-  components ................ mori, amd-aiter, flydsl, vllm, vllm-router, ucx, googletest, rixl, rocshmem, deepep
-          │ each component selects a build in
+  components ................ in order: mori, amd-aiter, flydsl, vllm, vllm-router, ucx, googletest,
+                              rixl, rocshmem, deepep -- each "<component> <build>"
+          │ each names a build in
           ▼
 WHAT WORKS TOGETHER (matrix, compat/rocm.yaml)
-  each build once: its source (repo, commit, patches) or wheel, how it installs, what it requires,
-  and for an engine what it runs on each GPU (capabilities) -- shared by every stack that selects it
+  components: each build once: its wheel or source (repo, commit, steps), what it requires, and for
+              an engine what it runs on each GPU (capabilities) -- shared by every stack that names it
+  deltas: ... every build that is not upstream's: why, the upstream PR, what retires it
+  features: . what an image can do, by build or minimum version
 
 WHERE IT RUNS (the run names it: MAD_CLUSTER=<site>; the GPU is detected on the nodes)
   compat/sites/<site>.yaml .. scheduler, platform, fabric, mounts
@@ -130,9 +148,10 @@ Each of those files, linked:
 | **How the engine runs the model** | [`vllm_dissag/models.yaml`](../scripts/vllm_dissag/models.yaml) → `Kimi-K3-MXFP4` | `roles`: MXFP4 weights, FP8 activations and KV cache; `variants.gfx942`: `EP_TP_SIZE=2`, AITER MLA off, int4 conversion; `variants.gfx950`: `EP_TP_SIZE=1`, AITER MLA on, native MXFP4 |
 | ↳ best-known configuration | [`workloads/e2e/best_known.example.jsonl`](../scripts/vllm_dissag/workloads/e2e/best_known.example.jsonl) | a measured configuration for this model, platform and shape, laid over the recipe |
 | ↳ connector env | [`vllm_dissag/connectors/moriio.env`](../scripts/vllm_dissag/connectors/moriio.env) | how MoRI-IO moves the KV cache on this fabric |
-| **What it runs in** | [`compat/images/vllm-kimi-k3.yaml`](../compat/images/vllm-kimi-k3.yaml) | a base per GPU and ten builds: MoRI, AITER, FlyDSL, vLLM with the Kimi-K3 patch, vllm-router, the transport stack |
-| ↳ what every vLLM stack shares | [`compat/images/di-vllm.yaml`](../compat/images/di-vllm.yaml) | build prerequisites, runtime env, cache locations, the smoke check |
-| **What works together** | [`compat/rocm.yaml`](../compat/rocm.yaml) | each build once: its source (repo, commit, patches) or wheel, how it installs, what it requires; for vLLM, what it runs on each GPU (`capabilities`) |
+| **What it runs in** | [`compat/stacks/vllm-kimi-k3.yaml`](../compat/stacks/vllm-kimi-k3.yaml) | a base per GPU and ten builds in order: MoRI, AITER, FlyDSL, vLLM `862bfd8c@k3` (a fork commit with the Kimi-K3 changes, a declared delta), vllm-router, the transport stack |
+| ↳ what every vLLM stack shares | [`compat/stacks/vllm-di.yaml`](../compat/stacks/vllm-di.yaml) | build prerequisites, runtime env, cache locations, the checks the finished image must pass |
+| ↳ how it is built | [`docker/mad_stack.ubuntu.amd.Dockerfile`](../docker/mad_stack.ubuntu.amd.Dockerfile) | the one generic Dockerfile: the base, then the stack turned into plain shell scripts by [`stack.py`](../scripts/common/stack/stack.py) |
+| **What works together** | [`compat/rocm.yaml`](../compat/rocm.yaml) | `components:` each build once: its wheel or source (repo, commit, steps), what it requires; for vLLM, what it runs on each GPU (`capabilities`). `deltas:` why each non-upstream build exists. `features:` what an image can do |
 | **Where it runs** | a site profile, e.g. [`compat/sites/example-slurm-mi355x-ainic.yaml`](../compat/sites/example-slurm-mi355x-ainic.yaml) | its platform and fabric, mounts, scheduler |
 | ↳ platforms, GPUs, fabrics | [`compat/hardware.yaml`](../compat/hardware.yaml) | `platforms.mi355x-ubb-8`: gfx950, 8 GPUs per node; `accelerators.gfx950`: memory, the formats it computes; `fabrics.ainic`: rails, GID index, interfaces |
 
@@ -156,99 +175,89 @@ VLLM_ROCM_USE_AITER_MLA=1
 native MXFP4 (no conversion)
 --max-num-batched-tokens 4096</pre></td></tr>
 <tr><td>image</td><td colspan="2"><pre>base  rocm/vllm-dev:ci_base-0fcd9b99… (the GPU's digest)
-mori fe12a11a@di · amd-aiter 68e42f5f@di · flydsl 0.2.4@di · vllm 9a7ae4b8+cd0d2656@di (Kimi-K3 patch)
-vllm-router 1d10e71f+0cc1c443@di · ucx da3fac2a@di · googletest 1.14.0@di · rixl f33a5599@di
+mori fe12a11a@di · amd-aiter 68e42f5f@di · flydsl 0.2.4@di · vllm 862bfd8c@k3 (Kimi-K3 fork commit)
+vllm-router 82dc9811@di · ucx da3fac2a@di · googletest 1.14.0@di · rixl f33a5599@di
 rocshmem 9c43b232@di · deepep 0f63d3e9@di-cx7</pre></td></tr>
 <tr><td>checked before it runs</td><td colspan="2">the recipe's roles against the GPU and the image's vLLM build (what that build runs on that GPU), and the nodes' GPU against the recipe's</td></tr>
 </table>
 
 ### A change, side by side
 
-An engineer builds Kimi-K3 their own way: their own Dockerfile on the same base, with AITER at a
-newer commit and a newer vLLM wheel from the frameworks index. They run it, and it works. The build
-writes the generalized form of what they ran
-([details below](#from-a-build-to-the-matrix)):
+An engineer wants Kimi-K3 with AITER at a newer commit and a newer vLLM. The change is two builds.
+Each goes once under `components:` in [`compat/rocm.yaml`](../compat/rocm.yaml) (a wheel when one
+exists, else a source build at a pinned commit; with a `deltas:` entry if it is not upstream's), and
+a stack names them. A stack's `components` list replaces its parent's, so a new stack that extends
+`vllm-kimi-k3` lists all ten builds; two lines differ:
 
 <table>
-<tr><th>The stack the card names</th><th>The stack they ran, generalized by the build</th></tr>
-<tr><td><pre>image_spec: ${images.vllm-kimi-k3}</pre></td>
-<td><pre>image_spec:
-  extends: ${images.vllm-kimi-k3}
-  components:
-    amd-aiter: 1a2b3c4d@di
-    vllm: 0.12.1.dev0+rocm7.1.0.g5e3f9a01@frameworks_vllm</pre></td></tr>
-<tr><th colspan="2">The full image each resolves to (madengine composes it, on either GPU)</th></tr>
-<tr><td><pre>mori        fe12a11a@di
-<b>amd-aiter   68e42f5f@di</b>
-flydsl      0.2.4@di
-<b>vllm        9a7ae4b8+cd0d2656@di</b>
-vllm-router 1d10e71f+0cc1c443@di
-ucx         da3fac2a@di
-googletest  1.14.0@di
-rixl        f33a5599@di
-rocshmem    9c43b232@di
-deepep      0f63d3e9@di-cx7</pre></td>
-<td><pre>mori        fe12a11a@di
-<b>amd-aiter   1a2b3c4d@di</b>
-flydsl      0.2.4@di
-<b>vllm        0.12.1.dev0+rocm7.1.0.g5e3f9a01@frameworks_vllm</b>
-vllm-router 1d10e71f+0cc1c443@di
-ucx         da3fac2a@di
-googletest  1.14.0@di
-rixl        f33a5599@di
-rocshmem    9c43b232@di
-deepep      0f63d3e9@di-cx7</pre></td></tr>
+<tr><th><a href="../compat/stacks/vllm-kimi-k3.yaml"><code>compat/stacks/vllm-kimi-k3.yaml</code></a></th><th>a new stack, <code>compat/stacks/&lt;your-stack&gt;.yaml</code></th></tr>
+<tr><td><pre>extends: vllm-di
+base:
+  gfx942: rocm/vllm-dev:ci_base-0fcd9b99...
+  gfx950: rocm/vllm-dev:ci_base-0fcd9b99...
+setup: [...]
+components:
+  - mori fe12a11a@di
+  <b>- amd-aiter 68e42f5f@di</b>
+  - flydsl 0.2.4@di
+  <b>- vllm 862bfd8c@k3</b>
+  - vllm-router 82dc9811@di
+  - ucx da3fac2a@di
+  - googletest 1.14.0@di
+  - rixl f33a5599@di
+  - rocshmem 9c43b232@di
+  - deepep 0f63d3e9@di-cx7
+env: {...}
+finish: [...]</pre></td>
+<td><pre>extends: vllm-kimi-k3
+components:
+  - mori fe12a11a@di
+  <b>- amd-aiter &lt;new commit&gt;@di</b>
+  - flydsl 0.2.4@di
+  <b>- vllm &lt;new build&gt;</b>
+  - vllm-router 82dc9811@di
+  - ucx da3fac2a@di
+  - googletest 1.14.0@di
+  - rixl f33a5599@di
+  - rocshmem 9c43b232@di
+  - deepep 0f63d3e9@di-cx7</pre></td></tr>
 </table>
 
-Two lines differ, and only those two are written: the base, MoRI, FlyDSL, the router and the native
-transport stack are inherited from the stack, though the engineer's Dockerfile never mentioned
-the stack. The workload, the recipe and the checks are untouched: the same run, on a different
-image.
+The base, `setup`, `env` and `finish` come from `vllm-kimi-k3` through `extends`. The card names the
+new stack (`MAD_STACK` in `docker_build_arg` and `env_vars`). The workload, the recipe and the checks
+are untouched: the same run, on a different image. Changing the two lines in `vllm-kimi-k3.yaml`
+itself instead moves every card on that stack. `python3 scripts/common/stack/stack.py check` and
+`show` confirm the result before anything is built.
 
 ### How compat gets more accurate over time
 
-<table>
-<tr><th></th><th>What happens</th><th>What the matrix (<a href="../compat/rocm.yaml"><code>compat/rocm.yaml</code></a>) learns</th></tr>
-<tr><td><b>Run 1</b><br>(the engineer, on their machine)</td>
-<td>Their image is matched to the matrix: MoRI by the commit in its version, FlyDSL by its version;
-torch and triton are the base's. Two builds are new.</td>
-<td><ul>
-<li>the vLLM wheel: a build entry with its url, python, and requirements from its own metadata</li>
-<li>the wheel asks for <code>amd-aiter&gt;=0.1.18</code>, but the run worked with 0.1.17: reported, and left out of the entry</li>
-<li>AITER at 1a2b3c4d: a draft entry from the matrix's AITER build, for the engineer to confirm</li></ul></td></tr>
-<tr><td><b>The PR</b></td>
-<td>The engineer commits the generated matrix and confirms the AITER draft, alongside their change.</td>
-<td>two builds, each recorded once, true to what ran</td></tr>
-<tr><td><b>Run 2</b><br>(anyone, the same stack, either GPU)</td>
-<td>Everything matches: the build writes nothing new, and nothing is left for a person. The
-generalized spec now composes into the whole ten-build image on gfx942 and gfx950, and can be a
-card's image spec as it stands.</td>
-<td>nothing: it is already true</td></tr>
-<tr><td><b>Run N</b></td>
-<td>Each run proves the stack it ran on its hardware.</td>
-<td>only what is new: a version it had not seen, a requirement a working run contradicts, a
-build a person confirms. The matrix stays general (one entry per build, no per-run record) and
-grows as engineers work.</td></tr>
-</table>
-
-The test `CompatOverTime` in [`test_e2e_examples.py`](../scripts/common/tests/test_e2e_examples.py) runs this timeline: run 1,
-the PR, run 2 adding nothing, and its spec composing on both GPUs into the stack with exactly those
-two builds changed.
+The matrix grows by PRs. Each new build is added once under `components:` in
+[`compat/rocm.yaml`](../compat/rocm.yaml), and every stack can name it. A build that is not
+upstream's carries a `deltas:` entry (why, the upstream PR, what retires it); `stack.py ledger` lists
+them all. The direction over time is fewer deltas: when a fix lands upstream or in a wheel, the stack
+moves to that build and the delta goes. madengine can also draft new builds from a hand-built image
+([below](#from-a-build-to-the-matrix)).
 
 ## How a run puts them together
 
 What happens from submit to the engine command, and the file behind each step. Try it with
 `snapshot.py --show` (above): its `[config]` and `[recipe]` lines are these steps.
 
-1. **Build.** `madengine build` composes the card's image spec
-   ([`compat/images/vllm-kimi-k3.yaml`](../compat/images/vllm-kimi-k3.yaml), extending
-   [`di-vllm.yaml`](../compat/images/di-vllm.yaml)) over the matrix
-   ([`compat/rocm.yaml`](../compat/rocm.yaml)) for the target GPU, generates the Dockerfile and builds it.
-   The build manifest records the plan; `--emit-config` also writes the run's configuration in
-   generalized form ([below](#from-a-build-to-the-matrix)).
+1. **Build.** `docker build` (or `madengine build`, which reads the same card fields) builds the
+   generic [`docker/mad_stack.ubuntu.amd.Dockerfile`](../docker/mad_stack.ubuntu.amd.Dockerfile) with
+   the card's `BASE_DOCKER` and `MAD_STACK` for the target GPU (`MAD_SYSTEM_GPU_ARCHITECTURE`). Inside
+   the build, [`stack.py`](../scripts/common/stack/stack.py) turns the stack
+   ([`compat/stacks/vllm-kimi-k3.yaml`](../compat/stacks/vllm-kimi-k3.yaml), extending
+   [`vllm-di.yaml`](../compat/stacks/vllm-di.yaml)) and the builds it names in
+   [`compat/rocm.yaml`](../compat/rocm.yaml) into plain shell scripts, kept in the image under
+   `/opt/mad/stack/`. The image records itself in `/opt/mad/stack.json`: the stack, its builds,
+   deltas, features and the versions really installed. `stack.py docker <stack> --arch <gpu>` prints
+   the command.
 2. **Submit.** `madengine run` (or `sbatch`) starts the card's launcher,
    [`run_xPyD_models.slurm`](../scripts/vllm_dissag/run_xPyD_models.slurm), with the card's
-   `env_vars` and anything given at submit time.
+   `env_vars` and anything given at submit time. The launcher computes the stack's features
+   (`MAD_STACK`) and passes them to the containers as `MAD_STACK_FEATURES`; the role scripts branch on
+   features, not on model names.
 3. **Submitted values first.** [`layers.sh`](../scripts/common/config/layers.sh) `config_begin`
    records every name already set; those win over every layer below.
 4. **The workload file.** `config_apply_workload` reads `MAD_CONFIG` with
@@ -301,12 +310,18 @@ the nodes, the image and the workload; nothing about the model's tuning, the GPU
 ```json
 {
   "name": "pyt_e2e_deepseek-v3_disagg_mtp",
-  "image_spec": "${images.vllm-per-gpu}",
+  "dockerfile": "../../docker/mad_stack",
+  "dockercontext": ".",
+  "docker_build_arg": {
+    "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99...@sha256:c08a4e70...",
+    "MAD_STACK": "vllm-per-gpu"
+  },
   "scripts": "run_xPyD_models.slurm",
   "tags": ["pyt", "e2e_example", "demo", "any_gpu"],
   "distributed": {"launcher": "slurm_multi", "nnodes": 2},
   "slurm": {"nodes": 2, "time": "06:00:00"},
-  "env_vars": {"DOCKER_IMAGE_NAME": "<supply-your-image>", "MAD_CONFIG": "workloads/e2e/deepseek-v3-mtp.yaml"}
+  "env_vars": {"MAD_STACK": "vllm-per-gpu", "DOCKER_IMAGE_NAME": "<supply-your-image>",
+               "MAD_CONFIG": "workloads/e2e/deepseek-v3-mtp.yaml"}
 }
 ```
 
@@ -318,7 +333,7 @@ the nodes, the image and the workload; nothing about the model's tuning, the GPU
 version: 2
 defaults: [../../../common/workloads/base.yaml, ../../../common/workloads/family/deepseek-v3.yaml, ../../../common/workloads/bench/accuracy.yaml]
 model:
-  env: {MODEL_NAME: DeepSeek-V3-MTP, MODEL_WEIGHTS_NAME: DeepSeek-V3}
+  env: {MAD_STACK: vllm-per-gpu, MODEL_NAME: DeepSeek-V3-MTP, MODEL_WEIGHTS_NAME: DeepSeek-V3}
 ```
 
 | Inherited from | It gives |
@@ -326,7 +341,7 @@ model:
 | [`base.yaml`](../scripts/common/workloads/base.yaml) | the recipe check and best-known configurations |
 | [`family/deepseek-v3.yaml`](../scripts/common/workloads/family/deepseek-v3.yaml) → [`serve/vllm-disagg-wide-ep.yaml`](../scripts/common/workloads/serve/vllm-disagg-wide-ep.yaml) | the DeepSeek-V3 family, served over MoRI-IO with wide expert parallelism |
 | [`bench/accuracy.yaml`](../scripts/common/workloads/bench/accuracy.yaml) | the accuracy harness |
-| its own | which recipe (`MODEL_NAME: DeepSeek-V3-MTP`), and the weights it serves (DeepSeek-V3's) |
+| its own | the stack it runs on (`MAD_STACK`), which recipe (`MODEL_NAME: DeepSeek-V3-MTP`), and the weights it serves (DeepSeek-V3's) |
 
 ### 3. The recipe inherits a validated one and changes what the model needs
 
@@ -358,39 +373,36 @@ A recipe can change anything a model needs this way, each in one place:
 
 ### 4. The stack inherits existing stacks and changes what differs
 
-The card's image, [`compat/images/vllm-per-gpu.yaml`](../compat/images/vllm-per-gpu.yaml), is
-two existing stacks composed by config, with no build of its own:
+The card's stack, [`compat/stacks/vllm-per-gpu.yaml`](../compat/stacks/vllm-per-gpu.yaml), is two
+existing stacks chosen by GPU, with no build of its own:
 
 ```yaml
-extends: ${images.vllm-mori121}        # the validated MI300X stack the DeepSeek-V3 cards run
-base:
-  gfx950: rocm/vllm-dev:ci_base-...    # and a base for MI355X
-variants:
-  gfx950:                              # on MI355X, four builds differ: those validated there
-    components:
-      mori: fe12a11a@di
-      amd-aiter: 68e42f5f@di
-      flydsl: 0.2.4@di
-      vllm: 9a7ae4b8+cd0d2656@di
-    env: {NVCC_THREADS: '8'}
-    setup: [...]                       # and that stack's build setup and checks
-    finish: [...]
+# The vLLM DI stack of each GPU, for a card that runs on either: on gfx942 the validated mori121
+# stack (what the DeepSeek-V3 and Llama cards run), on gfx950 the Kimi-K3 stack (the builds the
+# gfx950 vLLM is validated with). No builds of its own.
+gpu_stacks:
+  gfx942: vllm-mori121
+  gfx950: vllm-kimi-k3
 ```
 
-`extends` inherits [`vllm-mori121`](../compat/images/vllm-mori121.yaml), which inherits
-[`di-vllm`](../compat/images/di-vllm.yaml) (what every vLLM stack shares). Every build it names is
-recorded once in [`compat/rocm.yaml`](../compat/rocm.yaml): its source or wheel, how it installs,
-and, for vLLM, what it runs on each GPU. Composed for gfx942 it is exactly `vllm-mori121`; for gfx950,
-exactly the Kimi-K3 stack's builds (a test holds both equal).
+On gfx942 the image is [`vllm-mori121`](../compat/stacks/vllm-mori121.yaml); on gfx950,
+[`vllm-kimi-k3`](../compat/stacks/vllm-kimi-k3.yaml). Both extend
+[`vllm-di`](../compat/stacks/vllm-di.yaml) (what every vLLM stack shares). Every build they name is
+recorded once in [`compat/rocm.yaml`](../compat/rocm.yaml): its wheel or source, how it installs,
+and, for vLLM, what it runs on each GPU. Built for gfx942 it is exactly `vllm-mori121`; for gfx950,
+exactly `vllm-kimi-k3` (a test holds both equal).
 
 Other real ways to change a stack through config:
 
 | Change | Real example |
 |---|---|
-| a stack with different builds, inheriting the shared one | [`vllm-glm51`](../compat/images/vllm-glm51.yaml): extends `di-vllm`, selects AITER with a fix for GLM-5.1 and its own vLLM |
-| a base per GPU | [`vllm-kimi-k3`](../compat/images/vllm-kimi-k3.yaml), [`sglang-disagg`](../compat/images/sglang-disagg.yaml) |
-| a build on one GPU only | [`sglang-disagg`](../compat/images/sglang-disagg.yaml): MoRI on gfx942 only (`variants.gfx942`) |
-| a card's own change to a stack | `"image_spec": {"extends": "${image_spec}", "gpu_arch": "gfx942"}` -- [`pyt_kvcache_transfer_bench_all_image_spec`](../scripts/kvcache_transfer_bench/models.json) |
+| a stack with different builds, inheriting the shared one | [`vllm-glm51`](../compat/stacks/vllm-glm51.yaml): extends `vllm-di`, names AITER `624e4358@glm51` (the gqa64 fix GLM-5.1 needs) and vLLM `094820b5@glm51` |
+| a base per GPU | [`vllm-kimi-k3`](../compat/stacks/vllm-kimi-k3.yaml), [`sglang-disagg`](../compat/stacks/sglang-disagg.yaml) (the card sets `BASE_DOCKER_GFX942` / `BASE_DOCKER_GFX950` when they differ) |
+| a build on one GPU only | [`sglang-disagg`](../compat/stacks/sglang-disagg.yaml): MoRI `158c7e83@sglang`, whose build entry says `gpu_arch: [gfx942]`, so it is skipped on gfx950 |
+| a stack on a workload's own base, adding only what the base lacks | [`vllm-dsv4`](../compat/stacks/vllm-dsv4.yaml): the upstream vLLM ROCm nightly, plus the router and the DeepSeek-V4 fixes |
+
+A stack can also change its builds or settings on one GPU with `variants: {gfx950: {components:
+[...], env: {...}}}`, merged over the stack by the same rule as `extends`; no stack uses it today.
 
 ### 5. What the run does
 
@@ -434,7 +446,7 @@ on it, and nothing else:
 | **recipe**: `MODEL_NAME=Kimi-K3` (the other Kimi-K3 recipe in [`models.yaml`](../scripts/vllm_dissag/models.yaml)) | `--kv-cache-memory-bytes 8000000000 → 40000000000`, `--max-model-len 320000 → 1000000`; the same stack, the same checks |
 | **recipe value**: `EP_TP_SIZE=2` on MI355X (the recipe's documented fallback) | `[config] EP_TP_SIZE=2 (submit) over the recipe's 1`; `--data-parallel-size 16 → 8` |
 | **best-known off**: `MAD_BEST_CONFIG=0` | the recipe as written, without the record laid over it |
-| **stack**: the card's `image_spec` | every build, per GPU -- [above](#4-the-stack-inherits-existing-stacks-and-changes-what-differs) |
+| **stack**: the card's `MAD_STACK` (and its base), at build time | every build, per GPU -- [above](#4-the-stack-inherits-existing-stacks-and-changes-what-differs) |
 
 Try them:
 
@@ -453,7 +465,7 @@ python3 scripts/common/tests/snapshot/snapshot.py --show --card pyt_e2e_kimi-k3_
 | how a serving method or benchmark works for everyone | a shared layer ([`scripts/common/workloads/`](../scripts/common/workloads/)) | the layer's owner |
 | how the engine runs a model on each GPU | its recipe ([`models.yaml`](../scripts/vllm_dissag/models.yaml), or the file's `recipes:`) | the model's developer |
 | how a KV connector behaves | its env ([`connectors/`](../scripts/vllm_dissag/connectors/)) | the connector's owner |
-| what an image holds | its image spec ([`compat/images/`](../compat/images/)) | the stack's owner |
+| what an image holds | its stack ([`compat/stacks/`](../compat/stacks/README.md)) | the stack's owner |
 | what works together | the matrix ([`compat/rocm.yaml`](../compat/rocm.yaml)), from builds that ran | everyone, through their runs' PRs |
 | where it runs | a site profile ([`compat/sites/`](../compat/sites/)), platforms and fabrics ([`compat/hardware.yaml`](../compat/hardware.yaml)) | the site's owner |
 
@@ -542,7 +554,7 @@ under the model's served name.
 
 **Kimi-K3 on Helios.** The topology spec sizes pools in GPUs on the Helios platform (4 GPUs per
 tray, 18 trays per 72-GPU rack), places each pool in its own rack (`--segment=18` on SLURM, pod
-affinity on Kubernetes) and verifies the nodes are CDNA 5. Until an image spec and engine build exist
+affinity on Kubernetes) and verifies the nodes are CDNA 5. Until a stack and engine build exist
 for CDNA 5 the run is refused with what is missing (`recipe.py bringup --arch cdna5`).
 
 **Llama-3.1-405B, disaggregated.** The existing NIXL card's run, written as a serving layer
@@ -562,7 +574,7 @@ concurrency.
 **DeepSeek-R1 on SGLang.** The same layers, the second engine: DP attention + MoRI EP.
 
 **DeepSeek-V4, Flash and Pro.** A workload that was never a card: `develop` runs it through its own
-submit script and Dockerfile. The two cards run it on the shared layers and an image spec, and
+submit script and Dockerfile. The two cards run it on the shared layers and the `vllm-dsv4` stack, and
 every node runs the same container and engine command as the script's job. The comparison is
 below ([One workload, two paths](#one-workload-two-paths-deepseek-v4)).
 
@@ -594,103 +606,50 @@ madengine run --manifest-file build_manifest.json \
 
 ## The images
 
-Every example card names its image as a spec, not a Dockerfile:
+Every example card builds the one generic Dockerfile,
+[`docker/mad_stack.ubuntu.amd.Dockerfile`](../docker/mad_stack.ubuntu.amd.Dockerfile), and names its
+stack (`MAD_STACK`) and that stack's base (`BASE_DOCKER`):
 
-| Image spec | Examples | What it is |
+| Stack | Examples | What it is |
 |---|---|---|
-| [`compat/images/vllm-kimi-k3.yaml`](../compat/images/vllm-kimi-k3.yaml) | Kimi-K3, Kimi-K3 on Helios | extends `di-vllm.yaml`; a base per GPU (gfx942, gfx950); MoRI, AITER + FlyDSL, vLLM with the Kimi-K3 patch, vllm-router, the rixl transport stack |
-| [`compat/images/vllm-mori121.yaml`](../compat/images/vllm-mori121.yaml) | Llama-3.1-405B | extends `di-vllm.yaml`; gfx942; the validated mori121 stack the DeepSeek-V3 and Llama cards run: the AITER release wheel, vLLM with the wide-EP patch, the same router and transports |
-| [`compat/images/vllm-per-gpu.yaml`](../compat/images/vllm-per-gpu.yaml) | DeepSeek-V3 MTP and DQ, Qwen3 replicas | composed from the two above, one per GPU: extends `vllm-mori121.yaml`, and on gfx950 (`variants.gfx950`) selects the builds the matrix's gfx950 vLLM is validated with. No build of its own |
-| [`compat/images/vllm-dsv4.yaml`](../compat/images/vllm-dsv4.yaml) | DeepSeek-V4 Flash and Pro | gfx942; the upstream vLLM ROCm 7.2 nightly as base (vLLM, AITER, MoRI from it), vllm-router 37b37a43, the four DeepSeek-V4 patches baked into its vLLM. Not an extension of `di-vllm.yaml`: nothing is built from source but the router |
-| [`compat/images/sglang-disagg.yaml`](../compat/images/sglang-disagg.yaml) | DeepSeek-R1, Qwen3-32B on SGLang | the SGLang release image per GPU, its pip packages, MoRI on gfx942 only (a per-GPU variant) |
+| [`vllm-kimi-k3`](../compat/stacks/vllm-kimi-k3.yaml) | Kimi-K3, Kimi-K3 on Helios | extends `vllm-di`; a base per GPU (gfx942, gfx950); MoRI, AITER + FlyDSL, vLLM `862bfd8c@k3` (the Kimi-K3 fork commit), vllm-router, the rixl transport stack |
+| [`vllm-mori121`](../compat/stacks/vllm-mori121.yaml) | Llama-3.1-405B | extends `vllm-di`; gfx942; the validated mori121 stack the DeepSeek-V3 and Llama cards run: the AITER release wheel, vLLM `1ba8a2a9@wide-ep` (Wide-EP WRITE mode), the same router and transports |
+| [`vllm-per-gpu`](../compat/stacks/vllm-per-gpu.yaml) | DeepSeek-V3 MTP and DQ, Qwen3 replicas | `gpu_stacks`: `vllm-mori121` on gfx942, `vllm-kimi-k3` on gfx950. No build of its own |
+| [`vllm-dsv4`](../compat/stacks/vllm-dsv4.yaml) | DeepSeek-V4 Flash and Pro | gfx942; the upstream vLLM ROCm 7.2 nightly as base (vLLM, AITER, MoRI from it), vllm-router `37b37a43@dsv4`, the four DeepSeek-V4 fixes baked into its vLLM (`vllm-dsv4-patches 64fe5a00@dsv4`, a declared delta). Does not extend `vllm-di`: nothing is built from source but the router |
+| [`sglang-disagg`](../compat/stacks/sglang-disagg.yaml) | DeepSeek-R1, Qwen3-32B on SGLang | the SGLang release image per GPU, its pip packages, MoRI on gfx942 only (its build says `gpu_arch: [gfx942]`) |
 
-The specs inherit: [`compat/images/di-vllm.yaml`](../compat/images/di-vllm.yaml) holds what every vLLM stack shares (build
-prerequisites, env, cache locations, the smoke check), and each stack adds only its bases and the
-builds it selects. The builds themselves are authorized once in [`compat/rocm.yaml`](../compat/rocm.yaml) and shared --
-the vLLM stacks use one vllm-router build and one transport stack. `vllm-per-gpu` shows how far that
-goes: a stack that is two existing ones, chosen by the GPU the image is built for. Composed for
-gfx942 it is exactly `vllm-mori121`, for gfx950 exactly `vllm-kimi-k3` (same builds, base and steps;
-a test holds them equal), so the recipe check knows what each image runs by its builds.
-`madengine build --tags <card> --explain` prints the plan and the Dockerfile madengine generates.
+The stacks inherit: [`vllm-di`](../compat/stacks/vllm-di.yaml) (`abstract: true`, not an image) holds
+what every vLLM stack shares (build prerequisites, env, cache locations, the checks the finished
+image must pass), and each stack adds its bases and the builds it installs, in order. The builds
+themselves are in [`compat/rocm.yaml`](../compat/rocm.yaml) once and shared -- the vLLM stacks use one
+vllm-router build and one transport stack. Every build that is not upstream's is a fork commit with
+a `deltas:` entry; MAD holds no patch files. `vllm-per-gpu` shows how far sharing goes: a stack that
+is two existing ones, chosen by the GPU the image is built for. Built for gfx942 it is exactly
+`vllm-mori121`, for gfx950 exactly `vllm-kimi-k3` (same builds, base and steps; a test holds them
+equal), so the recipe check knows what each image runs by its builds.
+
+```bash
+python3 scripts/common/stack/stack.py show vllm-per-gpu              # what it installs on each GPU
+python3 scripts/common/stack/stack.py docker vllm-kimi-k3 --arch gfx950   # the plain docker build command
+```
+
+A built image says what it is: `/opt/mad/stack.json` (the stack, its builds, deltas, features and
+the installed versions) and the generated scripts in `/opt/mad/stack/*.sh`. More:
+[stacks.md](stacks.md).
 
 ## From a build to the matrix
 
-A build manifest is the specific instance: for every card, how its image was built and the stack it
-holds. What the build writes beside it (`madengine build --emit-config DIR`; the pipeline's
-STANDALONE mode the same) is the generalized form: the card on the shared layers, and its image
-placed under the named stack it is closest to (`extends: ${images.<stack>}` and only what differs),
-so it inherits everything that stack holds. For `pyt_e2e_kimi-k3_disagg_niah`:
+madengine can generalize a hand-built image: `madengine build --emit-config DIR` (with the image
+probe on) matches the image's packages to the matrix and drafts entries for builds the matrix lacks.
+It still writes the result as an image spec over `compat/images/`, which MAD no longer has, so MAD
+does not use that output today and its tests are out of MAD until madengine writes stacks (see the
+note in [`test_e2e_examples.py`](../scripts/common/tests/test_e2e_examples.py)).
 
-- **Built from its spec** (as the card says), on either GPU: the configuration is the example's own
-  file, the image is `extends: ${images.vllm-kimi-k3}` with nothing different, and nothing is added
-  to the matrix -- the stack is already general.
-- **Built by hand** (someone's own Dockerfile on the Kimi-K3 base; the build probes the image and its
-  base for the Python packages each holds, `image_probe`): the stack's MoRI from source at its
-  commit, its FlyDSL, AITER from source at a newer commit, and a newer vLLM wheel from the frameworks
-  index in place of the patched source build. The build writes:
-
-```yaml
-# DIR/vllm_dissag/pyt_e2e_kimi-k3_disagg_niah.yaml
-image:
-  image_spec: \${images.vllm-kimi-k3}
-  spec:                                 # the image, generalized: the stack it is, and what differs
-    extends: \${images.vllm-kimi-k3}    # MoRI (matched by the commit in its version), FlyDSL, the base,
-                                        # vllm-router and the native transport stack are the stack's
-    components:
-      amd-aiter: 1a2b3c4d@di            # drafted below
-      vllm: 0.12.1.dev0+rocm7.1.0.g5e3f9a01@frameworks_vllm   # new: added to the matrix below
-  unresolved:                           # what needs a person: listed, not invented
-  - component: amd-aiter
-    version: 0.1.17.dev40+g1a2b3c4d
-    why: built from source at a commit the matrix has no build for
-    commit: 1a2b3c4d
-    draft:                              # the matrix's AITER build at the new commit
-      1a2b3c4d@di:
-        source:
-          repo: https://github.com/ROCm/aiter.git
-          commit: 1a2b3c4d
-          path: /tmp/aiter-src
-          steps: [...]                  # the existing build's steps
-        note: drafted from amd-aiter 68e42f5f@di at the commit a working build used; confirm the steps
-  - component: vllm                     # the wheel asks for more than the working run had
-    build: 0.12.1.dev0+rocm7.1.0.g5e3f9a01@frameworks_vllm
-    requires: amd-aiter>=0.1.18
-    ran_with: amd-aiter==0.1.17.dev40+g1a2b3c4d
-defaults:                               # the shared layers whose every value the card has
-- ../../../scripts/common/workloads/base.yaml
-- ../../../scripts/common/workloads/family/kimi-k3.yaml
-- ../../../scripts/common/workloads/bench/niah.yaml
-model:
-  env:                                  # the card's own part
-    MODEL_NAME: Kimi-K3-MXFP4
-    xP: '2'
-    yD: '2'
-    MAD_BEST_REGISTRY: vllm_dissag/workloads/e2e/best_known.example.jsonl
-```
-
-```diff
-# DIR/compat/rocm.yaml: the checkout's matrix, comments kept, with what this build established
-+    0.12.1.dev0+rocm7.1.0.g5e3f9a01@frameworks_vllm:
-+      url: https://rocm.frameworks.amd.com/whl-multi-arch/vllm/vllm/vllm-0.12.1.dev0-cp312-cp312-linux_x86_64.whl
-+      requires: [mori]                 # torch is the base image's, as for the matrix's own builds
-+      python: ['3.12']
-+      note: generalized from a working build manifest
-```
-
-What each part of the image becomes:
-
-| In the image | Becomes |
-|---|---|
-| a build the matrix has (by version, or by the commit a source build carries) | the stack's, inherited |
-| a package the base image already has (torch, triton) | nothing: it is the base's, and no build's requirement |
-| a plain index dependency (msgspec) | nothing: pip installs it |
-| a version an authorized index serves | a build entry in the matrix: url, python, and its requirements on components the matrix knows (from the wheel's metadata) |
-| a requirement of that wheel the working run contradicts | reported, and left out of the entry: the run shows the wheel works without it |
-| a source build at a commit the matrix lacks | a draft entry, from the matrix's build of that repository, for a person to confirm |
-
-When the run passes, the engineer puts both files in their PR; the next run on a stack the matrix
-now covers adds nothing. The test `FromABuildToItsGeneralizedForm` in
-[`test_e2e_examples.py`](../scripts/common/tests/test_e2e_examples.py) runs exactly this (with the index stood in for).
+Until then a person does this step: add each new build under `components:` in
+[`compat/rocm.yaml`](../compat/rocm.yaml) (with a `deltas:` entry if it is not upstream's), and name
+it in a stack file in [`compat/stacks/`](../compat/stacks/README.md)
+([A change, side by side](#a-change-side-by-side)). `stack.py check` confirms the matrix, the stacks
+and the cards agree.
 
 ## From a card to its example
 
@@ -702,11 +661,12 @@ defaults:
 - ../../../common/workloads/family/kimi-k3.yaml   # wide EP, MoRI, local weights
 - ../../../common/workloads/bench/niah.yaml       # NIAH and its context lengths
 model:
-  env: {MODEL_NAME: Kimi-K3-MXFP4, xP: '2', yD: '2'}
+  env: {MAD_STACK: vllm-kimi-k3, MODEL_NAME: Kimi-K3-MXFP4, xP: '2', yD: '2'}
 ```
 
 -- everything else the card set is given by the layers or by the recipe on the GPU the card runs on
-(`EP_TP_SIZE=2` is the gfx942 recipe's), and its image name stays on the card. The example adds the
+(`EP_TP_SIZE=2` is the gfx942 recipe's), and its image (the generic Dockerfile, its base and
+stack) stays on the card. The example adds the
 root layer (the recipe check, best-known configurations) and its best-known registry, and drops the
 card's `skip_gpu_arch`, so one card runs on both GPUs: the gfx950 recipe gives that GPU its own
 `EP_TP_SIZE=1`, which is what the separate MI355X card was for. `FromACardToItsExample` holds the two
@@ -751,20 +711,41 @@ cd scripts/vllm_dissag && MAD_CONFIG=workloads/e2e/deepseek-v4-flash-validate.ya
 | engine settings: KV dtype, AITER MLA, MoRI heap, CUDA-graph modes, HMA off | the recipe, and again with `-e` for four of them | the recipe only |
 | walltime | a table in the script, clamped to `ASSOC_MAX_WALL` | `slurm.time` on the card |
 | partition, account, nodes to use or avoid | env and flags of the script | the site context (`MAD_CLUSTER`, the pipeline's context) |
-| image | a 133-line Dockerfile built by hand, its tag passed with `--image` | [`compat/images/vllm-dsv4.yaml`](../compat/images/vllm-dsv4.yaml); madengine generates the Dockerfile and records the build plan in the image |
+| image | [`docker/vllm_disagg_gfx942_inference.dsv4.ubuntu.amd.Dockerfile`](../docker/vllm_disagg_gfx942_inference.dsv4.ubuntu.amd.Dockerfile), built by hand, its tag passed with `--image` | the `vllm-dsv4` stack ([`compat/stacks/vllm-dsv4.yaml`](../compat/stacks/vllm-dsv4.yaml)), built with the generic Dockerfile; the image records itself in `/opt/mad/stack.json` |
 
-The image, side by side. Both start from the same base and add the same two things:
+The image, side by side. `develop`'s Dockerfile still exists. Both start from the same base and add
+the same two things:
 
-| Dockerfile | Image spec | Build in [`compat/rocm.yaml`](../compat/rocm.yaml) |
+| Dockerfile | Stack | Build in [`compat/rocm.yaml`](../compat/rocm.yaml) |
 |---|---|---|
 | `ARG BASE_IMAGE=vllm/vllm-openai-rocm:nightly-rocm72-83c078d...` | `base: {gfx942: ...}` (the same tag) | -- |
-| router: clone, check out `37b37a43`, `cargo +1.95 build`, install | `vllm-router: 37b37a43@dsv4` | `vllm-router` `37b37a43@dsv4`: the same steps |
-| patches: partial clone of the vLLM branch at `64fe5a00`, run `bake.sh` | `vllm-dsv4-patches: 64fe5a00@dsv4` | `vllm-dsv4-patches` `64fe5a00@dsv4`: a sparse checkout of the patch directory, then `bake.sh` |
+| router: clone, check out `37b37a43`, `cargo +1.95 build`, install | `- vllm-router 37b37a43@dsv4` | `vllm-router` `37b37a43@dsv4`: the same steps |
+| DeepSeek-V4 fixes: partial clone of the vLLM branch at `64fe5a00`, run `bake.sh` | `- vllm-dsv4-patches 64fe5a00@dsv4` | `vllm-dsv4-patches` `64fe5a00@dsv4`: a sparse checkout of that directory, then `bake.sh`; declared under `deltas:` with the upstream PRs |
 | `ENV SKIP_RUNTIME_PATCH=1 HSA_ENABLE_IPC_MODE_LEGACY=0` and the cache directories | `env:` (the same values) | -- |
-| writes `/app/versions.txt` | -- | madengine records the build plan as an image label, and the installed packages in `/opt/mad/build_info.json` |
+| writes `/app/versions.txt` | -- | the image writes `/opt/mad/stack.json`: the stack, its builds, deltas, features and installed versions |
 
-`madengine build --tags pyt_e2e_deepseek-v4-flash_validate --explain` prints the generated
-Dockerfile. When another stack needs the same router, its spec selects the same build.
+The stack:
+
+```yaml
+# compat/stacks/vllm-dsv4.yaml
+base:
+  gfx942: vllm/vllm-openai-rocm:nightly-rocm72-83c078d955cd6e0c63d3b12abe669c8de936a370
+system_packages: [git, curl, ca-certificates, libssl-dev, pkg-config]
+setup: [...]                            # https apt sources; the base must bring mori, aiter, triton_kernels
+components:
+  - vllm-router 37b37a43@dsv4
+  - vllm-dsv4-patches 64fe5a00@dsv4
+env:
+  SKIP_RUNTIME_PATCH: "1"               # the fixes are baked; the launcher applies none at boot
+  HSA_ENABLE_IPC_MODE_LEGACY: "0"       # the base sets 1 for UCX rocm_ipc; MoRI-IO was validated with 0
+  ...                                   # the cache directories
+finish:
+  - vllm-router --help 2>&1 | grep -q moriio
+  - rm -rf /root/.mori /tmp/mori_jit_* && mkdir -p /root/.mori
+```
+
+`python3 scripts/common/stack/stack.py docker vllm-dsv4` prints the plain `docker build` command.
+When another stack needs the same router, it names the same build.
 
 **What each node runs.** `DeepSeekV4BothPaths` in
 [`test_e2e_examples.py`](../scripts/common/tests/test_e2e_examples.py) runs `run_wideep.sh validate dsv4fls ep32`
@@ -780,8 +761,9 @@ MoRI-IO config. The container environments differ in six names, and the test hol
 | `KV_CACHE_DTYPE`, `MORI_SHMEM_HEAP_SIZE`, `VLLM_ROCM_USE_AITER_MLA`, `DSV4_ENABLE_HMA` | `run_wideep.sh` only | the recipe already sets them, to the values the script passes again (the test checks they are equal) |
 | `RUN_MORI`, `EP_BACKEND` | the card only | the shared wide-EP layer names the EP backend; without it the role script picks MoRI for the MoRI-IO connector, the same backend |
 
-The test also checks that the spec selects what the Dockerfile pins: the base, the router commit,
-the patches repository and commit, and the runtime env. If the script changes, the test shows
+`test_the_stack_is_the_dockerfile` (in the same test class) holds the stack equal to the
+Dockerfile: the base, the router commit, the DeepSeek-V4 fixes' repository and commit, and the
+runtime env. If the script changes, the test shows
 what to move into the workload files.
 
 The script is not removed. It keeps working, and the cards are another way to run the same job.
@@ -795,10 +777,12 @@ go into a site profile, so one card runs on every site.
   (`serve/replicas.yaml`), a benchmark's (`bench/niah.yaml`). Changing it there changes every
   workload that inherits it, and the tests show what moved.
 - A new workload is a few lines: its `defaults:` and what differs.
-- A new GPU needs no workload change: the recipe gains a variant, the catalog an entry, the image
-  spec a base for it.
-- A new stack is a few lines too: a spec in `compat/images/` that extends `di-vllm.yaml` and selects
-  builds; a build that is new to the matrix comes in through a build manifest (above).
+- A new GPU needs no workload change: the recipe gains a variant, the catalog an entry, the stack a
+  base for it (and, for a GPU with its own base, the generic Dockerfile its `BASE_DOCKER_<ARCH>`
+  argument).
+- A new stack is a few lines too: a file in `compat/stacks/` that extends `vllm-di` and lists its
+  builds; a build that is new to the matrix is added under `components:` in `compat/rocm.yaml`, with
+  a `deltas:` entry if it is not upstream's.
 - A run-level change is config, not a file edit: submit-time env, a site profile, `--config` groups.
 
 ## How they are tested
@@ -816,4 +800,6 @@ each that takes a new path through the launchers, and the pipeline's
 path-equivalence check runs every example card in STANDALONE and through madengine and requires
 the same environment, directory and allocation. `PerGpuStack` holds `vllm-per-gpu` equal to the
 stack of each GPU it is composed from. `DeepSeekV4BothPaths` runs `run_wideep.sh` and the DeepSeek-V4
-cards side by side and holds them to the same containers and engine commands on every node.
+cards side by side and holds them to the same containers and engine commands on every node, and
+holds the `vllm-dsv4` stack equal to `develop`'s Dockerfile. `stack.py check` holds the matrix,
+the stacks, their deltas and the cards' bases consistent.

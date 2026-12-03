@@ -45,12 +45,16 @@ _has "$out" "resolves with vllm@vllm-kimi-k3" "no build named: the catalog build
 out="$(gate Kimi-K3 server MAD_GPU_ARCH=gfx942)"
 _has "$out" "server weights=int4_g32" "the colocated launcher's server role"
 
-KIMI_IMAGE="mori=fe12a11a@di,amd-aiter=68e42f5f@di,flydsl=0.2.4@di,vllm=9a7ae4b8+cd0d2656@di,vllm-router=1d10e71f+0cc1c443@di,ucx=da3fac2a@di,googletest=1.14.0@di,rixl=f33a5599@di,rocshmem=9c43b232@di,deepep=0f63d3e9@di-cx7"   # the vllm-kimi-k3 spec's builds (compat/images)
+KIMI_IMAGE="mori=fe12a11a@di,amd-aiter=68e42f5f@di,flydsl=0.2.4@di,vllm=862bfd8c@k3,vllm-router=82dc9811@di,ucx=da3fac2a@di,googletest=1.14.0@di,rixl=f33a5599@di,rocshmem=9c43b232@di,deepep=0f63d3e9@di-cx7"   # the vllm-kimi-k3 stack's builds (compat/stacks)
 out="$(gate Kimi-K3-MXFP4 "" MAD_GPU_ARCH=gfx942 MAD_IMAGE_COMPONENTS="$KIMI_IMAGE")"
 _has "$out" "resolves on gfx942 with vllm@vllm-kimi-k3" "the image's builds name its engine build (as madengine passes them)"
-# An image built from a named spec: its vLLM build states its capabilities in the matrix (a fixture
-# catalog: the real one, plus a spec "stack-x" selecting such a build).
-mkdir -p "$TMP/cat/images"
+out="$(gate Kimi-K3-MXFP4 "" MAD_GPU_ARCH=gfx942 MAD_STACK=vllm-kimi-k3)"
+_has "$out" "resolves on gfx942 with vllm@vllm-kimi-k3" "no builds passed: the card's stack (MAD_STACK) gives them"
+out="$(gate Kimi-K3-MXFP4-MI355X "" MAD_GPU_ARCH=gfx950 MAD_STACK=vllm-per-gpu)"
+_has "$out" "resolves on gfx950 with vllm@vllm-kimi-k3" "a per-GPU stack on gfx950 holds the Kimi-K3 stack's builds: that engine build"
+# An image built from a stack: its vLLM build states its capabilities in the matrix (a fixture
+# catalog: the real one, plus a stack "stack-x" installing such a build).
+mkdir -p "$TMP/cat/stacks"
 python3 - "$DIR/common" "$TMP/cat" <<'PY'
 import copy, sys, yaml
 sys.path.insert(0, sys.argv[1])
@@ -60,10 +64,10 @@ images = c.pop(catalog.IMAGES_KEY)
 c["components"].setdefault("vllm", {})["1.0+k3@x"] = {"source": {"repo": "r", "commit": "c"},
                                                      "capabilities": copy.deepcopy(c["components"]["vllm"][images["vllm-kimi-k3"]["components"]["vllm"]]["capabilities"])}
 yaml.safe_dump(c, open(sys.argv[2] + "/catalog.yaml", "w"))
-yaml.safe_dump({"components": {"vllm": "1.0+k3@x"}}, open(sys.argv[2] + "/images/stack-x.yaml", "w"))
+yaml.safe_dump({"base": {"gfx942": "some/base"}, "components": ["vllm 1.0+k3@x"]}, open(sys.argv[2] + "/stacks/stack-x.yaml", "w"))
 PY
 out="$(gate Kimi-K3-MXFP4 "" MAD_GPU_ARCH=gfx942 MAD_CATALOG="$TMP/cat/catalog.yaml" MAD_IMAGE_COMPONENTS=mori=x,vllm=1.0+k3@x)"
-_has "$out" "resolves on gfx942 with vllm@stack-x" "MAD_IMAGE_COMPONENTS (an image built from a spec) names its engine build"
+_has "$out" "resolves on gfx942 with vllm@stack-x" "MAD_IMAGE_COMPONENTS (an image built from a stack) names its engine build"
 
 echo ""
 echo "=== refuses ==="

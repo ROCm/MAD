@@ -145,7 +145,7 @@ class KimiRecipes(unittest.TestCase):
     """The declared roles reach the verdict the hand-written GPU_ARCHS states."""
 
     def test_every_card_resolves_exactly_where_it_runs(self):
-        """A card runs on the GPUs its image spec has a base for and it does not skip; there its
+        """A card runs on the GPUs its stack has a base for and it does not skip; there its
         recipe's variant for the GPU (GPU_ARCHS) must resolve with the image's own engine build, and
         where the recipe does not cover a GPU the card does not skip, the check must refuse."""
         checked = 0
@@ -332,7 +332,7 @@ class BringUp(unittest.TestCase):
     def test_cdna5_lists_every_gap(self):
         r = R.bringup(CAT, "cdna5")
         self.assertEqual((r["images"], r["builds"]), ({}, []))
-        self.assertEqual(len(r["missing"]), 3)          # target, image spec, engine build
+        self.assertEqual(len(r["missing"]), 3)          # target, stack, engine build
 
     def test_gfx950_is_ready(self):
         r = R.bringup(CAT, "gfx950")

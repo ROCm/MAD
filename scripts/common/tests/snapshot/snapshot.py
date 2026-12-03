@@ -55,7 +55,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parents[2]          # snapshot -> tests -> common -> scripts
-COMPAT = HERE.parents[3] / "compat"   # the capability catalog (a test may point SCRIPTS at a copy)
+COMPAT = HERE.parents[3] / "compat"   # the capability catalog and the stacks (a test may point SCRIPTS at a copy)
 STUBS = HERE / "stubs"
 CASES = HERE / "cases"
 CATALOGS = ("vllm_dissag", "sglang_disagg", "vllm_multinode")
@@ -290,7 +290,7 @@ def snapshot_card(catalog, card, dispatch="slurm-srun", spooled=False, keep_outp
     try:
         shutil.copytree(SCRIPTS, work / "scripts", symlinks=True,
                         ignore=shutil.ignore_patterns("__pycache__", "cases"))
-        # The capability catalog the launchers resolve recipe roles against.
+        # The capability catalog and stacks the launchers resolve recipe roles and a card's stack against.
         shutil.copytree(COMPAT, work / "compat")
         for d in ("home", "logs", "stub", "nvme", "shared", "model", "job", "jit"):
             (work / d).mkdir()

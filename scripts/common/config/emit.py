@@ -176,7 +176,7 @@ def compose(catalog, card, at=None):
 
     out = {"version": VERSION, "card": {k: card[k] for k in ("name", "scripts", "tags") if k in card}}
     out["card"]["catalog"] = catalog
-    image = {k: card[k] for k in ("dockerfile", "docker_build_arg", "image_spec") if card.get(k)}
+    image = {k: card[k] for k in ("dockerfile", "dockercontext", "docker_build_arg", "image_spec") if card.get(k)}
     # The image generalized from its build (madengine: the stack it recorded, over compat).
     if card.get("_image_spec"):
         image["spec"] = card["_image_spec"]

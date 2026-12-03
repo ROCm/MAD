@@ -1,7 +1,14 @@
 [
     {
         "name": "pyt_sglang_disagg_mori_io_llama-3.1-8b",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf",
+            "MAD_STACK": "sglang-disagg"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -22,6 +29,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "sglang-disagg",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "Llama-3.1-8B-Instruct",
             "xP": "1",
@@ -40,7 +48,14 @@
     },
     {
         "name": "pyt_sglang_disagg_mori_io_qwen3-32b",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf",
+            "MAD_STACK": "sglang-disagg"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -61,6 +76,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "sglang-disagg",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "Qwen3-32B",
             "xP": "1",
@@ -79,7 +95,14 @@
     },
     {
         "name": "pyt_sglang_disagg_mori_io_llama-3.3-70b-fp8",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf",
+            "MAD_STACK": "sglang-disagg"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -100,6 +123,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "sglang-disagg",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "amd-Llama-3.3-70B-Instruct-FP8-KV",
             "xP": "1",
@@ -118,7 +142,14 @@
     },
     {
         "name": "pyt_sglang_disagg_mori_io_llama-3.1-405b-fp8",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf",
+            "MAD_STACK": "sglang-disagg"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -139,6 +170,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "sglang-disagg",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "Llama-3.1-405B-Instruct-FP8-KV",
             "xP": "1",
@@ -157,7 +189,14 @@
     },
     {
         "name": "pyt_sglang_disagg_mori_io_mixtral-8x7b",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf",
+            "MAD_STACK": "sglang-disagg"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -178,6 +217,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "sglang-disagg",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "Mixtral-8x7B-Instruct-v0.1",
             "xP": "1",
@@ -196,7 +236,14 @@
     },
     {
         "name": "pyt_sglang_disagg_mori_io_deepseek-v3",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf",
+            "MAD_STACK": "sglang-disagg"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -217,6 +264,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "sglang-disagg",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-V3",
             "xP": "1",
@@ -235,7 +283,14 @@
     },
     {
         "name": "pyt_sglang_disagg_mori_io_deepseek-r1",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf",
+            "MAD_STACK": "sglang-disagg"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -256,6 +311,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "sglang-disagg",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-R1",
             "xP": "1",
@@ -274,7 +330,14 @@
     },
     {
         "name": "pyt_sglang_disagg_mori_dp_deepseek-v3",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf",
+            "MAD_STACK": "sglang-disagg"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -295,6 +358,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "sglang-disagg",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-V3",
             "xP": "1",
@@ -313,7 +377,14 @@
     },
     {
         "name": "pyt_sglang_disagg_mori_dp_deepseek-r1",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf",
+            "MAD_STACK": "sglang-disagg"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -334,6 +405,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "sglang-disagg",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-R1",
             "xP": "1",
@@ -352,7 +424,14 @@
     },
     {
         "name": "pyt_sglang_disagg_mooncake_llama-3.1-8b",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf",
+            "MAD_STACK": "sglang-disagg"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -373,6 +452,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "sglang-disagg",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "Llama-3.1-8B-Instruct",
             "xP": "1",
@@ -391,7 +471,14 @@
     },
     {
         "name": "pyt_sglang_disagg_mooncake_qwen3-32b",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf",
+            "MAD_STACK": "sglang-disagg"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -412,6 +499,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "sglang-disagg",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "Qwen3-32B",
             "xP": "1",
@@ -430,7 +518,14 @@
     },
     {
         "name": "pyt_sglang_disagg_mooncake_llama-3.3-70b-fp8",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf",
+            "MAD_STACK": "sglang-disagg"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -451,6 +546,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "sglang-disagg",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "amd-Llama-3.3-70B-Instruct-FP8-KV",
             "xP": "1",
@@ -469,7 +565,14 @@
     },
     {
         "name": "pyt_sglang_disagg_mooncake_llama-3.1-405b-fp8",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf",
+            "MAD_STACK": "sglang-disagg"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -490,6 +593,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "sglang-disagg",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "Llama-3.1-405B-Instruct-FP8-KV",
             "xP": "1",
@@ -508,7 +612,14 @@
     },
     {
         "name": "pyt_sglang_disagg_mooncake_mixtral-8x7b",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf",
+            "MAD_STACK": "sglang-disagg"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -529,6 +640,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "sglang-disagg",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "Mixtral-8x7B-Instruct-v0.1",
             "xP": "1",
@@ -547,7 +659,14 @@
     },
     {
         "name": "pyt_sglang_disagg_mooncake_deepseek-v3",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf",
+            "MAD_STACK": "sglang-disagg"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -568,6 +687,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "sglang-disagg",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-V3",
             "xP": "1",
@@ -586,7 +706,14 @@
     },
     {
         "name": "pyt_sglang_disagg_mooncake_deepseek-r1",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf",
+            "MAD_STACK": "sglang-disagg"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -607,6 +734,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "sglang-disagg",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-R1",
             "xP": "1",
@@ -625,7 +753,14 @@
     },
     {
         "name": "pyt_sglang_disagg_mori_io_agentic_qwen3-32b",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf",
+            "MAD_STACK": "sglang-disagg"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -647,6 +782,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "sglang-disagg",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "Qwen3-32B",
             "xP": "1",
@@ -666,7 +802,14 @@
     },
     {
         "name": "pyt_sglang_disagg_mori_dp_agentic_deepseek-v3",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf",
+            "MAD_STACK": "sglang-disagg"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -688,6 +831,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "sglang-disagg",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-V3",
             "xP": "1",
@@ -708,7 +852,14 @@
     {
         "name": "pyt_e2e_deepseek-r1_sglang",
         "url": "",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf",
+            "MAD_STACK": "sglang-disagg"
+        },
         "scripts": "run_xPyD_models.slurm",
         "data": "huggingface",
         "n_gpus": "-1",
@@ -731,6 +882,7 @@
             "time": "06:00:00"
         },
         "env_vars": {
+            "MAD_STACK": "sglang-disagg",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MAD_CONFIG": "workloads/e2e/deepseek-r1-sglang.yaml"
         },
@@ -739,7 +891,14 @@
     {
         "name": "pyt_e2e_qwen3-32b_sglang",
         "url": "",
-        "image_spec": "${images.sglang-disagg}",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf",
+            "MAD_STACK": "sglang-disagg"
+        },
         "scripts": "run_xPyD_models.slurm",
         "data": "huggingface",
         "n_gpus": "-1",
@@ -762,6 +921,7 @@
             "time": "06:00:00"
         },
         "env_vars": {
+            "MAD_STACK": "sglang-disagg",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MAD_CONFIG": "workloads/e2e/qwen3-32b-sglang.yaml"
         },

@@ -55,49 +55,40 @@ the valid ones:
 
 ## Building the image
 
-The cards build the `sglang-disagg` image spec
-([`compat/images/sglang-disagg.yaml`](../compat/images/sglang-disagg.yaml)); madengine generates
-the Dockerfile from it:
+Every card builds the `sglang-disagg` stack ([`compat/stacks/sglang-disagg.yaml`](../compat/stacks/sglang-disagg.yaml),
+[stacks.md](stacks.md)) with the generic
+[`docker/mad_stack.ubuntu.amd.Dockerfile`](../docker/mad_stack.ubuntu.amd.Dockerfile). The stack
+keeps the SGLang release image as the base, one per GPU, selected by
+`MAD_SYSTEM_GPU_ARCHITECTURE` (madengine passes it; it is required, since the stack builds for both):
 
-```json
-"image_spec": "${images.sglang-disagg}",
-```
-
-The spec's component builds are authorized in the compatibility matrix
-[`compat/rocm.yaml`](../compat/rocm.yaml). The spec picks the stack by
-`MAD_SYSTEM_GPU_ARCHITECTURE`; the cards do not name it, so madengine needs it from the build host
-or from you (see
-[configuration.md](configuration.md#8-mad_system_gpu_architecture-for-images-built-per-gpu)).
-madengine takes the spec's base image for that architecture:
-
-| Architecture | Base image (pinned by digest) | MoRI |
+| Architecture | Base image | MoRI |
 |---|---|---|
-| `gfx942` (MI300X) | `lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x` | built at the stack's commit `158c7e8` |
-| `gfx950` (MI355X) | `rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924` (sglang 0.5.20) | the base image's, v1.2.3 |
+| `gfx942` (MI300X) | `lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x` (by digest) | built at `158c7e8` (the build applies to gfx942 only) |
+| `gfx950` (MI355X) | `rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924` (sglang 0.5.20, by digest) | the base image's, v1.2.3 |
 
 MoRI before v1.2.2 registers GPU memory with `ibv_reg_mr` only, which fails (`errno 22`) on nodes
 without a GPU peer-memory module, for example MI355X with AMD AINIC NICs. v1.2.3 falls back to
 dma-buf. The launchers adapt the recipes' flags to sglang 0.5.20 (`sglang_compat.sh`).
 
-By hand, from the repository root:
+From the MAD root (`stack.py docker` prints the command with the stack's base for that GPU):
 
 ```bash
-madengine build --tags pyt_sglang_disagg_mori_io_llama-3.1-8b \
-  --additional-context '{"docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"}}'
-madengine build --tags pyt_sglang_disagg_mori_io_llama-3.1-8b --explain ...   # print the generated Dockerfile and the resolved plan, without building
+python3 scripts/common/stack/stack.py docker sglang-disagg --arch gfx942
+docker build -f docker/mad_stack.ubuntu.amd.Dockerfile -t sglang_disagg_pd_image \
+  --build-arg BASE_DOCKER=<the gfx942 base> \
+  --build-arg MAD_STACK=sglang-disagg --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
 ```
 
-The image records its installed stack in `/opt/mad/build_info.json`, and the build ends with a
-smoke check that imports `sglang` and `mori`.
+For MI355X, the same with `--arch gfx950` (its base, and no MoRI build). Through madengine, the cards
+carry the base for each GPU (`BASE_DOCKER_GFX942`, `BASE_DOCKER_GFX950`) and the stack.
 
-To change what is built (another MoRI commit, another base), add the build to `compat/rocm.yaml`
-(or reuse one) and select it in `compat/images/sglang-disagg.yaml`; the build stops on an
-architecture the spec has no base for.
+To build without MoRI (Mooncake KV transfer only) or with another MoRI commit, add a stack that
+`extends: sglang-disagg` and lists its own components, or point the `mori` entry at another build.
 
-The spec also installs `sglang-router` (0.3.2), `py-spy` (0.4.2), `flask` (3.1.3) and `pyyaml`
-(6.0.1), pinned in the matrix. The launcher expects
-`py-spy`, `flask` and `pyyaml` in the image. It installs any that is missing, so an image supplied
-through `DOCKER_IMAGE_NAME` still works, but a MAD-built image does no work at start-up.
+The stack also installs `sglang-router` (0.3.2), `py-spy` (0.4.2), `flask` (3.1.3) and `pyyaml`
+(6.0.1). The launcher expects `py-spy`, `flask` and `pyyaml` in the image. It installs any that is
+missing, so an image supplied through `DOCKER_IMAGE_NAME` still works, but a MAD-built image does no
+work at start-up.
 
 ## Files
 
@@ -446,7 +437,7 @@ caught at once, not after `ROUTER_READY_TIMEOUT_SECONDS`.
 ## Model cards
 
 [`models.json`](../scripts/sglang_disagg/models.json) has one card per backend, mode and model.
-Every card uses `image_spec` `${images.sglang-disagg}`, launcher `run_xPyD_models.slurm`,
+Every card builds the `sglang-disagg` stack (`dockerfile ../../docker/mad_stack`), launcher `run_xPyD_models.slurm`,
 `distributed.launcher: slurm_multi` with `nnodes: 2`, `slurm: {nodes: 2, gpus_per_node: 8, time: 24:00:00}`,
 `args: "-N 2 -n 2"`, and `env_vars` with `xP=1`, `yD=1`.
 
