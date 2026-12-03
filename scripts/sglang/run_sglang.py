@@ -230,6 +230,11 @@ def apply_arch_overrides(entry, arch):
 
 def deep_merge_evaluations(base_evals, model_evals):
     """Index-based merge: model evals override into corresponding base evals."""
+    if any(e.get('suite') for e in base_evals):
+        # an accuracy suite sets its own keys; model overrides are written for the default task, except
+        # trust_remote_code, which belongs to the model (the suite's own value wins)
+        carried = {'trust_remote_code': e['trust_remote_code'] for e in model_evals if 'trust_remote_code' in e}
+        return [{**carried, **e} for e in base_evals]
     merged = []
     for i, model_eval in enumerate(model_evals):
         if i < len(base_evals):
@@ -242,6 +247,8 @@ def deep_merge_evaluations(base_evals, model_evals):
 
 
 PARALLELISM_KEYS = ('tp', 'ep', 'dp', 'pp')
+# acc.yaml server flags that every benchmark gets, not only accuracy runs: the model needs them to load
+MODEL_SERVER_ARGS = ('--trust-remote-code',)
 
 
 def find_parallelism_override(overrides, cfg):
@@ -288,6 +295,8 @@ def _build_acc_config(model, config, args):
                         acc_config.get('evaluations', []),
                         matched['raw']['evaluations']
                     )
+                if 'eval_model_args' in matched['raw']:
+                    acc_config.setdefault('eval_model_args', matched['raw']['eval_model_args'])
 
                 # Apply parallelism-specific overrides
                 parallelism_overrides = matched['raw'].get('overrides', [])
@@ -2040,7 +2049,7 @@ def main():
             print(f"No perf.yaml found at {perf_path} (or empty); skipping perf merge")
 
     # Accuracy merge: two-level merge from acc.yaml (task defaults + model overrides).
-    # For sglang-accuracy tag, always merge (tag implies accuracy, benchmark field irrelevant)
+    # For sglang-accuracy tag, always merge (the tag implies --benchmark accuracy)
     # Only skip for benchmark=="all" (which does its own inline merge)
     if args.benchmark != "all":
         config_dir = os.path.dirname(os.path.abspath(args.config))
@@ -2070,6 +2079,11 @@ def main():
                 matched = next((p for p in model_entries if p['models'] & base_tokens), None)
                 if matched:
                     matched_any = True
+                    if (args.benchmark or cfg.get('benchmark')) != 'accuracy':
+                        # acc.yaml is for accuracy runs: other benchmarks get only MODEL_SERVER_ARGS
+                        cfg['extra_args'] = _fill_missing(cfg.get('extra_args') or {}, {
+                            k: v for k, v in matched['extra_args'].items() if k in MODEL_SERVER_ARGS})
+                        continue
                     base_extra = cfg.get('extra_args') or {}
                     base_env = cfg.get('env') or {}
                     cfg['extra_args'] = _fill_missing(base_extra, matched['extra_args'])
