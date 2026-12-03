@@ -1137,6 +1137,122 @@ def run_agentic(model, config):
         del server
 
 
+def run_serving_torch_profile(model, config):
+    """PyTorch trace profiling for the SGLang serving benchmark.
+
+    Sets SGLANG_TORCH_PROFILER_DIR, starts the server, runs warmup requests,
+    then calls /start_profile with num_steps and /stop_profile to bracket the
+    benchmark. Triggered by profile: true + profile_type: torch_trace.
+    """
+    if not config.get("num_prompts"):
+        config["num_prompts"] = str(min(5, 10 * int(config["max_concurrency"])))
+
+    trace_dir = os.path.abspath("traces")
+    os.makedirs(trace_dir, exist_ok=True)
+
+    env = config.pop("env", "")
+    extra_args = config.pop("extra_args", "")
+    bench_args = config.pop("bench_args", {})
+
+    print("=" * 60)
+    print(f"  TORCH PROFILE (SGLang): traces -> {trace_dir}")
+    print("=" * 60)
+
+    sglang_env = f"SGLANG_TORCH_PROFILER_DIR={shlex.quote(trace_dir)} {env}"
+    server_cmd = (
+        f"{sglang_env} python -m sglang.launch_server "
+        f"--model-path {model} "
+        f"--dtype {config['dtype']} "
+        + (f"--quantization {config['quantization']} " if config.get('quantization') else "")
+        + (f"--kv-cache-dtype {config['kv_cache_dtype']} " if config.get('kv_cache_dtype') else "")
+        + f"--tensor-parallel-size {config['tp']} "
+        f"--host 0.0.0.0 "
+        f"--port 8000 "
+        f"--disable-radix-cache "
+        f"{extra_args}"
+    ).strip()
+    config["cmd"] = server_cmd
+    print(server_cmd)
+    server = subprocess.Popen(server_cmd, shell=True)
+
+    try:
+        if not wait_for_server(server, "http://localhost:8000/v1/models", timeout=5400):
+            print("Server failed to start for torch profiling run")
+            return [config]
+        print(f"Server at {server.pid} ready for torch profiling", flush=True)
+
+        warmup_prompts = config.get("warmup_prompts", 4)
+        print(f"Running {warmup_prompts} warmup request(s) before profiling...", flush=True)
+        warmup_cmd = (
+            "python -m sglang.bench_serving "
+            f"--backend sglang "
+            f"--base-url http://localhost:8000 "
+            f"--model {model} "
+            f"--dataset-name random "
+            f"--request-rate inf "
+            f"--random-range-ratio 1.0 "
+            f"--max-concurrency {config['max_concurrency']} "
+            f"--num-prompts {warmup_prompts} "
+            f"--random-input-len {config['inp']} "
+            f"--random-output-len {config['out']}"
+        )
+        subprocess.run(warmup_cmd, shell=True)
+        print("Warmup done.", flush=True)
+
+        active_iterations = config.get("active_iterations", 0)
+        num_steps = 100000 if active_iterations == 0 else active_iterations
+        profile_payload = json.dumps({
+            "output_dir": trace_dir,
+            "num_steps": num_steps,
+            "activities": ["CPU", "GPU"],
+            "profile_by_stage": False,
+            "merge_profiles": False,
+        })
+        r = subprocess.run(
+            f"curl -s -X POST http://localhost:8000/start_profile "
+            f"-H 'Content-Type: application/json' -d {shlex.quote(profile_payload)}",
+            shell=True, capture_output=True, text=True)
+        print(f"Torch profiler started (response: {r.stdout.strip()})", flush=True)
+
+        bench_cmd = (
+            "python -m sglang.bench_serving "
+            f"--backend sglang "
+            f"--base-url http://localhost:8000 "
+            f"--model {model} "
+            f"--dataset-name random "
+            f"--request-rate inf "
+            f"--random-range-ratio 1.0 "
+            f"--max-concurrency {config['max_concurrency']} "
+            f"--num-prompts {config['num_prompts']} "
+            f"--random-input-len {config['inp']} "
+            f"--random-output-len {config['out']}"
+        )
+        print(bench_cmd)
+        subprocess.run(bench_cmd, shell=True, check=True)
+
+        r = subprocess.run("curl -s -X POST http://localhost:8000/stop_profile",
+                           shell=True, capture_output=True, text=True)
+        print(f"Torch profiler stopped (response: {r.stdout.strip()}) -- traces in {trace_dir}",
+              flush=True)
+
+    finally:
+        parent = psutil.Process(server.pid)
+        for child in parent.children(recursive=True):
+            child.send_signal(signal.SIGKILL)
+        server.send_signal(signal.SIGKILL)
+        _ = server.communicate()
+        del server
+
+    traces = []
+    for root, _, files in os.walk(trace_dir):
+        traces.extend(files)
+    print(f"Traces captured ({len(traces)} files): {traces[:5]}", flush=True)
+
+    result = {"performance": "N/A", "metric": "torch_profile", "unit": "trace", **config}
+    result["trace_dir"] = trace_dir
+    return [result]
+
+
 def run_serving_profile(model, config):
     """Single-pass profiling for the serving benchmark (Component 5, kernel breakdown).
 
@@ -2276,7 +2392,11 @@ def main():
                     print(f"\n=== Running serving benchmark for {model} ===")
                     serving_config = dict(config)
                     serving_config["benchmark"] = "serving"
-                    if profile:
+                    profile_type = serving_config.pop("profile_type", "rtl")
+                    is_profile_flag = serving_config.pop("profile", False) or profile
+                    if is_profile_flag and profile_type == "torch_trace":
+                        serving_results = run_serving_torch_profile(model, serving_config)
+                    elif is_profile_flag and profile_type == "rtl":
                         serving_results = run_serving_profile(model, serving_config)
                     else:
                         serving_results = run_serving(model, serving_config)
@@ -2287,14 +2407,19 @@ def main():
                     print(f"\n=== Running accuracy benchmark for {model} ===")
                     acc_config = _build_acc_config(model, config, args)
                     results = run_accuracy(model, acc_config)
-                elif profile and benchmark == "serving":
-                    results = run_serving_profile(model, config)
+                elif benchmark == "serving":
+                    profile_type = config.pop("profile_type", "rtl")
+                    is_profile_flag = config.pop("profile", False) or profile
+                    if is_profile_flag and profile_type == "torch_trace":
+                        results = run_serving_torch_profile(model, config)
+                    elif is_profile_flag and profile_type == "rtl":
+                        results = run_serving_profile(model, config)
+                    else:
+                        results = run_serving(model, config)
                 elif benchmark == "latency":
                     results = run_latency(model, config)
                 elif benchmark == "throughput":
                     results = run_throughput(model, config)
-                elif benchmark == "serving":
-                    results = run_serving(model, config)
                 elif benchmark == "agentic":
                     results = run_agentic(model, config)
                 elif benchmark == "accuracy":

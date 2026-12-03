@@ -114,3 +114,14 @@ python3 -u run_atom.py --config $CONFIG --model $MODEL --benchmark $BENCHMARK $(
 
 # move the output csv to parent directory
 mv "perf_${MODEL_NAME}.csv" ../$OUTPUT_CSV
+
+# Move PyTorch profiler traces out of run directory (mirrors CSV move)
+if [ -d "traces" ]; then
+    TRACE_OUT_DIR="${MAD_OUTPUT_TRACE_DIR:-"../traces"}"
+    mkdir -p "$TRACE_OUT_DIR"
+    mv traces/* "$TRACE_OUT_DIR/" 2>/dev/null || true
+    rmdir traces 2>/dev/null || true
+    echo "PyTorch profiler traces moved to $TRACE_OUT_DIR"
+else
+    echo "No traces/ directory found (pytorch profile mode not active); skipping."
+fi

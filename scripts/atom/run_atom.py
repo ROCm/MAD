@@ -643,6 +643,137 @@ def run_serving(model, config):
         _ = server.communicate()
         del server
 
+
+def run_serving_torch_profile(model, config):
+    """PyTorch trace profiling for the ATOM serving benchmark.
+
+    Passes --torch-profiler-dir to the ATOM server and sets ATOM_PROFILER_*
+    env vars, then brackets the benchmark between /start_profile and /stop_profile.
+    Triggered by profile: true + profile_type: torch_trace.
+    """
+    config.pop("bench_serving", None)
+    if not config.get("num_prompts"):
+        config["num_prompts"] = str(min(5, 10 * int(config["max_concurrency"])))
+
+    trace_dir = os.path.abspath("traces")
+    os.makedirs(trace_dir, exist_ok=True)
+
+    env_dict = config.pop("env", {})
+    extra_args_dict = config.pop("extra_args", {})
+    bench_args = config.pop("bench_args", {})
+
+    print("=" * 60)
+    print(f"  TORCH PROFILE (ATOM): traces -> {trace_dir}")
+    print("=" * 60)
+
+    with_stack = "1" if config.get("torch_profiler_with_stack", False) else "0"
+    profiler_more = "1" if config.get("atom_profiler_more", False) else "0"
+    profiler_env_dict = {
+        "ATOM_TORCH_PROFILER_DIR": trace_dir,
+        "ATOM_PROFILER_WITH_STACK": with_stack,
+        "ATOM_PROFILER_MORE": profiler_more,
+        "ATOM_PROFILER_TIMEOUT": "600",
+    }
+    profiler_env_dict.update(env_dict)
+    env_str = dict_to_env(profiler_env_dict)
+
+    extra_args_str = dict_to_args(extra_args_dict)
+    profiler_flag = f"--torch-profiler-dir {trace_dir}"
+
+    server_cmd = (
+        "python -m atom.entrypoints.openai_server "
+        f"--model {model} "
+        f"-tp {config['tp']} "
+    )
+    if 'kv_cache_dtype' in config and config['kv_cache_dtype']:
+        server_cmd += f"--kv_cache_dtype {config['kv_cache_dtype']} "
+    server_cmd = f"{env_str} {server_cmd} {extra_args_str} {profiler_flag}".strip()
+    config["cmd"] = server_cmd
+    print(server_cmd)
+    server = subprocess.Popen(server_cmd, shell=True)
+
+    try:
+        if not _wait_for_server(server):
+            print("Server failed to start for torch profiling run")
+            return [config]
+        print(f"Server at {server.pid} ready for torch profiling", flush=True)
+
+        warmup_prompts = config.get("warmup_prompts", 4)
+        print(f"Running {warmup_prompts} warmup request(s) before profiling...", flush=True)
+        warmup_cmd = (
+            "python -m atom.benchmarks.benchmark_serving "
+            f"--model {model} "
+            f"--backend vllm "
+            f"--base-url http://localhost:8000 "
+            f"--dataset-name random "
+            f"--ignore-eos "
+            f"--request-rate inf "
+            f"--max-concurrency {config['max_concurrency']} "
+            f"--num-prompts {warmup_prompts} "
+            f"--random-input-len {config['inp']} "
+            f"--random-output-len {config['out']}"
+        )
+        if '--trust-remote-code' in extra_args_dict:
+            warmup_cmd += " --trust-remote-code"
+        subprocess.run(warmup_cmd, shell=True)
+        print("Warmup done.", flush=True)
+
+        r = subprocess.run("curl -s -X POST http://localhost:8000/start_profile",
+                           shell=True, capture_output=True, text=True)
+        print(f"Torch profiler started (response: {r.stdout.strip()})", flush=True)
+
+        bench_cmd = (
+            "python -m atom.benchmarks.benchmark_serving "
+            f"--model {model} "
+            f"--backend vllm "
+            f"--base-url http://localhost:8000 "
+            f"--dataset-name random "
+            f"--ignore-eos "
+            f"--request-rate inf "
+            f"--max-concurrency {config['max_concurrency']} "
+            f"--num-prompts {config['num_prompts']} "
+            f"--random-input-len {config['inp']} "
+            f"--random-output-len {config['out']}"
+        )
+        if '--trust-remote-code' in extra_args_dict:
+            bench_cmd += " --trust-remote-code"
+        bench_args_str = dict_to_args(bench_args)
+        if bench_args_str:
+            bench_cmd = f"{bench_cmd} {bench_args_str}"
+        print(bench_cmd)
+        subprocess.run(bench_cmd, shell=True, check=True)
+
+        r = subprocess.run("curl -s -X POST http://localhost:8000/stop_profile",
+                           shell=True, capture_output=True, text=True)
+        print(f"Torch profiler stopped (response: {r.stdout.strip()}) -- traces in {trace_dir}",
+              flush=True)
+        time.sleep(5)
+
+    finally:
+        try:
+            parent = psutil.Process(server.pid)
+            for child in parent.children(recursive=True):
+                child.send_signal(signal.SIGINT)
+            server.send_signal(signal.SIGINT)
+            server.communicate(timeout=180)
+        except Exception:
+            try:
+                server.send_signal(signal.SIGKILL)
+                server.communicate()
+            except Exception:
+                pass
+        del server
+
+    traces = []
+    for root, _, files in os.walk(trace_dir):
+        traces.extend(files)
+    print(f"Traces captured ({len(traces)} files): {traces[:5]}", flush=True)
+
+    result = {"performance": "N/A", "metric": "torch_profile", "unit": "trace", **config}
+    result["trace_dir"] = trace_dir
+    return [result]
+
+
 def run_serving_profile(model, config):
     """Single-pass profiling for the ATOM serving benchmark (Component 5, kernel breakdown).
 
@@ -1046,6 +1177,7 @@ def main():
             # run benchmark
             results = []
             benchmark = config["benchmark"]
+            profile_type = config.pop("profile_type", "rtl")
             profile = bool(config.pop('profile', False)) or getattr(args, 'profile', False)
             if benchmark == "all":
                 # Run serving first, then accuracy (similar to vllm)
@@ -1055,7 +1187,12 @@ def main():
                 serving_config["extra_args"] = dict(extra_args)
                 serving_config["env"] = dict(env_vars)
                 apply_optional_dcp(serving_config, args.dcp)
-                serving_results = run_serving_profile(model, serving_config) if profile else run_serving(model, serving_config)
+                if profile and profile_type == "torch_trace":
+                    serving_results = run_serving_torch_profile(model, serving_config)
+                elif profile:
+                    serving_results = run_serving_profile(model, serving_config)
+                else:
+                    serving_results = run_serving(model, serving_config)
 
                 # Write serving results
                 for result in serving_results:
@@ -1136,7 +1273,12 @@ def main():
                 results = run_accuracy(model, acc_config)
             elif benchmark == "serving":
                 apply_optional_dcp(config, args.dcp)
-                results = run_serving_profile(model, config) if profile else run_serving(model, config)
+                if profile and profile_type == "torch_trace":
+                    results = run_serving_torch_profile(model, config)
+                elif profile:
+                    results = run_serving_profile(model, config)
+                else:
+                    results = run_serving(model, config)
             elif benchmark == "accuracy":
                 apply_optional_dcp(config, args.dcp)
                 results = run_accuracy(model, config)
