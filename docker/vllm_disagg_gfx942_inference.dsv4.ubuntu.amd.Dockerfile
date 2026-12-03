@@ -10,7 +10,7 @@
 # vllm_disagg_gfx942_inference.dsv4.ubuntu.amd.Dockerfile
 #   DeepSeek-V4 Flash/Pro MoRI-EP WideEP disagg image on the upstream ROCm 7.2
 #   nightly at vLLM 83c078d (2026-10-23). DSV4 needs its own pins, so it does
-#   not use the shared vllm_disagg_inference.ubuntu.amd.Dockerfile.
+#   is not on the shared vllm-mori121 stack (compat/rocm.yaml; moving it onto a stack is planned).
 #
 #   PINS (queried 2026-10-23):
 #   - BASE  -> vllm/vllm-openai-rocm:nightly-rocm72-83c078d955cd6e0c63d3b12abe669c8de936a370

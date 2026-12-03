@@ -1,0 +1,9 @@
+#!/bin/bash
+# Stand-in for ip: one fixed default route, so nothing the launchers derive from the host's
+# routes (the socket interface when a site's is absent) depends on where the snapshot runs.
+case " $* " in
+    *" route get "*) echo "1.1.1.1 via 10.0.0.254 dev eth0 src 10.0.0.1 uid 0" ;;
+    *" route"*)      echo "default via 10.0.0.254 dev eth0 proto static" ;;
+    *" addr"*|*" a "*) echo "eth0             UP             10.0.0.1/24" ;;
+esac
+exit 0
