@@ -60,7 +60,7 @@ It picks its stack from `MAD_SYSTEM_GPU_ARCHITECTURE`, which madengine passes:
 
 | Architecture | Base image | MoRI |
 |---|---|---|
-| `gfx942` (MI300X) | `lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x` | built at the stack's commit `158c7e8` |
+| `gfx942` (MI300X), the default | `lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x` | built at `MORI_COMMIT` |
 | `gfx950` (MI355X) | `rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924` (sglang 0.5.20) | the base image's, v1.2.3 |
 
 MoRI before v1.2.2 registers GPU memory with `ibv_reg_mr` only, which fails (`errno 22`) on nodes
@@ -101,10 +101,9 @@ docker build --build-arg MORI_COMMIT=<sha> -t sglang_disagg_pd_image -f sglang_d
 
 Through madengine, pass the same arguments as `docker_build_arg` in `--additional-context`.
 
-The spec also installs `sglang-router` (0.3.2), `py-spy` (0.4.2), `flask` (3.1.3) and `pyyaml`
-(6.0.1), pinned in the matrix. The launcher expects
-`py-spy`, `flask` and `pyyaml` in the image. It installs any that is missing, so an image supplied
-through `DOCKER_IMAGE_NAME` still works, but a MAD-built image does no work at start-up.
+The launcher expects `py-spy`, `flask` and `pyyaml` in the image. It installs any that is missing,
+so an image supplied through `DOCKER_IMAGE_NAME` still works, but a MAD-built image does no work
+at start-up.
 
 ## Files
 

@@ -160,26 +160,26 @@ The cards in [`models.json`](../scripts/vllm_dissag/models.json). All run
 
 | Card | `MODEL_NAME` | Nodes | Axes | Benchmark | Image |
 |---|---|---|---|---|---|
-| `pyt_vllm_disagg_nixl_deepseek-v3` | `DeepSeek-V3` | 2 | `WIDE_EP=1`, no legacy flag: rixl + deepep | sweep 1024/1024 | `vllm-mori121` |
-| `pyt_vllm_disagg_nixl_deepseek-r1` | `DeepSeek-R1` | 2 | same | sweep 1024/1024 | `vllm-mori121` |
-| `pyt_vllm_disagg_nixl_deepseek-v3-5layer` | `DeepSeek-V3-5layer` | 2 | same | sweep 1024/1024 | `vllm-mori121` |
-| `pyt_vllm_disagg_nixl_llama-3.1-405b-fp8` | `Llama-3.1-405B-Instruct-FP8-KV` | 2 | no flags: rixl + TP | sweep 1024/1024 | `vllm-mori121` |
-| `pyt_vllm_disagg_nixl_llama-3.3-70b-fp8` | `amd-Llama-3.3-70B-Instruct-FP8-KV` | 2 | rixl + TP | sweep 1024/1024 | `vllm-mori121` |
-| `pyt_vllm_disagg_nixl_gpt-oss-120b` | `gpt-oss-120b` | 2 | rixl + TP | sweep 1024/1024 | `vllm-mori121` |
-| `pyt_vllm_disagg_mori_deepseek-v3` | `DeepSeek-V3` | 2 | `RUN_MORI=1` | sweep 1024/1024 | `vllm-mori121` |
-| `pyt_vllm_disagg_mori_tp_deepseek-v3` | `DeepSeek-V3` | 2 | `RUN_MORI=1`, `WIDE_EP=0`: moriio + TP8 | sweep 1024/1024 | `vllm-mori121` |
-| `pyt_vllm_disagg_mori_deepseek-r1` | `DeepSeek-R1` | 2 | `RUN_MORI=1` | sweep 1024/1024 | `vllm-mori121` |
-| `pyt_vllm_disagg_mori_deepseek-v3-5layer` | `DeepSeek-V3-5layer` | 2 | `RUN_MORI=1` | sweep 1024/1024 | `vllm-mori121` |
-| `pyt_vllm_disagg_mori_glm-5.1-fp8` | `GLM-5.1-FP8` | 2 | `RUN_MORI=1`, `EP_TP_SIZE=8` | sweep 1024/1024 | `vllm-glm51` |
-| `pyt_vllm_disagg_mori_glm-5.1-fp8_niah` | `GLM-5.1-FP8` | 2 | `RUN_MORI=1`, `EP_TP_SIZE=8` | niah | `vllm-glm51` |
-| `pyt_vllm_disagg_deepep_deepseek-v3` | `DeepSeek-V3` | 2 | `RUN_DEEPEP=1` | sweep 1024/1024 | `vllm-mori121` |
-| `pyt_vllm_disagg_deepep_deepseek-r1` | `DeepSeek-R1` | 2 | `RUN_DEEPEP=1` | sweep 1024/1024 | `vllm-mori121` |
-| `pyt_vllm_disagg_deepep_deepseek-v3-5layer` | `DeepSeek-V3-5layer` | 2 | `RUN_DEEPEP=1` | sweep 1024/1024 | `vllm-mori121` |
-| `pyt_vllm_disagg_mori_agentic_deepseek-v3` | `DeepSeek-V3` | 2 | `RUN_MORI=1` | agentic, `conformance_256k` | `vllm-mori121` |
-| `pyt_vllm_disagg_mori_agentic_deepseek-v3-5layer` | `DeepSeek-V3-5layer` | 2 | `RUN_MORI=1` | agentic, `conformance_256k` | `vllm-mori121` |
-| `pyt_vllm_disagg_mori_kimi-k3` | `Kimi-K3` | 4 (2P/2D) | `RUN_MORI=1`, `EP_TP_SIZE=2` | niah | `vllm-kimi-k3` |
-| `pyt_vllm_disagg_mori_kimi-k3-mxfp4` | `Kimi-K3-MXFP4` | 4 (2P/2D) | `RUN_MORI=1`, `EP_TP_SIZE=2` | niah | `vllm-kimi-k3` |
-| `pyt_vllm_disagg_mori_kimi-k3-mxfp4_mi355x` | `Kimi-K3-MXFP4-MI355X` | 4 (2P/2D) | `RUN_MORI=1`, `EP_TP_SIZE=1`, `MODEL_WEIGHTS_NAME=Kimi-K3-MXFP4` | niah | `vllm-kimi-k3` |
+| `pyt_vllm_disagg_nixl_deepseek-v3` | `DeepSeek-V3` | 2 | `WIDE_EP=1`, no legacy flag: rixl + deepep | sweep 1024/1024 | `vllm_disagg_inference` |
+| `pyt_vllm_disagg_nixl_deepseek-r1` | `DeepSeek-R1` | 2 | same | sweep 1024/1024 | `vllm_disagg_inference` |
+| `pyt_vllm_disagg_nixl_deepseek-v3-5layer` | `DeepSeek-V3-5layer` | 2 | same | sweep 1024/1024 | `vllm_disagg_inference` |
+| `pyt_vllm_disagg_nixl_llama-3.1-405b-fp8` | `Llama-3.1-405B-Instruct-FP8-KV` | 2 | no flags: rixl + TP | sweep 1024/1024 | `vllm_disagg_inference` |
+| `pyt_vllm_disagg_nixl_llama-3.3-70b-fp8` | `amd-Llama-3.3-70B-Instruct-FP8-KV` | 2 | rixl + TP | sweep 1024/1024 | `vllm_disagg_inference` |
+| `pyt_vllm_disagg_nixl_gpt-oss-120b` | `gpt-oss-120b` | 2 | rixl + TP | sweep 1024/1024 | `vllm_disagg_inference` |
+| `pyt_vllm_disagg_mori_deepseek-v3` | `DeepSeek-V3` | 2 | `RUN_MORI=1` | sweep 1024/1024 | `vllm_disagg_inference` |
+| `pyt_vllm_disagg_mori_tp_deepseek-v3` | `DeepSeek-V3` | 2 | `RUN_MORI=1`, `WIDE_EP=0`: moriio + TP8 | sweep 1024/1024 | `vllm_disagg_inference` |
+| `pyt_vllm_disagg_mori_deepseek-r1` | `DeepSeek-R1` | 2 | `RUN_MORI=1` | sweep 1024/1024 | `vllm_disagg_inference` |
+| `pyt_vllm_disagg_mori_deepseek-v3-5layer` | `DeepSeek-V3-5layer` | 2 | `RUN_MORI=1` | sweep 1024/1024 | `vllm_disagg_inference` |
+| `pyt_vllm_disagg_mori_glm-5.1-fp8` | `GLM-5.1-FP8` | 2 | `RUN_MORI=1`, `EP_TP_SIZE=8` | sweep 1024/1024 | `vllm_disagg_inference.glmv5.1` |
+| `pyt_vllm_disagg_mori_glm-5.1-fp8_niah` | `GLM-5.1-FP8` | 2 | `RUN_MORI=1`, `EP_TP_SIZE=8` | niah | `vllm_disagg_inference.glmv5.1` |
+| `pyt_vllm_disagg_deepep_deepseek-v3` | `DeepSeek-V3` | 2 | `RUN_DEEPEP=1` | sweep 1024/1024 | `vllm_disagg_inference` |
+| `pyt_vllm_disagg_deepep_deepseek-r1` | `DeepSeek-R1` | 2 | `RUN_DEEPEP=1` | sweep 1024/1024 | `vllm_disagg_inference` |
+| `pyt_vllm_disagg_deepep_deepseek-v3-5layer` | `DeepSeek-V3-5layer` | 2 | `RUN_DEEPEP=1` | sweep 1024/1024 | `vllm_disagg_inference` |
+| `pyt_vllm_disagg_mori_agentic_deepseek-v3` | `DeepSeek-V3` | 2 | `RUN_MORI=1` | agentic, `conformance_256k` | `vllm_disagg_inference` |
+| `pyt_vllm_disagg_mori_agentic_deepseek-v3-5layer` | `DeepSeek-V3-5layer` | 2 | `RUN_MORI=1` | agentic, `conformance_256k` | `vllm_disagg_inference` |
+| `pyt_vllm_disagg_mori_kimi-k3` | `Kimi-K3` | 4 (2P/2D) | `RUN_MORI=1`, `EP_TP_SIZE=2` | niah | `vllm_kimi_k3` |
+| `pyt_vllm_disagg_mori_kimi-k3-mxfp4` | `Kimi-K3-MXFP4` | 4 (2P/2D) | `RUN_MORI=1`, `EP_TP_SIZE=2` | niah | `vllm_kimi_k3` |
+| `pyt_vllm_disagg_mori_kimi-k3-mxfp4_mi355x` | `Kimi-K3-MXFP4-MI355X` | 4 (2P/2D) | `RUN_MORI=1`, `EP_TP_SIZE=1`, `MODEL_WEIGHTS_NAME=Kimi-K3-MXFP4` | niah | `vllm_kimi_k3` |
 
 The GLM cards run TP8 within each pool (one DP rank per node) because they carry
 `EP_TP_SIZE=8`. When wideEP moved from `TP_SIZE` to `EP_TP_SIZE` (default 1), they
@@ -711,8 +711,8 @@ The launcher assembles correct argv for all four combinations (checked offline i
 
 | Combo | Live-validated | Image requirement |
 |---|---|---|
-| moriio + TP | yes | MoRI (`vllm-mori121` image) |
-| moriio + wideEP (mori) | yes, 1P/1D and 2P/2D | MoRI (`vllm-mori121` image) |
+| moriio + TP | yes | MoRI (mori121 image) |
+| moriio + wideEP (mori) | yes, 1P/1D and 2P/2D | MoRI (mori121 image) |
 | rixl + TP | needs a NIXL-validated image | NixlConnector and a working NCCL TP path |
 | rixl + wideEP (deepep) | needs a DeepEP-validated image | DeepEP all2all kernels |
 

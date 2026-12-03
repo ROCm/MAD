@@ -501,13 +501,13 @@ docker build -f docker/vllm_kimi_k3.ubuntu.amd.Dockerfile \
 Build once per cluster, and again after a vLLM pin change. Operators building by hand tag the image
 themselves and pass `DOCKER_IMAGE_NAME` to the slurm script.
 
-What the stack builds, on the open ROCm vLLM CI base
-(`rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491`, by digest):
+What it builds, every source pinned to an immutable commit SHA on the open ROCm vLLM CI base
+(`rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491`):
 
 | Component | Pin | Notes |
 |---|---|---|
-| MoRI | `fe12a11a` | The `vllm-mori121` stack builds v1.2.1. Do not disable NIC backends (`USE_IONIC=OFF`, `USE_BNXT=OFF`): that produced a MoRI that deadlocked at the cross-node EP all-to-all init. |
-| AITER | `ROCm/aiter` `68e42f5f`, built from source | Carries the Kimi-K3 tuned MoE configs (`kimik3_{a8w4,fp4}_tuned_fmoe`), `aiter.ops.triton.conv` (K3's vision tower), and the top_k_top_p fix DP-EP disaggregation needs. |
+| MoRI | v1.2.2 (`fe12a11a`) | The shared disagg image pins v1.2.1. Do not disable NIC backends (`USE_IONIC=OFF`, `USE_BNXT=OFF`): that produced a MoRI that deadlocked at the cross-node EP all-to-all init. |
+| AITER | `ROCm/aiter` `68e42f5f` (0.1.17.dev395), built from source | The commit the Kimi-K3 release images ship. Carries the Kimi-K3 tuned MoE configs (`kimik3_{a8w4,fp4}_tuned_fmoe`), `aiter.ops.triton.conv` (K3's vision tower), and the top_k_top_p fix DP-EP disaggregation needs. |
 | flydsl | 0.2.4 | K3's int4 SiTUv2 path on gfx942 needs flydsl 0.2.4 or later. |
 | vLLM | fork commit `862bfd8` (branch `kimi-k3-wideep-disagg-fullsource-v3`) | Full source compile of the K3 + MoRIIO branch, with all K3 connector fixes committed (see [The three fixes](#the-three-fixes-behind-these-numbers)). |
 | vllm-router | commit `82dc9811` | DP-rank round robin plus the 2P2D KV-notify fix (`remote_dp_rank_override`, `remote_dp_size`). Without it a 2P2D EP16 run wedges on "remote blocks never arrived" expiries, because decode's notify targets the wrong DP rank. |
@@ -575,7 +575,7 @@ intermittent multinode failure. A node that has never run the launcher works; on
 lacked the library, fails every time after.
 
 **Open: recall at concurrency above 1 on the disaggregated recipes.** The image's vLLM
-(the Kimi-K3 fork commit `862bfd8`, 2026-08-11, which the stack's patch reproduces) predates four fixes for requests that share a decode
+(`raviguptaamd/vllm@862bfd8`, 2026-08-11) predates four fixes for requests that share a decode
 batch:
 - zeroing KDA (mamba) state blocks when they are recycled;
 - de-aliasing the KDA decode state-index view;

@@ -89,7 +89,7 @@ Example, from [`scripts/vllm_dissag/models.json`](../scripts/vllm_dissag/models.
 | `distributed` | `launcher` (`slurm_multi` for every multinode card here) and `nnodes`. `slurm_multi` means the card's own script manages its per-node containers. | madengine |
 | `args` | Arguments. madengine passes them to the launcher script, not to `sbatch`. See the note below. | madengine; you |
 | `skip_gpu_arch` | GPU architectures the card must not run on. madengine enforces it before submission. | madengine |
-| `docker_build_arg` | Build arguments for this card's image. Some distributed-inference cards pin their GPU here (`MAD_SYSTEM_GPU_ARCHITECTURE`). The additional context overrides the card for the same key. | madengine build |
+| `docker_build_arg` | Build arguments for this card's image. The additional context overrides the card for the same key. | madengine build |
 | `timeout` | madengine's per-model timeout in seconds. `0` or `-1` means no timeout. | madengine |
 | `multiple_results` | The CSV name the launcher publishes for madengine. | madengine |
 
@@ -686,7 +686,6 @@ built for the wrong arch fails at run time, so the build refuses to guess.
 
 Where the value comes from:
 
-- Some cards name it in `docker_build_arg` (the `vllm-mori121` and `vllm-glm51` cards say `gfx942`).
 - A full local `madengine run` (build and run on one GPU node) auto-detects the local GPU and
   injects it into `docker_build_arg`, unless you set it.
 - A `madengine build` on a host without the target GPU (for example a SLURM login node) cannot

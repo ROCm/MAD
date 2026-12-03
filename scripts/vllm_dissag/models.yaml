@@ -358,8 +358,8 @@ DeepSeek-V4-Pro-FP8:
 #
 # IMAGE CONTRACT: config only, NO vLLM source fixes. The DSA enablement (upstream
 # #47766, DSA indexer KV transfer over MoRIIO) must be IN-SOURCE in the image's vLLM.
-# Build the vllm-glm51 image (compat/images/vllm-glm51.yaml), whose vLLM build and
-# patch ARE the contract. DOCKER_IMAGE_NAME is submit-time, not set here.
+# Build from docker/vllm_disagg_inference.glmv5.1.ubuntu.amd.Dockerfile, whose VLLM_REF
+# pin IS the contract. DOCKER_IMAGE_NAME is submit-time, not set here.
 #
 # NOT SUPPORTED: images predating the in-source DSA fixes boot and serve but return
 # silently wrong output (rocm/pytorch-private:glm-dockerimage-built-09072026 scored NIAH
