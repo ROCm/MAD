@@ -1,7 +1,7 @@
 # Stacks: one Dockerfile, the workload's base, AMD's builds in compat/rocm.yaml
 
 This page explains how MAD's distributed-inference images are built, why, and how to use and change
-them. Read "Why" and "How a build works" first; the reference sections follow.
+them. For a walk-through with exercises, see [stacks-tutorial.md](stacks-tutorial.md). Read "Why" and "How a build works" first; the reference sections follow.
 
 - [Why](#why)
 - [How a build works](#how-a-build-works)
