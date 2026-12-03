@@ -1,8 +1,0 @@
-# Verbatim copies of upstream vLLM's official ROCm build recipe. Do not edit: MAD changes what goes
-# into the build only through these files' own build arguments (compat/rocm.yaml stacks), and
-# scripts/common/stack/stack.py check-mirror holds the files byte-identical to upstream.
-repo: https://github.com/vllm-project/vllm
-commit: 9a7ae4b80866a322678ece31ca2854d9a174ab8d
-files:
-  Dockerfile.rocm_base: {path: docker/Dockerfile.rocm_base, sha256: da8006a6cf0f23706b18eac74e90907e7d2321df0f3eeb91e3f187b3ea4ae303}
-  Dockerfile.rocm:      {path: docker/Dockerfile.rocm,      sha256: 3a3aab6f682ebde7a9faf3b9c3fe9dfc52ed018158f080616d5e5a4629b3a060}

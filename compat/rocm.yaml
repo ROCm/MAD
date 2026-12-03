@@ -12,11 +12,14 @@
 # becomes the target (TheRock "device-all" when unknown). Shell variables in
 # source steps are written $VAR, or \${VAR:-default}: ${...} is interpolation.
 #
-# A source build may carry patches (files under docker/patches/, each with its
-# sha256 and upstream status), applied after the checkout: a stack pinned to
-# upstream commits plus changes not merged yet. A build may also say what it
-# runs on each GPU (capabilities: formats run and converted), which MAD's recipe
-# check reads, and the fork commit its patches reproduce (fork_commit).
+# MAD holds no patch files: a change not merged upstream yet is built from the
+# commit that carries it (any fork) and declared under `deltas` below; MAD's
+# stack check fails on a build with `patches`. A build may also say what it runs
+# on each GPU (capabilities: formats run and converted), which MAD's recipe check
+# reads.
+#
+# MAD's own images are `stacks` (end of this file, docs/stacks.md): a base image
+# plus builds from here, built with one generic Dockerfile and no madengine.
 #
 # Specs several workloads share are named: compat/images/<name>.yaml, reached
 # from a card as ${images.<name>} (madengine), e.g.
@@ -87,6 +90,34 @@ components:
       python: ["3.14"]
       requires: ["torch==2.13.0+rocm10.1.0"]
       note: Torch extension; the wheel does not declare torch, the frameworks vllm stack builds it against 2.13.0+rocm10.1.0.
+    68e42f5f@di:
+      source:
+        repo: https://github.com/ROCm/aiter.git
+        commit: 68e42f5f461556596ae294200f1a3f13378c8582
+        path: /tmp/aiter-src
+        steps:
+        - pip uninstall -y amd_aiter amd-aiter aiter 2>/dev/null || true
+        - export GPU_ARCHS={gpu_arch}
+        - pip install --no-build-isolation --no-deps -v .
+        - cd / && rm -rf /tmp/aiter-src /opt/vllm_cache/aiter_jit /root/.aiter
+      note: needs aiter.ops.triton.conv
+    0.1.16.post3@aiter-release:
+      run:
+      - pip uninstall -y amd_aiter amd-aiter aiter 2>/dev/null || true
+      - curl -fL --retry 3 --retry-delay 2 -o /tmp/amd_aiter-0.1.16.post3+rocm7.2.manylinux.2.28-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl https://github.com/ROCm/aiter/releases/download/v0.1.16.post3/amd_aiter-0.1.16.post3%2Brocm7.2.manylinux.2.28-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
+      - pip install --no-deps /tmp/amd_aiter-0.1.16.post3+rocm7.2.manylinux.2.28-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl && rm -f /tmp/amd_aiter-0.1.16.post3+rocm7.2.manylinux.2.28-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
+      - rm -rf /opt/vllm_cache/aiter_jit /root/.aiter
+      note: the AITER release wheel
+    624e4358@glm51:
+      source:
+        repo: https://github.com/raviguptaamd/aiter.git
+        commit: 624e43586bbdb33617812ff1de5abce83d42db65
+        path: /tmp/aiter-src
+        steps:
+        - pip uninstall -y amd_aiter amd-aiter aiter 2>/dev/null || true
+        - pip install --no-build-isolation --no-deps -v .
+        - cd / && rm -rf /tmp/aiter-src /opt/vllm_cache/aiter_jit /root/.aiter
+      note: Built from the commit that carries the change (see deltas). AITER with ROCm/aiter#4957 (gqa64)
 
   flash-attn:
     "2.8.3@frameworks-vllm":
@@ -111,6 +142,48 @@ components:
 
   # KV-cache transfer backends, built from source on the SGLang ROCm 10 image
   # (see scripts/kvcache_transfer_bench/image_spec.yaml).
+    862bfd8c@k3:
+      source:
+        repo: https://github.com/raviguptaamd/vllm.git
+        commit: 862bfd8ca4db78b9cbcbcf9ec6013638e3ae6543
+        submodules: false
+        path: /tmp/vllm-src
+        steps:
+        - pip uninstall -y vllm 2>/dev/null || true
+        - pip install --no-deps --no-build-isolation -v .
+        - cd / && rm -rf /tmp/vllm-src
+      requires:
+      - mori
+      - amd-aiter
+      note: Built from the commit that carries the change (see deltas). vLLM for Kimi-K3
+    1ba8a2a9@wide-ep:
+      source:
+        repo: https://github.com/shikamd123/vllm.git
+        commit: 1ba8a2a905a4dac96f74a6f0fba8f39ef8e94a31
+        submodules: false
+        path: /tmp/vllm-src
+        steps:
+        - pip uninstall -y vllm 2>/dev/null || true
+        - pip install --no-deps --no-build-isolation -v .
+        - cd / && rm -rf /tmp/vllm-src
+      requires:
+      - mori
+      - amd-aiter
+      note: 'Built from the commit that carries the change (see deltas). Wide-EP multi-pod PD WRITE mode with the MoRIIO disagg fixes (#39276 notify, #41751 LL split, DP-rank hash-failsafe) native. Branch tip on 2026-11-03 (last commit 2026-06-26)'
+    094820b5@glm51:
+      source:
+        repo: https://github.com/raviguptaamd/vllm.git
+        commit: 094820b5deeb1b93733586ca8942589e385a25dc
+        submodules: false
+        path: /tmp/vllm-src
+        steps:
+        - pip uninstall -y vllm 2>/dev/null || true
+        - pip install --no-deps --no-build-isolation -v .
+        - cd / && rm -rf /tmp/vllm-src
+      requires:
+      - mori
+      - amd-aiter
+      note: Built from the commit that carries the change (see deltas). vLLM for GLM-5.1 disaggregated serving
   mori:
     "1.2.3.post1@kvcache":
       source:
@@ -125,6 +198,47 @@ components:
           - $MORI_IO_BENCH_ENGINE_BIN --help > /dev/null
       system_packages: [ibverbs-utils, libibverbs-dev, openmpi-bin, libopenmpi-dev, libpci-dev, libdw1, locales, libgrpc-dev, libgrpc++-dev, libprotobuf-dev, protobuf-compiler-grpc, cmake, libdrm-dev]
       note: Python package and the MoRI-IO C++ bench_engine from one checkout.
+    fe12a11a@di:
+      source:
+        repo: https://github.com/ROCm/mori.git
+        commit: fe12a11a7d6c6acd0771b772366ed9ed5e0d3d44
+        path: /tmp/mori-src
+        steps:
+        - pip uninstall -y amd_mori amd-mori amd-mori-nightly mori 2>/dev/null || true
+        - BUILD_UMBP=OFF pip install .
+        - cd / && rm -rf /tmp/mori-src
+      note: 'MoRI at the commit, replacing the base image''s (UMBP off: it needs gRPC, unrelated to EP)'
+    e31d426a@di:
+      source:
+        repo: https://github.com/ROCm/mori.git
+        commit: e31d426a13e96e1cbff96a1c904d291aefe8c46a
+        path: /tmp/mori-src
+        steps:
+        - pip uninstall -y amd_mori amd-mori amd-mori-nightly mori 2>/dev/null || true
+        - BUILD_UMBP=OFF pip install .
+        - cd / && rm -rf /tmp/mori-src
+      note: 'MoRI at the commit, replacing the base image''s (UMBP off: it needs gRPC, unrelated to EP)'
+    624002c8@di:
+      source:
+        repo: https://github.com/ROCm/mori.git
+        commit: 624002c897a30928ec04c14fc167bf2b8a93f6ce
+        path: /tmp/mori-src
+        steps:
+        - pip uninstall -y amd_mori amd-mori amd-mori-nightly mori 2>/dev/null || true
+        - BUILD_UMBP=OFF pip install .
+        - cd / && rm -rf /tmp/mori-src
+      note: 'MoRI at the commit, replacing the base image''s (UMBP off: it needs gRPC, unrelated to EP)'
+    158c7e83@sglang:
+      source:
+        repo: https://github.com/ROCm/mori.git
+        commit: 158c7e8335a0b19b3f1f422ff134d7869252135e
+        path: /sgl-workspace/mori
+        steps:
+        - pip install -r requirements-build.txt
+        - pip install -e .
+      gpu_arch:
+      - gfx942
+      note: MoRI editable in the SGLang image's /sgl-workspace/mori (gfx942; gfx950's image ships its own)
 
   mooncake:
     "0.3.13.post1@kvcache":
@@ -156,6 +270,44 @@ components:
           - if dpkg -s libabsl-dev >/dev/null 2>&1; then apt-get remove -y libabsl-dev; fi
           - ./autogen.sh
           - mkdir build && cd build && ../configure --prefix=$UCX_HOME --enable-shared --disable-static --disable-doxygen-doc --enable-optimizations --enable-devel-headers --with-rocm=/opt/rocm --with-verbs --with-dm --enable-mt --without-go && make -j && make install && cd ..
+    da3fac2a@di:
+      source:
+        repo: https://github.com/ROCm/ucx.git
+        commit: da3fac2afcb55df7605f619ee19b37f4505bd4e4
+        submodules: false
+        path: /tmp/ucx
+        steps:
+        - ./autogen.sh
+        - mkdir -p build && cd build
+        - ../configure --prefix=/usr/local/ucx/ --with-rocm=/opt/rocm --disable-go --disable-java --disable-assertions --enable-mt
+        - make -j && make install
+        - cd / && rm -rf /tmp/ucx
+      system_packages:
+      - autoconf
+      - automake
+      - libtool
+      - autogen
+      - m4
+      - gcc
+      - make
+      - librdmacm-dev
+      - rdmacm-utils
+      - infiniband-diags
+      - ibverbs-utils
+      - perftest
+      - ethtool
+      - libibverbs-dev
+      - rdma-core
+      - strace
+      - libgflags-dev
+      - libaio-dev
+      - liburing-dev
+      - libcpprest-dev
+      - libgrpc-dev
+      - libgrpc++-dev
+      - libprotobuf-dev
+      - protobuf-compiler-grpc
+      note: UCX for the rixl connector (NIXL)
 
   nixl:
     "1.4.1+pr2191@kvcache":
@@ -179,11 +331,175 @@ components:
           - mkdir -p /usr/local/bin/etcd && tar -xf /tmp/etcd.tar.gz -C /usr/local/bin/etcd --strip-components=1 && rm /tmp/etcd.tar.gz
       note: v1.4.1 plus ai-dynamo/nixl#2191 (ROCm fix, not in v1.4.1). Replaces any NIXL the base ships.
 
-# ---------------------------------------------------------------------------------------------
-# Features: what a stack can do, derived from the builds it holds -- one rule per feature, not per
-# build. A stack has a feature when any of its builds matches a rule (`builds`: exact build keys, for
-# a change carried before a release; `min`: a release version, compared with packaging's ordering).
-# Launchers branch on features (MAD_STACK_FEATURES), never on model names.
+  # Distributed-inference builds the stacks below select (scripts/vllm_dissag, sglang_disagg,
+  # vllm_multinode). A build from a fork commit is a delta (see deltas:).
+  flydsl:
+    0.2.4@di:
+      run:
+      - pip install --no-deps --force-reinstall flydsl==0.2.4
+      note: flydsl as AITER's builds expect it (installed after AITER)
+    0.2.2@di:
+      run:
+      - pip install flydsl==0.2.2
+      note: flydsl as AITER's builds expect it (installed after AITER)
+    0.3.1@di:
+      run:
+      - pip install --no-deps -U flydsl==0.3.1
+      note: flydsl as AITER's builds expect it (installed after AITER)
+
+  vllm-router:
+    82dc9811@di:
+      source:
+        repo: https://github.com/raviguptaamd/router.git
+        commit: 82dc9811af17412e6e24b5942a5486bc502df23a
+        submodules: false
+        path: /tmp/vllm-router-src
+        steps:
+        - command -v cargo >/dev/null 2>&1 || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.88.0
+        - export PATH=/root/.cargo/bin:$PATH
+        - cargo build --release
+        - install -m 755 target/release/vllm-router /usr/local/bin/vllm-router
+        - cd / && rm -rf /tmp/vllm-router-src
+      note: Built from the commit that carries the change (see deltas). vllm-router with DP-rank round-robin (11841c0d) and the 2P2D KV-notify fix (remote_dp_rank_override + remote_dp_size); without the latter 2P2D EP=16 wedges with 'remote blocks never arrived'
+
+  googletest:
+    1.14.0@di:
+      run:
+      - cd /tmp && wget -q -O googletest.tar.gz https://github.com/google/googletest/archive/refs/tags/v1.14.0.tar.gz
+      - mkdir -p googletest && tar -xzf googletest.tar.gz -C googletest --strip-components=1
+      - cd googletest && mkdir -p build && cd build && cmake -DBUILD_SHARED_LIBS=on .. && make -j && make install
+      - rm -rf /tmp/googletest /tmp/googletest.tar.gz
+
+  rixl:
+    f33a5599@di:
+      source:
+        repo: https://github.com/ROCm/RIXL.git
+        commit: f33a5599400eb8da47ecdad20111ccb35b41a709
+        submodules: false
+        path: /tmp/RIXL
+        steps:
+        - meson setup build/ --prefix=/usr/local/RIXL/install -Ducx_path=/usr/local/ucx/ -Ddisable_gds_backend=true -Dcudapath_inc=/opt/rocm/include -Dcudapath_lib=/opt/rocm/lib
+        - cd build && ninja && ninja install && cd /tmp/RIXL
+        - pip install --config-settings=setup-args=-Dcudapath_inc=/opt/rocm/include --config-settings=setup-args=-Dcudapath_lib=/opt/rocm/lib --config-settings=setup-args=-Ducx_path=/usr/local/ucx/ --config-settings=setup-args=-Ddisable_gds_backend=true .
+      requires:
+      - ucx
+      - googletest
+
+  rocshmem:
+    9c43b232@di:
+      source:
+        repo: https://github.com/ROCm/rocm-systems.git
+        commit: 9c43b23229cf2f835b838f72c0d1af3d4876167c
+        path: /tmp/rocm-systems
+        sparse:
+        - projects/rocshmem
+        steps:
+        - mkdir -p /tmp/rocshmem-build && cd /tmp/rocshmem-build
+        - /tmp/rocm-systems/projects/rocshmem/scripts/build_configs/all_backends -DUSE_EXTERNAL_MPI=OFF -DGPU_TARGETS={gpu_arch}
+        - rm -rf /tmp/rocm-systems /tmp/rocshmem-build
+
+  deepep:
+    0f63d3e9@di-cx7:
+      source:
+        repo: https://github.com/ROCm/DeepEP.git
+        commit: 0f63d3e97f0e43b47926179d7f3f304b3bc9554e
+        submodules: false
+        path: /tmp/DeepEP
+        steps:
+        - PYTORCH_ROCM_ARCH={gpu_arch} CFLAGS='-O3 -fPIC' CXXFLAGS='-O3 -fPIC --offload-arch={gpu_arch}' HIP_CXX_FLAGS='-O3 -fPIC' python3 setup.py --variant rocm --nic cx7 build develop
+      requires:
+      - rocshmem
+
+  sglang-router:
+    0.3.2@pypi:
+      run:
+      - pip install --upgrade sglang-router==0.3.2
+      note: as in the validated image (rocm/sgl-dev v0.5.20 gfx950 build), read from its pip list on 2026-11-03
+
+  py-spy:
+    0.4.2@pypi:
+      run:
+      - pip install py-spy==0.4.2
+      note: as in the validated image (rocm/sgl-dev v0.5.20 gfx950 build), read from its pip list on 2026-11-03
+
+  flask:
+    3.1.3@pypi:
+      run:
+      - pip install flask==3.1.3
+      note: as in the validated image (rocm/sgl-dev v0.5.20 gfx950 build), read from its pip list on 2026-11-03
+
+  pyyaml:
+    6.0.1@pypi:
+      run:
+      - pip install pyyaml==6.0.1
+      note: as in the validated image (rocm/sgl-dev v0.5.20 gfx950 build), read from its pip list on 2026-11-03
+
+# =============================================================================================
+# MAD stacks: what MAD's own images are. MAD builds them with one generic Dockerfile,
+# docker/mad_stack.ubuntu.amd.Dockerfile (plain `docker build`; madengine optional). That Dockerfile
+# names nothing: a card gives it the workload's base image (BASE_DOCKER) and a stack (MAD_STACK),
+# and everything else comes from here. Read docs/stacks.md first.
+#
+# A stack keeps its workload's base image -- bases are known to work and carry packages and settings
+# the workloads need -- and installs on top of it, in order, the builds it lists from `components`
+# above: a wheel when one exists, otherwise a source build at a pinned commit with its steps written
+# in the build entry. A component a stack does not list stays as the base ships it.
+#
+#   base:            the base image per GPU architecture (the card's BASE_DOCKER must equal it)
+#   extends:         another stack whose settings this one starts from (env merges, system_packages
+#                    add up; any other key given here replaces the parent's)
+#   system_packages: apt packages installed before the components (with the builds' own)
+#   setup:           shell steps before the components (e.g. pip constraints)
+#   env:             environment for the build steps and for every shell in the running image
+#   components:      "<component> <build>" in install order; a build whose gpu_arch excludes the
+#                    target is skipped
+#   finish:          shell steps after the components: checks the finished image must pass, cleanup
+#   abstract: true   settings for other stacks to extend; not an image
+#   variants:        per GPU, settings that differ on it ({gfx950: {components: [...]}}), merged by
+#                    the same rule as extends
+#
+# "{gpu_arch}" anywhere becomes the target architecture. MAD holds no patch files: a change not yet
+# upstream is a commit (any fork) and is declared under deltas.
+# =============================================================================================
+
+# Owners whose repositories count as upstream or a project organization. A build from any other
+# owner's repository is a personal fork: allowed (engineers on other teams carry fixes there first),
+# never anonymous -- `stack.py ledger` lists it and every one needs a delta.
+organizations: [vllm-project, ROCm, ROCmSoftwarePlatform, AMD-AGI, ai-dynamo, pytorch, sgl-project,
+                openucx, Dao-AILab, kvcache-ai, triton-lang, deepseek-ai, google]
+
+# Deltas: every build that is not upstream's, keyed "<component> <build>": why it exists, the upstream
+# PR that carries it (or "not yet proposed upstream"), and what retires it. Where it lives (upstream,
+# organization, personal fork) is read from its repository.
+deltas:
+  amd-aiter 624e4358@glm51:
+    why: AITER with the gqa64 fix GLM-5.1 needs
+    upstream: ROCm/aiter#4957
+    retires_when: an AITER release with ROCm/aiter#4957
+  vllm 862bfd8c@k3:
+    why: Kimi-K3 serving (KDA gather OOB guard and others), one commit on upstream 9a7ae4b8
+    upstream: not yet proposed upstream
+    retires_when: a vLLM release that carries the Kimi-K3 changes
+  vllm 1ba8a2a9@wide-ep:
+    why: "Wide-EP multi-pod PD WRITE mode with the MoRI-IO disagg fixes (#39276 notify, #41751 LL split,
+      DP-rank hash failsafe)"
+    upstream: not yet proposed upstream
+    retires_when: a vLLM release with Wide-EP WRITE mode
+  vllm 094820b5@glm51:
+    why: vLLM for GLM-5.1 disaggregated serving
+    upstream: not yet proposed upstream
+    retires_when: a vLLM release that carries the GLM-5.1 changes
+  vllm-router 82dc9811@di:
+    why: DP-rank round-robin and the 2P2D KV-notify fix (remote_dp_rank_override + remote_dp_size);
+      without it 2P2D EP=16 wedges with "remote blocks never arrived"
+    upstream: vllm-project/router#181
+    retires_when: a vllm-router release with vllm-project/router#181
+
+# Features: what an image can do, one rule per feature. A stack has a feature when one of its builds
+# matches: `builds` (exact "<component> <build>", for a change carried before a release) or `min` (the
+# build's version is at least this; versions are read from the build key at plan time and from the
+# installed packages in the image). Launchers branch on features (MAD_STACK_FEATURES), never on model
+# names.
 features:
   moriio.config_peer_hosts:
     why: the MoRI-IO connector reads remote_hosts / remote_dp_size_local from kv_connector_extra_config,
@@ -191,42 +507,134 @@ features:
     min: {vllm: "0.34.0rc1.dev571"}
   router.moriio_dp_size:
     why: vllm-router takes --moriio-dp-size and remote_dp_rank_override (vllm-project/router#181)
-    builds: ["vllm-router 1d10e71f+0cc1c443@di", "vllm-router 82dc9811@k3"]
+    builds: ["vllm-router 82dc9811@di"]
 
-# ---------------------------------------------------------------------------------------------
-# Stacks: what an image is. `upstream` names the framework's official recipe, mirrored verbatim
-# under docker/upstream/<framework>/; `args` are that recipe's own build arguments, per file; `extras`
-# are builds the recipe does not cover, added by the generic docker/mad/overlay.Dockerfile. A build
-# that is not upstream's carries `delta` (where it lives, why, the upstream PR, what retires it).
 stacks:
-  vllm-kimi-k3:
-    framework: vllm
-    upstream: {mirror: docker/upstream/vllm/MIRROR.yaml}
-    source:
-      repo: https://github.com/raviguptaamd/vllm.git
-      commit: 862bfd8ca4db78b9cbcbcf9ec6013638e3ae6543
-      delta:
-        why: Kimi-K3 serving (KDA gather OOB guard and others), carried as one commit on upstream 9a7ae4b8
-        upstream: not yet proposed upstream
-        retires_when: {vllm: "the release that carries the change"}
-    args:
-      Dockerfile.rocm_base:
-        AITER_BRANCH: 68e42f5f461556596ae294200f1a3f13378c8582
-        MORI_BRANCH: fe12a11a7d6c6acd0771b772366ed9ed5e0d3d44
-        PYTORCH_ROCM_ARCH: gfx942;gfx950
-      Dockerfile.rocm:
-        REMOTE_VLLM: "1"
-        ARG_PYTORCH_ROCM_ARCH: gfx942;gfx950
-    extras:
-      vllm-router:
-        build: 82dc9811@k3
-        pip: git+https://github.com/raviguptaamd/router.git@82dc9811af17412e6e24b5942a5486bc502df23a
-        delta:
-          why: DP-rank round-robin and the 2P2D KV-notify fix (without it 2P2D EP16 wedges)
-          upstream: vllm-project/router#181
-          retires_when: {build: "a vllm-router release with #181"}
-      flydsl:
-        pip_index: flydsl==0.2.4
-    checks:
+  # What every vLLM distributed-inference stack shares.
+  vllm-di:
+    abstract: true
+    system_packages: [git, build-essential, cmake, ninja-build, ccache, libssl-dev, pkg-config]
+    setup:
+      - sed -i 's|http://|https://|g' /etc/apt/sources.list 2>/dev/null || true
+      - sed -i 's|http://|https://|g' /etc/apt/sources.list.d/*.list 2>/dev/null || true
+      - touch /etc/pip-constraints.txt
+      - pip install meson==0.64.0 'pybind11[global]' tqdm prettytable
+    env:
+      PIP_CONSTRAINT: /etc/pip-constraints.txt
+      MORI_GPU_ARCHS: "{gpu_arch}"
+      BUILD_UMBP: "OFF"
+      BUILD_UMBP_SPDK: "OFF"
+      VLLM_TARGET_DEVICE: rocm
+      PYTORCH_ROCM_ARCH: "{gpu_arch}"
+      MAX_JOBS: "32"
+      AITER_JIT_DIR: /opt/vllm_cache/aiter_jit
+      VLLM_CACHE_ROOT: /opt/vllm_cache/vllm
+      TRITON_CACHE_DIR: /opt/vllm_cache/triton
+      COMGR_CACHE_DIR: /opt/vllm_cache/comgr
+    finish:
+      # No `import aiter` or `import vllm` at build time: they probe the GPU (rocminfo, amdsmi), and a
+      # build host may have none. Import MoRI; check the others by their installed metadata.
+      - 'python3 -c ''import importlib.metadata as m, mori, mori.io, mori.ops; print("stack OK: vllm", m.version("vllm"), "amd-aiter", m.version("amd-aiter"))'''
       - vllm-router --help 2>&1 | grep -q moriio
-      - "python3 -c 'import mori, mori.io, aiter, vllm; print(vllm.__version__)'"
+      - rm -rf /root/.mori /tmp/mori_jit_* && mkdir -p /root/.mori
+
+  # The validated v1.2.1 (mori121) stack of scripts/vllm_dissag: MoRI v1.2.1, the AITER 0.1.16.post3
+  # release wheel, the Wide-EP WRITE-mode vLLM, vllm-router, and the rixl transport (UCX, RIXL,
+  # rocSHMEM, DeepEP).
+  vllm-mori121:
+    extends: vllm-di
+    base:
+      gfx942: rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298
+    components:
+      - mori e31d426a@di
+      - amd-aiter 0.1.16.post3@aiter-release
+      - flydsl 0.2.2@di
+      - vllm 1ba8a2a9@wide-ep
+      - vllm-router 82dc9811@di
+      - ucx da3fac2a@di
+      - googletest 1.14.0@di
+      - rixl f33a5599@di
+      - rocshmem 9c43b232@di
+      - deepep 0f63d3e9@di-cx7
+    env:
+      LD_LIBRARY_PATH: /usr/local/ucx/lib:/usr/local/lib:/usr/local/RIXL/install/lib:$LD_LIBRARY_PATH
+      PATH: /usr/local/ucx/bin:$PATH
+    finish:
+      - test -x /usr/local/ucx/bin/ucx_info
+      # No `import aiter` or `import vllm` at build time: they probe the GPU (rocminfo, amdsmi), and a
+      # build host may have none. Import MoRI; check the others by their installed metadata.
+      - 'python3 -c ''import importlib.metadata as m, mori, mori.io, mori.ops; print("stack OK: vllm", m.version("vllm"), "amd-aiter", m.version("amd-aiter"))'''
+      - vllm-router --help 2>&1 | grep -q moriio
+      - rm -rf /root/.mori /tmp/mori_jit_* && mkdir -p /root/.mori
+
+  # GLM-5.1-FP8: MoRI 624002c, AITER with the gqa64 fix, vLLM for GLM-5.1, vllm-router; MoRI-EP only.
+  vllm-glm51:
+    extends: vllm-di
+    base:
+      gfx942: rocm/vllm-dev:ci_base-dedbf6be8b1afa17a6220473b9c8c98242ac1c03@sha256:c513ec5e374842bc85b6757dac120385303cad7cbf1882907eb26f2d33b66d56
+    components:
+      - mori 624002c8@di
+      - amd-aiter 624e4358@glm51
+      - flydsl 0.3.1@di
+      - vllm 094820b5@glm51
+      - vllm-router 82dc9811@di
+
+  # Kimi-K3 on gfx942 and gfx950: MoRI fe12a11, AITER 68e42f5f from source, vLLM for Kimi-K3,
+  # vllm-router, and the rixl transport.
+  vllm-kimi-k3:
+    extends: vllm-di
+    base:
+      gfx942: rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298
+      gfx950: rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298
+    setup:
+      - sed -i 's|http://|https://|g' /etc/apt/sources.list 2>/dev/null || true
+      - sed -i 's|http://|https://|g' /etc/apt/sources.list.d/*.list 2>/dev/null || true
+      - printf '%s\n' 'setuptools<80' > /etc/pip-constraints.txt
+      - pip install meson==0.64.0 'pybind11[global]' tqdm prettytable
+    components:
+      - mori fe12a11a@di
+      - amd-aiter 68e42f5f@di
+      - flydsl 0.2.4@di
+      - vllm 862bfd8c@k3
+      - vllm-router 82dc9811@di
+      - ucx da3fac2a@di
+      - googletest 1.14.0@di
+      - rixl f33a5599@di
+      - rocshmem 9c43b232@di
+      - deepep 0f63d3e9@di-cx7
+    env:
+      NVCC_THREADS: "8"
+      LD_LIBRARY_PATH: /usr/local/ucx/lib:/usr/local/lib:/usr/local/RIXL/install/lib:$LD_LIBRARY_PATH
+      PATH: /usr/local/ucx/bin:$PATH
+    finish:
+      - pip install pyyaml
+      - 'python3 -c ''import importlib.metadata as m; assert any(str(f).startswith("aiter/ops/triton/conv/") for f in m.files("amd-aiter")), "aiter.ops.triton.conv missing"'''
+      - 'python3 -c ''import importlib.metadata as m; v = m.version("amd-aiter"); assert "68e42f5f" in v, "AITER replaced by the vLLM install: " + v'''
+      - test -x /usr/local/ucx/bin/ucx_info
+      # No `import aiter` or `import vllm` at build time: they probe the GPU (rocminfo, amdsmi), and a
+      # build host may have none. Import MoRI; check the others by their installed metadata.
+      - 'python3 -c ''import importlib.metadata as m, mori, mori.io, mori.ops; print("stack OK: vllm", m.version("vllm"), "amd-aiter", m.version("amd-aiter"))'''
+      - vllm-router --help 2>&1 | grep -q moriio
+      - rm -rf /root/.mori /tmp/mori_jit_* && mkdir -p /root/.mori
+
+  # SGLang disaggregated serving: the SGLang release image per architecture, sglang-router and the
+  # launcher's runtime deps, and MoRI 158c7e8 on gfx942 (gfx950's image ships the MoRI it needs:
+  # v1.2.3, which falls back to dma-buf on nodes without a GPU peer-memory module).
+  sglang-disagg:
+    base:
+      gfx942: lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a
+      gfx950: rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf
+    setup:
+      - sed -i 's|http://|https://|g' /etc/apt/sources.list
+    system_packages: [git, ibverbs-utils, libibverbs-dev, openmpi-bin, libopenmpi-dev, libpci-dev, libdw1,
+                      locales, libgrpc-dev, libgrpc++-dev, libprotobuf-dev, protobuf-compiler-grpc, cmake]
+    env:
+      PYTHONPATH: "$PYTHONPATH:/sgl-workspace/mori:/sgl-workspace/aiter:"
+    components:
+      - sglang-router 0.3.2@pypi
+      - py-spy 0.4.2@pypi
+      - flask 3.1.3@pypi
+      - pyyaml 6.0.1@pypi
+      - mori 158c7e83@sglang
+    finish:
+      - 'python3 -c ''import importlib.metadata as m, sglang, mori; print("stack OK: sglang", m.version("sglang"))'''
