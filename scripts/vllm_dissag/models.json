@@ -1,7 +1,12 @@
 [
     {
         "name": "pyt_vllm_disagg_nixl_deepseek-v3",
-        "dockerfile": "../../docker/vllm_disagg_inference",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-mori121"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -23,6 +28,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-mori121",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-V3",
             "xP": "1",
@@ -41,7 +47,12 @@
     },
     {
         "name": "pyt_vllm_disagg_nixl_deepseek-r1",
-        "dockerfile": "../../docker/vllm_disagg_inference",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-mori121"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -63,6 +74,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-mori121",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-R1",
             "xP": "1",
@@ -81,7 +93,12 @@
     },
     {
         "name": "pyt_vllm_disagg_nixl_deepseek-v3-5layer",
-        "dockerfile": "../../docker/vllm_disagg_inference",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-mori121"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -103,6 +120,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-mori121",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-V3-5layer",
             "xP": "1",
@@ -121,7 +139,12 @@
     },
     {
         "name": "pyt_vllm_disagg_nixl_llama-3.1-405b-fp8",
-        "dockerfile": "../../docker/vllm_disagg_inference",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-mori121"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -142,6 +165,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-mori121",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "Llama-3.1-405B-Instruct-FP8-KV",
             "xP": "1",
@@ -159,7 +183,12 @@
     },
     {
         "name": "pyt_vllm_disagg_nixl_llama-3.3-70b-fp8",
-        "dockerfile": "../../docker/vllm_disagg_inference",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-mori121"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -180,6 +209,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-mori121",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "amd-Llama-3.3-70B-Instruct-FP8-KV",
             "xP": "1",
@@ -197,7 +227,12 @@
     },
     {
         "name": "pyt_vllm_disagg_nixl_gpt-oss-120b",
-        "dockerfile": "../../docker/vllm_disagg_inference",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-mori121"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -218,6 +253,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-mori121",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "gpt-oss-120b",
             "xP": "1",
@@ -235,7 +271,12 @@
     },
     {
         "name": "pyt_vllm_disagg_mori_deepseek-v3",
-        "dockerfile": "../../docker/vllm_disagg_inference",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-mori121"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -256,6 +297,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-mori121",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-V3",
             "xP": "1",
@@ -274,7 +316,12 @@
     },
     {
         "name": "pyt_vllm_disagg_mori_tp_deepseek-v3",
-        "dockerfile": "../../docker/vllm_disagg_inference",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-mori121"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -295,6 +342,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-mori121",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-V3",
             "xP": "1",
@@ -313,7 +361,12 @@
     },
     {
         "name": "pyt_vllm_disagg_mori_deepseek-r1",
-        "dockerfile": "../../docker/vllm_disagg_inference",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-mori121"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -334,6 +387,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-mori121",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-R1",
             "xP": "1",
@@ -352,7 +406,12 @@
     },
     {
         "name": "pyt_vllm_disagg_mori_deepseek-v3-5layer",
-        "dockerfile": "../../docker/vllm_disagg_inference",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-mori121"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -373,6 +432,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-mori121",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-V3-5layer",
             "xP": "1",
@@ -391,7 +451,12 @@
     },
     {
         "name": "pyt_vllm_disagg_mori_glm-5.1-fp8",
-        "dockerfile": "../../docker/vllm_disagg_inference.glmv5.1",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-dedbf6be8b1afa17a6220473b9c8c98242ac1c03@sha256:c513ec5e374842bc85b6757dac120385303cad7cbf1882907eb26f2d33b66d56",
+            "MAD_STACK": "vllm-glm51"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -412,6 +477,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-glm51",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "GLM-5.1-FP8",
             "xP": "1",
@@ -431,7 +497,12 @@
     },
     {
         "name": "pyt_vllm_disagg_mori_glm-5.1-fp8_niah",
-        "dockerfile": "../../docker/vllm_disagg_inference.glmv5.1",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-dedbf6be8b1afa17a6220473b9c8c98242ac1c03@sha256:c513ec5e374842bc85b6757dac120385303cad7cbf1882907eb26f2d33b66d56",
+            "MAD_STACK": "vllm-glm51"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -453,6 +524,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-glm51",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "GLM-5.1-FP8",
             "xP": "1",
@@ -472,7 +544,12 @@
     },
     {
         "name": "pyt_vllm_disagg_deepep_deepseek-v3",
-        "dockerfile": "../../docker/vllm_disagg_inference",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-mori121"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -493,6 +570,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-mori121",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-V3",
             "xP": "1",
@@ -511,7 +589,12 @@
     },
     {
         "name": "pyt_vllm_disagg_deepep_deepseek-r1",
-        "dockerfile": "../../docker/vllm_disagg_inference",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-mori121"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -532,6 +615,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-mori121",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-R1",
             "xP": "1",
@@ -550,7 +634,12 @@
     },
     {
         "name": "pyt_vllm_disagg_deepep_deepseek-v3-5layer",
-        "dockerfile": "../../docker/vllm_disagg_inference",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-mori121"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -571,6 +660,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-mori121",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-V3-5layer",
             "xP": "1",
@@ -589,7 +679,12 @@
     },
     {
         "name": "pyt_vllm_disagg_mori_agentic_deepseek-v3",
-        "dockerfile": "../../docker/vllm_disagg_inference",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-mori121"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -611,6 +706,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-mori121",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-V3",
             "xP": "1",
@@ -630,7 +726,12 @@
     },
     {
         "name": "pyt_vllm_disagg_mori_agentic_deepseek-v3-5layer",
-        "dockerfile": "../../docker/vllm_disagg_inference",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-mori121"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
@@ -652,6 +753,7 @@
             "nnodes": 2
         },
         "env_vars": {
+            "MAD_STACK": "vllm-mori121",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-V3-5layer",
             "xP": "1",
@@ -672,7 +774,12 @@
     {
         "name": "pyt_vllm_disagg_mori_kimi-k3",
         "url": "",
-        "dockerfile": "../../docker/vllm_kimi_k3",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-kimi-k3"
+        },
         "scripts": "run_xPyD_models.slurm",
         "data": "huggingface",
         "n_gpus": "-1",
@@ -715,7 +822,12 @@
     {
         "name": "pyt_vllm_disagg_mori_kimi-k3-mxfp4",
         "url": "",
-        "dockerfile": "../../docker/vllm_kimi_k3",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-kimi-k3"
+        },
         "scripts": "run_xPyD_models.slurm",
         "data": "huggingface",
         "n_gpus": "-1",
@@ -758,7 +870,12 @@
     {
         "name": "pyt_vllm_disagg_mori_kimi-k3-mxfp4_mi355x",
         "url": "",
-        "dockerfile": "../../docker/vllm_kimi_k3",
+        "dockerfile": "../../docker/mad_stack",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+            "MAD_STACK": "vllm-kimi-k3"
+        },
         "scripts": "run_xPyD_models.slurm",
         "data": "huggingface",
         "n_gpus": "-1",
