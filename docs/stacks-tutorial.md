@@ -364,6 +364,15 @@ variants:
     env: {NVCC_THREADS: "8"}
 ```
 
+When a card should run on each GPU with that GPU's own validated stack, a stack can be exactly that:
+
+```yaml
+# compat/stacks/vllm-per-gpu.yaml
+gpu_stacks:
+  gfx942: vllm-mori121
+  gfx950: vllm-kimi-k3
+```
+
 A different base per GPU is just two `base:` entries; the card then gives both
 (`BASE_DOCKER_GFX942`, `BASE_DOCKER_GFX950`; `sglang-disagg` is the example), and the build picks by
 `MAD_SYSTEM_GPU_ARCHITECTURE`. A build that applies to one GPU only says so on itself: `gpu_arch: [gfx942]`
