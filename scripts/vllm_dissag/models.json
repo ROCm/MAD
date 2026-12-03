@@ -18,6 +18,7 @@
             "inference"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -58,6 +59,7 @@
             "inference"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -98,6 +100,7 @@
             "inference"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -137,6 +140,7 @@
             "inference"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -175,6 +179,7 @@
             "inference"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -213,6 +218,7 @@
             "inference"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -251,6 +257,7 @@
             "inference"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -290,6 +297,7 @@
             "inference"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -329,6 +337,7 @@
             "inference"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -368,6 +377,7 @@
             "inference"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -407,6 +417,7 @@
             "inference"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -448,6 +459,7 @@
             "niah"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -488,6 +500,7 @@
             "inference"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -527,6 +540,7 @@
             "inference"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -566,6 +580,7 @@
             "inference"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -606,6 +621,7 @@
             "agentic"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
@@ -647,6 +663,7 @@
             "agentic"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
             "launcher": "slurm_multi",
             "nnodes": 2
