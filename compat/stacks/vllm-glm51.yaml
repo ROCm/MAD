@@ -8,3 +8,9 @@ components:
   - flydsl 0.3.1@di
   - vllm 094820b5@glm51
   - vllm-router 82dc9811@di
+# The upstream recipe this stack follows (optional; `stack.py drift` compares with it): vLLM's ROCm
+# base recipe at the vLLM commit the GLM-5.1 vLLM fork commit sits on it.
+upstream:
+  recipe: {repo: https://github.com/vllm-project/vllm, path: docker/Dockerfile.rocm_base, ref: d626108b1841888ec90aced33367149a6bbc7e4b}
+  track: main
+  pins: {MORI_BRANCH: mori, AITER_BRANCH: amd-aiter}

@@ -12,6 +12,10 @@ For people:
   stack.py docker STACK [--arch A]    the plain `docker build` command for it
   stack.py ledger                     every delta: where it lives, why, the upstream PR, what retires it
   stack.py check                      the matrix, the stacks and the cards that use them are consistent
+  stack.py drift [STACK ...] [--json] [--fail]
+                                      (online) how far each stack with an `upstream:` recipe has drifted:
+                                      the recipe since the commit it follows, the components it pins
+                                      against ours, and whether each delta's upstream PR has merged
 
 For the launchers and the Dockerfile:
   stack.py features STACK             the stack's features, space-separated
@@ -471,6 +475,156 @@ def ledger(matrix):
     return "\n".join(rows)
 
 
+# ------------------------------------------------------------------------------------------- drift
+# A stack may name the upstream recipe it follows (optional):
+#   upstream:
+#     recipe: {repo: https://github.com/vllm-project/vllm, path: docker/Dockerfile.rocm_base, ref: <commit>}
+#     track: main                    # what "now" is (a branch or tag); default main
+#     pins: {MORI_BRANCH: mori, AITER_BRANCH: amd-aiter}   # the recipe's ARG -> our component
+# `stack.py drift` (online) reports how far the stack is from it. Nothing here runs in a build.
+
+GITHUB = re.compile(r"https://github\.com/([^/]+)/([^/.]+?)(?:\.git)?/?$")
+PR_REF = re.compile(r"\b([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#(\d+)\b")
+SHA = re.compile(r"[0-9a-f]{7,40}")
+
+
+def _http(url, token=None):
+    import urllib.request
+    req = urllib.request.Request(url, headers={"User-Agent": "mad-stack-drift",
+                                               **({"Authorization": f"Bearer {token}"} if token else {})})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return r.read().decode()
+
+
+class Online:
+    """What `drift` reads from the network; tests pass their own."""
+
+    def __init__(self, token=None):
+        self.token = token if token is not None else os.environ.get("GITHUB_TOKEN")
+
+    def file(self, repo, ref, path):
+        owner, name = GITHUB.match(repo).groups()
+        return _http(f"https://raw.githubusercontent.com/{owner}/{name}/{ref}/{path}")
+
+    def resolve(self, repo, ref):
+        """The commit a branch or tag names (git ls-remote: no API quota), or the ref itself for a hash."""
+        import subprocess
+        if SHA.fullmatch(ref or ""):
+            return ref
+        out = subprocess.run(["git", "ls-remote", repo, f"refs/tags/{ref}^{{}}", f"refs/tags/{ref}",
+                              f"refs/heads/{ref}"], capture_output=True, text=True, timeout=60).stdout.split()
+        return out[0] if out else None
+
+    def pull(self, owner, repo, number):
+        return json.loads(_http(f"https://api.github.com/repos/{owner}/{repo}/pulls/{number}", self.token))
+
+
+def recipe_args(text):
+    """ARG NAME=value defaults in a Dockerfile (the first default of each name)."""
+    out = {}
+    for m in re.finditer(r'(?m)^\s*ARG\s+([A-Za-z_][A-Za-z0-9_]*)=("?)([^"\s#]*)\2', text):
+        out.setdefault(m.group(1), m.group(3))
+    return out
+
+
+def _our_build(matrix, st, comp):
+    """(build key, commit or version, source repo) of a component the stack installs on any GPU."""
+    for arch in st.get("base") or {}:
+        for c, key, entry in items(matrix, st, arch):
+            if c == comp:
+                src = entry.get("source") or {}
+                return key, str(src.get("commit") or build_version(key) or key), src.get("repo")
+    return None, None, None
+
+
+def _same(ours, theirs, resolve, repo):
+    """Whether our build is what upstream pins: equal strings or versions, or the same commit."""
+    if not ours or not theirs:
+        return False
+    if ours.lstrip("v") == theirs.lstrip("v"):
+        return True
+    if SHA.fullmatch(ours) and repo:
+        sha = resolve(repo, theirs)
+        return bool(sha) and (sha.startswith(ours) or ours.startswith(sha))
+    return False
+
+
+def drift(matrix, names=None, online=None):
+    """{stack: report} for every stack with an `upstream:` recipe (or the ones named)."""
+    online = online or Online()
+    out = {}
+    for name, raw in (matrix.get("stacks") or {}).items():
+        if (names and name not in names) or (raw or {}).get("abstract"):
+            continue
+        st = stack(matrix, name)
+        up = st.get("upstream")
+        if not up:
+            if names:
+                out[name] = {"error": "no upstream: recipe named (optional; add one to track drift)"}
+            continue
+        rec, track = up["recipe"], str(up.get("track") or "main")
+        rep = {"recipe": f"{rec['repo']} {rec['path']}", "follows": rec["ref"], "track": track}
+        try:
+            then_text, now_text = (online.file(rec["repo"], r, rec["path"]) for r in (rec["ref"], track))
+            then, now = recipe_args(then_text), recipe_args(now_text)
+        except Exception as e:  # noqa: BLE001 -- a report, not a gate
+            out[name] = {**rep, "error": f"cannot read the recipe: {e}"}
+            continue
+        rep["recipe_changed"] = then_text != now_text
+        rep["args_changed"] = {k: [then.get(k), now.get(k)] for k in sorted(set(then) | set(now))
+                               if then.get(k) != now.get(k)}
+        pins = []
+        for arg, comp in (up.get("pins") or {}).items():
+            key, ours, our_repo = _our_build(matrix, st, comp)
+            repo_arg = arg[:-len("_BRANCH")] + "_REPO" if arg.endswith("_BRANCH") else None
+            repo = ((now.get(repo_arg) or then.get(repo_arg)) if repo_arg else None) or our_repo
+            pins.append({"arg": arg, "component": comp, "ours": f"{comp} {key}" if key else None,
+                         "pinned_then": then.get(arg), "pinned_now": now.get(arg),
+                         "current": _same(ours, now.get(arg), online.resolve, repo)})
+        rep["pins"] = pins
+        prs = []
+        for d in deltas(matrix, st):
+            for owner, r, num in PR_REF.findall(str(d.get("upstream") or "")):
+                try:
+                    pr = online.pull(owner, r, num)
+                    state = ("merged" if pr.get("merged_at") else
+                             "closed without merging" if pr.get("state") == "closed" else pr.get("state"))
+                except Exception as e:  # noqa: BLE001
+                    state = f"unknown ({e.__class__.__name__})"
+                prs.append({"build": d["build"], "pr": f"{owner}/{r}#{num}", "state": state})
+        rep["deltas"] = prs
+        out[name] = rep
+    return out
+
+
+COMPONENT_ARG = re.compile(r"(_BRANCH|_VERSION|_COMMIT)$|^BASE_IMAGE$")
+
+
+def drift_text(report, verbose=False):
+    lines = []
+    for name, rep in report.items():
+        lines.append(f"stack {name}")
+        if rep.get("error"):
+            lines.append(f"  {rep['error']}")
+            continue
+        lines.append(f"  follows {rep['recipe']} @ {rep['follows'][:12]}; compared with {rep['track']}: "
+                     + ("recipe changed" if rep["recipe_changed"] else "recipe unchanged"))
+        shown = {k: v for k, v in rep["args_changed"].items() if verbose or COMPONENT_ARG.search(k)}
+        for k, (a, b) in shown.items():
+            lines.append(f"    ARG {k}: {a} -> {b}")
+        if len(shown) < len(rep["args_changed"]):
+            lines.append(f"    ... and {len(rep['args_changed']) - len(shown)} other build arguments (--verbose)")
+        for p in rep["pins"]:
+            state = "same as upstream now" if p["current"] else "differs from upstream now"
+            lines.append(f"  {p['arg']:16} ours {p['ours'] or '(not installed)'}; upstream pinned "
+                         f"{p['pinned_then']} at the commit followed, {p['pinned_now']} now: {state}")
+        for d in rep["deltas"]:
+            hint = {"merged": " -- can it retire?",
+                    "closed without merging": " -- the delta has no path upstream"}.get(d["state"], "")
+            lines.append(f"  delta {d['build']}: {d['pr']} {d['state']}{hint}")
+    return "\n".join(lines)
+
+
 # ------------------------------------------------------------------------------------------- check
 def cards(root=MAD):
     for dirpath, _, files in sorted(os.walk(os.path.join(root, "scripts"))):
@@ -517,6 +671,22 @@ def check(matrix, root=MAD):
                             problems.append(f"stack {sname}: {comp} requires {rname}, listed after it")
         except StackError as e:
             problems.append(f"stack {sname}: {e}")
+    for sname, raw in (matrix.get("stacks") or {}).items():
+        up = (raw or {}).get("upstream")
+        if up is None or (raw or {}).get("abstract"):
+            continue
+        rec = (up or {}).get("recipe") or {}
+        if not (GITHUB.match(str(rec.get("repo") or "")) and rec.get("path") and SHA.fullmatch(str(rec.get("ref") or ""))):
+            problems.append(f"stack {sname}: upstream.recipe needs repo (a github.com URL), path and ref (a commit)")
+            continue
+        try:
+            st = stack(matrix, sname)
+            installed = {c for a in st.get("base") or {} for c, _, _ in items(matrix, stack(matrix, sname, a), a)}
+        except StackError:
+            continue
+        for arg, comp in (up.get("pins") or {}).items():
+            if comp not in installed:
+                problems.append(f"stack {sname}: upstream pin {arg} names {comp}, which the stack does not install")
     known_arches = {a for raw in (matrix.get("stacks") or {}).values() for a in (raw.get("base") or {})}
     for path, card in cards(root):
         if os.path.basename(card.get("dockerfile") or "") != GENERIC:
@@ -563,6 +733,12 @@ def main(argv=None):
     s.add_argument("--base")
     sub.add_parser("ledger")
     sub.add_parser("check")
+    s = sub.add_parser("drift")
+    s.add_argument("stacks", nargs="*")
+    s.add_argument("--json", action="store_true")
+    s.add_argument("--verbose", action="store_true", help="every changed build argument, not only components")
+    s.add_argument("--fail", action="store_true",
+                   help="exit 1 when a pin differs from upstream now or a delta's PR is no longer open")
     s = sub.add_parser("record")
     s.add_argument("dir")
     s = sub.add_parser("deps")
@@ -595,6 +771,13 @@ def main(argv=None):
             print(files["install.sh"])
         elif a.cmd == "ledger":
             print(ledger(m))
+        elif a.cmd == "drift":
+            rep = drift(m, a.stacks or None)
+            print(json.dumps(rep, indent=2) if a.json else
+                  (drift_text(rep, a.verbose) or "no stack names an upstream recipe"))
+            stale = any((not p["current"]) for r in rep.values() for p in r.get("pins", [])) or \
+                any(d["state"] != "open" for r in rep.values() for d in r.get("deltas", []))
+            return 1 if (a.fail and stale) else 0
         elif a.cmd == "check":
             problems = check(m)
             for line in problems:
