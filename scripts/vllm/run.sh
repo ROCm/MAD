@@ -92,28 +92,41 @@ if $PROFILE; then
 
     git clone https://github.com/sunway513/rocm-trace-lite.git
     cd rocm-trace-lite
+    git checkout 0f8f6b6
     sed -i 's/    _generate_perfetto(output, json_file)/    pass  # perfetto JSON export disabled: 300+ GB penalty, unused (kernels read from the .db)/' rocm_trace_lite/cmd_trace.py
     make -j
     make install
     pip install -e .
     cd ..
 
-    # Apply upstream HSA fix for older vLLM (vllm-project/vllm#64752)
+    # Apply upstream HSA fix for vLLM >0.30.0,<=0.34 (vllm-project/vllm#64752)
+    # Remove this block once base images ship a vLLM release containing the fix.
     python3 -c "
+from packaging.version import Version
+import vllm, sys
+ver = Version(vllm.__version__.split('+')[0].split('.dev')[0])
+if not (Version('0.30.0') < ver <= Version('0.34')):
+    print(f'vLLM {vllm.__version__}: outside patch range (>0.30.0,<=0.34); skipping HSA patch')
+    sys.exit(0)
 import vllm.env_override as m, inspect, os
-src = inspect.getsource(m._maybe_promote_torch_symbols_for_rocm)
-if 'HSA_TOOLS_LIB' not in src:
-    p = os.path.abspath(inspect.getfile(m))
-    t = open(p).read()
-    old = 'if _get_torch_version_attr(\"hip\") is None:'
-    new = old.rstrip(':') + ' or os.environ.get(\"HSA_TOOLS_LIB\"):'
-    if old in t:
-        open(p,'w').write(t.replace(old, new, 1))
-        print(f'Patched: {p}')
-    else:
-        print(f'Pattern not found in {p}')
-else:
+fn = getattr(m, '_maybe_promote_torch_symbols_for_rocm', None)
+if fn is None:
+    print(f'WARNING: vLLM {vllm.__version__} is in patch range but has no RTLD_GLOBAL promotion function — RTL trace may record zero kernels')
+    sys.exit(1)
+src = inspect.getsource(fn)
+if 'HSA_TOOLS_LIB' in src:
     print('HSA_TOOLS_LIB guard already present')
+    sys.exit(0)
+p = os.path.abspath(inspect.getfile(m))
+t = open(p).read()
+old = 'if _get_torch_version_attr(\"hip\") is None:'
+new = old.rstrip(':') + ' or os.environ.get(\"HSA_TOOLS_LIB\"):'
+if old in t:
+    open(p,'w').write(t.replace(old, new, 1))
+    print(f'Patched: {p}')
+else:
+    print(f'WARNING: pattern not found in {p} — RTL trace will likely record zero kernels')
+    sys.exit(1)
 "
 
 fi

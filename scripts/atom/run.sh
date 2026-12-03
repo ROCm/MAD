@@ -100,6 +100,7 @@ if $PROFILE; then
     fi
     git clone https://github.com/sunway513/rocm-trace-lite.git
     cd rocm-trace-lite
+    git checkout 0f8f6b6
     sed -i 's/    _generate_perfetto(output, json_file)/    pass  # perfetto JSON export disabled: 300+ GB penalty, unused (kernels read from the .db)/' rocm_trace_lite/cmd_trace.py
     make -j
     make install
