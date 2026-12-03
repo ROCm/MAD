@@ -15,6 +15,7 @@ them. Read "Why" and "How a build works" first; the reference sections follow.
 - [Add or change a stack](#add-or-change-a-stack)
 - [Add a feature](#add-a-feature)
 - [See every difference from upstream](#see-every-difference-from-upstream)
+- [Track drift from upstream's recipes](#track-drift-from-upstreams-recipes)
 
 ## Why
 
@@ -249,3 +250,46 @@ on it in the role script with `_mad_feature <name>`. Every stack that matches ge
 python3 scripts/common/stack/stack.py ledger    # every delta: where it lives, why, the upstream PR, what retires it, which stacks use it
 python3 scripts/common/stack/stack.py check     # the matrix, stacks and cards are consistent
 ```
+
+## Track drift from upstream's recipes
+
+Deltas cover what MAD builds differently on purpose. Drift is what changes on its own: upstream's
+recipe moves on (a newer AITER or MoRI, another base, other build arguments), or a delta's upstream
+PR merges -- or closes without merging, and the delta has no way to retire. A stack can name the
+upstream recipe it follows; this is optional, and only a stack that does is tracked:
+
+```yaml
+# compat/stacks/vllm-kimi-k3.yaml
+upstream:
+  recipe: {repo: https://github.com/vllm-project/vllm, path: docker/Dockerfile.rocm_base, ref: 9a7ae4b8...}
+  track: main                                     # what "now" is: a branch or tag (default main)
+  pins: {MORI_BRANCH: mori, AITER_BRANCH: amd-aiter}   # the recipe's build argument -> our component
+```
+
+`ref` is the upstream commit the stack follows (for vLLM, the commit its vLLM build sits on).
+`stack.py drift` (online) reports, per stack: whether the recipe changed since `ref` and which
+component arguments moved; for each pin, our build, what the recipe pinned at `ref` and what it pins
+now; and for each delta with an upstream PR (`owner/repo#N` in its `upstream`), whether that PR is
+open, merged (the delta can retire) or closed without merging (the delta has no path upstream).
+
+```bash
+python3 scripts/common/stack/stack.py drift                 # every stack with an upstream recipe
+python3 scripts/common/stack/stack.py drift vllm-kimi-k3 --verbose --json
+python3 scripts/common/stack/stack.py drift --fail          # exit 1 on any drift (for a scheduled job)
+```
+
+```
+stack vllm-kimi-k3
+  follows https://github.com/vllm-project/vllm docker/Dockerfile.rocm_base @ 9a7ae4b80866; compared with main: recipe changed
+    ARG AITER_BRANCH: v0.1.19 -> v0.1.29.post1
+    ARG MORI_BRANCH: v1.1.0 -> v1.2.4
+    ...
+  MORI_BRANCH      ours mori fe12a11a@di; upstream pinned v1.1.0 at the commit followed, v1.2.4 now: differs from upstream now
+  delta vllm-router 82dc9811@di: vllm-project/router#181 closed without merging -- the delta has no path upstream
+```
+
+It reads recipe files from GitHub, resolves tags with `git ls-remote`, and asks the GitHub API for PR
+states (60 requests an hour without a token; it uses `GITHUB_TOKEN` when set). It is a report: it
+never changes a stack, and the offline suite does not run it (`stack.py check` only holds the
+`upstream:` block to its shape). Moving a pin is a person's decision, made in the stack.
+

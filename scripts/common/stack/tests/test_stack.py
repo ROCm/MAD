@@ -291,6 +291,75 @@ class CardsSkipWhatTheirStackCannotBuild(TempDir):
         self.assertEqual([p for p in S.check(M, root=root) if "scripts/x" in p], [])
 
 
+class FakeUpstream:
+    """What `drift` reads online, offline: recipe files per ref, tag -> commit, PR states."""
+
+    def __init__(self, files, tags=None, pulls=None):
+        self.files, self.tags, self.pulls = files, tags or {}, pulls or {}
+
+    def file(self, repo, ref, path):
+        return self.files[ref]
+
+    def resolve(self, repo, ref):
+        return self.tags.get(ref, ref if S.SHA.fullmatch(ref) else None)
+
+    def pull(self, owner, repo, number):
+        return self.pulls[f"{owner}/{repo}#{number}"]
+
+
+RECIPE_THEN = 'ARG BASE_IMAGE=rocm/dev:7.2\nARG MORI_BRANCH="v1.1.0"\nARG AITER_BRANCH="v0.1.19"\nFROM x\nARG MORI_BRANCH\n'
+RECIPE_NOW = 'ARG BASE_IMAGE=rocm/dev:7.2\nARG MORI_BRANCH="v1.2.4"\nARG AITER_BRANCH="v0.1.19"\nARG NEW_KNOB=1\n'
+
+
+class Drift(unittest.TestCase):
+    def upstream(self, **pulls):
+        return FakeUpstream({S.stack(M, KIMI)["upstream"]["recipe"]["ref"]: RECIPE_THEN, "main": RECIPE_NOW},
+                            tags={"v1.2.4": "fe12a11a7d6c6acd0771b772366ed9ed5e0d3d44"},
+                            pulls={"vllm-project/router#181": pulls.get("router", {"state": "open", "merged_at": None})})
+
+    def test_the_recipe_args_are_read(self):
+        self.assertEqual(S.recipe_args(RECIPE_THEN), {"BASE_IMAGE": "rocm/dev:7.2", "MORI_BRANCH": "v1.1.0",
+                                                      "AITER_BRANCH": "v0.1.19"})
+
+    def test_a_stack_is_compared_with_the_recipe_it_follows(self):
+        rep = S.drift(M, [KIMI], self.upstream())[KIMI]
+        self.assertTrue(rep["recipe_changed"])
+        self.assertEqual(rep["args_changed"], {"MORI_BRANCH": ["v1.1.0", "v1.2.4"], "NEW_KNOB": [None, "1"]})
+        pins = {p["arg"]: p for p in rep["pins"]}
+        self.assertTrue(pins["MORI_BRANCH"]["current"])            # v1.2.4 is our commit fe12a11a
+        self.assertFalse(pins["AITER_BRANCH"]["current"])          # 68e42f5f is not v0.1.19
+        self.assertEqual(pins["AITER_BRANCH"]["ours"], "amd-aiter 68e42f5f@di")
+
+    def test_deltas_report_their_upstream_pr(self):
+        for given, want in (({"state": "open", "merged_at": None}, "open"),
+                            ({"state": "closed", "merged_at": "2026-12-01T00:00:00Z"}, "merged"),
+                            ({"state": "closed", "merged_at": None}, "closed without merging")):
+            rep = S.drift(M, [KIMI], self.upstream(router=given))[KIMI]
+            self.assertEqual([(d["pr"], d["state"]) for d in rep["deltas"]], [("vllm-project/router#181", want)])
+        text = S.drift_text(S.drift(M, [KIMI], self.upstream(router={"state": "closed", "merged_at": None})))
+        self.assertIn("no path upstream", text)
+
+    def test_upstream_is_optional(self):
+        self.assertNotIn("sglang-disagg", S.drift(M, None, self.upstream()))
+        self.assertIn("no upstream", S.drift(M, ["sglang-disagg"], self.upstream())["sglang-disagg"]["error"])
+
+    def test_an_unreadable_recipe_is_reported_not_raised(self):
+        class Down(FakeUpstream):
+            def file(self, repo, ref, path):
+                raise OSError("offline")
+        self.assertIn("cannot read", S.drift(M, [KIMI], Down({}))[KIMI]["error"])
+
+    def test_check_holds_the_upstream_block_to_its_shape(self):
+        m = copy.deepcopy(M)
+        m["stacks"][KIMI]["upstream"] = {"recipe": {"repo": "https://github.com/vllm-project/vllm",
+                                                    "path": "docker/Dockerfile.rocm_base", "ref": "main"},
+                                         "pins": {}}
+        self.assertTrue(any("ref (a commit)" in p for p in S.check(m)))
+        m["stacks"][KIMI]["upstream"] = copy.deepcopy(M["stacks"][KIMI]["upstream"])
+        m["stacks"][KIMI]["upstream"]["pins"]["FA_BRANCH"] = "flash-attn"
+        self.assertTrue(any("FA_BRANCH names flash-attn" in p for p in S.check(m)))
+
+
 class TheCli(unittest.TestCase):
     def run_cli(self, *args):
         return subprocess.run([sys.executable, os.path.join(os.path.dirname(HERE), "stack.py"), *args],

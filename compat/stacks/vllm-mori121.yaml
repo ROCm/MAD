@@ -25,3 +25,9 @@ finish:
   - 'python3 -c ''import importlib.metadata as m, mori, mori.io, mori.ops; print("stack OK: vllm", m.version("vllm"), "amd-aiter", m.version("amd-aiter"))'''
   - vllm-router --help 2>&1 | grep -q moriio
   - rm -rf /root/.mori /tmp/mori_jit_* && mkdir -p /root/.mori
+# The upstream recipe this stack follows (optional; `stack.py drift` compares with it): vLLM's ROCm
+# base recipe at the vLLM commit the Wide-EP vLLM fork commit sits on it.
+upstream:
+  recipe: {repo: https://github.com/vllm-project/vllm, path: docker/Dockerfile.rocm_base, ref: dccb412e2c72a0c147166c14b25c01f045a74163}
+  track: main
+  pins: {MORI_BRANCH: mori, AITER_BRANCH: amd-aiter}

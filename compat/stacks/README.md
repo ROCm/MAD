@@ -23,6 +23,7 @@ The builds, their `deltas:` and the `features:` stay in `rocm.yaml`, shared by e
 | `finish` | shell steps after the components: checks the finished image must pass, then cleanup |
 | `variants` | per GPU, settings that differ on it (`{gfx950: {components: [...]}}`) |
 | `gpu_stacks` | instead of everything above: each GPU's own stack (`{gfx942: vllm-mori121, gfx950: vllm-kimi-k3}`), for a card that runs on either GPU with that GPU's validated stack |
+| `upstream` | optional: the upstream recipe the stack follows (`recipe: {repo, path, ref}`, `track`, `pins`: recipe build argument -> our component), so `stack.py drift` can report how far the stack has moved from it |
 
 `extends` and `variants` merge by one rule: `env` merges, `system_packages` add up, any other key
 given replaces the parent's. `{gpu_arch}` anywhere becomes the target architecture. MAD holds no
@@ -32,4 +33,5 @@ patch files: a change not yet upstream is a commit (any fork) declared under `de
 python3 scripts/common/stack/stack.py show vllm-kimi-k3     # what it installs, its deltas and features
 python3 scripts/common/stack/stack.py docker vllm-kimi-k3   # the plain docker build command
 python3 scripts/common/stack/stack.py check                 # every stack, build, delta and card agree
+python3 scripts/common/stack/stack.py drift                 # (online) drift from the upstream recipes the stacks follow
 ```

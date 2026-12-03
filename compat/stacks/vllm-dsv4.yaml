@@ -23,3 +23,9 @@ env:
 finish:
   - vllm-router --help 2>&1 | grep -q moriio
   - rm -rf /root/.mori /tmp/mori_jit_* && mkdir -p /root/.mori
+# The upstream recipe this stack follows (optional; `stack.py drift` compares with it): vLLM's ROCm
+# base recipe at 83c078d, the vLLM of the nightly base. MoRI and AITER come with the base, so there
+# are no pins to compare; drift reports the recipe's moves and the fixes' upstream PRs.
+upstream:
+  recipe: {repo: https://github.com/vllm-project/vllm, path: docker/Dockerfile.rocm_base, ref: 83c078d955cd6e0c63d3b12abe669c8de936a370}
+  track: main
