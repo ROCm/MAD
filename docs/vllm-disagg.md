@@ -135,7 +135,7 @@ rejected.
 | `DeepSeek-V3` | MoE | 2 (moriio TP), 3, 4 | Validated serving (moriio + MoRI-EP). |
 | `DeepSeek-V3-5layer` | MoE | 2 (moriio TP), 3, 4 | Smoke and development variant. |
 | `DeepSeek-R1` | MoE | 2 (moriio TP), 3, 4 | Needs a co-versioned AITER image (see [Caveats](#caveats)). |
-| `GLM-5.1-FP8` | MoE + DSA | 3 (moriio wideEP only) | Own image (`glmv5.1` Dockerfile). 2P/2D EP16 and 4P/4D EP32 validated on the current pins (NIAH about 93 to 97 percent). moriio + TP is untested. |
+| `GLM-5.1-FP8` | MoE + DSA | 3 (moriio wideEP only) | Own stack (`vllm-glm51`). 2P/2D EP16 and 4P/4D EP32 validated on the current pins (NIAH about 93 to 97 percent). moriio + TP is untested. |
 | `Kimi-K3` | MoE | 3 (moriio wideEP only) | MI300X gfx942, 2P/2D, TP2 x DP8 (`EP_TP_SIZE=2`). `vllm-kimi-k3` stack. Card `pyt_vllm_disagg_mori_kimi-k3`. |
 | `Kimi-K3-MXFP4` | MoE | 3 (moriio wideEP only) | MI300X gfx942, 2P/2D, TP2 x DP8. `vllm-kimi-k3` stack. Card `pyt_vllm_disagg_mori_kimi-k3-mxfp4`. Its recipe serves the name `kimi-k3`. |
 | `Kimi-K3-MXFP4-MI355X` | MoE | 3 (moriio wideEP only) | MI355X gfx950, bring-up (not yet run). Native MXFP4, TP1 x DP16 (`EP_TP_SIZE=1`). `vllm-kimi-k3` stack built for gfx950. Card `pyt_vllm_disagg_mori_kimi-k3-mxfp4_mi355x`. |
@@ -158,7 +158,7 @@ in PR #241; it is not part of this framework.
 The cards in [`models.json`](../scripts/vllm_dissag/models.json). All run
 `run_xPyD_models.slurm` with the `slurm_multi` launcher.
 
-| Card | `MODEL_NAME` | Nodes | Axes | Benchmark | Image |
+| Card | `MODEL_NAME` | Nodes | Axes | Benchmark | Stack |
 |---|---|---|---|---|---|
 | `pyt_vllm_disagg_nixl_deepseek-v3` | `DeepSeek-V3` | 2 | `WIDE_EP=1`, no legacy flag: rixl + deepep | sweep 1024/1024 | `vllm-mori121` |
 | `pyt_vllm_disagg_nixl_deepseek-r1` | `DeepSeek-R1` | 2 | same | sweep 1024/1024 | `vllm-mori121` |
@@ -705,14 +705,13 @@ The launcher assembles correct argv for all four combinations (checked offline i
 
 | Combo | Live-validated | Image requirement |
 |---|---|---|
-| moriio + TP | yes | MoRI (`vllm-mori121` image) |
-| moriio + wideEP (mori) | yes, 1P/1D and 2P/2D | MoRI (`vllm-mori121` image) |
+| moriio + TP | yes | MoRI (`vllm-mori121` stack) |
+| moriio + wideEP (mori) | yes, 1P/1D and 2P/2D | MoRI (`vllm-mori121` stack) |
 | rixl + TP | needs a NIXL-validated image | NixlConnector and a working NCCL TP path |
 | rixl + wideEP (deepep) | needs a DeepEP-validated image | DeepEP all2all kernels |
 
-The `mori_ep_fullsource` Dockerfile builds the MoRI stack; the rixl and DeepEP
-combinations need an image where those transports are validated (for example the
-`vllm_disagg_inference` image for NIXL).
+The rixl and DeepEP combinations need an image whose stack builds those transports (UCX, RIXL,
+rocSHMEM, DeepEP: `vllm-mori121` and `vllm-kimi-k3`); the moriio paths are the validated ones.
 
 A recipe is validated on specific shapes and GPUs, and its `models.yaml` entry says
 which. Run a card at one of those shapes before suspecting the recipe.
