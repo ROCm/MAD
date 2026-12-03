@@ -25,7 +25,7 @@
 #
 ###############################################################################
 # One Dockerfile for every MAD stack (docs/stacks.md). It names no model, GPU or component: the card
-# gives it the workload's own base image and a stack from compat/rocm.yaml, and the stack says what to
+# gives it the workload's own base image and a stack (compat/stacks/<name>.yaml), and the stack says what to
 # install on that base -- wheels first, source builds at pinned commits otherwise, in order -- with
 # its environment and the checks the finished image must pass.
 #
@@ -59,10 +59,10 @@ ARG MAD_STACK
 ARG BASE_DOCKER
 ARG BASE_DOCKER_GFX942
 ARG BASE_DOCKER_GFX950
-COPY compat/rocm.yaml /mad/compat/rocm.yaml
+COPY compat/ /mad/compat/
 COPY scripts/common/stack/stack.py /mad/scripts/common/stack/stack.py
 RUN set -e; \
-    test -n "${MAD_STACK}" || { echo "MAD_STACK is required: --build-arg MAD_STACK=<a stack in compat/rocm.yaml>"; exit 1; }; \
+    test -n "${MAD_STACK}" || { echo "MAD_STACK is required: --build-arg MAD_STACK=<a stack in compat/stacks/>"; exit 1; }; \
     case "${MAD_SYSTEM_GPU_ARCHITECTURE}" in \
       gfx942) base="${BASE_DOCKER_GFX942}" ;; gfx950) base="${BASE_DOCKER_GFX950}" ;; *) base="${BASE_DOCKER}" ;; \
     esac; \

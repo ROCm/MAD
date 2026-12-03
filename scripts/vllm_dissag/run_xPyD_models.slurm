@@ -322,7 +322,7 @@ echo "Nodes: $(echo "$ALL_NODES" | tr '\n' ' ')"
 # Before the weights probe: the wrong GPU should cost seconds, not a checkpoint read.
 cluster_require_gpu_arch "${MODEL_NAME}" "${GPU_ARCHS}" || exit 1
 
-# The image's stack (compat/rocm.yaml stacks; MAD_STACK names it) says what the image can do; the role
+# The image's stack (compat/stacks/<MAD_STACK>.yaml) says what the image can do; the role
 # scripts branch on these features, never on model names. Set MAD_STACK_FEATURES to state them yourself.
 if [ -n "${MAD_STACK:-}" ] && [ -z "${MAD_STACK_FEATURES:-}" ]; then
     MAD_STACK_FEATURES="$(python3 "${SCRIPT_DIR}/../common/stack/stack.py" features "${MAD_STACK}" ${MAD_GPU_ARCH:+--arch "${MAD_GPU_ARCH}"})" || exit 1

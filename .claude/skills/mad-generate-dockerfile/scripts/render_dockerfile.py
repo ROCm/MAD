@@ -44,7 +44,7 @@ REFERENCE_DOCKERFILES = {
     "vllm": "docker/pyt_vllm.ubuntu.amd.Dockerfile",
     "xdit": "docker/pyt_xdit.ubuntu.amd.Dockerfile",
 }
-# The distributed-inference images are stacks in compat/rocm.yaml (docs/stacks.md), which name
+# The distributed-inference images are stacks, compat/stacks/<name>.yaml (docs/stacks.md), which name
 # their base per architecture. The default `base_image` is the stack's gfx942 base, the
 # architecture these templates were modeled on.
 REFERENCE_STACKS = {
@@ -56,7 +56,7 @@ REFERENCE_STACKS = {
 def reference_source(framework: str) -> str:
     """Where the framework's default base image is read from."""
     if framework in REFERENCE_STACKS:
-        return f"the {REFERENCE_STACKS[framework]} stack in compat/rocm.yaml"
+        return f"compat/stacks/{REFERENCE_STACKS[framework]}.yaml"
     return REFERENCE_DOCKERFILES.get(framework, "-")
 
 
@@ -97,11 +97,10 @@ def reference_base_image(framework: str) -> Optional[str]:
     if framework in REFERENCE_STACKS:
         import yaml
         try:
-            with open(os.path.join(REPO_ROOT, "compat", "rocm.yaml")) as f:
-                stacks = (yaml.safe_load(f) or {}).get("stacks") or {}
+            with open(os.path.join(REPO_ROOT, "compat", "stacks", REFERENCE_STACKS[framework] + ".yaml")) as f:
+                base = (yaml.safe_load(f) or {}).get("base") or {}
         except (OSError, yaml.YAMLError):
             return None
-        base = (stacks.get(REFERENCE_STACKS[framework]) or {}).get("base") or {}
         return (base.get("gfx942") if isinstance(base, dict) else base) or None
     path = os.path.join(REPO_ROOT, REFERENCE_DOCKERFILES.get(framework, ""))
     try:

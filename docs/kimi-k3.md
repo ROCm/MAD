@@ -478,7 +478,7 @@ explicit `MODEL_PATH` skips the probe.
 ### The image
 
 Every multinode Kimi-K3 vLLM card, colocated and disaggregated, MI300X and MI355X, builds one
-stack, `vllm-kimi-k3` in [`compat/rocm.yaml`](../compat/rocm.yaml), with the generic
+stack, [`compat/stacks/vllm-kimi-k3.yaml`](../compat/stacks/vllm-kimi-k3.yaml), with the generic
 [`docker/mad_stack.ubuntu.amd.Dockerfile`](../docker/mad_stack.ubuntu.amd.Dockerfile)
 ([stacks.md](stacks.md)). The cards say `"dockerfile": "../../docker/mad_stack"` and name the stack
 and its base in `docker_build_arg`. The stack replaced a Kimi-K3 Dockerfile, which had itself

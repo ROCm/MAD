@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Stacks: what MAD's images are, read from compat/rocm.yaml. No madengine needed.
+"""Stacks: what MAD's images are, read from compat/stacks/<name>.yaml and the builds in compat/rocm.yaml.
+No madengine needed.
 
 One generic Dockerfile (docker/mad_stack.ubuntu.amd.Dockerfile) builds every stack: a card gives it
 the workload's base image (BASE_DOCKER) and a stack name (MAD_STACK); inside the build this script
@@ -42,9 +43,34 @@ class StackError(ValueError):
 
 
 def load(path=MATRIX):
+    """compat/rocm.yaml (the builds, deltas, features) with every stack from compat/stacks/<name>.yaml
+    next to it; the file name is the stack's name. Problems (a stack defined twice) are kept in
+    `_problems` for `check`."""
+    import glob
     import yaml   # imported here: `record` runs inside images that may not have PyYAML
     with open(path) as f:
-        return yaml.safe_load(f) or {}
+        matrix = yaml.safe_load(f) or {}
+    inline = matrix.get("stacks") or {}
+    stacks, files, problems = dict(inline), {}, []
+    if inline:
+        problems.append(f"{os.path.basename(path)}: stacks belong in compat/stacks/<name>.yaml, one file each "
+                        f"(found: {', '.join(inline)})")
+    for fpath in sorted(glob.glob(os.path.join(os.path.dirname(path), "stacks", "*.yaml"))):
+        name = os.path.splitext(os.path.basename(fpath))[0]
+        with open(fpath) as f:
+            data = yaml.safe_load(f)
+        if not isinstance(data, dict):
+            problems.append(f"compat/stacks/{name}.yaml: not a mapping of stack settings")
+            continue
+        if name in stacks:
+            problems.append(f"stack {name} is defined twice ({files.get(name, os.path.basename(path))} and "
+                            f"compat/stacks/{name}.yaml)")
+        stacks[name] = data
+        files[name] = f"compat/stacks/{name}.yaml"
+    matrix["stacks"] = stacks
+    matrix["_stack_files"] = files
+    matrix["_problems"] = problems
+    return matrix
 
 
 def fill(text, arch):
@@ -71,7 +97,7 @@ def stack(matrix, name, arch=None):
     stacks = matrix.get("stacks") or {}
     if name not in stacks:
         have = ", ".join(s for s, v in stacks.items() if not v.get("abstract"))
-        raise StackError(f"no stack {name!r} in compat/rocm.yaml (have: {have or 'none'})")
+        raise StackError(f"no stack {name!r} (compat/stacks/{name}.yaml; have: {have or 'none'})")
     own = dict(stacks[name])
     parent = own.pop("extends", None)
     variants = own.pop("variants", None) or {}
@@ -245,7 +271,7 @@ def _python_check(entry):
 
 def _script(title, blocks):
     out = ["#!/bin/bash", f"# {title}",
-           "# Written by scripts/common/stack/stack.py from compat/rocm.yaml: change the stack, not this file.",
+           "# Written by scripts/common/stack/stack.py from compat/stacks/ and compat/rocm.yaml: change those, not this.",
            "set -eo pipefail", 'MAD_STACK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"', '. "$MAD_STACK_DIR/env.sh"']
     for comment, lines in blocks:
         out += ["", f"# {comment}", "(", *[f"  {line}" for line in lines], ")"]
@@ -459,7 +485,7 @@ def check(matrix, root=MAD):
     """Problems, as strings: every stack resolves on every GPU it names; no patches; every build that is
     not upstream's has a complete delta and every declared delta names a build; a build comes after what
     it requires; and every card on the generic Dockerfile names a stack and passes that stack's bases."""
-    problems = []
+    problems = list(matrix.get("_problems") or [])
     comps = matrix.get("components") or {}
     for ref, d in (matrix.get("deltas") or {}).items():
         name, _, key = ref.partition(" ")
@@ -501,7 +527,7 @@ def check(matrix, root=MAD):
             problems.append(f"{where}: needs docker_build_arg MAD_STACK, equal to env_vars MAD_STACK")
             continue
         if card.get("dockercontext") != ".":
-            problems.append(f"{where}: needs \"dockercontext\": \".\" (the build reads compat/rocm.yaml)")
+            problems.append(f"{where}: needs \"dockercontext\": \".\" (the build reads compat/)")
         try:
             st = stack(matrix, name)
         except StackError as e:

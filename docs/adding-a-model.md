@@ -226,7 +226,7 @@ Conventions MAD's Dockerfiles follow:
     --additional-context '{"docker_build_arg": {"BASE_DOCKER": "rocm/pytorch:rocm6.1_ubuntu22.04_py3.10"}}'
   ```
 
-- **Pin sources to commits.** Every source build in a stack ([`compat/rocm.yaml`](../compat/rocm.yaml))
+- **Pin sources to commits.** Every source build a stack uses ([`compat/rocm.yaml`](../compat/rocm.yaml))
   is pinned to an immutable commit SHA so the image can be rebuilt to the same bits later. The
   `vllm-kimi-k3` stack also sets `PIP_CONSTRAINT` globally, because pip resolves build dependencies such as
   setuptools from PyPI in an isolated environment, and a plain `pip install setuptools==X` does

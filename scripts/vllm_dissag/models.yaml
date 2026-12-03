@@ -358,7 +358,7 @@ DeepSeek-V4-Pro-FP8:
 #
 # IMAGE CONTRACT: config only, NO vLLM source fixes. The DSA enablement (upstream
 # #47766, DSA indexer KV transfer over MoRIIO) must be IN-SOURCE in the image's vLLM.
-# Build the vllm-glm51 stack (compat/rocm.yaml), whose vLLM build (a commit carrying the
+# Build the vllm-glm51 stack (compat/stacks/vllm-glm51.yaml), whose vLLM build (a commit carrying the
 # fixes) IS the contract. DOCKER_IMAGE_NAME is submit-time, not set here.
 #
 # NOT SUPPORTED: images predating the in-source DSA fixes boot and serve but return

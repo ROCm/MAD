@@ -283,8 +283,8 @@ WORKDIR /workspace
 #### Distributed-inference images: stacks
 
 The distributed-inference cards (`scripts/vllm_dissag`, `scripts/sglang_disagg`,
-`scripts/vllm_multinode`) do not have a Dockerfile each. They build a *stack* from
-`compat/rocm.yaml` with one generic Dockerfile,
+`scripts/vllm_multinode`) do not have a Dockerfile each. They build a *stack*
+(`compat/stacks/<name>.yaml`) with one generic Dockerfile,
 [`docker/mad_stack.ubuntu.amd.Dockerfile`](docker/mad_stack.ubuntu.amd.Dockerfile):
 the workload's own base image, then the stack's builds in order (wheels where
 they exist, source builds at pinned commits otherwise), with plain

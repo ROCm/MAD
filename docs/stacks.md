@@ -33,7 +33,7 @@ Stacks keep each image self-contained and generalize it across every axis:
 |---|---|---|
 | The Dockerfile | one per model / GPU / family, hundreds of lines each | **one**, [`docker/mad_stack.ubuntu.amd.Dockerfile`](../docker/mad_stack.ubuntu.amd.Dockerfile); it names no model, GPU or component |
 | The base image | the workload's own | **the same**: the workload's own, known-working base, kept as is |
-| What goes on the base | hard-coded in each file | **a stack in [`compat/rocm.yaml`](../compat/rocm.yaml)**: builds, in order, with their steps |
+| What goes on the base | hard-coded in each file | **a stack, one small file in [`compat/stacks/`](../compat/stacks/README.md)**: builds from [`compat/rocm.yaml`](../compat/rocm.yaml), in order |
 | How a component is installed | written out in each file | **wheels first**; a source build at a pinned commit when no wheel exists, its steps in the build entry |
 | Changes not yet upstream | patches and `sed` in the Dockerfile | **a commit (any fork), declared as a delta** with why, the upstream PR, and what retires it |
 | What the image can do | scripts guess from the model name | **features**: rules in `compat/rocm.yaml`; scripts ask "does this image have X?" |
@@ -52,31 +52,33 @@ docker build -f docker/mad_stack.ubuntu.amd.Dockerfile -t mad/vllm-kimi-k3:gfx94
   --build-arg MAD_STACK=vllm-kimi-k3 --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
 ```
 
-The stack, in `compat/rocm.yaml`:
+The stack is one file, named for it, in [`compat/stacks/`](../compat/stacks/README.md):
 
 ```yaml
-stacks:
-  vllm-di:                        # what every vLLM DI stack shares
-    abstract: true
-    system_packages: [git, build-essential, cmake, ninja-build, ...]
-    setup: [touch /etc/pip-constraints.txt, pip install meson==0.64.0 'pybind11[global]' ...]
-    env: {PYTORCH_ROCM_ARCH: "{gpu_arch}", AITER_JIT_DIR: /opt/vllm_cache/aiter_jit, ...}
-    finish: ["python3 -c 'import mori, aiter, vllm ...'", vllm-router --help | grep -q moriio, ...]
-
-  vllm-kimi-k3:
-    extends: vllm-di
-    base: {gfx942: rocm/vllm-dev:ci_base-0fcd9b99...@sha256:..., gfx950: ...}
-    components:                   # "<component> <build>", installed in this order
-      - mori fe12a11a@di
-      - amd-aiter 68e42f5f@di
-      - flydsl 0.2.4@di
-      - vllm 862bfd8c@k3          # a fork commit: declared under deltas
-      - vllm-router 82dc9811@di
-      - ucx da3fac2a@di
-      ...
+# compat/stacks/vllm-di.yaml -- what every vLLM DI stack shares
+abstract: true
+system_packages: [git, build-essential, cmake, ninja-build, ...]
+setup: [touch /etc/pip-constraints.txt, pip install meson==0.64.0 'pybind11[global]' ...]
+env: {PYTORCH_ROCM_ARCH: "{gpu_arch}", AITER_JIT_DIR: /opt/vllm_cache/aiter_jit, ...}
+finish: ["python3 -c 'import mori ...'", vllm-router --help | grep -q moriio, ...]
 ```
 
-Each build is an entry under `components:` in the same file -- the same entries madengine reads:
+```yaml
+# compat/stacks/vllm-kimi-k3.yaml
+extends: vllm-di
+base: {gfx942: rocm/vllm-dev:ci_base-0fcd9b99...@sha256:..., gfx950: ...}
+components:                   # "<component> <build>", installed in this order
+  - mori fe12a11a@di
+  - amd-aiter 68e42f5f@di
+  - flydsl 0.2.4@di
+  - vllm 862bfd8c@k3          # a fork commit: declared under deltas
+  - vllm-router 82dc9811@di
+  - ucx da3fac2a@di
+  ...
+```
+
+Each build is an entry under `components:` in [`compat/rocm.yaml`](../compat/rocm.yaml), shared by
+every stack -- the same entries madengine reads:
 
 ```yaml
 components:
@@ -183,7 +185,7 @@ stack moves to that build, and the delta goes.
 - **Builds with `exclude`** (a wheel installed without some of its declared dependencies) go in with
   `--no-deps` and then the wheel's other requirements.
 - **A new GPU with its own base** needs two lines in the generic Dockerfile (its `BASE_DOCKER_<ARCH>`
-  argument and stage); every other change is in `compat/rocm.yaml`.
+  argument and stage); every other change is in `compat/stacks/` and `compat/rocm.yaml`.
 
 ## Build an image
 
@@ -216,17 +218,19 @@ offline suite (`stack.py check`) keeps every card's bases equal to its stack's.
 
 ## Add or change a stack
 
-All in `compat/rocm.yaml`:
+A stack is a file in `compat/stacks/` (the file name is the stack's name); the builds, deltas and
+features it uses are in `compat/rocm.yaml`, shared by every stack.
 
-- **Change a component**: add its build under `components:` (a wheel if there is one, else a source
-  build at a commit with its steps) and name it in the stack. Nothing else moves.
+- **Change a component**: add its build under `components:` in `compat/rocm.yaml` (a wheel if there
+  is one, else a source build at a commit with its steps) and name it in the stack's file. Nothing
+  else moves.
 - **A change not yet upstream**: build from the commit that carries it and add a `deltas:` entry (why,
   upstream, retires_when).
 - **A new model on an existing stack**: nothing here; its card names the stack.
-- **A new model that needs other builds**: a new stack, usually `extends:` an existing one and listing
+- **A new model that needs other builds**: a new stack file, usually `extends:` an existing one and listing
   its own components. Settings: `env` merges with the parent's, `system_packages` add up, any other
   key replaces the parent's.
-- **A new workload on a new base**: a new stack with its `base`.
+- **A new workload on a new base**: a new stack file with its `base`.
 - **Different builds on one GPU**: `variants: {gfx950: {components: [...], env: {...}}}`, merged over
   the stack by the same rule as `extends`.
 

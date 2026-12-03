@@ -873,7 +873,7 @@ written as `<set>`.
 | Log location | `LOG_PATH` | |
 | Benchmark knobs | Card or `--additional-context` `env_vars`: `BENCHMARK_SCRIPT`, `BENCHMARK_COMBINATIONS`, `BENCHMARK_CON`, `BENCHMARK_ITR`, `NIAH_WORDS`, `DURATION`, `AGENTIC_*` | Or `benchmark:` in `mad-config.yaml` |
 | Image | `--use-image` on `madengine build`, or `MAD_CONTAINER_IMAGE`; plain `sbatch`: `DOCKER_IMAGE_NAME` | The card's `dockerfile` for what madengine builds |
-| Image base or builds | The card's stack in `compat/rocm.yaml` ([stacks.md](stacks.md)); `docker_build_arg` in the card or the additional context for the base and stack | e.g. `BASE_DOCKER`, `MAD_STACK` |
+| Image base or builds | The card's stack, `compat/stacks/<name>.yaml`, and the builds in `compat/rocm.yaml` ([stacks.md](stacks.md)); `docker_build_arg` in the card or the additional context for the base and stack | e.g. `BASE_DOCKER`, `MAD_STACK` |
 | GPU arch for a build | `docker_build_arg.MAD_SYSTEM_GPU_ARCHITECTURE` | `--build-arg` by hand |
 | GPU arch check | `GPU_ARCHS` in the recipe; card `skip_gpu_arch`; `GPU_ARCH_CHECK=0` to bypass | |
 | One-off override for a single run | `--additional-context '{"env_vars": {...}, "slurm": {...}}'`; plain `sbatch`: `export` before `sbatch` | Only forwarded names reach the container |

@@ -43,6 +43,41 @@ class TheMatrix(unittest.TestCase):
             self.assertNotIn(word, code.lower(), word)
 
 
+class StackFiles(TempDir):
+    """One stack per file in compat/stacks/; the file name is the stack's name."""
+
+    def copy_compat(self):
+        root = self.tmp()
+        shutil.copytree(os.path.join(S.MAD, "compat"), os.path.join(root, "compat"))
+        return os.path.join(root, "compat")
+
+    def test_every_file_is_a_stack_named_by_the_file(self):
+        names = sorted(os.path.splitext(f)[0] for f in os.listdir(os.path.join(S.MAD, "compat", "stacks"))
+                       if f.endswith(".yaml"))
+        self.assertEqual(sorted(M["stacks"]), names)
+        self.assertEqual(M["_stack_files"][KIMI], "compat/stacks/vllm-kimi-k3.yaml")
+        import yaml
+        with open(S.MATRIX) as f:
+            self.assertNotIn("stacks", yaml.safe_load(f))                   # rocm.yaml itself holds none
+        self.assertEqual(M["_problems"], [])
+
+    def test_a_new_file_is_a_new_stack(self):
+        compat = self.copy_compat()
+        with open(os.path.join(compat, "stacks", "my-stack.yaml"), "w") as f:
+            f.write("extends: vllm-kimi-k3\nenv: {MY_KNOB: '1'}\n")
+        m = S.load(os.path.join(compat, "rocm.yaml"))
+        self.assertEqual(S.stack(m, "my-stack")["env"]["MY_KNOB"], "1")
+        self.assertEqual(S.stack(m, "my-stack")["base"], S.stack(M, KIMI)["base"])
+
+    def test_a_stack_also_written_into_rocm_yaml_is_a_problem(self):
+        compat = self.copy_compat()
+        with open(os.path.join(compat, "rocm.yaml"), "a") as f:
+            f.write("\nstacks:\n  vllm-glm51: {base: {gfx942: other}}\n")
+        problems = S.check(S.load(os.path.join(compat, "rocm.yaml")))
+        self.assertTrue(any("defined twice" in p for p in problems), problems)
+        self.assertTrue(any("one file each" in p for p in problems), problems)
+
+
 class AStackResolves(unittest.TestCase):
     def test_on_its_own_base_with_its_builds_in_order(self):
         files = S.resolve(M, KIMI, "gfx942", base=KIMI_BASE)

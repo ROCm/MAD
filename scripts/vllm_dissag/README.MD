@@ -73,7 +73,7 @@ Standalone reference launcher (debug / OCI): the Kimi-K3 disagg recipe in PR#241
 See [ARCHITECTURE.md — Kimi-K3 worker taxonomy](ARCHITECTURE.md#5-kimi-k3-mxfp4-worker-taxonomy-w1w5) for W1–W5 ↔ `NODE_RANK` mapping.
 
 **Docker image:** every Kimi-K3 card builds the `vllm-kimi-k3` stack
-([compat/rocm.yaml](../../compat/rocm.yaml), [docs/stacks.md](../../docs/stacks.md)) with the generic
+([compat/stacks/vllm-kimi-k3.yaml](../../compat/stacks/vllm-kimi-k3.yaml), [docs/stacks.md](../../docs/stacks.md)) with the generic
 Dockerfile, for the GPU given as `MAD_SYSTEM_GPU_ARCHITECTURE` (gfx942 or gfx950). The vLLM, AITER
 and connector fixes are builds pinned by commit in the stack; the vLLM fork commit is a declared
 delta (`stack.py ledger`).

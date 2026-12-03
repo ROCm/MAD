@@ -195,7 +195,7 @@ use `NIAH_WORDS=10000,50000,100000,200000`, declare `multiple_results`
 [`docker/mad_stack.ubuntu.amd.Dockerfile`](../docker/mad_stack.ubuntu.amd.Dockerfile)
 ([stacks.md](stacks.md)), for the GPU given as `MAD_SYSTEM_GPU_ARCHITECTURE` (gfx942 or
 gfx950; madengine and the MAD CI pipeline pass it). The stack, in
-[`compat/rocm.yaml`](../compat/rocm.yaml), puts on the ROCm CI base: MoRI `fe12a11a`, AITER
+[`compat/stacks/vllm-kimi-k3.yaml`](../compat/stacks/vllm-kimi-k3.yaml), puts on the ROCm CI base: MoRI `fe12a11a`, AITER
 `68e42f5f` from source, the vLLM fork commit `862bfd8` (a declared delta), the DP-rank
 vllm-router, and the rixl transport (UCX, RIXL, rocSHMEM, DeepEP). By hand:
 
@@ -257,7 +257,7 @@ The full list, including Docker on the compute nodes and the wall-time check, is
 ## Building the Docker image
 
 No public prebuilt image ships. Every card builds one of the stacks in
-[`compat/rocm.yaml`](../compat/rocm.yaml) with the one generic Dockerfile,
+[`compat/stacks/`](../compat/stacks/README.md) with the one generic Dockerfile,
 [`docker/mad_stack.ubuntu.amd.Dockerfile`](../docker/mad_stack.ubuntu.amd.Dockerfile): the
 card's base image, then the stack's builds in order -- wheels where they exist, otherwise
 source builds at pinned commits. How stacks work, and how to change one, is in

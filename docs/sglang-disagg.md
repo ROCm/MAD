@@ -55,7 +55,7 @@ the valid ones:
 
 ## Building the image
 
-Every card builds the `sglang-disagg` stack ([`compat/rocm.yaml`](../compat/rocm.yaml),
+Every card builds the `sglang-disagg` stack ([`compat/stacks/sglang-disagg.yaml`](../compat/stacks/sglang-disagg.yaml),
 [stacks.md](stacks.md)) with the generic
 [`docker/mad_stack.ubuntu.amd.Dockerfile`](../docker/mad_stack.ubuntu.amd.Dockerfile). The stack
 keeps the SGLang release image as the base, one per GPU, selected by

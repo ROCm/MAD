@@ -21,12 +21,12 @@ This repository contains scripts and documentation to launch PD Disaggregation f
 
 
 ## Building the Docker image
-The cards build the `sglang-disagg` stack ([compat/rocm.yaml](../../compat/rocm.yaml),
+The cards build the `sglang-disagg` stack ([compat/stacks/sglang-disagg.yaml](../../compat/stacks/sglang-disagg.yaml),
 [docs/stacks.md](../../docs/stacks.md)) with the generic
 [docker/mad_stack.ubuntu.amd.Dockerfile](../../docker/mad_stack.ubuntu.amd.Dockerfile): the SGLang
 release image per GPU architecture as the base, pinned by digest, then its pip extras
 (sglang-router, py-spy, flask, pyyaml), and MoRI `158c7e8` on gfx942 only (gfx950's image ships
-its own). To change what goes in, change the stack in `compat/rocm.yaml`.
+its own). To change what goes in, change that file (builds come from `compat/rocm.yaml`).
 
 From the MAD root:
 
