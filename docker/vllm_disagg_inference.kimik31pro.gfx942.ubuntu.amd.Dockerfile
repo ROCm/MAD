@@ -51,7 +51,7 @@ COPY --from=k31aiter /opt/runtime-venv/lib/python3.12/site-packages/aiter_worker
 RUN set -eu; mkdir -p /app; \
     rm -rf $DP/aiter $DP/aiter_meta $DP/aiter_worker_limits.py; \
     mv /tmp/k31_aiter/aiter /tmp/k31_aiter/aiter_meta /tmp/k31_aiter/aiter_worker_limits.py $DP/; rm -rf /tmp/k31_aiter; \
-    apt-get update -qq && apt-get install -y -qq --no-install-recommends git rsync >/dev/null; \
+    apt-get update -qq && apt-get install -y -qq --no-install-recommends git rsync >/dev/null; rm -rf /var/lib/apt/lists/*; \
     git clone -q --filter=blob:none --no-checkout "$VLLM_REPO" /tmp/vllm-src; cd /tmp/vllm-src; \
     git fetch -q origin "pull/${VLLM_PR}/head"; git -c advice.detachedHead=false checkout -q "$VLLM_REF"; \
     rsync -a --exclude '*.so' --exclude '__pycache__' vllm/ $DP/vllm/; cd / && rm -rf /tmp/vllm-src; \

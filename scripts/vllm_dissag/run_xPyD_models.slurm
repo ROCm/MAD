@@ -339,9 +339,10 @@ elif check_model_path "$MODEL_DIR/$MODEL_WEIGHTS_NAME" "$MODEL_DIR"; then
     echo "✓ Selected MODEL_PATH: $MODEL_PATH (available on all nodes)"
 else
     echo ""
-    echo "✗ FATAL ERROR: Model '$MODEL_NAME' not found on ALL allocated nodes in either:"
+    echo "✗ FATAL ERROR: Model '$MODEL_NAME' not found on ALL allocated nodes in any of:"
     echo "  - /mnt/m2m_nobackup/models_blog/$MODEL_WEIGHTS_NAME"
     echo "  - /shared_inference/models_blog/$MODEL_WEIGHTS_NAME"
+    echo "  - $MODEL_DIR/$MODEL_WEIGHTS_NAME (MODEL_DIR)"
     echo ""
     echo "Model must be accessible from all nodes for distributed execution."
     echo "Please ensure the model is available on all allocated nodes."

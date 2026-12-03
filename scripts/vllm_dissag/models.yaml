@@ -422,6 +422,7 @@ Kimi-K3.1-Pro-gfx942:
   # at load (FlyDSL wint4 SiTUv2 a16w4; gfx942 has no FP4 MMA). Run with WIDE_EP=0 (moriio + TP path).
   # --prefix-cache-retention-interval keeps a KDA state every 16384 tokens so a session's next turn can resume.
   # Run 2P1D (xP=2 yD=1) for agentic traffic: one prefill node is the TTFT bottleneck.
+  # Serves up to --max-model-len 800000 (base_flags), below the model's 1M native context.
   # One node does not fit wideEP for this model: TP4xDP2 + MoRI-EP leaves ~0.6 GiB KV/GPU.
   # MI325X only: TP8 holds ~200 GiB of weights per GPU, more than an MI300X (192 GB) has.
   env:
