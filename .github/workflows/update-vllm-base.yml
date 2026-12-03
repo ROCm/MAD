@@ -18,7 +18,7 @@ jobs:
   check-and-update:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: develop
 
@@ -130,43 +130,42 @@ jobs:
             docker/pyt_vllm.ubuntu.amd.Dockerfile
 
           git add docker/pyt_vllm.ubuntu.amd.Dockerfile
-          git commit -m "chore: bump vLLM ROCm base image ${OLD_TAG} → ${NEW_TAG}"
-          git push origin "$BRANCH"
+          git commit -m "chore: bump vLLM ROCm base image ${OLD_TAG} -> ${NEW_TAG}"
+          git push origin "$BRANCH" --force
 
           OVERRIDES=$(grep "docker_base:.*vllm/vllm-openai-rocm" scripts/vllm/configs/perf.yaml 2>/dev/null || echo "(none)")
 
+          cat > /tmp/pr-body.md <<PREOF
+          ## Summary
+
+          Auto-detected a new stable vLLM ROCm release on DockerHub.
+
+          - **Image:** vllm/vllm-openai-rocm
+          - **Previous:** ${OLD_TAG}
+          - **New:** ${NEW_TAG}
+          - **Dockerfile:** docker/pyt_vllm.ubuntu.amd.Dockerfile
+
+          ### What this changes
+
+          Updates the default BASE_DOCKER ARG in docker/pyt_vllm.ubuntu.amd.Dockerfile.
+
+          ### What this does NOT change
+
+          Per-model docker_base overrides in scripts/vllm/configs/perf.yaml are left as-is.
+          Review these manually if they should also move to the new version:
+
+          ${OVERRIDES}
+
+          ### Before merging
+
+          - [ ] Run serving benchmarks against this image on key models
+          - [ ] Verify no regressions in throughput or latency
+          - [ ] Update perf.yaml model-specific overrides if appropriate
+          PREOF
+
           gh pr create \
             --base develop \
-            --title "chore: bump vLLM ROCm base image ${OLD_TAG} → ${NEW_TAG}" \
-            --body "$(cat <<EOF
-## Summary
+            --title "chore: bump vLLM ROCm base image ${OLD_TAG} -> ${NEW_TAG}" \
+            --body-file /tmp/pr-body.md
 
-Auto-detected a new stable vLLM ROCm release on DockerHub (\`vllm/vllm-openai-rocm\`).
-
-- **Previous:** \`${OLD_TAG}\`
-- **New:** \`${NEW_TAG}\`
-- **Dockerfile:** \`docker/pyt_vllm.ubuntu.amd.Dockerfile\`
-
-### What this changes
-
-Updates the default \`BASE_DOCKER\` ARG in \`docker/pyt_vllm.ubuntu.amd.Dockerfile\`.
-
-### What this does NOT change
-
-Per-model \`docker_base\` overrides in \`scripts/vllm/configs/perf.yaml\` are left as-is.
-Review these manually if they should also move to the new version:
-
-\`\`\`
-${OVERRIDES}
-\`\`\`
-
-### Before merging
-
-- [ ] Run serving benchmarks against this image on key models
-- [ ] Verify no regressions in throughput or latency
-- [ ] Update perf.yaml model-specific overrides if appropriate
-EOF
-          )" \
-            --label "docker-update"
-
-          echo "Created PR: ${OLD_TAG} → ${NEW_TAG}"
+          echo "Created PR: ${OLD_TAG} -> ${NEW_TAG}"
