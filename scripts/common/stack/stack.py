@@ -517,6 +517,7 @@ def check(matrix, root=MAD):
                             problems.append(f"stack {sname}: {comp} requires {rname}, listed after it")
         except StackError as e:
             problems.append(f"stack {sname}: {e}")
+    known_arches = {a for raw in (matrix.get("stacks") or {}).values() for a in (raw.get("base") or {})}
     for path, card in cards(root):
         if os.path.basename(card.get("dockerfile") or "") != GENERIC:
             continue
@@ -537,6 +538,10 @@ def check(matrix, root=MAD):
             given = args.get(f"BASE_DOCKER_{arch.upper()}") or args.get("BASE_DOCKER")
             if given != base:
                 problems.append(f"{where}: base for {arch} is {given}; the stack's is {base}")
+        skips = card.get("skip_gpu_arch") or []
+        skips = {s.strip() for s in (skips.split(",") if isinstance(skips, str) else skips)}
+        for arch in sorted(known_arches - set(st.get("base") or {}) - skips):
+            problems.append(f"{where}: the stack has no base for {arch}; the card must skip it (skip_gpu_arch)")
     return problems
 
 

@@ -274,6 +274,23 @@ class Cards(TempDir):
         self.assertTrue(problems and all("wrong/base" in p for p in problems), problems)
 
 
+class CardsSkipWhatTheirStackCannotBuild(TempDir):
+    def test_a_card_on_a_one_gpu_stack_must_skip_the_other(self):
+        root = self.tmp()
+        os.makedirs(os.path.join(root, "scripts", "x"))
+        base = S.stack(M, "vllm-glm51")["base"]["gfx942"]
+        card = {"name": "c", "dockerfile": "../../docker/mad_stack", "dockercontext": ".",
+                "docker_build_arg": {"BASE_DOCKER": base, "MAD_STACK": "vllm-glm51"},
+                "env_vars": {"MAD_STACK": "vllm-glm51"}}
+        with open(os.path.join(root, "scripts", "x", "models.json"), "w") as f:
+            json.dump([card], f)
+        self.assertTrue(any("must skip it" in p and "gfx950" in p for p in S.check(M, root=root)))
+        card["skip_gpu_arch"] = "gfx950"
+        with open(os.path.join(root, "scripts", "x", "models.json"), "w") as f:
+            json.dump([card], f)
+        self.assertEqual([p for p in S.check(M, root=root) if "scripts/x" in p], [])
+
+
 class TheCli(unittest.TestCase):
     def run_cli(self, *args):
         return subprocess.run([sys.executable, os.path.join(os.path.dirname(HERE), "stack.py"), *args],

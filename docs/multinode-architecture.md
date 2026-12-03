@@ -43,7 +43,7 @@ verdict  launcher_verdict -> cluster_job_verdict (cluster.sh), on rank 0
 
 | Step | What happens | Implemented in | Details |
 |---|---|---|---|
-| Card and environment | The card names the launcher, node count, image (its Dockerfile) and `env_vars`. madengine generates a wrapper that exports them and runs the launcher with `bash`; under plain `sbatch` you export them yourself. | `scripts/<launcher>/models.json` | [multinode-overview.md](multinode-overview.md#how-madengine-runs-a-launcher-slurm_multi), [configuration.md](configuration.md#1-the-model-card) |
+| Card and environment | The card names the launcher, node count, image (its base and stack) and `env_vars`. madengine generates a wrapper that exports them and runs the launcher with `bash`; under plain `sbatch` you export them yourself. | `scripts/<launcher>/models.json` | [multinode-overview.md](multinode-overview.md#how-madengine-runs-a-launcher-slurm_multi), [configuration.md](configuration.md#1-the-model-card) |
 | Launcher | One batch script per workload. It finds its own directory (also when `sbatch` runs a spooled copy), validates the model and topology, and drives the steps below. | `scripts/vllm_dissag/run_xPyD_models.slurm`, `scripts/sglang_disagg/run_xPyD_models.slurm`, `scripts/vllm_multinode/run_multinode.slurm` | [vllm-disagg.md](vllm-disagg.md#architecture-at-a-glance), [sglang-disagg.md](sglang-disagg.md#how-a-run-works) |
 | Configuration layers | `config_begin` records every name set at submit time before anything else runs; each later layer is labelled as it is applied. Order, weakest first: site (`cluster.sh`) < connector `.env` < recipe (`models.yaml` `env:`) < topology spec < submit time. madengine says where each submitted value came from in `MAD_ENV_SOURCES`. | `scripts/common/config/layers.sh` | [configuration.md](configuration.md#precedence) |
 | Topology spec | With `MAD_TOPOLOGY` naming a JSON spec, the launcher's own settings (`xP`, `yD`, `WIDE_EP`, `EP_TP_SIZE`, `TP_SIZE`, `PP_SIZE`, `ROUTER_NODE`, ...) are set from it before the defaults; a setting also given directly must agree. A `router` role (`ROUTER_NODE=1`) puts the router and the benchmark client on a node of their own after decode. | `scripts/common/topology/apply.sh`, `scripts/common/topology/topology.py`, examples in `scripts/common/topology/specs/` | [configuration.md](configuration.md#topology-spec-files) |
@@ -73,26 +73,45 @@ launcher applies no recipe `env:` block (SGLang recipes have none); its containe
 
 ## How an image is built
 
-Each distributed-inference image is a self-contained Dockerfile under `docker/`, which the card
-names (`"dockerfile": "../../docker/<prefix>"`) and madengine (or plain `docker build`) builds:
+Every distributed-inference image is built by one generic Dockerfile from a **stack**
+([stacks.md](stacks.md)):
 
-| Dockerfile | Used by |
+```
+card: "dockerfile": "../../docker/mad_stack", "dockercontext": ".",
+      docker_build_arg {BASE_DOCKER (per GPU when they differ), MAD_STACK}, env_vars.MAD_STACK
+  |
+  v
+compat/stacks/<MAD_STACK>.yaml: the base per GPU and the builds to install on it, in order
+  |  (extends / variants), with env, setup and finish checks
+  v
+compat/rocm.yaml components: each build -- a wheel, an index requirement, or a source build at a
+  |  pinned commit with its steps; a fork commit is declared under deltas
+  v
+docker/mad_stack.ubuntu.amd.Dockerfile: resolve stage (scripts/common/stack/stack.py resolve,
+  |  refuses another base) -> setup, packages, components in order, finish
+  v
+image  /opt/mad/stack/*.sh (what was run) and /opt/mad/stack.json (builds, deltas, features,
+       installed versions)
+```
+
+| Stack | Used by |
 |---|---|
-| `docker/vllm_disagg_inference.ubuntu.amd.Dockerfile` | The vLLM disaggregated cards except GLM-5.1 and Kimi-K3 |
-| `docker/vllm_disagg_inference.glmv5.1.ubuntu.amd.Dockerfile` | The GLM-5.1 cards |
-| `docker/vllm_kimi_k3.ubuntu.amd.Dockerfile` | Every Kimi-K3 vLLM multinode card, disaggregated and colocated |
-| `docker/sglang_disagg_inference.ubuntu.amd.Dockerfile` | The SGLang disaggregated cards |
+| `vllm-mori121` | The vLLM disaggregated cards except GLM-5.1 and Kimi-K3 |
+| `vllm-glm51` | The GLM-5.1 cards |
+| `vllm-kimi-k3` | Every Kimi-K3 vLLM multinode card, disaggregated and colocated |
+| `sglang-disagg` | The SGLang disaggregated cards |
 
-Each pins its sources by commit on a base image. Build by hand, from the MAD root:
+Build by hand, from the MAD root (`stack.py docker` prints the plain `docker build` command with the
+stack's base), or through madengine with the card:
 
 ```bash
+python3 scripts/common/stack/stack.py docker <stack> --arch gfx942
 madengine build --tags <card> --additional-context '{"docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"}}'
 ```
 
 The image carries no recipe, tuning or platform environment: those are applied at launch from
-`models.yaml` and the connector `.env` files. Per-image build arguments and pins are described in
-[vllm-disagg.md](vllm-disagg.md#building-the-docker-image), [sglang-disagg.md](sglang-disagg.md#building-the-image)
-and [kimi-k3.md](kimi-k3.md#the-image).
+`models.yaml` and the connector `.env` files. At launch, the stack's features (`stack.py features`)
+reach the role scripts as `MAD_STACK_FEATURES`; they branch on features, not model names.
 
 ## Offline checks per layer
 
