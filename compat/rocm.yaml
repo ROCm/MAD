@@ -1,9 +1,10 @@
 # Compatibility matrix: the ROCm capabilities MAD authorizes.
 #
-# A workload's scripts/<dir>/image_spec.yaml selects from this file; what a spec
-# selects is what that workload is locked to. madengine adds every build a
-# selection requires (requires:), orders all of them so each installs after what
-# it requires, and fails before building if a requirement has no authorized build.
+# MAD's stacks (compat/stacks/) install builds from this file. madengine reads it
+# too: a workload's scripts/<dir>/image_spec.yaml selects from it, and madengine
+# adds every build a selection requires (requires:), orders them so each installs
+# after what it requires, and fails before building if a requirement has no
+# authorized build.
 #
 # Component builds are keyed "<version>@<origin>": the same version can exist as
 # different builds, one per framework stack, and each is a separate capability.
@@ -20,10 +21,6 @@
 #
 # MAD's own images are stacks (compat/stacks/, docs/stacks.md): a base image plus
 # builds from here, built with one generic Dockerfile and no madengine.
-#
-# Specs several workloads share are named: compat/images/<name>.yaml, reached
-# from a card as ${images.<name>} (madengine), e.g.
-#   "image_spec": {"extends": "${images.<name>}", "gpu_arch": "gfx950"}
 #
 # Index locations: https://github.com/ROCm/TheRock/blob/main/RELEASES.md and
 # docs/packaging/legacy_multi_arch_releases.md; frameworks wheels from
