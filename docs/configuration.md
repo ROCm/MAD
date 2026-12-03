@@ -18,7 +18,7 @@ For the concepts used here (launcher, prefill and decode, connector, wideEP) see
 | Term | Meaning |
 |---|---|
 | Model card | One entry in a `models.json` file. It names the Dockerfile, the launcher script, the node count and the environment. madengine selects cards by `--tags`. |
-| Launcher | The batch script a card names in `scripts`, for example `scripts/vllm_dissag/run_xPyD_models.slurm`. It runs on the first node of the allocation and starts one container per node with `srun` and `docker run`. |
+| Launcher | The batch script a card names in `scripts`, for example `scripts/vllm_dissag/run_xPyD_models.slurm`. It runs on the first node of the allocation (or once per node under a per-node dispatch), and runs its `node.sh` on every node through the dispatcher; `node.sh` starts that node's container with `docker run`. See [multinode-architecture.md](multinode-architecture.md). |
 | Recipe | The per-model serving settings in `scripts/vllm_dissag/models.yaml` or `scripts/sglang_disagg/models.yaml`: serve flags per role and mode, and (vLLM only) per-model environment. |
 | Allocation | What SLURM gives the job: partition, node count, GPUs per node, exclusivity, time limit. |
 | Container environment | The environment variables the serving processes see inside each container. |
@@ -36,8 +36,8 @@ For the concepts used here (launcher, prefill and decode, connector, wideEP) see
 | Topology spec | A JSON file named by `MAD_TOPOLOGY` | The run's roles, node counts and parallelism, in place of `xP` / `yD` / ... | The launcher (`scripts/common/topology/apply.sh`) | In the batch script, before `cluster.sh` |
 | Site facts | `scripts/common/cluster.sh` | Weight roots, fabric, ports, timeouts, partition default for hand runs | The launcher | In the batch script, before `docker run` |
 | Connector env files | `scripts/vllm_dissag/connectors/*.env` | Platform env each connector must have at container start | `scripts/vllm_dissag/run_xPyD_models.slurm` | Before `docker run`, forwarded with `-e` |
-| Recipe | `scripts/vllm_dissag/models.yaml`, `scripts/sglang_disagg/models.yaml` | Serve flags per role and mode, per-model env | The in-container launcher | In the job |
-| Connector and launcher defaults | `connectors/moriio.sh`, `connectors/rixl.sh`, `scripts/sglang_disagg/mori_ep_env.sh` | `${VAR:-default}` fallbacks | The in-container launcher | In the job |
+| Recipe | `scripts/vllm_dissag/models.yaml`, `scripts/sglang_disagg/models.yaml` | Serve flags per role and mode, per-model env | The launcher (its `env:` block, over site and connector defaults) and the in-container launcher | In the batch script and in the job |
+| Connector and launcher defaults | `connectors/moriio.sh`, `connectors/rixl.sh`, `scripts/sglang_disagg/mori_ep_env.sh` with `scripts/sglang_disagg/connectors/mori.env` | `${VAR:-default}` fallbacks | The in-container launcher | In the job |
 | Image | `docker/*.Dockerfile` | Build-time pins, cache locations | `docker build` | At build |
 
 Everything that reaches a serving process ends up as an environment variable or a serve flag.

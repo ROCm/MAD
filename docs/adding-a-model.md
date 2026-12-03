@@ -645,9 +645,10 @@ Keep the card small. Model-specific serve flags belong in the **recipe**, not in
   See [kimi-k3.md](kimi-k3.md).
 
 The launcher's environment is layered, weakest first: `scripts/common/cluster.sh` defaults, the
-recipe in `models.yaml`, the card's `env_vars`, then what the user sets (madengine `env_vars` in
-`--additional-context`, or the exported environment under `sbatch`). The full rules and every knob
-are in [configuration.md](configuration.md).
+connector `.env` file (vLLM disaggregated), the recipe in `models.yaml`, a topology spec file
+(`MAD_TOPOLOGY`) if one is given, then submit time: the card's `env_vars`, then what the user sets
+(madengine `env_vars` in `--additional-context`, or the exported environment under `sbatch`). The
+full rules and every knob are in [configuration.md](configuration.md#precedence).
 
 ### Offline checks
 
@@ -657,6 +658,7 @@ These need no GPUs. Run them before you open a pull request:
 bash scripts/vllm_dissag/tests/argv_assert.sh           # the serve argv per connector and mode
 python3 scripts/common/check_srun_quotes.py             # no apostrophe truncates an srun body
 python3 scripts/common/check_gpu_arch_declarations.py   # cards and recipes agree on GPUs
+python3 scripts/common/tests/snapshot/snapshot.py --card <name>  # each node's docker run and engine command
 ```
 
 A new card needs no recording when it takes a path through the launcher code an existing case
