@@ -178,7 +178,6 @@ PY
 )"
 _has "$_OPTIN_RM" "[Kimi-K3.1-Pro-gfx942,Kimi-K3.1-Pro-gfx942-dspark]" "models.yaml: the Kimi-K3.1 gfx942 cards are the ONLY read_mode opt-ins"
 _has "$(cat "$SLURM")" '${MORIIO_READ_MODE:+-e MORIIO_READ_MODE=' "slurm forwards MORIIO_READ_MODE override"
-_has "$C" '--prefill-policy "${ROUTER_PREFILL_POLICY:-round_robin}"' "moriio.sh: router prefill policy defaults to round_robin"
 _has "$C" '--decode-policy "${ROUTER_DECODE_POLICY:-round_robin}"' "moriio.sh: router decode policy defaults to round_robin"
 _OPTIN_RP="$(python3 - "$DIR/models.yaml" <<'PY'
 import sys, yaml

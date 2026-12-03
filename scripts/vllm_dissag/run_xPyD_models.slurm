@@ -195,6 +195,14 @@ model_is_wide_ep_only() {
   return 1
 }
 
+# TP models that run only on CONNECTOR=moriio (the Kimi-K3.1 cards need MoRIIO READ mode).
+MORIIO_TP_ONLY_MODELS=( "Kimi-K3.1-Pro-gfx942" "Kimi-K3.1-Pro-gfx942-dspark" )
+model_is_moriio_tp_only() {
+  local m="$1"
+  for x in "${MORIIO_TP_ONLY_MODELS[@]}"; do [[ "$m" == "$x" ]] && return 0; done
+  return 1
+}
+
 # Model allowlist gate (kept, sglang-style). wideEP modes use the per-backend
 # allowlists; TP uses the global VALID_MODELS (already validated above) minus the
 # wideEP-only models.
@@ -202,6 +210,10 @@ if [[ "$WIDE_EP" == "0" ]]; then
   if model_is_wide_ep_only "$MODEL_NAME"; then
     echo "Error: MODEL_NAME '$MODEL_NAME' is wideEP-only (set WIDE_EP=1). TP mode is not supported for it." >&2
     printf "wideEP-only models:\n"; for m in "${WIDE_EP_ONLY_MODELS[@]}"; do printf "  - %s\n" "$m"; done
+    exit 1
+  fi
+  if model_is_moriio_tp_only "$MODEL_NAME" && [[ "${CONNECTOR}" != "moriio" ]]; then
+    echo "Error: MODEL_NAME '$MODEL_NAME' runs only with CONNECTOR=moriio (got CONNECTOR=${CONNECTOR})." >&2
     exit 1
   fi
 elif [[ "$WIDE_EP" == "1" && "${CONNECTOR}" == "moriio" ]]; then
