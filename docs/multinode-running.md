@@ -755,6 +755,21 @@ bash scripts/vllm_dissag/tests/parse_to_csv_assert.sh # perf.csv rows and FAILUR
 python3 scripts/common/check_srun_quotes.py           # no apostrophe truncates an srun body
 python3 scripts/common/check_continuations.py         # no comment inside a backslash continuation
 python3 scripts/common/check_gpu_arch_declarations.py # cards and recipes agree on GPUs
+python3 scripts/common/tests/snapshot/snapshot.py     # every card runs; each path's docker run and engine command per node, against its case
+python3 scripts/common/tests/snapshot/snapshot.py --equivalence spur-array  # every card as a job array = its srun run
+python3 scripts/common/tests/snapshot/snapshot.py --equivalence k8s-indexed # every card as Kubernetes pods = its srun run
+bash scripts/common/tests/launcher_verdict_assert.sh  # job verdict, exit status, cancel, ports, env
+bash scripts/common/tests/log_names_assert.sh         # /run_logs/<job>/<role>_NODE<rank>.log names (a contract)
+bash scripts/common/tests/node_lib_assert.sh          # the per-node library (mounts, JIT cache, run/trap)
+bash scripts/common/tests/dispatch_assert.sh          # dispatch selection, failing nodes, missing tasks
+bash scripts/common/tests/launcher_lib_assert.sh      # node selection, addresses, node program, verdict
+bash scripts/common/tests/config_layers_assert.sh     # the configuration layers and config.resolved.json
+bash scripts/common/tests/cluster_fabric_assert.sh    # cluster.sh's fabric fallback on fake sysfs trees
+python3 scripts/common/tests/snapshot/snapshot.py --spooled    # each launcher run as sbatch runs it, from a spool copy
+python3 scripts/common/tests/snapshot/snapshot.py --spec-file  # every card run from a topology spec file
+python3 -m unittest discover -s scripts/common/topology/tests -v
+python3 -m unittest discover -s scripts/common/config/tests -v
+python3 -m unittest discover -s scripts/common/k8s/tests -v
 ```
 
 What is recorded is one snapshot per case, a distinct path through the launcher code
