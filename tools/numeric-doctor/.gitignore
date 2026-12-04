@@ -235,5 +235,5 @@ examples/tbd/
 !scripts/env/
 # debug-numeric capture specs (the PyInstaller rule above ignores every *.spec)
 !capture.spec
-# expected result cards and the mod's manifests (MAD's root .gitignore ignores every *.json)
+# expected result cards (MAD's root .gitignore ignores every *.json)
 !*.json

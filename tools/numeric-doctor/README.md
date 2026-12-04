@@ -125,7 +125,6 @@ blocks. Approve those commands outside the sandbox, or start Codex with
 | `examples/` | training and inference models that fail, with their run scripts |
 | `validation/expected/` | the expected result card of each example |
 | `tests/` | the tools' own tests |
-| `mods/` | an optional Claude Code status panel for a running investigation |
 
 ## Development
 
