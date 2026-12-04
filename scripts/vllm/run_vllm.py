@@ -1042,27 +1042,36 @@ def run_serving_profile(model, config):
     print("=" * 60)
 
     rtl_trace_path = os.path.join(profile_dir, "rtl_trace.db")
-    # roctx phase markers: PYTHONPATH puts sitecustomize.py on the path so the patch reaches vLLM's
-    # spawned workers; VLLM_ROCTX_PHASE_MARKERS arms it. Both are inherited by the `vllm serve` that
-    # `rtl trace` launches. See scripts/vllm/profiling/.
     profiling_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "profiling")
     roctx_env = f"PYTHONPATH={profiling_dir}${{PYTHONPATH:+:$PYTHONPATH}} VLLM_ROCTX_PHASE_MARKERS=1"
-    # Capture-stability (perf-preserving): during CUDA-graph capture a slow Triton JIT on one TP rank can
-    # stall the capture collective long enough for the NCCL watchdog (ProcessGroupNCCL::HeartbeatMonitor)
-    # to kill a worker — observed on the CI runner as "Worker proc VllmWorker-0 died unexpectedly" ~mid
-    # capture. Raise the heartbeat timeout (default 480s) so a slow compile can't trip it. Env-only, zero
-    # runtime cost, and keeps every captured graph (unlike enforce_eager / trimming capture sizes).
+    # Raise NCCL heartbeat timeout so slow Triton JIT during CUDA-graph capture can't trip the watchdog.
     watchdog_env = "TORCH_NCCL_HEARTBEAT_TIMEOUT_SEC=1800 TORCH_NCCL_ENABLE_MONITORING=1"
-    rtl_env = f"{watchdog_env} {roctx_env} {env} rtl trace --mode full -o {rtl_trace_path}"
-    # Compile warm-up: extra eager warm-up passes before capture push shape-specialized Triton compiles
-    # *out of* the lockstep capture window (the actual trigger of the stall above). Keeps all capture
-    # sizes → no perf loss, only a slightly longer startup. Skipped if the config already sets its own
-    # --compilation-config (e.g. a PIECEWISE override) to avoid a duplicate flag.
     warmup_flags = (
         "" if "--compilation-config" in (extra_args or "")
         else "--compilation-config '{\"cudagraph_num_of_warmups\": 3}'"
     )
-    server_cmd = _build_server_cmd(model, config, rtl_env, extra_args, extra_flags=warmup_flags)
+    vllm_cmd = _build_server_cmd(model, config, "", extra_args, extra_flags=warmup_flags)
+    inner_env = f"{watchdog_env} {roctx_env} {env}"
+
+    marker_daemon_script = os.path.join(profiling_dir, "roctx_marker_daemon.py")
+    marker_ready = "/tmp/roctx_marker.sock.ready"
+    inner_script = os.path.join(profile_dir, "_rtl_inner.sh")
+    with open(inner_script, "w") as f:
+        f.write("#!/bin/bash\n")
+        f.write(f"rm -f {marker_ready}\n")
+        f.write(f"{inner_env} python3 {marker_daemon_script} &\n")
+        f.write("DAEMON_PID=$!\n")
+        f.write(f"for i in $(seq 1 30); do [ -f {marker_ready} ] && break; sleep 1; done\n")
+        f.write(f"[ ! -f {marker_ready} ] && echo 'WARNING: roctx marker daemon did not start' >&2\n")
+        f.write(f"{inner_env} {vllm_cmd}\n")
+        f.write("VLLM_RC=$?\n")
+        f.write("kill $DAEMON_PID 2>/dev/null; wait $DAEMON_PID 2>/dev/null\n")
+        f.write("exit $VLLM_RC\n")
+    os.chmod(inner_script, 0o755)
+    server_cmd = f"rtl trace --mode full -o {rtl_trace_path} -- bash {inner_script}"
+
+    sys.path.insert(0, profiling_dir)
+    from roctx_marker_client import roctx_mark
 
     print(server_cmd)
     server = subprocess.Popen(server_cmd, shell=True)
@@ -1071,6 +1080,9 @@ def run_serving_profile(model, config):
             print("Server failed to start for profiling run")
             return [config]
         print(f"Server at {server.pid} ready for profiling", flush=True)
+
+        _warmup(model, config)
+        roctx_mark("WARMUP_END")
 
         bench_cmd = _build_bench_serve_cmd(model, config, bench_args)
         print(bench_cmd)
