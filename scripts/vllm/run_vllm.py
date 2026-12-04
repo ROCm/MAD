@@ -401,7 +401,11 @@ def parse_args():
                         )
     parser.add_argument('--profile',
                             action='store_true',
-                            help='Profile workload',
+                            help='Profile workload using RTL (rocm-trace-lite)',
+                        )
+    parser.add_argument('--torch-profiler',
+                            action='store_true',
+                            help='Profile workload using torch profiler',
                         )
     parser.add_argument('--dcp',
                             type=int,
@@ -410,6 +414,8 @@ def parse_args():
                             default=None,
                         )
     args = parser.parse_args()
+    if args.profile and args.torch_profiler:
+        parser.error("--profile and --torch-profiler are mutually exclusive. Choose one profiling method.")
     if args.dcp is not None and args.dcp < 1:
         parser.error("--dcp must be a positive integer")
     return args
@@ -1018,6 +1024,91 @@ def run_agentic(model, config):
         _kill_server_now(server)
 
 
+def run_serving_profile_torch(model, config):
+    """Single-pass profiling for the serving benchmark using torch profiler.
+
+    Runs `vllm serve` with torch.profiler enabled, producing JSON trace files.
+    Trace files are organized into model-named folders and named with pattern:
+    model_isl_osl_conc.json
+    """
+    if not config.get("num_prompts"):
+        config["num_prompts"] = str(min(2, int(config["max_concurrency"])))
+
+    model_name = config['model'].replace('/', '_')
+    profile_name = f"{model_name}_serving_{config['tp']}_{config['inp']}_{config['out']}_{config['num_prompts']}_{config['max_concurrency']}"
+    profile_dir = f"../torch_profiler/{profile_name}"
+    os.makedirs(profile_dir, exist_ok=True)
+
+    env = config.pop('env', "")
+    extra_args = config.pop('extra_args', "")
+    bench_args = config.pop('bench_args', {})
+
+    print("=" * 60)
+    print("  PROFILE: torch.profiler with kineto backend")
+    print(f"  Output directory: {profile_dir}")
+    print("=" * 60)
+
+    watchdog_env = "TORCH_NCCL_HEARTBEAT_TIMEOUT_SEC=1800 TORCH_NCCL_ENABLE_MONITORING=1"
+    combined_env = f"{watchdog_env} {env}"
+
+    profiler_config = f'{{"profiler": "torch", "torch_profiler_dir": "{profile_dir}"}}'
+    profiler_flags = f"--profiler-config '{profiler_config}'"
+
+    warmup_flags = (
+        "" if "--compilation-config" in (extra_args or "")
+        else "--compilation-config '{\"cudagraph_num_of_warmups\": 3}'"
+    )
+
+    combined_flags = f"{profiler_flags} {warmup_flags}".strip()
+    server_cmd = _build_server_cmd(model, config, combined_env, extra_args, extra_flags=combined_flags)
+
+    print(server_cmd)
+    server = subprocess.Popen(server_cmd, shell=True)
+
+    result_json = f"{model_name}_serving_{config['tp']}_{config['inp']}_{config['out']}_{config['num_prompts']}_{config['max_concurrency']}.json"
+    result_json_path = os.path.join(profile_dir, result_json)
+
+    try:
+        if not _wait_for_server(server, timeout=5400):
+            print("Server failed to start for profiling run")
+            return [config]
+        print(f"Server at {server.pid} ready for profiling", flush=True)
+
+        bench_cmd = _build_bench_serve_cmd(
+            model, config, bench_args,
+            extra_flags=f"--save-result --result-filename {result_json_path} --profile",
+        )
+        print(bench_cmd)
+        subprocess.run(bench_cmd, shell=True, check=True)
+
+        time.sleep(3)
+    finally:
+        _kill_server(server)
+
+    trace_files = [f for f in os.listdir(profile_dir)
+                   if f.endswith(('.json', '.json.gz', '.tar.gz', '.gz'))]
+    if trace_files:
+        print(f"Torch profiler traces generated: {len(trace_files)} file(s) in {profile_dir}")
+        for trace_file in trace_files[:5]:
+            print(f"  - {trace_file}")
+    else:
+        print(f"WARNING: No trace files found in {profile_dir}")
+        all_files = os.listdir(profile_dir)
+        if all_files:
+            print(f"Files in directory: {all_files}")
+
+    if os.path.exists(result_json_path):
+        print(f"Result JSON saved: {result_json_path}")
+    else:
+        print(f"WARNING: Result JSON not found at {result_json_path}")
+
+    result = {"performance": "N/A", "metric": "profile", "unit": "trace", **config}
+    result["cmd"] = server_cmd
+    result["trace_dir"] = profile_dir
+    result["result_file"] = result_json_path
+    return [result]
+
+
 def run_serving_profile(model, config):
     """Single-pass profiling for the serving benchmark.
 
@@ -1305,10 +1396,12 @@ def main():
                 serving_config["extra_args"] = _extra_args_to_str(
                     apply_optional_dcp(serving_config.get("extra_args_dict"), args.dcp)
                 )
-                if not args.profile:
-                    serving_results = run_serving(model, serving_config)
-                else:
+                if args.torch_profiler:
+                    serving_results = run_serving_profile_torch(model, serving_config)
+                elif args.profile:
                     serving_results = run_serving_profile(model, serving_config)
+                else:
+                    serving_results = run_serving(model, serving_config)
 
                 # Write serving results
                 for result in serving_results:
@@ -1448,10 +1541,12 @@ def main():
                 config["extra_args"] = _extra_args_to_str(
                     apply_optional_dcp(config.get("extra_args_dict"), args.dcp)
                 )
-                if not args.profile:
-                    results = run_serving(model, config)
-                else:
+                if args.torch_profiler:
+                    results = run_serving_profile_torch(model, config)
+                elif args.profile:
                     results = run_serving_profile(model, config)
+                else:
+                    results = run_serving(model, config)
                 for result in results:
                     writer.writerow(result)
             elif benchmark == "agentic":

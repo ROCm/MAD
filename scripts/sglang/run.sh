@@ -141,3 +141,14 @@ if [ -f "perf_${MODEL_NAME}.csv" ]; then
 else
     echo "No perf_${MODEL_NAME}.csv to move (expected in --profile mode); skipping."
 fi
+
+# Move PyTorch profiler traces out of run directory (mirrors CSV move)
+if [ -d "traces" ]; then
+    TRACE_OUT_DIR="${MAD_OUTPUT_TRACE_DIR:-"../traces"}"
+    mkdir -p "$TRACE_OUT_DIR"
+    mv traces/* "$TRACE_OUT_DIR/" 2>/dev/null || true
+    rmdir traces 2>/dev/null || true
+    echo "PyTorch profiler traces moved to $TRACE_OUT_DIR"
+else
+    echo "No traces/ directory found (pytorch profile mode not active); skipping."
+fi
