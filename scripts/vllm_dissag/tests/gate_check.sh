@@ -30,10 +30,11 @@ _run_gate() {
     # --- mirror of run_xPyD_models.slurm gate (keep in sync) ---
     VALID_MODELS=( "Llama-3.1-405B-Instruct-FP8-KV" "amd-Llama-3.3-70B-Instruct-FP8-KV" \
       "DeepSeek-V3" "DeepSeek-V3-5layer" "gpt-oss-120b" "DeepSeek-R1" "Qwen3-32B" "Qwen3-30B-A3B" \
-      "GLM-5.1-FP8" )
+      "GLM-5.1-FP8" "Kimi-K3.1-Pro-gfx942" "Kimi-K3.1-Pro-gfx942-dspark" )
     MORI_EP_VALID_MODELS=( "DeepSeek-V3" "DeepSeek-V3-5layer" "DeepSeek-R1" "GLM-5.1-FP8" )
     DEEPEP_VALID_MODELS=( "DeepSeek-V3" "DeepSeek-V3-5layer" "DeepSeek-R1" )
     WIDE_EP_ONLY_MODELS=( "DeepSeek-V3" "DeepSeek-V3-5layer" "DeepSeek-R1" "GLM-5.1-FP8" )
+    MORIIO_TP_ONLY_MODELS=( "Kimi-K3.1-Pro-gfx942" "Kimi-K3.1-Pro-gfx942-dspark" )
     MODEL_NAME="${MODEL_NAME:-None}"
     _in(){ local n="$1"; shift; for x in "$@"; do [[ "$n" == "$x" ]] && return 0; done; return 1; }
     _in "$MODEL_NAME" "${VALID_MODELS[@]}" || { echo REJECT; exit 0; }
@@ -53,6 +54,7 @@ _run_gate() {
     # model x combo allowlist gate
     if [[ "$WIDE_EP" == "0" ]]; then
       _in "$MODEL_NAME" "${WIDE_EP_ONLY_MODELS[@]}" && { echo REJECT; exit 0; }
+      _in "$MODEL_NAME" "${MORIIO_TP_ONLY_MODELS[@]}" && [[ "$CONNECTOR" != "moriio" ]] && { echo REJECT; exit 0; }
     elif [[ "$WIDE_EP" == "1" && "$CONNECTOR" == "moriio" ]]; then
       _in "$MODEL_NAME" "${MORI_EP_VALID_MODELS[@]}" || { echo REJECT; exit 0; }
     elif [[ "$WIDE_EP" == "1" && "$CONNECTOR" == "rixl" ]]; then
@@ -94,6 +96,14 @@ _case ALLOW  "GLM moriio wideEP(mori)"  GLM-5.1-FP8                       moriio
 _case REJECT "GLM moriio TP"            GLM-5.1-FP8                       moriio 0
 _case REJECT "GLM rixl TP"              GLM-5.1-FP8                       rixl   0
 _case REJECT "GLM rixl wideEP(deepep)"  GLM-5.1-FP8                       rixl   1
+# Kimi-K3.1-Pro-gfx942[-dspark] — moriio TP (no wideEP)
+_case ALLOW  "K31 moriio TP"            Kimi-K3.1-Pro-gfx942              moriio 0
+_case ALLOW  "K31 dspark moriio TP"     Kimi-K3.1-Pro-gfx942-dspark       moriio 0
+_case REJECT "K31 moriio wideEP(mori)"  Kimi-K3.1-Pro-gfx942              moriio 1
+_case REJECT "K31 rixl wideEP(deepep)"  Kimi-K3.1-Pro-gfx942              rixl   1
+_case REJECT "K31 rixl TP"              Kimi-K3.1-Pro-gfx942              rixl   0
+_case REJECT "K31 dspark rixl TP"       Kimi-K3.1-Pro-gfx942-dspark       rixl   0
+_case REJECT "K31 no CONNECTOR (->rixl TP)" Kimi-K3.1-Pro-gfx942          ""     ""
 # cross-pairs
 _case REJECT "DSV3 moriio+deepep xpair" DeepSeek-V3                       moriio 1 deepep
 _case REJECT "DSV3 rixl+mori xpair"     DeepSeek-V3                       rixl   1 mori
