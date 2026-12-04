@@ -48,8 +48,10 @@ for h in ${ND_HOSTS//,/ }; do
   n=$((n + 1)); f=$OUT/$h.log
   line=$(grep -hoE '^(LADDER_RESULT|REPRO_RESULT|NATIVE_TOTAL)=.*' "$f" 2>/dev/null | tail -n 1)
   case $line in
-    NATIVE_TOTAL=*) h_=${line#NATIVE_TOTAL=}; h_=${h_%%/*}                # a native package: <hits>/<runs>
-                    if [ "${h_:-0}" -gt 0 ] 2>/dev/null; then v=REPRODUCED; else v=NOT_REPRODUCED; fi ;;
+    NATIVE_TOTAL=*) h_=${line#NATIVE_TOTAL=}; n_=${h_#*/}; n_=${n_%% *}; h_=${h_%%/*}   # a native package: <hits>/<runs>
+                    # copies that crashed or ran nothing make the total incomplete: not node evidence
+                    if [[ $line == *" errors="* ]] || [ "${n_:-0}" = 0 ]; then v=ERROR
+                    elif [ "${h_:-0}" -gt 0 ] 2>/dev/null; then v=REPRODUCED; else v=NOT_REPRODUCED; fi ;;
     *) v=$(sed -E 's/^[A-Z_]+=([A-Z_]+).*/\1/' <<<"$line") ;;
   esac
   case $v in

@@ -9,8 +9,9 @@
 # Each fix arm runs under aiter_overlay.sh's exports (held back by --restore-env, so the capture's
 # stock AITER_* do not undo them) and must show its patched .co in aiter's load log, else the arm is
 # NOT_SERVED (it ran stock).  Value checks count too: a wrong-value capsule's runs are wrong finite
-# outputs.  Last line FIX_VALIDATE=PASS when stock hit >= 3 and every served fix arm hit 0, at ITERS
-# (default 1000) runs each -- size ITERS from power.py so stock expects >= 3.  Under <GPU_EXEC>,
+# outputs.  Last line FIX_VALIDATE=PASS when stock hit >= 3 and every served fix arm hit 0 in all of
+# its ITERS (default 1000) runs -- size ITERS from power.py so stock expects >= 3; a fix arm stopped
+# early (--seconds, --stop-file) is TRUNCATED, not a pass.  Under <GPU_EXEC>,
 # PYTHONPATH reaching scripts/ (nd run sets it); OUT (default $ND_REPO/out or ./out) holds the logs.
 set -u
 CAP=${1:?capsule}; REL=${2:?rel path}; shift 2
@@ -39,5 +40,7 @@ for arm in "${ARMS[@]}"; do
   grep -q OVERLAY_BUILD_FAILED "$O/$name.log" && served="NOT BUILT ($(grep -m1 OVERLAY_BUILD_FAILED "$O/$name.log"))"
   echo "VALIDATE $name: ${h:-?} runs hit, patched .co $served"
   [ "${h%%/*}" = 0 ] || ok=0
+  [ -z "$h" ] || [ "${h#*/}" = "${ITERS:-1000}" ] ||
+    { ok=0; echo "  $name TRUNCATED: ${h#*/} of ${ITERS:-1000} runs -- not a pass"; }
 done
 [ $ok = 1 ] && echo "FIX_VALIDATE=PASS" || echo "FIX_VALIDATE=FAIL"

@@ -20,7 +20,10 @@
 # Env: COPIES (per GPU / group, default 3 = capture's processes per GPU + 1), NGPUS (8), RANKS (1),
 #      COTENANT (command, started once per GPU / group; killed at the end),
 #      COTENANT_WARMUP (seconds before the copies start, default 30).
-# Last line: NATIVE_TOTAL=<hits>/<runs> copies=<c>x<gpus or groups> [ranks=<k>] out=<dir>
+# Last line: NATIVE_TOTAL=<hits>/<runs> copies=<c>x<gpus or groups> [ranks=<k>] [errors=<n>] out=<dir>
+# errors=<n>: copies that printed no NATIVE_RESULT or ran 0 runs (each also listed as NO_RESULT / ZERO_RUNS,
+# with EXIT <rc> for a nonzero exit); the total is then incomplete, verify_nodes.sh reads it as ERROR and
+# the script exits 3.
 #
 # Any runtime: ND_ENV=<ARTIFACT_DIR>/env.sh scripts/nd submit --name cand<k> --gpus 8 --exclusive -- exec.sh \
 #        -- 'bash $ND_REPO/scripts/native_run.sh $ND_ART/native/repro_<k>.py'   (paths as $ND_ART/...)
@@ -37,7 +40,11 @@ mkdir -p "$out"
 units=(); for ((g = 0; g < NGPUS; g += RANKS)); do
   u=$g; for ((r = 1; r < RANKS; r++)); do u+=",$((g + r))"; done; units+=("$u")
 done
-cot=()
+cot=(); pids=()
+# the co-tenants run in their own sessions (setsid), outside the process group a cancel signals
+stop_cotenants() { for p in "${cot[@]}"; do kill -- -"$p" 2>/dev/null; done; cot=(); }
+trap stop_cotenants EXIT
+trap 'stop_cotenants; kill "${pids[@]}" 2>/dev/null; exit 130' TERM INT
 if [[ -n "${COTENANT:-}" ]]; then
   for u in "${units[@]}"; do
     HIP_VISIBLE_DEVICES=$u setsid bash -c "$COTENANT" >"$out/cotenant_g${u//,/-}.log" 2>&1 &
@@ -45,10 +52,10 @@ if [[ -n "${COTENANT:-}" ]]; then
   done
   sleep "${COTENANT_WARMUP:-30}"
 fi
-pids=(); port=29600
+port=29600; logs=()
 for u in "${units[@]}"; do
   for ((c = 0; c < COPIES; c++)); do
-    log=$out/g${u//,/-}_c${c}.log
+    log=$out/g${u//,/-}_c${c}.log; logs+=("$log")
     if [ "$RANKS" = 1 ]; then
       HIP_VISIBLE_DEVICES=$u python3 "$cand" --copy "$c" --gpu "$u" "$@" >"$log" 2>&1 &
     else
@@ -59,11 +66,20 @@ for u in "${units[@]}"; do
     pids+=($!)
   done
 done
-wait "${pids[@]}"
-for p in "${cot[@]}"; do kill -- -"$p" 2>/dev/null; done
+errs=0
+for i in "${!pids[@]}"; do
+  wait "${pids[$i]}"; rc=$?; log=${logs[$i]}
+  [ "$rc" = 0 ] || echo "EXIT $rc $log"
+  r=$(grep -m1 -oE '^NATIVE_RESULT=[0-9]+/[0-9]+' "$log")
+  if [ -z "$r" ]; then echo "NO_RESULT $log"; errs=$((errs + 1))
+  elif [ "${r##*/}" = 0 ]; then echo "ZERO_RUNS $log"; errs=$((errs + 1)); fi
+done
+pids=()
+stop_cotenants
 grep -h '^HIT ' "$out"/g*_c*.log | head -20
-grep -L '^NATIVE_RESULT=' "$out"/g*_c*.log | sed 's/^/NO_RESULT /'
 grep -l Traceback "$out"/g*_c*.log | sed 's/^/TRACEBACK /'
 awk -F'[=/ ]' 'FNR == 1 {seen = 0} /^NATIVE_RESULT=/ && !seen {h += $2; n += $3; seen = 1}
-  END {printf "NATIVE_TOTAL=%d/%d copies=%sx%s%s out=%s\n", h, n, c, u, (k > 1 ? " ranks=" k : ""), o}' \
-  c="$COPIES" u="${#units[@]}" k="$RANKS" o="$out" "$out"/g*_c*.log
+  END {printf "NATIVE_TOTAL=%d/%d copies=%sx%s%s%s out=%s\n", h, n, c, u, (k > 1 ? " ranks=" k : ""),
+       (e > 0 ? " errors=" e : ""), o}' \
+  c="$COPIES" u="${#units[@]}" k="$RANKS" e="$errs" o="$out" "$out"/g*_c*.log
+[ "$errs" = 0 ] || exit 3

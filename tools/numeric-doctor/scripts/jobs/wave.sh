@@ -90,7 +90,7 @@ if [ -n "${SPEC:-}" ]; then
   [ "${#lines[@]}" -gt 0 ] || nd_die "empty spec $SPEC"
   [ "$NODES" = 1 ] || ! grep -qvE '^all\|' <(printf '%s\n' "${lines[@]}") ||
     nd_die "NODES=$NODES: every spec line must have GPU field all (a multi-rank job over the nodes)"
-  declare -A per_gpu
+  declare -A per_gpu slot
   for l in "${lines[@]}"; do g=${l%%|*}; per_gpu[$g]=$(( ${per_gpu[$g]:-0} + 1 )); [ "$(cut -d'|' -f2 <<<"$l")" = cap ] && has_cap=1; done
   # k > 1 copies of a multi-rank job: apptainer without --pid (lib.sh nd_drop_pid_ns); the
   # declared containers per GPU stay k -- the capture's scan still records gpu_procs=1 per rank
@@ -115,6 +115,10 @@ if [ -n "${SPEC:-}" ]; then
     fi
     # several `all` lines = copies of the job side by side on the same nodes: a port each
     [ "$g" = all ] && { envs+=(--env "MASTER_PORT=$((29500 + 10 * copy))"); copy=$((copy + 1)); }
+    # several trials on one GPU: ND_TRIAL_SLOT 0, 1, ... so a server trial's automatic port (serve_run.sh) differs
+    if [ "$g" != all ] && [ "${per_gpu[$g]}" -gt 1 ]; then
+      envs+=(--env "ND_TRIAL_SLOT=${slot[$g]:-0}"); slot[$g]=$(( ${slot[$g]:-0} + 1 ))
+    fi
     env_words "$(sub "$env")"
     nd_bg_trial "$log" "${ND_LAUNCH[@]}" "$ND" run --gpus "$g" --name "nd-wave-$tag-$idx" --workdir "$WORKDIR" "${envs[@]}" -- "$(sub "$cmd")"
     pids+=($!)

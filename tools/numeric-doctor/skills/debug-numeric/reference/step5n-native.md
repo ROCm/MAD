@@ -224,7 +224,8 @@ flags.
 
 N5's variants the same way: `exec.sh -- '[RANKS=<k>] bash $ND_REPO/scripts/native_variants.sh
 $ND_ART/native/repro_<k>.py $ND_ART/native/variants_<k>.txt'`. Wait once (rule 9);
-read `NATIVE_TOTAL=`, `HIT`, `NO_RESULT` and `TRACEBACK` lines only.
+read `NATIVE_TOTAL=`, `HIT`, `NO_RESULT`, `ZERO_RUNS`, `EXIT` and `TRACEBACK` lines only. A total with
+`errors=<n>` is incomplete (copies crashed or ran nothing): an error to fix, not a clean result.
 
 ## N5. Reduce while it reproduces
 

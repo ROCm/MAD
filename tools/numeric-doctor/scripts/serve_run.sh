@@ -7,7 +7,8 @@
 #        [--api openai|sglang] [--port auto|N] [--ready-timeout 900] [-- <serve_client.py options>]
 #
 # {port} in the server command is replaced by the trial's port: auto = 18000 + 10 x the first visible GPU (+ the
-# copy's MASTER_PORT offset), so trials on distinct GPUs, and copies of one multi-node job, never collide. The
+# copy's MASTER_PORT offset, + ND_TRIAL_SLOT: wave.sh numbers the trials that share one GPU), so trials on distinct
+# GPUs, trials on one GPU (up to 10), and copies of one multi-node job never collide. The
 # capture / graph / switch shims come in through the trial's PYTHONPATH and act in the server's own processes
 # (worker, scheduler) as they do for an offline driver. The server is stopped with SIGINT, then SIGTERM after 60 s,
 # then SIGKILL: a capture that stopped the engine has already written its capsules and manifest; a clean server gets
@@ -31,7 +32,8 @@ done
 [ -n "$server" ] && [ -n "$requests" ] || { echo "serve_run.sh: --server and --requests are required"; exit 2; }
 if [ "$port" = auto ]; then
   # + the copy's offset: k copies of a multi-node job share every GPU, and wave.sh gives each its own MASTER_PORT
-  g=${HIP_VISIBLE_DEVICES:-${CUDA_VISIBLE_DEVICES:-0}}; port=$((18000 + 10 * ${g%%,*} + ${MASTER_PORT:-29500} - 29500))
+  g=${HIP_VISIBLE_DEVICES:-${CUDA_VISIBLE_DEVICES:-0}}
+  port=$((18000 + 10 * ${g%%,*} + ${MASTER_PORT:-29500} - 29500 + ${ND_TRIAL_SLOT:-0}))
 fi
 cmd=${server//\{port\}/$port}
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)

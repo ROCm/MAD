@@ -61,9 +61,12 @@ def run(cmd, env, timeout):
 
 
 def result_of(text):
-    """(hits, runs) from NATIVE_TOTAL= (native_run.sh) or the sum of NATIVE_RESULT= lines, or None."""
-    m = re.findall(r"NATIVE_TOTAL=(\d+)/(\d+)", text)
+    """(hits, runs) from NATIVE_TOTAL= (native_run.sh) or the sum of NATIVE_RESULT= lines, or None.
+    A NATIVE_TOTAL with errors=<n> (copies with no result) is incomplete: None, the trial reads as an error."""
+    m = re.findall(r"NATIVE_TOTAL=(\d+)/(\d+)([^\n]*)", text)
     if m:
+        if " errors=" in m[-1][2]:
+            return None
         return int(m[-1][0]), int(m[-1][1])
     m = re.findall(r"NATIVE_RESULT=(\d+)/(\d+)", text)
     if m:
