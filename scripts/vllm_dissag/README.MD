@@ -57,6 +57,8 @@ path).
 | `DeepSeek-V4-Flash-FP8` | MoE | 3 (moriio wideEP) | own image (`dsv4` Dockerfile); MoRI-EP only; submit via `run_wideep.sh` |
 | `DeepSeek-V4-Pro-FP8` | MoE | 3 (moriio wideEP) | own image (`dsv4` Dockerfile); MoRI-EP only; submit via `run_wideep.sh` |
 | `GLM-5.1-FP8` | MoE + DSA | 3 (moriio wideEP only) | own image (`glmv5.1` Dockerfile); 2P/2D EP16 and 4P/4D EP32 validated on the current pins (NIAH ~93-97%) |
+| `Kimi-K3.1-Pro-gfx942` | MoE + DSA + KDA | 2 (moriio TP only) | gfx942 (MI325X); own image (`kimik31pro.gfx942` Dockerfile); TP8 + DCP8 on every leg, MXFP4 experts as int4 per-group-32, prefill prefix-cache retention, sticky routing; run 2P/1D |
+| `Kimi-K3.1-Pro-gfx942-dspark` | MoE + DSA + KDA | 2 (moriio TP only) | the K3.1 card plus DSpark speculative decoding on both legs (draft next to the checkpoint) |
 
 ## Prerequisites
 
@@ -79,8 +81,8 @@ docker build -t <your-registry>/vllm-disagg:local \
 ```
 
 That image serves all connectors for every model in the table above **except**
-`GLM-5.1-FP8`, and `amd-Llama-3.3-70B-Instruct-FP8-KV`, which boots and benchmarks
-on it but answers incorrectly (see the `dsv4` image below). `WITH_NIXL=1` (default)
+`GLM-5.1-FP8`, `Kimi-K3.1-Pro-gfx942[-dspark]`, and `amd-Llama-3.3-70B-Instruct-FP8-KV`, which boots and
+benchmarks on it but answers incorrectly (see the `dsv4` image below). `WITH_NIXL=1` (default)
 builds every transport (moriio TP/wideEP + rixl NIXL TP + DeepEP wideEP); add
 `--build-arg WITH_NIXL=0` for a lean MoRI-EP-only image (moriio + deepep-from-base,
 faster build).
@@ -151,6 +153,22 @@ settings come from the environment: `PARTITION`, `ACCOUNT`, `QOS`.
 Prompt defaults are handled per model and should not be set by hand — the Flash
 NIAH branch primes the answer stem (`NIAH_LIST_PRIME=1.`) and the Pro branch runs
 unprimed. The MoRI dispatch trim and `DSV4_ENABLE_HMA=0` are hardcoded and cannot be overridden.
+
+`Kimi-K3.1-Pro-gfx942[-dspark]` (gfx942) use their own image too:
+
+```bash
+docker build --ulimit nofile=1048576:1048576 -t <your-registry>/vllm-disagg:kimik31pro-gfx942 \
+  -f docker/vllm_disagg_inference.kimik31pro.gfx942.ubuntu.amd.Dockerfile .
+```
+
+It is the vLLM ROCm nightly with the Kimi K3.1 model split (vllm-project/vllm#66027) as a Python overlay, the gfx942
+K3.1 AITER build (fnuz `fp8_dsv32_mla` sparse MLA), two inline vLLM patches (`fp8_ds_mla` on gfx942; DSpark draft
+workspace lane) and vllm-router with vllm-project/router#540 (`VLLM_ROUTER_SLL_OVERFLOW_DELTA`). The build fails if a
+patch anchor or marker is missing. The checkpoint is `moonshotai/Kimi-K3.1-Pro`; the cards set
+`MODEL_WEIGHTS_NAME=Kimi-K3.1-Pro`, and the DSpark card expects `Inferact/Kimi-K3.1-Pro-DSpark-preview` at
+`<checkpoint>-DSpark-preview`. Weights load through mmap page faults, so warm the page cache on every node first
+(`cat <checkpoint>/*.safetensors > /dev/null`): from a cold cache loading exceeds `LOG_WAIT_TIMEOUT_SECONDS`.
+On Broadcom Thor2 NICs also export `MORI_IB_GID_INDEX=3 NCCL_IB_GID_INDEX=3`.
 
 Then `export DOCKER_IMAGE_NAME=<tag>` (or a published image) before submitting. The slurm
 `docker pull`s the image on every node, so a local-only tag must be pushed to a registry the nodes
@@ -282,11 +300,33 @@ once the images you use ship the upstream fix:
 The MLA broadcast fix only matters when `save_only_first_rank` is on (default for MLA models) and DP > 1.
 Setting `LMCACHE_EXTRA_CONFIG='{"save_only_first_rank":false}'` also avoids it, as it skips that path.
 
-**Multi-node roles (e.g. 2P2D EP16).** The router must be built from
-[vllm-project/router #458](https://github.com/vllm-project/router/pull/458) (`--moriio-dp-size-local`,
-`--moriio-prefill-hosts`, `--moriio-decode-hosts`). A stock `vllm-router` lacks these flags: the
-launcher then warns and only the master node's DP ranks 0-7 of each role serve. The PR is open; point
-`ROUTER_BINARY` at a binary built from it.
+**Multi-node roles (e.g. 2P2D EP16).** Each role is one DP group spanning its nodes; only the master
+registers with the router, and the router dispatches to every DP rank of the registered `dp_size`
+([vllm-project/router #386](https://github.com/vllm-project/router/pull/386)). For the MoRI-IO
+connector to reach DP ranks on the child nodes, the launcher gives every node's connector config the
+peer role's node IPs (`remote_hosts`, DP-rank order) and `remote_dp_size_local` (GPUs per node); the
+connector copies them into each request when the router sends none
+([vLLM #65098](https://github.com/vllm-project/vllm/pull/65098), merged 2026-11-14). This needs a
+vLLM image with that PR (`vllm/vllm-openai-rocm:nightly` from 2026-11-15 on). Older images cannot
+serve child-node ranks and the request hangs on the KV handshake. A stock `vllm-router` works; no
+router flags or runtime patch are involved. `MORIIO_CONFIG_PEER_HOSTS=0` drops the keys. READ mode
+is unsupported for multi-node roles (the connector's READ handshake ignores per-node hosts).
+
+**Router policy.** For MoRI-IO the router's prefill policy defaults to `cache_aware` when the engines run with
+prefix caching (KV offload, `ENABLE_PREFIX_CACHING=1` or the agentic benchmark) and to `round_robin` otherwise,
+since a returning conversation gains nothing from landing on the same rank without a prefix cache. Global and
+decode policies stay `round_robin`; override with `ROUTER_PREFILL_POLICY`, `ROUTER_POLICY`, `ROUTER_DECODE_POLICY`.
+With [vllm-project/router #386](https://github.com/vllm-project/router/pull/386) (v0.1.17+) each DP rank is
+its own worker, so a conversation's next turn returns to the rank that holds its prefix KV; the decode
+leg is pinned to the prefill rank. This needs a router with #386: an older router sees one worker per
+role and the policy has no effect. On 1P1D EP8/DP8 (DeepSeek-V3, 64 prompts) `cache_aware` gave a 94%
+prefill cache hit against 41% for `round_robin`. NIXL (`rixl.sh`) honours the same variables but keeps
+`round_robin` as its default.
+
+The router discovery port defaults to 31367 (`MORI_PROXY_PING_PORT`), below the ephemeral range,
+because the router starts after the vLLM servers and a random vLLM listener can otherwise take the
+port. If the router cannot bind it, or prefill and decode do not register in time, the launcher
+aborts the run instead of benchmarking into 503s.
 
 ### Back-compat
 
@@ -440,7 +480,7 @@ madengine run --tags agentic
 | vllm | DeepSeek-V3 | mori | `pyt_vllm_disagg_mori_agentic_deepseek-v3` |
 | vllm | DeepSeek-V3-5layer | mori | `pyt_vllm_disagg_mori_agentic_deepseek-v3-5layer` |
 
-**vLLM specifics.** aiperf targets `AGENTIC_PORT`, which the launcher auto-resolves to the proxy/router port `BENCHMARK_PORT` (set by `connector_start_proxy`: `ROUTER_PORT` for `vllm_router`, `PROXY_PORT` for the toy proxy). Because the vLLM PD router 503s on `GET /v1/models` under MoRIIO service discovery (empty HTTP worker registry) while the shared harness gates readiness/served-model on `/v1/models`, the launcher starts a tiny stdlib shim (`agentic_models_shim.py`) on `BENCHMARK_PORT+1` that answers `/v1/models` (gated on the router's `/health`) and stream-proxies everything else; `AGENTIC_PORT` is then pointed at the shim. Both are byte-for-byte no-ops for the default sweep (guarded by `BENCHMARK_SCRIPT=agentic`).
+**vLLM specifics.** aiperf targets `AGENTIC_PORT`, which the launcher auto-resolves to the proxy/router port `BENCHMARK_PORT` (set by `connector_start_proxy`: `ROUTER_PORT` for `vllm_router`, `PROXY_PORT` for the toy proxy). Because the vLLM PD router 503s on `GET /v1/models` under MoRIIO service discovery (empty HTTP worker registry) while the shared harness gates readiness/served-model on `/v1/models`, the launcher starts a tiny stdlib shim (`agentic_models_shim.py`) on `BENCHMARK_PORT+1` that answers `/v1/models` (gated on the router's `/health`) and stream-proxies everything else; `AGENTIC_PORT` is then pointed at the shim, while aiperf's requests go to the router directly (`AGENTIC_TRAFFIC_PORT=BENCHMARK_PORT`). Both are byte-for-byte no-ops for the default sweep (guarded by `BENCHMARK_SCRIPT=agentic`).
 
 ### Quick start (canonical DeepSeek-V3 1P/1D, MoRI-EP)
 
