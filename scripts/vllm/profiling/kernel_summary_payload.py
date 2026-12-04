@@ -41,6 +41,7 @@ import json
 import re
 import sqlite3
 import statistics
+import sys
 from collections import Counter, defaultdict
 
 LABEL_RE = re.compile(r"execute_context_(\d+)\((\d+)\)_generation_(\d+)\((\d+)\)")
@@ -83,7 +84,21 @@ ATTENTION_ANCHOR_RE = re.compile(
 )
 
 
-def load(db):
+def _marker_timestamp(db, marker_name):
+    """Return the start timestamp of a named UserMarker, or None."""
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    row = con.execute(
+        "SELECT o.start FROM rocpd_op o "
+        "JOIN rocpd_string s ON o.description_id = s.id "
+        "JOIN rocpd_string ot ON o.opType_id = ot.id "
+        "WHERE s.string = ? AND ot.string = 'UserMarker' LIMIT 1",
+        (marker_name,),
+    ).fetchone()
+    con.close()
+    return row[0] if row else None
+
+
+def load(db, after_ts=None):
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     cur = con.execute(
         "SELECT o.gpuId, o.queueId, s.string, o.start, o.end FROM rocpd_op o "
@@ -91,6 +106,8 @@ def load(db):
     )
     pass_markers, ops = [], []
     for g, q, n, st, en in cur:
+        if after_ts is not None and st < after_ts:
+            continue
         if g is not None and g < 0:
             if LABEL_RE.search(n or ""):
                 pass_markers.append((n, st, en))
@@ -465,9 +482,19 @@ def main():
                     help="slow-outlier threshold = median + k*MAD of per-pass wall microseconds (kernels + idle)")
     ap.add_argument("--no-cap", action="store_true",
                     help="emit EVERY pass with --full (disables curation; for offline validation)")
+    ap.add_argument("--include-warmup", action="store_true",
+                    help="include warmup ops (by default ops before WARMUP_END are excluded)")
     args = ap.parse_args()
 
-    pass_markers, ops = load(args.db)
+    after_ts = None
+    if not args.include_warmup:
+        after_ts = _marker_timestamp(args.db, "WARMUP_END")
+        if after_ts is None:
+            print("WARNING: WARMUP_END marker not found in trace; using all ops",
+                  file=sys.stderr)
+        else:
+            print(f"Excluding warmup: only ops after WARMUP_END (ts={after_ts})")
+    pass_markers, ops = load(args.db, after_ts=after_ts)
     if not ops:
         raise SystemExit(f"no GPU ops (gpuId>=0) found in {args.db}")
     name_to_idx, names = build_names(ops)
