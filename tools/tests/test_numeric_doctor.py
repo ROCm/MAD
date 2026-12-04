@@ -27,7 +27,7 @@ PUBLIC_PATTERNS = {
     "internal GitHub org": re.compile(r"github\.com[/:][\w.-]+-Internal\b", re.I),
     "Slurm partition": re.compile(r"(?:--partition[= ]|sbatch -p |srun -p )[a-z0-9]"),
     "Slurm node": re.compile(r"\s-w\s+[a-z0-9]+-[a-z0-9-]+"),
-    "Slurm job id": re.compile(r"\bjob \d{6,}\b"),
+    "Slurm job id": re.compile(r"\bjob \d{6,}\b|^\|\s*\d{6,}\s"),
 }
 
 

@@ -79,10 +79,10 @@ docker run --rm --device=/dev/kfd --device=/dev/dri --security-opt seccomp=uncon
 
 | Job | Trials with NaN |
 | --- | --- |
-| 145661 | **8/8**, all at step 0 |
-| 145736 | **8/8**, all at step 0 |
-| 145756 | **8/8**, all at step 0 |
-| 154139 (this folder's `run.sh`, 2026-11-26) | **8/8**, all at step 0 |
+| #1 | **8/8**, all at step 0 |
+| #2 | **8/8**, all at step 0 |
+| #3 | **8/8**, all at step 0 |
+| #4 (this folder's `run.sh`, 2026-11-26) | **8/8**, all at step 0 |
 
 ## Notes
 

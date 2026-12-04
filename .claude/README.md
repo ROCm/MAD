@@ -128,7 +128,7 @@ All three also pick a skill automatically when the request matches its
 `agents/openai.yaml` with `policy.allow_implicit_invocation: false` (read by
 Codex). Every skill that builds, runs or writes files is explicit only, except
 the Numeric Doctor skills: they stay automatic so plain requests reach them, and
-ask for the script and compute budget before the first job.
+ask how to run the model before the first job.
 
 `.claude/skills/` holds the real files; `.agents/skills/*` are symlinks back
 to them, so there's a single source of truth: edit the files under

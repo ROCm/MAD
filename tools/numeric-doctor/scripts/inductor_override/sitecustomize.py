@@ -1,8 +1,8 @@
 # debug-numeric step 8: a workaround for a broken Triton op that Inductor emits -- rewrite the text Inductor
-# generates for one aten-level op, e.g. torch.exp -> libdevice.exp instead of tl.exp.
+# generates for one aten-level op, e.g. torch.exp -> libdevice.exp instead of tl_math.exp (fast math).
 #
 #   PYTHONPATH=<REPO_ROOT>/scripts/inductor_override \
-#   NAN_FIX_INDUCTOR_OVERRIDES='exp:tl.exp(=libdevice.exp(' python3 train.py ...
+#   NAN_FIX_INDUCTOR_OVERRIDES='exp:tl_math.exp(=libdevice.exp(' python3 train.py ...
 #
 # NAN_FIX_INDUCTOR_OVERRIDES: comma-separated <TritonOverrides method>:<old text>=<new text>; each method's
 # generated string has its first <old> replaced by <new>.  Loaded at interpreter start (sitecustomize), so
@@ -10,9 +10,9 @@
 # trial: a dropped PYTHONPATH reads as a clean pass).  Private Inductor API (torch 2.10
 # torch._inductor.codegen.triton.TritonOverrides): re-check after a torch upgrade.  Check the generated code
 # too: TORCH_LOGS=output_code shows <new> and no <old>.  An override that fails to install, or whose <old>
-# is absent from the text Inductor generates (a misspelling, a changed expansion), stops the process
-# (NAN_FIX_INDUCTOR_OVERRIDES_STRICT=0: warn once and continue stock).  The value is taken verbatim: no
-# quotes around it unless a shell (or wave.sh's env field) strips them.
+# is absent from a text Inductor generates that is not already <new> (a misspelling, a changed expansion),
+# stops the process (NAN_FIX_INDUCTOR_OVERRIDES_STRICT=0: warn once and continue stock).  The value is taken
+# verbatim: no quotes around it unless a shell (or wave.sh's env field) strips them.
 import os
 import sys
 
@@ -29,6 +29,9 @@ if _spec:
                 text = orig(*args, **kwargs)
                 if old in text:
                     return text.replace(old, new, 1)
+                # already the fixed form: torch 2.10 emits libdevice.exp unless config.use_fast_math
+                if new in text:
+                    return text
                 msg = f"[fix] inductor {name}: {old!r} not in the generated {text!r} -- this call runs stock"
                 if _strict:
                     raise RuntimeError(msg + " (NAN_FIX_INDUCTOR_OVERRIDES_STRICT=0 to continue)")

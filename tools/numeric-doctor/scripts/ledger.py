@@ -183,7 +183,7 @@ def status(path):
                     seen.add(m2.group(1))
                     fixes.append({'id': m2.group(1), 'text': m2.group(2).strip().rstrip(';')})
         # the status word, not a parenthetical ("validated (gfx942 not validated here)" is validated)
-        # (2026-12-01, nan-doctor main)
+        # (2026-12-01)
         for f in fixes:
             txt = re.sub(r'\([^()]*\)', ' ', f['text'])
             f['validated'] = bool(re.search(r'\bvalidated', txt)) and not NOT_VALIDATED.search(txt)

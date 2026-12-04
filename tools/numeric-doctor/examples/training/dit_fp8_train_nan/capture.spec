@@ -5,7 +5,8 @@
 # Capture lines run a WIRED COPY of dit_fp8_train.py at $ND_ART/model/dit_fp8_train.py:
 #   mkdir -p <ART>/model && cp examples/training/dit_fp8_train_nan/dit_fp8_train.py <ART>/model/ &&
 #   python3 scripts/wire_capture.py apply <ART>/model/dit_fp8_train.py --backup-dir <ART>
-# Not validated yet.  Setup only: what it finds is not in this header (step1-ask.md Q7).
+# Validated on a Slurm + docker cluster 2026-11-26 and 2026-12-01.  Setup only: what it finds is not in
+# this header (step1-ask.md Q7).
 #   SPEC=examples/training/dit_fp8_train_nan/capture.spec NAN_SIGNAL='Gradient norm is not finite|Loss is not finite' \
 #     ND_ENV=<ART>/env.sh scripts/nd submit --name c2r --gpus 8 --exclusive -- capture_to_repro.sh
 # (image dit-fp8-train-nan:primus-v26.3, built by run.sh from ./Dockerfile)
