@@ -92,6 +92,8 @@ VALID_MODELS=( \
     "DeepSeek-V4-Pro-FP8" \
     "GLM-5.3-Flash-FP8-gfx942" \
     "GLM-5.3-Flash-MXFP4-gfx942" \
+    "Kimi-K3.1-Pro-gfx942" \
+    "Kimi-K3.1-Pro-gfx942-dspark" \
 )
 
 # Models allowed for CONNECTOR=moriio WIDE_EP=1 (MoRI-EP; legacy RUN_MORI=1)
@@ -197,6 +199,14 @@ model_is_wide_ep_only() {
   return 1
 }
 
+# TP models that run only on CONNECTOR=moriio (the Kimi-K3.1 cards need MoRIIO READ mode).
+MORIIO_TP_ONLY_MODELS=( "Kimi-K3.1-Pro-gfx942" "Kimi-K3.1-Pro-gfx942-dspark" )
+model_is_moriio_tp_only() {
+  local m="$1"
+  for x in "${MORIIO_TP_ONLY_MODELS[@]}"; do [[ "$m" == "$x" ]] && return 0; done
+  return 1
+}
+
 # Model allowlist gate (kept, sglang-style). wideEP modes use the per-backend
 # allowlists; TP uses the global VALID_MODELS (already validated above) minus the
 # wideEP-only models.
@@ -204,6 +214,10 @@ if [[ "$WIDE_EP" == "0" ]]; then
   if model_is_wide_ep_only "$MODEL_NAME"; then
     echo "Error: MODEL_NAME '$MODEL_NAME' is wideEP-only (set WIDE_EP=1). TP mode is not supported for it." >&2
     printf "wideEP-only models:\n"; for m in "${WIDE_EP_ONLY_MODELS[@]}"; do printf "  - %s\n" "$m"; done
+    exit 1
+  fi
+  if model_is_moriio_tp_only "$MODEL_NAME" && [[ "${CONNECTOR}" != "moriio" ]]; then
+    echo "Error: MODEL_NAME '$MODEL_NAME' runs only with CONNECTOR=moriio (got CONNECTOR=${CONNECTOR})." >&2
     exit 1
   fi
 elif [[ "$WIDE_EP" == "1" && "${CONNECTOR}" == "moriio" ]]; then
@@ -329,9 +343,10 @@ elif check_model_path "$MODEL_DIR/$MODEL_WEIGHTS_NAME" "$MODEL_DIR"; then
     echo "✓ Selected MODEL_PATH: $MODEL_PATH (available on all nodes)"
 else
     echo ""
-    echo "✗ FATAL ERROR: Model '$MODEL_NAME' not found on ALL allocated nodes in either:"
+    echo "✗ FATAL ERROR: Model '$MODEL_NAME' not found on ALL allocated nodes in any of:"
     echo "  - /mnt/m2m_nobackup/models_blog/$MODEL_WEIGHTS_NAME"
     echo "  - /shared_inference/models_blog/$MODEL_WEIGHTS_NAME"
+    echo "  - $MODEL_DIR/$MODEL_WEIGHTS_NAME (MODEL_DIR)"
     echo ""
     echo "Model must be accessible from all nodes for distributed execution."
     echo "Please ensure the model is available on all allocated nodes."
@@ -676,7 +691,6 @@ docker run --rm \
     ${LMCACHE_MAX_LOCAL_DISK_SIZE:+-e LMCACHE_MAX_LOCAL_DISK_SIZE=$LMCACHE_MAX_LOCAL_DISK_SIZE} \
     ${PYTHONHASHSEED:+-e PYTHONHASHSEED=$PYTHONHASHSEED} \
     ${PROMETHEUS_MULTIPROC_DIR:+-e PROMETHEUS_MULTIPROC_DIR=$PROMETHEUS_MULTIPROC_DIR} \
-    ${MORIIO_READ_MODE:+-e MORIIO_READ_MODE=$MORIIO_READ_MODE} \
     ${ROUTER_POLICY:+-e ROUTER_POLICY=$ROUTER_POLICY} \
     ${ROUTER_PREFILL_POLICY:+-e ROUTER_PREFILL_POLICY=$ROUTER_PREFILL_POLICY} \
     ${ROUTER_DECODE_POLICY:+-e ROUTER_DECODE_POLICY=$ROUTER_DECODE_POLICY} \
@@ -742,6 +756,7 @@ docker run --rm \
     ${STEP_SEC_PER_TOK:+-e STEP_SEC_PER_TOK=$STEP_SEC_PER_TOK} \
     ${SHAPE_WARMUP:+-e SHAPE_WARMUP=$SHAPE_WARMUP} \
     ${USE_INDUCTOR_GRAPH_PARTITION:+-e USE_INDUCTOR_GRAPH_PARTITION=$USE_INDUCTOR_GRAPH_PARTITION} \
+    ${MORIIO_READ_MODE:+-e MORIIO_READ_MODE=$MORIIO_READ_MODE} \
     ${PREFILL_CUDAGRAPH_MODE:+-e PREFILL_CUDAGRAPH_MODE=$PREFILL_CUDAGRAPH_MODE} \
     ${DECODE_CUDAGRAPH_MODE:+-e DECODE_CUDAGRAPH_MODE=$DECODE_CUDAGRAPH_MODE} \
     ${CUDAGRAPH_CAPTURE_SIZES:+-e CUDAGRAPH_CAPTURE_SIZES="$CUDAGRAPH_CAPTURE_SIZES"} \
