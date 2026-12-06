@@ -1062,10 +1062,11 @@ def run_serving_profile(model, config):
         else "--compilation-config '{\"cudagraph_num_of_warmups\": 3}'"
     )
     vllm_cmd = _build_server_cmd(model, config, "", extra_args, extra_flags=warmup_flags)
-    inner_env = f"{watchdog_env} {roctx_env} {env}"
+    marker_socket = f"/tmp/roctx_marker_{os.getpid()}.sock"
+    marker_ready = f"{marker_socket}.ready"
+    inner_env = f"ROCTX_MARKER_SOCKET={marker_socket} {watchdog_env} {roctx_env} {env}"
 
     marker_daemon_script = os.path.join(profiling_dir, "roctx_marker_daemon.py")
-    marker_ready = "/tmp/roctx_marker.sock.ready"
     inner_script = os.path.join(profile_dir, "_rtl_inner.sh")
     with open(inner_script, "w") as f:
         f.write("#!/bin/bash\n")
@@ -1081,6 +1082,7 @@ def run_serving_profile(model, config):
     os.chmod(inner_script, 0o755)
     server_cmd = f"rtl trace --mode full -o {rtl_trace_path} -- bash {inner_script}"
 
+    os.environ["ROCTX_MARKER_SOCKET"] = marker_socket
     sys.path.insert(0, profiling_dir)
     from roctx_marker_client import roctx_mark
 
