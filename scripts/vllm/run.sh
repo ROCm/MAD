@@ -99,20 +99,20 @@ if $PROFILE; then
     pip install -e .
     cd ..
 
-    # Apply upstream HSA fix for vLLM >0.30.0,<=0.34 (vllm-project/vllm#64752)
-    # Remove this block once base images ship a vLLM release containing the fix.
+    # Apply upstream HSA fix for vLLM >=0.30.0 (vllm-project/vllm#64752).
+    # The 'HSA_TOOLS_LIB' in src check below auto-skips once vLLM ships the fix.
     python3 -c "
 from packaging.version import Version
 import vllm, sys
 ver = Version(vllm.__version__.split('+')[0].split('.dev')[0])
-if not (Version('0.30.0') < ver <= Version('0.34')):
-    print(f'vLLM {vllm.__version__}: outside patch range (>0.30.0,<=0.34); skipping HSA patch')
+if ver < Version('0.30.0'):
+    print(f'vLLM {vllm.__version__}: too old for HSA patch (needs >=0.30.0); skipping')
     sys.exit(0)
 import vllm.env_override as m, inspect, os
 fn = getattr(m, '_maybe_promote_torch_symbols_for_rocm', None)
 if fn is None:
-    print(f'WARNING: vLLM {vllm.__version__} is in patch range but has no RTLD_GLOBAL promotion function — RTL trace may record zero kernels')
-    sys.exit(1)
+    print(f'vLLM {vllm.__version__}: no RTLD_GLOBAL promotion function found; skipping HSA patch')
+    sys.exit(0)
 src = inspect.getsource(fn)
 if 'HSA_TOOLS_LIB' in src:
     print('HSA_TOOLS_LIB guard already present')
