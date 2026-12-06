@@ -1042,10 +1042,21 @@ def run_serving_profile(model, config):
     print("=" * 60)
 
     rtl_trace_path = os.path.join(profile_dir, "rtl_trace.db")
+    # roctx phase markers: PYTHONPATH puts sitecustomize.py on the path so the patch reaches vLLM's
+    # spawned workers; VLLM_ROCTX_PHASE_MARKERS arms it. Both are inherited by the `vllm serve` that
+    # `rtl trace` launches. See scripts/vllm/profiling/.
     profiling_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "profiling")
     roctx_env = f"PYTHONPATH={profiling_dir}${{PYTHONPATH:+:$PYTHONPATH}} VLLM_ROCTX_PHASE_MARKERS=1"
-    # Raise NCCL heartbeat timeout so slow Triton JIT during CUDA-graph capture can't trip the watchdog.
+    # Capture-stability (perf-preserving): during CUDA-graph capture a slow Triton JIT on one TP rank can
+    # stall the capture collective long enough for the NCCL watchdog (ProcessGroupNCCL::HeartbeatMonitor)
+    # to kill a worker — observed on the CI runner as "Worker proc VllmWorker-0 died unexpectedly" ~mid
+    # capture. Raise the heartbeat timeout (default 480s) so a slow compile can't trip it. Env-only, zero
+    # runtime cost, and keeps every captured graph (unlike enforce_eager / trimming capture sizes).
     watchdog_env = "TORCH_NCCL_HEARTBEAT_TIMEOUT_SEC=1800 TORCH_NCCL_ENABLE_MONITORING=1"
+    # Compile warm-up: extra eager warm-up passes before capture push shape-specialized Triton compiles
+    # *out of* the lockstep capture window (the actual trigger of the stall above). Keeps all capture
+    # sizes → no perf loss, only a slightly longer startup. Skipped if the config already sets its own
+    # --compilation-config (e.g. a PIECEWISE override) to avoid a duplicate flag.
     warmup_flags = (
         "" if "--compilation-config" in (extra_args or "")
         else "--compilation-config '{\"cudagraph_num_of_warmups\": 3}'"
