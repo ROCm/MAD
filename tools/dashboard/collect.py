@@ -17,6 +17,7 @@ import os
 import re
 import subprocess
 import sys
+import urllib.parse
 
 import yaml
 
@@ -60,6 +61,8 @@ STATUS_KEYS = {
     "roadmap": list,
     "roadmap_source": dict,
 }
+COMPATIBILITY_MATRIX_RELATIVE_PATH = os.path.join("compat", "rocm.yaml")
+WHEEL_PLATFORM_TAG = "linux_x86_64"
 
 
 def warn(message, warnings):
@@ -346,6 +349,100 @@ def describe_image(dockerfile, overrides, warnings, repo_root=REPO_ROOT, lookup=
         warn(f"{dockerfile}: ROCm version of '{image}' not in its tag ({evidence}); "
              "add it to rocm_overrides in status.yaml", warnings)
     return {"dockerfile": dockerfile, "path": path, "image": image, "rocm": rocm, "rocm_source": source}
+
+
+# --------------------------------------------------------------------------- image_spec
+
+
+def gather_component_builds(component_name, selection, matrix_components, gathered_builds):
+    """Add one image_spec.yaml component and, ahead of it, every compat/rocm.yaml build it requires.
+
+    Input:
+      - component_name - Component named in image_spec.yaml or in a requires line (e.g. vllm), str.
+      - selection - What image_spec.yaml gives for the component, str or dict:
+            str - build key "<version>@<origin>" under components.<component_name> of compat/rocm.yaml.
+            dict - a full build written in image_spec.yaml itself, same keys as a compat/rocm.yaml build.
+      - matrix_components - The components block of compat/rocm.yaml, dict:
+            key - component name.
+            value - dict of build key -> build (url | requirement + index | source, requires, ...).
+      - gathered_builds - Builds gathered so far, in install order; extended in place, dict:
+            key - component name.
+            value - build of that component.
+
+    Output:
+      - gathered_builds - The same dict, holding component_name after the builds it requires, dict:
+            key - component name.
+            value - build of that component.
+    """
+    if component_name in gathered_builds:
+        return gathered_builds
+    build = selection if isinstance(selection, dict) else matrix_components[component_name][selection]
+
+    # A requires line is "<name>" or "<name>==<version>"; the build that satisfies it is the
+    # compat/rocm.yaml build key with that version ahead of "@". A name compat/rocm.yaml does not
+    # list as a component (rocm) has no wheel of its own here and is left out.
+
+    for requirement in build.get("requires") or []:
+        required_name = re.match(r"[A-Za-z0-9._-]+", requirement).group(0)
+        required_version = requirement.partition("==")[2]
+        for required_key in matrix_components.get(required_name) or {}:
+            if not required_version or required_key.split("@")[0] == required_version:
+                gather_component_builds(required_name, required_key, matrix_components, gathered_builds)
+                break
+    gathered_builds[component_name] = build
+    return gathered_builds
+
+
+def component_release_urls(image_spec_path):
+    """Form the COMPONENT_RELEASE_URL_THEROCK value of docker/global_univ2 from a scope's image_spec.yaml.
+
+    Selects the image_spec.yaml components from compat/rocm.yaml, adds the builds they require and
+    gives one wheel URL per component, each after what it requires. A component installed by source
+    steps gets no URL, and no pip option (--pre, --index-url) is carried.
+
+    Input:
+      - image_spec_path - Path of scripts/<scope>/image_spec.yaml; compat/rocm.yaml is read from the
+            repo root two directories above it, str.
+
+    Output:
+      - component_release_urls - Wheel URLs joined by ",", in install order; "" when no component
+            has a wheel, str.
+    """
+    with open(image_spec_path) as image_spec_file:
+        image_spec = yaml.safe_load(image_spec_file) or {}
+    scope_directory = os.path.dirname(os.path.abspath(image_spec_path))
+    compatibility_matrix_path = os.path.join(scope_directory, "..", "..", COMPATIBILITY_MATRIX_RELATIVE_PATH)
+    with open(compatibility_matrix_path) as compatibility_matrix_file:
+        compatibility_matrix = yaml.safe_load(compatibility_matrix_file) or {}
+
+    gathered_builds = {}
+    for component_name, selection in (image_spec.get("components") or {}).items():
+        gather_component_builds(
+            component_name, selection, compatibility_matrix.get("components") or {}, gathered_builds)
+
+    # One slot per gathered build, by how it installs: source steps have no wheel and get no slot,
+    # a url build is its own slot, and a requirement + index build becomes the wheel on that index.
+
+    python_tag = "cp" + str(image_spec.get("python") or "").replace(".", "")
+    wheel_urls = []
+    for component_name, build in gathered_builds.items():
+        match build:
+            case {"source": {"steps": _}}:
+                continue
+            case {"url": wheel_url}:
+                wheel_urls.append(wheel_url)
+            case {"requirement": requirement, "index": index_name}:
+                if not image_spec.get("python"):
+                    raise ValueError(f"{image_spec_path}: 'python' is required to form the {component_name} wheel URL")
+
+                # An index serves a wheel as <index>/<name>/<name>-<version>-<python>-<python>-<platform>.whl,
+                # with "-" of the name written "_" in the file and "+" of the version written "%2B".
+
+                wheel_version = urllib.parse.quote(requirement.partition("==")[2], safe="")
+                wheel_file = (f"{component_name.replace('-', '_')}-{wheel_version}"
+                              f"-{python_tag}-{python_tag}-{WHEEL_PLATFORM_TAG}.whl")
+                wheel_urls.append(f"{compatibility_matrix['indexes'][index_name]}{component_name}/{wheel_file}")
+    return ",".join(wheel_urls)
 
 
 # --------------------------------------------------------------------------- per-model fields
