@@ -45,7 +45,7 @@ HF_TOKEN_NOTE = "# Hugging Face token; required for gated models"
 # CONFIG_ENABLE_UNIDOCKER_DISPLAY_CMDS = 1 adds the uni-docker `madengine run` steps to the
 # madengine recipe of a single-node model; 0 leaves the madengine recipe as it was.
 
-CONFIG_ENABLE_UNIDOCKER_DISPLAY_CMDS = 0
+CONFIG_ENABLE_UNIDOCKER_DISPLAY_CMDS = 1
 
 # docker_build_arg values the uni-docker command shows when no jsonlib file matches the model.
 
