@@ -139,33 +139,15 @@ connector_setup_env() {
     export MORI_SHMEM_HEAP_SIZE="${MORI_SHMEM_HEAP_SIZE:-17179869184}"
 }
 
-# Multi-node wideEP role (xP>1 or yD>1), the layout DeepSeek-V4 runs (MORIIO_MULTINODE=1 asks for it
-# with any model; =0 turns it off): each role is ONE DP group spanning nodes behind its master's URL.
+# Multi-node wideEP role (xP>1 or yD>1), when MORIIO_MULTINODE=1 (the DeepSeek-V4 recipes set it;
+# any recipe or run can): each role is ONE DP group spanning nodes behind its master's URL.
 # Child nodes get the MoRI-IO connector, and every node's connector config carries the peer role's
 # node IPs (_moriio_build_kv_transfer_config), so the router can dispatch to DP ranks on every node.
-# Needs vLLM with PR #65098: an image whose record (/opt/mad/image.json, written by MAD's framework
-# Dockerfiles) lists the feature moriio.config_peer_hosts (compat/rocm.yaml features) takes this
-# layout as soon as it can. 1P1D is unchanged. TP-within-EP (EP_TP_SIZE>1) reaches its nodes through
-# the connector's pod-host list and --moriio-dp-size instead, so it is not this layout.
-# MORIIO_MULTINODE=1/0 forces it either way.
-#
-# _mad_feature NAME: the image's record lists NAME.
-_mad_feature() {
-    [[ -f /opt/mad/image.json ]] || return 1
-    local _f
-    _f="$(python3 -c 'import json; print(" ".join(json.load(open("/opt/mad/image.json")).get("features", [])))' 2>/dev/null)"
-    [[ " ${_f} " == *" $1 "* ]]
-}
+# Needs vLLM with PR #65098 (nightly from 2026-11-15). 1P1D is unchanged. TP-within-EP (EP_TP_SIZE>1)
+# reaches its nodes through the connector's pod-host list and --moriio-dp-size instead, so it is not
+# this layout.
 _moriio_multi_node() {
-    local _want="${MORIIO_MULTINODE:-}"
-    if [[ -z "${_want}" ]]; then
-        if _mad_feature moriio.config_peer_hosts; then _want=1
-        else
-            # KNOWN DEBT: DeepSeek-V4 by name, as develop runs it, until its image records
-            # moriio.config_peer_hosts; then this branch goes.
-            case "${MODEL_NAME:-}" in DeepSeek-V4-*) _want=1 ;; *) _want=0 ;; esac
-        fi
-    fi
+    local _want="${MORIIO_MULTINODE:-0}"
     [[ "${_want}" == "1" ]] && parallelism_is_wide_ep && (( ${EP_TP_SIZE:-1} <= 1 )) \
         && { [ "${xP}" -gt 1 ] || [ "${yD}" -gt 1 ]; }
 }
@@ -204,13 +186,6 @@ _moriio_build_kv_transfer_config() {
     # the connector runs its default (WRITE), as every config did before the key existed.
     local _read_mode=""
     [[ "${MORIIO_READ_MODE:-0}" == "1" ]] && _read_mode='"read_mode":true,'
-    # DeepSeek-V4 images ignore the VLLM_MORIIO_* environment, so its transfer tuning has
-    # defaults here (4 QPs, 4 workers, unbatched posts); any model can set them.
-    if [ "${MODEL_NAME:-}" = "DeepSeek-V4-Flash-FP8" ] || [ "${MODEL_NAME:-}" = "DeepSeek-V4-Pro-FP8" ]; then
-        local VLLM_MORIIO_QP_PER_TRANSFER="${VLLM_MORIIO_QP_PER_TRANSFER:-4}"
-        local VLLM_MORIIO_NUM_WORKERS="${VLLM_MORIIO_NUM_WORKERS:-4}"
-        local VLLM_MORIIO_POST_BATCH_SIZE="${VLLM_MORIIO_POST_BATCH_SIZE:--1}"
-    fi
     # Peer-pool node list. A kv_producer (prefill) handshakes the DECODE pool, a
     # kv_consumer (decode) notifies the PREFILL pool. The driver fills them only
     # when EP_TP_SIZE>1 (see vllm_disagg.sh); otherwise the key is omitted and the
@@ -657,7 +632,7 @@ LMCACHE_PREEMPT_PATCH
             extra_args+=(--data-parallel-start-rank "${dp_start_rank}" --headless)
             # TP-within-EP (EP_TP_SIZE>1) headless workers host real DP ranks that the router
             # addresses through the pod-host list, so they carry the master's config. In the
-            # multi-node layout (_moriio_multi_node: DeepSeek-V4, or MORIIO_MULTINODE=1) child ranks
+            # multi-node layout (_moriio_multi_node: MORIIO_MULTINODE=1, as the DeepSeek-V4 recipes set) child ranks
             # carry it too -- the prefill side handshakes with EVERY remote DP rank and only sets
             # write_ready_flags once all complete -- with proxy_ip emptied so they do NOT
             # heartbeat-register with the router (no HTTP server; a phantom worker would get

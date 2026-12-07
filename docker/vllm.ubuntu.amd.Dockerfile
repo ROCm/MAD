@@ -27,14 +27,15 @@
 # vLLM, as MAD builds it: single node (target vllm) and disaggregated serving (target vllm-di: the
 # single-node image plus the router and the KV transport stack). docs/images.md explains it all.
 #
-# What goes in comes from compat/rocm.yaml (the release's defaults for vLLM) and, for a model whose
-# recipe needs other builds, its `image:` block in scripts/vllm_dissag/models.yaml. Any component can
-# be overridden here with a build argument. From the MAD root:
+# Every command is below. What they install comes from compat/rocm.yaml (the release's defaults for
+# vLLM) and, for a model whose recipe needs other builds, its `image:` block in
+# scripts/vllm_dissag/models.yaml; a build argument overrides either. From the MAD root:
 #
 #   docker build -f docker/vllm.ubuntu.amd.Dockerfile -t mad/vllm-di:gfx942 \
 #     --build-arg TARGET=vllm-di --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
-#   ... --build-arg MODEL=Kimi-K3                      # that model's image
+#   ... --build-arg MODEL=Kimi-K3                                          # that model's image
 #   ... --build-arg AITER=git+https://github.com/ROCm/aiter.git@<commit>   # one component, by hand
+#   ... --build-arg VLLM=https://.../vllm-<version>.whl                    # a vLLM wheel
 #
 # A model whose recipe names another base (GLM-5.1) also needs --build-arg BASE_IMAGE=<that base>.
 
@@ -48,10 +49,10 @@ ARG TARGET
 ARG ROCM=7.2
 ARG MAD_SYSTEM_GPU_ARCHITECTURE
 ARG MODEL=
-# Developer overrides, one per component: a build key from compat/rocm.yaml, a wheel URL,
-# git+<repo>@<commit>, a pip requirement, or "none".
+# Overrides, one per component: a build key from compat/rocm.yaml, git+<repo>@<commit>, a wheel URL,
+# a pip requirement, or "none" (keep the base's, or leave it out).
 ARG MORI= AITER= FLYDSL= VLLM= ROUTER= UCX= GOOGLETEST= RIXL= ROCSHMEM= DEEPEP=
-SHELL ["/bin/bash", "-c"]
+SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
 
 ENV PIP_BREAK_SYSTEM_PACKAGES=1 \
     PIP_CONSTRAINT=/etc/pip-constraints.txt \
@@ -67,59 +68,156 @@ ENV PIP_BREAK_SYSTEM_PACKAGES=1 \
     COMGR_CACHE_DIR=/opt/vllm_cache/comgr
 WORKDIR /app
 
-# Which build of each component: the release's defaults, the model's recipe, then the build arguments
-# above. Prints the selection, and whether a run has verified it (compat/rocm.yaml `verified`).
-COPY compat/rocm.yaml /mad/compat/rocm.yaml
-COPY scripts/vllm_dissag/models.yaml /mad/recipes.yaml
-COPY scripts/common/image/image.py /opt/mad/image.py
-RUN set -e; python3 -c 'import yaml' 2>/dev/null || pip install -q --no-cache-dir --target /tmp/pyyaml pyyaml; \
-    PYTHONPATH=/tmp/pyyaml python3 /opt/mad/image.py select --framework vllm \
-      --matrix /mad/compat/rocm.yaml --recipes /mad/recipes.yaml --out /opt/mad/image \
-      --rocm "${ROCM}" --gfx "${MAD_SYSTEM_GPU_ARCHITECTURE}" --model "${MODEL}" --target "${TARGET}" \
-      --base "${BASE_IMAGE}" \
-      --named mori,amd-aiter,flydsl,vllm,vllm-router,ucx,googletest,rixl,rocshmem,deepep \
-      --set mori="${MORI}" --set amd-aiter="${AITER}" --set flydsl="${FLYDSL}" --set vllm="${VLLM}" \
-      --set vllm-router="${ROUTER}" --set ucx="${UCX}" --set googletest="${GOOGLETEST}" \
-      --set rixl="${RIXL}" --set rocshmem="${ROCSHMEM}" --set deepep="${DEEPEP}"; \
-    rm -rf /tmp/pyyaml
+# What to install: the release's defaults, the model's image: block, then the build arguments above,
+# as plain variables in /opt/mad/rocm.env (MORI_REPO, MORI_COMMIT, AITER_URL, ...). The build prints
+# them, and whether a run has verified this combination (compat/rocm.yaml `verified`).
+COPY compat/rocm.yaml /opt/mad/compat/rocm.yaml
+COPY scripts/vllm_dissag/models.yaml /opt/mad/models.yaml
+COPY scripts/common/rocm/rocm.py /opt/mad/rocm.py
+RUN python3 -c 'import yaml' 2>/dev/null || pip install -q --no-cache-dir --target /tmp/pyyaml pyyaml; \
+    PYTHONPATH=/tmp/pyyaml python3 /opt/mad/rocm.py resolve --framework vllm \
+      --matrix /opt/mad/compat/rocm.yaml --recipes /opt/mad/models.yaml --out /opt/mad \
+      --rocm "$ROCM" --gfx "$MAD_SYSTEM_GPU_ARCHITECTURE" --model "$MODEL" --target "$TARGET" \
+      --base "$BASE_IMAGE" \
+      --set MORI="$MORI" --set AITER="$AITER" --set FLYDSL="$FLYDSL" --set VLLM="$VLLM" \
+      --set ROUTER="$ROUTER" --set UCX="$UCX" --set GOOGLETEST="$GOOGLETEST" --set RIXL="$RIXL" \
+      --set ROCSHMEM="$ROCSHMEM" --set DEEPEP="$DEEPEP"; \
+    rm -rf /tmp/pyyaml; \
+    cp /opt/mad/pip-constraints.txt /etc/pip-constraints.txt
 
-# Build tools and the system packages the selected builds need.
-RUN sed -i 's|http://|https://|g' /etc/apt/sources.list 2>/dev/null || true; \
-    sed -i 's|http://|https://|g' /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true; \
-    cp /opt/mad/image/pip-constraints.txt /etc/pip-constraints.txt; \
-    pip install meson==0.64.0 'pybind11[global]' tqdm prettytable
-RUN apt-get update -y && apt-get install -y --no-install-recommends \
-      ca-certificates curl git jq wget libatomic1 libgomp1 \
-      build-essential cmake ninja-build ccache libssl-dev pkg-config \
-      $(cat /opt/mad/image/packages.txt)
+# Build tools.
+RUN sed -i 's|http://|https://|g' /etc/apt/sources.list /etc/apt/sources.list.d/*.list \
+      /etc/apt/sources.list.d/*.sources 2>/dev/null || true; \
+    pip install meson==0.64.0 'pybind11[global]' tqdm prettytable; \
+    apt-get update -y; \
+    apt-get install -y --no-install-recommends ca-certificates curl git jq wget libatomic1 libgomp1 \
+      build-essential cmake ninja-build ccache libssl-dev pkg-config
 
-# The components, in build order (each from compat/rocm.yaml: a wheel, or a commit and its steps).
-RUN bash /opt/mad/image/install mori
-RUN bash /opt/mad/image/install amd-aiter
-RUN bash /opt/mad/image/install flydsl
-RUN bash /opt/mad/image/install vllm
-# Any other build the selection holds (a model's own, e.g. fixes baked into vLLM), in its order.
-RUN bash /opt/mad/image/install --extras
+# MoRI, from source (UMBP off: it needs gRPC, unrelated to EP).
+RUN . /opt/mad/rocm.env; \
+    if [ -z "${MORI_COMMIT:-}" ]; then echo "MoRI: the base's"; exit 0; fi; \
+    git clone "$MORI_REPO" /tmp/mori && cd /tmp/mori; \
+    git checkout --detach "$MORI_COMMIT" || { git fetch -q origin "$MORI_COMMIT" && git checkout --detach FETCH_HEAD; }; \
+    git submodule update --init --recursive; \
+    pip uninstall -y amd_mori amd-mori amd-mori-nightly mori 2>/dev/null || true; \
+    BUILD_UMBP=OFF pip install .; \
+    cd / && rm -rf /tmp/mori
+
+# AITER: a release wheel, or a commit built for this GPU.
+RUN . /opt/mad/rocm.env; \
+    if [ -n "${AITER_URL:-}" ]; then \
+      pip uninstall -y amd_aiter amd-aiter aiter 2>/dev/null || true; \
+      pip install --no-deps "$AITER_URL"; \
+    elif [ -n "${AITER_COMMIT:-}" ]; then \
+      git clone "$AITER_REPO" /tmp/aiter && cd /tmp/aiter; \
+      git checkout --detach "$AITER_COMMIT" || { git fetch -q origin "$AITER_COMMIT" && git checkout --detach FETCH_HEAD; }; \
+      git submodule update --init --recursive; \
+      pip uninstall -y amd_aiter amd-aiter aiter 2>/dev/null || true; \
+      GPU_ARCHS="$MAD_SYSTEM_GPU_ARCHITECTURE" pip install --no-build-isolation --no-deps -v .; \
+      cd / && rm -rf /tmp/aiter; \
+    else echo "AITER: the base's"; exit 0; fi; \
+    rm -rf /opt/vllm_cache/aiter_jit /root/.aiter
+
+# FlyDSL, the version AITER expects (after AITER).
+RUN . /opt/mad/rocm.env; \
+    if [ -z "${FLYDSL_URL:-}${FLYDSL_REQUIREMENT:-}" ]; then echo "FlyDSL: the base's"; exit 0; fi; \
+    pip install --no-deps --force-reinstall "${FLYDSL_URL:-$FLYDSL_REQUIREMENT}"
+
+# vLLM: a wheel, or a commit built from source.
+RUN . /opt/mad/rocm.env; \
+    if [ -n "${VLLM_URL:-}" ]; then \
+      pip uninstall -y vllm 2>/dev/null || true; \
+      pip install --no-deps "$VLLM_URL"; \
+    elif [ -n "${VLLM_COMMIT:-}" ]; then \
+      git clone "$VLLM_REPO" /tmp/vllm && cd /tmp/vllm; \
+      git checkout --detach "$VLLM_COMMIT" || { git fetch -q origin "$VLLM_COMMIT" && git checkout --detach FETCH_HEAD; }; \
+      pip uninstall -y vllm 2>/dev/null || true; \
+      pip install --no-deps --no-build-isolation -v .; \
+      cd / && rm -rf /tmp/vllm; \
+    else echo "vLLM: the base's"; fi
 
 # ------------------------------------------------------------------------- disaggregated serving
 FROM vllm AS vllm-di
 ENV LD_LIBRARY_PATH=/usr/local/ucx/lib:/usr/local/lib:/usr/local/RIXL/install/lib:${LD_LIBRARY_PATH} \
     PATH=/usr/local/ucx/bin:${PATH}
-RUN bash /opt/mad/image/install vllm-router
-RUN bash /opt/mad/image/install ucx
-RUN bash /opt/mad/image/install googletest
-RUN bash /opt/mad/image/install rixl
-RUN bash /opt/mad/image/install rocshmem
-RUN bash /opt/mad/image/install deepep
+
+# vllm-router, with the MoRI-IO options the launcher uses.
+RUN . /opt/mad/rocm.env; \
+    if [ -z "${ROUTER_COMMIT:-}" ]; then echo "vllm-router: none"; exit 0; fi; \
+    command -v cargo >/dev/null 2>&1 || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+      | sh -s -- -y --default-toolchain "${ROUTER_RUST_TOOLCHAIN:-stable}"; \
+    export PATH=/root/.cargo/bin:$PATH; \
+    git clone "$ROUTER_REPO" /tmp/vllm-router && cd /tmp/vllm-router; \
+    git checkout --detach "$ROUTER_COMMIT" || { git fetch -q origin "$ROUTER_COMMIT" && git checkout --detach FETCH_HEAD; }; \
+    cargo build --release; \
+    install -m 755 target/release/vllm-router /usr/local/bin/vllm-router; \
+    cd / && rm -rf /tmp/vllm-router; \
+    vllm-router --help 2>&1 | grep -q moriio
+
+# UCX (for RIXL), and the RDMA packages it builds against.
+RUN . /opt/mad/rocm.env; \
+    if [ -z "${UCX_COMMIT:-}" ]; then echo "UCX: none"; exit 0; fi; \
+    apt-get update -y; \
+    apt-get install -y --no-install-recommends autoconf automake libtool autogen m4 gcc make \
+      librdmacm-dev rdmacm-utils infiniband-diags ibverbs-utils perftest ethtool libibverbs-dev rdma-core \
+      strace libgflags-dev libaio-dev liburing-dev libcpprest-dev libgrpc-dev libgrpc++-dev \
+      libprotobuf-dev protobuf-compiler-grpc; \
+    git clone "$UCX_REPO" /tmp/ucx && cd /tmp/ucx; \
+    git checkout --detach "$UCX_COMMIT" || { git fetch -q origin "$UCX_COMMIT" && git checkout --detach FETCH_HEAD; }; \
+    ./autogen.sh; \
+    mkdir -p build && cd build; \
+    ../configure --prefix=/usr/local/ucx/ --with-rocm=/opt/rocm --disable-go --disable-java \
+      --disable-assertions --enable-mt; \
+    make -j && make install; \
+    cd / && rm -rf /tmp/ucx; \
+    test -x /usr/local/ucx/bin/ucx_info
+
+# googletest (RIXL's tests build against it).
+RUN . /opt/mad/rocm.env; \
+    if [ -z "${GOOGLETEST_URL:-}" ]; then echo "googletest: none"; exit 0; fi; \
+    cd /tmp && wget -q -O googletest.tar.gz "$GOOGLETEST_URL"; \
+    mkdir -p googletest && tar -xzf googletest.tar.gz -C googletest --strip-components=1; \
+    cd googletest && mkdir -p build && cd build && cmake -DBUILD_SHARED_LIBS=on .. && make -j && make install; \
+    rm -rf /tmp/googletest /tmp/googletest.tar.gz
+
+# RIXL (NIXL for ROCm): the library, and its Python package.
+RUN . /opt/mad/rocm.env; \
+    if [ -z "${RIXL_COMMIT:-}" ]; then echo "RIXL: none"; exit 0; fi; \
+    git clone "$RIXL_REPO" /tmp/RIXL && cd /tmp/RIXL; \
+    git checkout --detach "$RIXL_COMMIT" || { git fetch -q origin "$RIXL_COMMIT" && git checkout --detach FETCH_HEAD; }; \
+    meson setup build/ --prefix=/usr/local/RIXL/install -Ducx_path=/usr/local/ucx/ -Ddisable_gds_backend=true \
+      -Dcudapath_inc=/opt/rocm/include -Dcudapath_lib=/opt/rocm/lib; \
+    cd build && ninja && ninja install && cd /tmp/RIXL; \
+    pip install --config-settings=setup-args=-Dcudapath_inc=/opt/rocm/include \
+      --config-settings=setup-args=-Dcudapath_lib=/opt/rocm/lib --config-settings=setup-args=-Ducx_path=/usr/local/ucx/ \
+      --config-settings=setup-args=-Ddisable_gds_backend=true .
+
+# rocSHMEM (for DeepEP), from its directory of rocm-systems.
+RUN . /opt/mad/rocm.env; \
+    if [ -z "${ROCSHMEM_COMMIT:-}" ]; then echo "rocSHMEM: none"; exit 0; fi; \
+    git clone --no-checkout --filter=blob:none "$ROCSHMEM_REPO" /tmp/rocm-systems && cd /tmp/rocm-systems; \
+    git sparse-checkout set --cone projects/rocshmem; \
+    git checkout --detach "$ROCSHMEM_COMMIT" || { git fetch -q origin "$ROCSHMEM_COMMIT" && git checkout --detach FETCH_HEAD; }; \
+    mkdir -p /tmp/rocshmem-build && cd /tmp/rocshmem-build; \
+    /tmp/rocm-systems/projects/rocshmem/scripts/build_configs/all_backends -DUSE_EXTERNAL_MPI=OFF \
+      -DGPU_TARGETS="$MAD_SYSTEM_GPU_ARCHITECTURE"; \
+    rm -rf /tmp/rocm-systems /tmp/rocshmem-build
+
+# DeepEP, for this GPU and NIC.
+RUN . /opt/mad/rocm.env; \
+    if [ -z "${DEEPEP_COMMIT:-}" ]; then echo "DeepEP: none"; exit 0; fi; \
+    git clone "$DEEPEP_REPO" /tmp/DeepEP && cd /tmp/DeepEP; \
+    git checkout --detach "$DEEPEP_COMMIT" || { git fetch -q origin "$DEEPEP_COMMIT" && git checkout --detach FETCH_HEAD; }; \
+    PYTORCH_ROCM_ARCH="$MAD_SYSTEM_GPU_ARCHITECTURE" CFLAGS='-O3 -fPIC' \
+      CXXFLAGS="-O3 -fPIC --offload-arch=$MAD_SYSTEM_GPU_ARCHITECTURE" HIP_CXX_FLAGS='-O3 -fPIC' \
+      python3 setup.py --variant rocm --nic "${DEEPEP_NIC:-cx7}" build develop
 
 # ---------------------------------------------------------------------------------- the image
 FROM ${TARGET}
-ARG TARGET
-# Checks the image must pass. No `import aiter` or `import vllm` here: they probe the GPU, and a build
-# host may have none; MoRI imports, the others are read from their installed metadata.
-RUN bash /opt/mad/image/checks && \
-    python3 -c 'import importlib.metadata as m, mori, mori.io, mori.ops; print("vllm", m.version("vllm"), "amd-aiter", m.version("amd-aiter"))' && \
+# The model's own checks (its image: block), then the ones every image passes. No `import aiter` or
+# `import vllm`: they probe the GPU, and a build host may have none; their versions are read instead.
+RUN cat /opt/mad/checks.sh; bash /opt/mad/checks.sh; \
+    python3 -c 'import importlib.metadata as m, mori, mori.io, mori.ops; print("vllm", m.version("vllm"), "amd-aiter", m.version("amd-aiter"))'; \
     rm -rf /root/.mori /tmp/mori_jit_* && mkdir -p /root/.mori
-# What the image holds: /opt/mad/image.json (the selection, the versions installed, its features).
-RUN python3 /opt/mad/image.py record /opt/mad/image
+# /opt/mad/rocm.env stays in the image: what it was built with, and whether that was verified.
 ENTRYPOINT []

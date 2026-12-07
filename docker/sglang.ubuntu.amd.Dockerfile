@@ -28,9 +28,9 @@
 # disaggregated serving (target sglang-di: the router, the launcher's runtime dependencies and MoRI).
 # docs/images.md explains it all.
 #
-# What goes in comes from compat/rocm.yaml (the release's defaults for SGLang) and, for a model whose
-# recipe needs other builds, its `image:` block in scripts/sglang_disagg/models.yaml. Any component
-# can be overridden here with a build argument. From the MAD root:
+# Every command is below. What they install comes from compat/rocm.yaml (the release's defaults for
+# SGLang) and, for a model whose recipe needs other builds, its `image:` block in
+# scripts/sglang_disagg/models.yaml; a build argument overrides either. From the MAD root:
 #
 #   docker build -f docker/sglang.ubuntu.amd.Dockerfile -t mad/sglang-di:gfx942 \
 #     --build-arg TARGET=sglang-di --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
@@ -52,50 +52,58 @@ ARG TARGET
 ARG ROCM=7.2
 ARG MAD_SYSTEM_GPU_ARCHITECTURE
 ARG MODEL=
-# Developer overrides, one per component: a build key from compat/rocm.yaml, a wheel URL,
-# git+<repo>@<commit>, a pip requirement, or "none".
+# Overrides, one per component: a build key from compat/rocm.yaml, git+<repo>@<commit>, a wheel URL,
+# a pip requirement, or "none" (keep the base's, or leave it out).
 ARG SGLANG_ROUTER= PY_SPY= FLASK= PYYAML= MORI=
-SHELL ["/bin/bash", "-c"]
+SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
 ENV PIP_BREAK_SYSTEM_PACKAGES=1 \
     PYTHONPATH=$PYTHONPATH:/sgl-workspace/mori:/sgl-workspace/aiter:
 
-# Which build of each component: the release's defaults, the model's recipe, then the build arguments
-# above. Prints the selection, and whether a run has verified it (compat/rocm.yaml `verified`).
-COPY compat/rocm.yaml /mad/compat/rocm.yaml
-COPY scripts/sglang_disagg/models.yaml /mad/recipes.yaml
-COPY scripts/common/image/image.py /opt/mad/image.py
-RUN set -e; case "${MAD_SYSTEM_GPU_ARCHITECTURE}" in \
-      gfx950) base="${BASE_IMAGE_GFX950}" ;; *) base="${BASE_IMAGE_GFX942}" ;; esac; \
+# What to install: the release's defaults, the model's image: block, then the build arguments above,
+# as plain variables in /opt/mad/rocm.env (SGLANG_ROUTER_REQUIREMENT, MORI_REPO, MORI_COMMIT, ...).
+# The build prints them, and whether a run has verified this combination (compat/rocm.yaml `verified`).
+COPY compat/rocm.yaml /opt/mad/compat/rocm.yaml
+COPY scripts/sglang_disagg/models.yaml /opt/mad/models.yaml
+COPY scripts/common/rocm/rocm.py /opt/mad/rocm.py
+RUN case "$MAD_SYSTEM_GPU_ARCHITECTURE" in gfx950) base="$BASE_IMAGE_GFX950" ;; *) base="$BASE_IMAGE_GFX942" ;; esac; \
     python3 -c 'import yaml' 2>/dev/null || pip install -q --no-cache-dir --target /tmp/pyyaml pyyaml; \
-    PYTHONPATH=/tmp/pyyaml python3 /opt/mad/image.py select --framework sglang \
-      --matrix /mad/compat/rocm.yaml --recipes /mad/recipes.yaml --out /opt/mad/image \
-      --rocm "${ROCM}" --gfx "${MAD_SYSTEM_GPU_ARCHITECTURE}" --model "${MODEL}" --target "${TARGET}" \
-      --base "${base}" \
-      --named sglang-router,py-spy,flask,pyyaml,mori \
-      --set sglang-router="${SGLANG_ROUTER}" --set py-spy="${PY_SPY}" --set flask="${FLASK}" \
-      --set pyyaml="${PYYAML}" --set mori="${MORI}"; \
+    PYTHONPATH=/tmp/pyyaml python3 /opt/mad/rocm.py resolve --framework sglang \
+      --matrix /opt/mad/compat/rocm.yaml --recipes /opt/mad/models.yaml --out /opt/mad \
+      --rocm "$ROCM" --gfx "$MAD_SYSTEM_GPU_ARCHITECTURE" --model "$MODEL" --target "$TARGET" \
+      --base "$base" \
+      --set SGLANG_ROUTER="$SGLANG_ROUTER" --set PY_SPY="$PY_SPY" --set FLASK="$FLASK" \
+      --set PYYAML="$PYYAML" --set MORI="$MORI"; \
     rm -rf /tmp/pyyaml
 
 # ------------------------------------------------------------------------- disaggregated serving
 FROM sglang AS sglang-di
-RUN sed -i 's|http://|https://|g' /etc/apt/sources.list
-RUN apt-get update -y && apt-get install -y --no-install-recommends \
-      ca-certificates curl git jq wget libatomic1 libgomp1 \
+RUN sed -i 's|http://|https://|g' /etc/apt/sources.list; \
+    apt-get update -y; \
+    apt-get install -y --no-install-recommends ca-certificates curl git jq wget libatomic1 libgomp1 \
       ibverbs-utils libibverbs-dev openmpi-bin libopenmpi-dev libpci-dev libdw1 locales \
-      libgrpc-dev libgrpc++-dev libprotobuf-dev protobuf-compiler-grpc cmake \
-      $(cat /opt/mad/image/packages.txt)
-# The components, in build order. MoRI is built on gfx942 only; gfx950's base ships the MoRI it needs.
-RUN bash /opt/mad/image/install sglang-router
-RUN bash /opt/mad/image/install py-spy
-RUN bash /opt/mad/image/install flask
-RUN bash /opt/mad/image/install pyyaml
-RUN bash /opt/mad/image/install mori
-RUN bash /opt/mad/image/install --extras
+      libgrpc-dev libgrpc++-dev libprotobuf-dev protobuf-compiler-grpc cmake
+
+# The router and the launcher's runtime dependencies, at the versions the validated image has.
+RUN . /opt/mad/rocm.env; \
+    if [ -n "${SGLANG_ROUTER_URL:-${SGLANG_ROUTER_REQUIREMENT:-}}" ]; then pip install "${SGLANG_ROUTER_URL:-$SGLANG_ROUTER_REQUIREMENT}"; fi; \
+    if [ -n "${PY_SPY_URL:-${PY_SPY_REQUIREMENT:-}}" ]; then pip install "${PY_SPY_URL:-$PY_SPY_REQUIREMENT}"; fi; \
+    if [ -n "${FLASK_URL:-${FLASK_REQUIREMENT:-}}" ]; then pip install "${FLASK_URL:-$FLASK_REQUIREMENT}"; fi; \
+    if [ -n "${PYYAML_URL:-${PYYAML_REQUIREMENT:-}}" ]; then pip install "${PYYAML_URL:-$PYYAML_REQUIREMENT}"; fi
+
+# MoRI, editable in /sgl-workspace/mori (gfx942; gfx950's base ships the MoRI it needs).
+RUN . /opt/mad/rocm.env; \
+    if [ -z "${MORI_COMMIT:-}" ]; then echo "MoRI: the base's"; exit 0; fi; \
+    rm -rf /sgl-workspace/mori; \
+    git clone "$MORI_REPO" /sgl-workspace/mori && cd /sgl-workspace/mori; \
+    git checkout --detach "$MORI_COMMIT" || { git fetch -q origin "$MORI_COMMIT" && git checkout --detach FETCH_HEAD; }; \
+    git submodule update --init --recursive; \
+    pip install -r requirements-build.txt; \
+    pip install -e .
 RUN python3 -c 'import importlib.metadata as m, sglang, mori; print("sglang", m.version("sglang"))'
 
 # ---------------------------------------------------------------------------------- the image
 FROM ${TARGET}
-RUN bash /opt/mad/image/checks
-# What the image holds: /opt/mad/image.json (the selection, the versions installed, its features).
-RUN python3 /opt/mad/image.py record /opt/mad/image
+# The model's own checks (its image: block). /opt/mad/rocm.env stays in the image: what it was built
+# with, and whether that was verified.
+RUN cat /opt/mad/checks.sh; bash /opt/mad/checks.sh
 WORKDIR /sgl-workspace

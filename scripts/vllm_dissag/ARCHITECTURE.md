@@ -156,8 +156,8 @@ stateDiagram-v2
 > The connector copies them into each request, so DP ranks on child nodes take traffic with a stock
 > vllm-router. Needs vLLM with PR #65098 (nightly from 2026-11-15); older images cannot serve
 > child-node ranks, and a current router dispatches to them anyway, so the request hangs.
-> The launcher takes this layout when the image's record (`/opt/mad/image.json`) lists the feature
-> `moriio.config_peer_hosts`; `MORIIO_MULTINODE=1/0` forces it either way.
+> The launcher takes this layout when `MORIIO_MULTINODE=1` (the DeepSeek-V4 recipes set it in their
+> `env`; any recipe or run can).
 
 ---
 

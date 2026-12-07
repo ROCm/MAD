@@ -217,12 +217,13 @@ _has    "$Dh" "--headless" "DSV3 wideEP headless child -> --headless"
 _hasnot "$Dh" "--kv-transfer-config" "DSV3 wideEP headless child -> no --kv-transfer-config"
 
 echo ""
-echo "=== multi-node layout: DeepSeek-V4 (develop's), or any model on request ==="
+echo "=== multi-node layout: DeepSeek-V4 (its recipe sets MORIIO_MULTINODE=1), or any model on request ==="
 # Child ranks carry the connector with proxy_ip emptied (the prefill side handshakes with every
 # remote DP rank; an empty proxy_ip keeps them from registering with the router as workers).
 V4h="$(_argv_rank moriio 1 mori DeepSeek-V4-Flash-FP8 1 2 2)"
 _has    "$V4h" "--kv-transfer-config" "DSV4 wideEP headless child -> --kv-transfer-config"
 _has    "$V4h" '"proxy_ip":""' "DSV4 wideEP headless child -> proxy_ip emptied"
+_has    "$V4h" '"qp_per_transfer":4,"num_workers":4,"post_batch_size":-1' "DSV4 -> its recipe's transfer tuning (4 QPs, 4 workers, unbatched)"
 DhOn="$(_ARGV_EXTRA="MORIIO_MULTINODE=1" _argv_rank moriio 1 mori DeepSeek-V3 1 2 2)"
 _has    "$DhOn" '"proxy_ip":""' "MORIIO_MULTINODE=1 -> DSV3 child takes the multi-node layout"
 _has    "$(cat "$SLURM" "$DIR/node.sh" 2>/dev/null)" 'MORIIO_MULTINODE:+-e MORIIO_MULTINODE=' "the launcher forwards MORIIO_MULTINODE to the container"
@@ -580,7 +581,16 @@ _has "$T1" '"num_workers":4' "set: num_workers in kv_connector_extra_config"
 _has "$T1" '"post_batch_size":-1' "set: post_batch_size accepts -1"
 _has "$(_argv_tune 0 VLLM_MORIIO_QP_PER_TRANSFER=2)" '"qp_per_transfer":2' "set: prefill gets it too"
 _hasnot "$(cat "$DIR/connectors/moriio.env")" "VLLM_MORIIO_QP_PER_TRANSFER=" "moriio.env no longer sets a value the connector ignores"
-_hasnot "$(cat "$DIR/models.yaml")" "VLLM_MORIIO_" "no recipe sets the ignored VLLM_MORIIO_* tuning variables"
+# Only the DeepSeek-V4 recipes set them: their validated tuning (4 QPs, 4 workers, unbatched posts).
+# Every other recipe's runs were validated on the connector's defaults.
+_MORIIO_TUNED="$(python3 - "$DIR/models.yaml" <<'PY'
+import sys, yaml
+r = yaml.safe_load(open(sys.argv[1]))
+print(" ".join(sorted(m for m, v in r.items() if isinstance(v, dict)
+                      and any(k.startswith("VLLM_MORIIO_") for k in (v.get("env") or {})))))
+PY
+)"
+_has "[${_MORIIO_TUNED}]" "[DeepSeek-V4-Flash-FP8 DeepSeek-V4-Pro-FP8]" "only the DeepSeek-V4 recipes set the VLLM_MORIIO_* tuning (their validated values)"
 _has "$(cat "$DIR/run_xPyD_models.slurm" "$DIR/node.sh")" '${VLLM_MORIIO_POST_BATCH_SIZE:+-e VLLM_MORIIO_POST_BATCH_SIZE=' "slurm forwards VLLM_MORIIO_POST_BATCH_SIZE"
 
 echo ""
@@ -634,7 +644,7 @@ if [[ "$_bad_rc" != "0" ]]; then echo "  PASS  VLLM_MORIIO_NUM_WORKERS=four -> n
 else echo "  FAIL  VLLM_MORIIO_NUM_WORKERS=four -> exit 0"; fail=$((fail+1)); fi
 
 echo "=== moriio + wideEP 2P2D (multi-node layout, MORIIO_MULTINODE=1): peer hosts in kv_connector_extra_config ==="
-# The layout DeepSeek-V4 runs by default; other models opt in (their images may predate vLLM #65098).
+# The layout the DeepSeek-V4 recipes ask for; other models opt in (their images may predate vLLM #65098).
 P0="$(_ARGV_EXTRA=MORIIO_MULTINODE=1 _argv_node moriio 1 mori DeepSeek-V3 /m/DSV3 2 2 0)"
 P1="$(_ARGV_EXTRA=MORIIO_MULTINODE=1 _argv_node moriio 1 mori DeepSeek-V3 /m/DSV3 2 2 1)"
 D2="$(_ARGV_EXTRA=MORIIO_MULTINODE=1 _argv_node moriio 1 mori DeepSeek-V3 /m/DSV3 2 2 2)"

@@ -315,7 +315,7 @@ ENV ... \
     ...
 ```
 
-The selection step (`scripts/common/image/image.py`) stops the build when the value is empty.
+The build's first step (`scripts/common/rocm/rocm.py`) stops it when the value is empty.
 Everything architecture-specific in the build follows it: MoRI's JIT target, the vLLM compile,
 rocSHMEM and DeepEP. Build it through madengine with the architecture of the nodes it will run on:
 
@@ -692,7 +692,7 @@ Before you open a pull request:
 3. The Dockerfile is `docker/<name>.ubuntu.amd.Dockerfile`, starts with a `# CONTEXT` line, and
    is found for the card (only `<prefix>.Dockerfile` and `<prefix>.<os>.<vendor>.Dockerfile`
    match). A distributed-inference card builds `docker/vllm` or `docker/sglang`
-   instead, and `python3 scripts/common/image/image.py check` passes.
+   instead, and `python3 scripts/common/rocm/rocm.py check` passes.
 4. If the Dockerfile declares `ARG MAD_SYSTEM_GPU_ARCHITECTURE` with no default, you built it with
    the argument set.
 5. The script prints `performance: <number> <metric>`, or writes the `multiple_results` CSV with

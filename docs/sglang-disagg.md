@@ -97,7 +97,7 @@ docker build -f docker/sglang.ubuntu.amd.Dockerfile -t sglang_disagg_pd_image \
 For example, `--build-arg MORI=none` skips MoRI (for Mooncake KV transfer only), and
 `--build-arg MORI=git+https://github.com/ROCm/mori.git@<sha>` builds another MoRI commit. The
 build prints what it selected, and `NOT VERIFIED` when no run in `compat/rocm.yaml` `verified`
-covers it (it still builds). The image records itself in `/opt/mad/image.json`.
+covers it (it still builds). `/opt/mad/rocm.env` in the image records what it was built with.
 
 Through madengine, pass the same arguments as `docker_build_arg` in `--additional-context`.
 The older `docker/sglang_disagg_inference.ubuntu.amd.Dockerfile` is kept for building by hand;
