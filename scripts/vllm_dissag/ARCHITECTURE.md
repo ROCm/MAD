@@ -156,6 +156,8 @@ stateDiagram-v2
 > The connector copies them into each request, so DP ranks on child nodes take traffic with a stock
 > vllm-router. Needs vLLM with PR #65098 (nightly from 2026-11-15); older images cannot serve
 > child-node ranks, and a current router dispatches to them anyway, so the request hangs.
+> The launcher takes this layout when the image's record (`/opt/mad/image.json`) lists the feature
+> `moriio.config_peer_hosts`; `MORIIO_MULTINODE=1/0` forces it either way.
 
 ---
 
@@ -294,9 +296,17 @@ Reference standalone launcher: the Kimi-K3 disagg recipe in PR#241 (out of tree;
 
 ### Docker image
 
-Every Kimi-K3 card (MI300X and MI355X, disagg and colocated) builds one in-tree
-`docker/vllm_kimi_k3.ubuntu.amd.Dockerfile`, a K3-pinned sibling of the generalized
-`docker/vllm_disagg_inference.ubuntu.amd.Dockerfile`: vLLM fork `862bfd8`
-(`kimi-k3-wideep-disagg-fullsource-v3`), MoRI v1.2.2, AITER 68e42f5f from source, the
-DP-rank vllm-router, built for `MAD_SYSTEM_GPU_ARCHITECTURE`. Operators building by hand
-tag it themselves and pass `DOCKER_IMAGE_NAME` to slurm.
+Every Kimi-K3 card (MI300X and MI355X, disagg and colocated) builds the vLLM framework
+Dockerfile `docker/vllm.ubuntu.amd.Dockerfile`, target `vllm-di`, with `MODEL` set to the card's
+model, built for `MAD_SYSTEM_GPU_ARCHITECTURE`. The recipes' `image:` block (`_kimi_k3_image` in
+`models.yaml`) overrides the release's builds in `compat/rocm.yaml`: vLLM fork `862bfd8c`
+(`kimi-k3-wideep-disagg-fullsource-v3`), MoRI v1.2.2 (`fe12a11a`), AITER 68e42f5f from source,
+FlyDSL 0.2.4; the DP-rank vllm-router is the release's. Operators building by hand
+tag it themselves and pass `DOCKER_IMAGE_NAME` to slurm:
+
+```bash
+docker build -f docker/vllm.ubuntu.amd.Dockerfile -t <tag> \
+  --build-arg TARGET=vllm-di --build-arg MODEL=Kimi-K3 --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
+```
+
+See [docs/images.md](../../docs/images.md).

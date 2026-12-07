@@ -182,7 +182,15 @@ class TheCheck(TempDir):
 
     def test_a_model_with_an_image_must_be_named(self):
         p = self.problems(env_vars={"MODEL_NAME": "Kimi-K3"})
-        self.assertTrue(any("set docker_build_arg MODEL=Kimi-K3" in x for x in p), p)
+        self.assertTrue(any("set docker_build_arg MODEL to Kimi-K3" in x for x in p), p)
+
+    def test_recipes_sharing_one_image_block_share_one_model(self):
+        self.assertEqual(self.problems(env_vars={"MODEL_NAME": "Kimi-K3-MXFP4"},
+                                       docker_build_arg={"TARGET": "vllm-di", "MODEL": "Kimi-K3"}), [])
+        p = self.problems(env_vars={"MODEL_NAME": "Kimi-K3-MXFP4"},
+                          docker_build_arg={"TARGET": "vllm-di", "MODEL": "GLM-5.1-FP8",
+                                            "BASE_IMAGE": VLLM["GLM-5.1-FP8"]["image"]["base"]})
+        self.assertTrue(any("set docker_build_arg MODEL to Kimi-K3" in x for x in p), p)
 
     def test_a_model_with_its_own_base_must_pass_it(self):
         p = self.problems(env_vars={"MODEL_NAME": "GLM-5.1-FP8"},

@@ -38,7 +38,7 @@ For the concepts used here (launcher, prefill and decode, connector, wideEP) see
 | Connector env files | `scripts/vllm_dissag/connectors/*.env` | Platform env each connector must have at container start | `scripts/vllm_dissag/run_xPyD_models.slurm` | Before `docker run`, forwarded with `-e` |
 | Recipe | `scripts/vllm_dissag/models.yaml`, `scripts/sglang_disagg/models.yaml` | Serve flags per role and mode, per-model env | The launcher (its `env:` block, over site and connector defaults) and the in-container launcher | In the batch script and in the job |
 | Connector and launcher defaults | `connectors/moriio.sh`, `connectors/rixl.sh`, `scripts/sglang_disagg/mori_ep_env.sh` with `scripts/sglang_disagg/connectors/mori.env` | `${VAR:-default}` fallbacks | The in-container launcher | In the job |
-| Image | `docker/*.Dockerfile` | Build-time pins, cache locations | `docker build` | At build |
+| Image | `docker/<framework>.ubuntu.amd.Dockerfile`, `compat/rocm.yaml`, a recipe's `image:` block (see [images.md](images.md)) | Build-time pins, cache locations | `docker build` | At build |
 
 Everything that reaches a serving process ends up as an environment variable or a serve flag.
 The environment is the only thing that crosses both the container boundary and the choice of
@@ -57,7 +57,9 @@ Example, from [`scripts/vllm_dissag/models.json`](../scripts/vllm_dissag/models.
 ```json
 {
   "name": "pyt_vllm_disagg_mori_kimi-k3",
-  "dockerfile": "../../docker/vllm_kimi_k3",
+  "dockerfile": "../../docker/vllm",
+  "dockercontext": ".",
+  "docker_build_arg": { "TARGET": "vllm-di", "MODEL": "Kimi-K3" },
   "scripts": "run_xPyD_models.slurm",
   "multiple_results": "perf_Kimi-K3.csv",
   "tags": ["pyt", "vllm", "vllm_disagg", "mori_ep", "inference"],
@@ -82,14 +84,15 @@ Example, from [`scripts/vllm_dissag/models.json`](../scripts/vllm_dissag/models.
 
 | Field | What it holds | Who reads it |
 |---|---|---|
-| `dockerfile` | The Dockerfile prefix. `../../docker/vllm_kimi_k3` means `docker/vllm_kimi_k3.ubuntu.amd.Dockerfile`. | madengine build |
+| `dockerfile` | The Dockerfile prefix. `../../docker/vllm` means `docker/vllm.ubuntu.amd.Dockerfile`. | madengine build |
+| `dockercontext` | The build context. `.` (the repository root), because the framework Dockerfiles copy `compat/rocm.yaml` and the recipes. | madengine build |
 | `scripts` | The launcher, relative to the card's directory. | madengine; you under `sbatch` |
 | `env_vars` | The launcher's contract: model name, topology, benchmark selection, model properties such as `REQUIRE_LOCAL_WEIGHTS`. | madengine exports them into the generated batch script; under plain `sbatch` you export them yourself |
 | `slurm` | Allocation for this card: `nodes`, `gpus_per_node`, `time`. madengine copies `partition`, `nodes`, `gpus_per_node`, `time`, `exclusive`, `reservation`, `output_dir` and `nodelist` from it, but only for keys you did not set in `--additional-context`. | madengine |
 | `distributed` | `launcher` (`slurm_multi` for every multinode card here) and `nnodes`. `slurm_multi` means the card's own script manages its per-node containers. | madengine |
 | `args` | Arguments. madengine passes them to the launcher script, not to `sbatch`. See the note below. | madengine; you |
 | `skip_gpu_arch` | GPU architectures the card must not run on. madengine enforces it before submission. | madengine |
-| `docker_build_arg` | Build arguments for this card's image. The additional context overrides the card for the same key. | madengine build |
+| `docker_build_arg` | Build arguments for this card's image: `TARGET` (`vllm-di`, `sglang-di`), and `MODEL` when the model's recipe has an `image:` block. The additional context overrides the card for the same key. See [images.md](images.md). | madengine build |
 | `timeout` | madengine's per-model timeout in seconds. `0` or `-1` means no timeout. | madengine |
 | `multiple_results` | The CSV name the launcher publishes for madengine. | madengine |
 
@@ -678,11 +681,13 @@ Where each of these values comes from when you do not pass it is in the
 
 ## 8. `MAD_SYSTEM_GPU_ARCHITECTURE` for images built per GPU
 
-Some Dockerfiles compile for exactly one GPU and have no default. The Kimi-K3 image,
-[`docker/vllm_kimi_k3.ubuntu.amd.Dockerfile`](../docker/vllm_kimi_k3.ubuntu.amd.Dockerfile),
-declares `ARG MAD_SYSTEM_GPU_ARCHITECTURE` and refuses anything but `gfx942` or `gfx950`. MoRI's
-JIT target, the vLLM compile, and (with `WITH_NIXL=1`) rocSHMEM and DeepEP follow it. An image
-built for the wrong arch fails at run time, so the build refuses to guess.
+Some Dockerfiles compile for exactly one GPU and have no default. The framework Dockerfiles,
+[`docker/vllm.ubuntu.amd.Dockerfile`](../docker/vllm.ubuntu.amd.Dockerfile) and
+[`docker/sglang.ubuntu.amd.Dockerfile`](../docker/sglang.ubuntu.amd.Dockerfile), declare
+`ARG MAD_SYSTEM_GPU_ARCHITECTURE` with no default, and the build stops without it. In the vLLM
+image MoRI's JIT target, the vLLM compile, rocSHMEM and DeepEP follow it; the SGLang image picks
+its base by it. An image built for the wrong arch fails at run time, so the build refuses to guess.
+See [images.md](images.md).
 
 Where the value comes from:
 
@@ -700,8 +705,8 @@ madengine build --tags pyt_vllm_disagg_mori_kimi-k3 --registry <your-registry> \
 - By hand:
 
 ```bash
-docker build -f docker/vllm_kimi_k3.ubuntu.amd.Dockerfile \
-  --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 -t <registry>/vllm-kimi-k3:gfx942 .
+docker build -f docker/vllm.ubuntu.amd.Dockerfile -t <registry>/vllm-kimi-k3:gfx942 \
+  --build-arg TARGET=vllm-di --build-arg MODEL=Kimi-K3 --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
 ```
 
 Runtime differences between the arches (AITER MLA on gfx950 only, the int4 MoE requant on gfx942)
@@ -865,7 +870,7 @@ written as `<set>`.
 | Log location | `LOG_PATH` | |
 | Benchmark knobs | Card or `--additional-context` `env_vars`: `BENCHMARK_SCRIPT`, `BENCHMARK_COMBINATIONS`, `BENCHMARK_CON`, `BENCHMARK_ITR`, `NIAH_WORDS`, `DURATION`, `AGENTIC_*` | Or `benchmark:` in `mad-config.yaml` |
 | Image | `--use-image` on `madengine build`, or `MAD_CONTAINER_IMAGE`; plain `sbatch`: `DOCKER_IMAGE_NAME` | The card's `dockerfile` for what madengine builds |
-| Image base or build pins | `docker_build_arg` in the card or the additional context | e.g. `BASE_DOCKER`, `WITH_NIXL` |
+| Image base or build pins | The model's `image:` block in `models.yaml`; for one build, `docker_build_arg` in the card or the additional context | e.g. `BASE_IMAGE`, `MODEL`, a component such as `AITER` ([images.md](images.md)) |
 | GPU arch for a build | `docker_build_arg.MAD_SYSTEM_GPU_ARCHITECTURE` | `--build-arg` by hand |
 | GPU arch check | `GPU_ARCHS` in the recipe; card `skip_gpu_arch`; `GPU_ARCH_CHECK=0` to bypass | |
 | One-off override for a single run | `--additional-context '{"env_vars": {...}, "slurm": {...}}'`; plain `sbatch`: `export` before `sbatch` | Only forwarded names reach the container |

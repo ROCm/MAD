@@ -370,11 +370,16 @@ def check(matrix, root=MAD):
             problems.append(f"{where}: needs \"dockercontext\": \".\" (the build reads compat/ and the recipes)")
         if args.get("TARGET") not in TARGETS[fw]:
             problems.append(f"{where}: docker_build_arg TARGET must be one of {', '.join(TARGETS[fw])}")
+        # MODEL names the recipe whose `image:` block the card's image uses: its own, or one with the
+        # same block (the Kimi-K3 recipes share one image, so their cards share one MODEL and one image).
         name = (card.get("env_vars") or {}).get("MODEL_NAME")
-        has_image = bool(model_image(recipes[fw], name)) if name in recipes[fw] else False
-        if has_image and args.get("MODEL") != name:
-            problems.append(f"{where}: {name}'s recipe overrides the image; set docker_build_arg MODEL={name}")
+        own = model_image(recipes[fw], name) if name in recipes[fw] else {}
         model = args.get("MODEL")
+        if own and (model not in recipes[fw] or model_image(recipes[fw], model) != own):
+            same = sorted(m for m, r in recipes[fw].items() if not m.startswith("_") and isinstance(r, dict)
+                          and r.get("image") == own)
+            problems.append(f"{where}: {name}'s recipe overrides the image; set docker_build_arg MODEL to "
+                            f"{same[0]} (the recipe with that image block)")
         try:
             img = model_image(recipes[fw], model)
             fwd = defaults(matrix, fw, args.get("ROCM", "7.2"))

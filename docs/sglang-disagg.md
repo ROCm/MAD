@@ -55,51 +55,53 @@ the valid ones:
 
 ## Building the image
 
-The Dockerfile is [`docker/sglang_disagg_inference.ubuntu.amd.Dockerfile`](../docker/sglang_disagg_inference.ubuntu.amd.Dockerfile).
-It picks its stack from `MAD_SYSTEM_GPU_ARCHITECTURE`, which madengine passes:
+The Dockerfile is [`docker/sglang.ubuntu.amd.Dockerfile`](../docker/sglang.ubuntu.amd.Dockerfile).
+Every card builds its `sglang-di` target (`"dockerfile": "../../docker/sglang"`,
+`"dockercontext": "."`, `docker_build_arg` `{"TARGET": "sglang-di"}`). The `sglang` target is
+single-node serving; `sglang-di` adds the router, the launcher's runtime dependencies and MoRI.
+What goes in comes from `compat/rocm.yaml` (release 7.2, framework `sglang`); how it works is in
+[images.md](images.md).
+
+`MAD_SYSTEM_GPU_ARCHITECTURE` is required (madengine passes it). It picks the base:
 
 | Architecture | Base image | MoRI |
 |---|---|---|
-| `gfx942` (MI300X), the default | `lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x` | built at `MORI_COMMIT` |
+| `gfx942` (MI300X) | `lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x` | built at `158c7e83` |
 | `gfx950` (MI355X) | `rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924` (sglang 0.5.20) | the base image's, v1.2.3 |
 
 MoRI before v1.2.2 registers GPU memory with `ibv_reg_mr` only, which fails (`errno 22`) on nodes
 without a GPU peer-memory module, for example MI355X with AMD AINIC NICs. v1.2.3 falls back to
 dma-buf. The launchers adapt the recipes' flags to sglang 0.5.20 (`sglang_compat.sh`).
 
+From the MAD root:
+
 ```bash
-cd MAD/docker
-docker build -t sglang_disagg_pd_image -f sglang_disagg_inference.ubuntu.amd.Dockerfile .
+# MI300X (gfx942): sglang 0.5.12, MoRI built at 158c7e83
+docker build -f docker/sglang.ubuntu.amd.Dockerfile -t sglang_disagg_pd_image \
+  --build-arg TARGET=sglang-di --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
+
+# MI355X (gfx950): sglang 0.5.20 with its own MoRI
+docker build -f docker/sglang.ubuntu.amd.Dockerfile -t sglang_disagg_pd_image \
+  --build-arg TARGET=sglang-di --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx950 .
 ```
 
 ### Build arguments
 
 | Arg | Default | Description |
 |---|---|---|
-| `MAD_SYSTEM_GPU_ARCHITECTURE` | `gfx942` | Selects the stack (table above). |
-| `INSTALL_MORI` | `auto` | `1` builds and installs MoRI at `MORI_COMMIT`; `0` keeps the base image's MoRI. `auto`: `1` on gfx942, `0` elsewhere. |
-| `MORI_COMMIT` | `158c7e8335a0b19b3f1f422ff134d7869252135e` | MoRI commit to check out and install when MoRI is installed. |
-| `BASE_DOCKER` | `lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x` | Base SGLang ROCm image on gfx942. |
-| `BASE_DOCKER_GFX950` | `rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924` | Base SGLang ROCm image on gfx950. |
-| `GPU_ARCH` | `gfx942` | Target AMD GPU architecture. |
+| `MAD_SYSTEM_GPU_ARCHITECTURE` | none, required | Selects the base and the GPU (table above). |
+| `TARGET` | `sglang` | `sglang` (single node) or `sglang-di` (what the cards build). |
+| `MODEL` | empty | A recipe in `scripts/sglang_disagg/models.yaml` whose `image:` block changes the image. |
+| `SGLANG_ROUTER`, `PY_SPY`, `FLASK`, `PYYAML`, `MORI` | the release's | Override one component: a build key from `compat/rocm.yaml`, a wheel URL, `git+<repo>@<commit>`, a pip requirement, or `none`. |
 
-Examples:
-
-```bash
-# Default build (gfx942): sglang 0.5.12, MoRI pinned at MORI_COMMIT
-docker build -t sglang_disagg_pd_image -f sglang_disagg_inference.ubuntu.amd.Dockerfile .
-
-# MI355X (gfx950): sglang 0.5.20 with its own MoRI
-docker build --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx950 -t sglang_disagg_pd_image -f sglang_disagg_inference.ubuntu.amd.Dockerfile .
-
-# Skip MoRI (for example when using Mooncake KV transfer only)
-docker build --build-arg INSTALL_MORI=0 -t sglang_disagg_pd_image -f sglang_disagg_inference.ubuntu.amd.Dockerfile .
-
-# Pin a different MoRI commit
-docker build --build-arg MORI_COMMIT=<sha> -t sglang_disagg_pd_image -f sglang_disagg_inference.ubuntu.amd.Dockerfile .
-```
+For example, `--build-arg MORI=none` skips MoRI (for Mooncake KV transfer only), and
+`--build-arg MORI=git+https://github.com/ROCm/mori.git@<sha>` builds another MoRI commit. The
+build prints what it selected, and `NOT VERIFIED` when no run in `compat/rocm.yaml` `verified`
+covers it (it still builds). The image records itself in `/opt/mad/image.json`.
 
 Through madengine, pass the same arguments as `docker_build_arg` in `--additional-context`.
+The older `docker/sglang_disagg_inference.ubuntu.amd.Dockerfile` is kept for building by hand;
+the cards build the framework Dockerfile.
 
 The launcher expects `py-spy`, `flask` and `pyyaml` in the image. It installs any that is missing,
 so an image supplied through `DOCKER_IMAGE_NAME` still works, but a MAD-built image does no work
@@ -452,7 +454,8 @@ caught at once, not after `ROUTER_READY_TIMEOUT_SECONDS`.
 ## Model cards
 
 [`models.json`](../scripts/sglang_disagg/models.json) has one card per backend, mode and model.
-Every card uses `docker/sglang_disagg_inference`, launcher `run_xPyD_models.slurm`,
+Every card builds `docker/sglang.ubuntu.amd.Dockerfile` target `sglang-di`
+(`"dockerfile": "../../docker/sglang"`), launcher `run_xPyD_models.slurm`,
 `distributed.launcher: slurm_multi` with `nnodes: 2`, `slurm: {nodes: 2, gpus_per_node: 8, time: 24:00:00}`,
 `args: "-N 2 -n 2"`, and `env_vars` with `xP=1`, `yD=1`.
 

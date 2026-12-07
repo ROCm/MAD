@@ -73,24 +73,36 @@ launcher applies no recipe `env:` block (SGLang recipes have none); its containe
 
 ## How an image is built
 
-Each distributed-inference image is a self-contained Dockerfile under `docker/`, which the card
-names (`"dockerfile": "../../docker/<prefix>"`) and madengine (or plain `docker build`) builds:
+Each distributed-inference card builds one Dockerfile per framework, from the MAD root
+(`"dockercontext": "."`). The target and, where needed, the model are build arguments in the card's
+`docker_build_arg`:
 
-| Dockerfile | Used by |
-|---|---|
-| `docker/vllm_disagg_inference.ubuntu.amd.Dockerfile` | The vLLM disaggregated cards except GLM-5.1 and Kimi-K3 |
-| `docker/vllm_disagg_inference.glmv5.1.ubuntu.amd.Dockerfile` | The GLM-5.1 cards |
-| `docker/vllm_kimi_k3.ubuntu.amd.Dockerfile` | Every Kimi-K3 vLLM multinode card, disaggregated and colocated |
-| `docker/sglang_disagg_inference.ubuntu.amd.Dockerfile` | The SGLang disaggregated cards |
+| Dockerfile | Card fields | Used by |
+|---|---|---|
+| `docker/vllm.ubuntu.amd.Dockerfile` | `"dockerfile": "../../docker/vllm"`, `TARGET=vllm-di` | The vLLM disaggregated cards and the Kimi-K3 vLLM multinode cards |
+| `docker/sglang.ubuntu.amd.Dockerfile` | `"dockerfile": "../../docker/sglang"`, `TARGET=sglang-di` | The SGLang disaggregated cards |
 
-Each pins its sources by commit on a base image. Build by hand, from the MAD root:
+What goes in comes from `compat/rocm.yaml` (the release's defaults per framework), then the
+model's `image:` block in `models.yaml` (Kimi-K3 and GLM-5.1 cards set `MODEL`; GLM-5.1 also sets
+`BASE_IMAGE`), then any per-component build argument. The GPU is the build argument
+`MAD_SYSTEM_GPU_ARCHITECTURE` (required). Build through madengine or by hand, from the MAD root:
 
 ```bash
 madengine build --tags <card> --additional-context '{"docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"}}'
+
+docker build -f docker/vllm.ubuntu.amd.Dockerfile -t <tag> \
+  --build-arg TARGET=vllm-di --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
 ```
 
+The image records what it holds, and its features, in `/opt/mad/image.json`. The launch scripts
+read features from it instead of model names; for example the MoRI-IO connector uses the
+multi-node peer-host layout when the image has `moriio.config_peer_hosts` (`MORIIO_MULTINODE=1/0`
+overrides). The older per-model Dockerfiles (`docker/vllm_disagg_inference.ubuntu.amd.Dockerfile`
+and its siblings) are kept for building by hand; the cards build the framework Dockerfile.
+The full explanation is in [images.md](images.md).
+
 The image carries no recipe, tuning or platform environment: those are applied at launch from
-`models.yaml` and the connector `.env` files. Per-image build arguments and pins are described in
+`models.yaml` and the connector `.env` files. Per-model builds and pins are described in
 [vllm-disagg.md](vllm-disagg.md#building-the-docker-image), [sglang-disagg.md](sglang-disagg.md#building-the-image)
 and [kimi-k3.md](kimi-k3.md#the-image).
 

@@ -812,7 +812,7 @@
         "dockercontext": ".",
         "docker_build_arg": {
             "TARGET": "vllm-di",
-            "MODEL": "Kimi-K3-MXFP4"
+            "MODEL": "Kimi-K3"
         },
         "scripts": "run_xPyD_models.slurm",
         "data": "huggingface",
@@ -859,7 +859,7 @@
         "dockercontext": ".",
         "docker_build_arg": {
             "TARGET": "vllm-di",
-            "MODEL": "Kimi-K3-MXFP4-MI355X"
+            "MODEL": "Kimi-K3"
         },
         "scripts": "run_xPyD_models.slurm",
         "data": "huggingface",

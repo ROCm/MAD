@@ -29,6 +29,7 @@ learning path and stop when you have what you need.
 | Run a multinode card on a SLURM cluster | [Running multinode workloads](multinode-running.md) |
 | Run a multinode card on Kubernetes | [Running on Kubernetes](multinode-kubernetes.md) |
 | Change a setting and know which layer wins | [Configuration](configuration.md) |
+| Build a vLLM or SGLang image, or change what one holds | [Images](images.md) |
 | Read or compare benchmark results | [Benchmarks and results](benchmarks-and-results.md) |
 | Look up every knob of one launcher or one model | [vLLM disaggregated](vllm-disagg.md), [SGLang disaggregated](sglang-disagg.md), [Kimi-K3](kimi-k3.md) |
 
@@ -65,6 +66,7 @@ learning path and stop when you have what you need.
 | [multinode-architecture.md](multinode-architecture.md) | The code a multinode run goes through, layer by layer (launcher, configuration layers, topology, node selection, dispatcher, `node.sh`, container, verdict) and how an image is built, with the file behind each step. |
 | [multinode-running.md](multinode-running.md) | Running a multinode card through madengine, `sbatch` or `salloc`; logs, results, failure modes, troubleshooting and offline checks. |
 | [multinode-kubernetes.md](multinode-kubernetes.md) | Running the same cards on Kubernetes, standalone (`scripts/common/k8s/submit.py`) or through madengine: how a card maps onto pods, what the cluster must provide (GPUs, storage, RDMA), the shared configuration file, results and troubleshooting. |
+| [images.md](images.md) | How the vLLM and SGLang images are built: one Dockerfile per framework (`docker/vllm`, `docker/sglang`), `compat/rocm.yaml` releases and builds, a model's `image:` block, build arguments, `/opt/mad/image.json`, and worked exercises. |
 | [configuration.md](configuration.md) | Every configuration layer and its precedence, `models.yaml` recipes, connector environment, `cluster.sh`, madengine presets and `--additional-context` keys, `mad-config.yaml`. |
 | [benchmarks-and-results.md](benchmarks-and-results.md) | Throughput sweep, NIAH, agentic replay, the `perf.csv` schema and status semantics. |
 | [vllm-disagg.md](vllm-disagg.md) | Full reference for [`scripts/vllm_dissag`](../scripts/vllm_dissag). |
