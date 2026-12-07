@@ -1,6 +1,0 @@
-# The vLLM DI stack of each GPU, for a card that runs on either: on gfx942 the validated mori121
-# stack (what the DeepSeek-V3 and Llama cards run), on gfx950 the Kimi-K3 stack (the builds the
-# gfx950 vLLM is validated with). No builds of its own.
-gpu_stacks:
-  gfx942: vllm-mori121
-  gfx950: vllm-kimi-k3

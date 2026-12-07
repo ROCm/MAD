@@ -54,6 +54,16 @@ releases:
           rixl: f33a5599@di
           rocshmem: 9c43b232@di
           deepep: 0f63d3e9@di-cx7
+        # On gfx950 the release builds what its vLLM is validated with there (the Kimi-K3 builds); the
+        # gfx942 builds above are not validated on gfx950.
+        gfx950:
+          components:
+            mori: fe12a11a@di
+            amd-aiter: 68e42f5f@di
+            flydsl: 0.2.4@di
+            vllm: 862bfd8c@k3
+          pip_constraints: ["setuptools<80"]
+          build_env: {NVCC_THREADS: "8"}
       sglang:
         base:
           gfx942: lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a
@@ -548,11 +558,12 @@ components:
 
 # What an engine build supports per target: weight, activation and KV-cache formats, where
 # weights can live, and conversions it performs (a format the target cannot compute on,
-# requantized to one it can). Keyed <engine>@<image> (the image's named spec). A build in
+# requantized to one it can). Keyed <engine>@<image> (the image's name: <framework>-<rocm> for a release's
+# default image, or the model whose image: block it is). A build in
 # components may state the same on itself (capabilities:), when the engine is a build of the matrix;
 # recipe.py then names it <engine>@<image> for a named spec selecting it, else <engine>=<key>.
 kernels:
-  sglang@sglang-disagg:
+  sglang@sglang-7.2:
     gfx942:
       weights: [bf16, fp8_e4m3fnuz]
       activations: [bf16, fp8_e4m3fnuz]

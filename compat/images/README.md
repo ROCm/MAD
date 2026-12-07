@@ -14,10 +14,12 @@ other builds on one GPU (`variants.<arch>`), extend another spec (`extends: ${im
 put files from `docker/` into the image (`copy`), and run checks after its components
 (`finish`). Its components are builds authorized in `compat/rocm.yaml`.
 
-No MAD image is a named spec today. MAD's distributed-inference images are **stacks**, one file
-each in [`compat/stacks/`](../stacks/README.md), built with the generic
-`docker/mad_stack.ubuntu.amd.Dockerfile` and no madengine ([docs/stacks.md](../../docs/stacks.md)).
+No MAD image is a named spec today. MAD's distributed-inference images are **framework images**:
+one Dockerfile per framework (`docker/vllm.ubuntu.amd.Dockerfile`,
+`docker/sglang.ubuntu.amd.Dockerfile`), the release's builds from `compat/rocm.yaml` `releases`, and
+a model's `image:` block in its recipe, built with plain `docker build` or madengine
+([docs/images.md](../../docs/images.md)).
 
-A build can generalize an image into this form: `madengine build --emit-config DIR` places the
-image under the stack it is closest to (`extends` and only what differs) -- see
+`madengine build --emit-config DIR` can generalize a hand-built image into this spec form; MAD does
+not use that output until madengine writes framework-image build arguments -- see
 [docs/context_as_code_developer_guide.md](../../docs/context_as_code_developer_guide.md#from-a-build-to-the-matrix).

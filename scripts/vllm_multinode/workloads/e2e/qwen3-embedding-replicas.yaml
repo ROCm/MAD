@@ -4,4 +4,4 @@
 version: 2
 defaults: [../../../common/workloads/base.yaml, ../../../common/workloads/serve/replicas.yaml, ../../../common/workloads/bench/embeddings.yaml]
 model:
-  env: {MAD_STACK: vllm-per-gpu, MODEL_NAME: Qwen3-Embedding-8B, COLOCATED_EXTRA_ARGS: "--runner pooling"}
+  env: {MODEL_NAME: Qwen3-Embedding-8B, COLOCATED_EXTRA_ARGS: "--runner pooling"}

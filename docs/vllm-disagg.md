@@ -194,7 +194,7 @@ use `NIAH_WORDS=10000,50000,100000,200000`, declare `multiple_results`
 ## Kimi-K3 notes
 
 **Docker image.** Every Kimi-K3 card builds `docker/vllm.ubuntu.amd.Dockerfile`, target
-`vllm-di`, with `MODEL` set to the card's model, for the GPU given as
+`vllm-di`, with `MODEL=Kimi-K3` (the block every Kimi-K3 recipe shares), for the GPU given as
 `MAD_SYSTEM_GPU_ARCHITECTURE` (gfx942 or gfx950; madengine and the MAD CI pipeline pass it).
 What differs from the release's vLLM image comes from the recipes' `image:` block
 (`_kimi_k3_image` in `models.yaml`): vLLM fork `862bfd8c`, MoRI `fe12a11a`, AITER `68e42f5f`
@@ -261,7 +261,9 @@ The full list, including Docker on the compute nodes and the wall-time check, is
 No public prebuilt image ships. Build your own from `docker/vllm.ubuntu.amd.Dockerfile`,
 target `vllm-di`: MoRI, AITER, FlyDSL, vLLM, vllm-router, UCX, RIXL, rocSHMEM and DeepEP on
 an open ROCm CI base, at the builds `compat/rocm.yaml` lists for ROCm 7.2.
-`MAD_SYSTEM_GPU_ARCHITECTURE` is required. From the MAD root:
+`MAD_SYSTEM_GPU_ARCHITECTURE` is required. Built for gfx950, the release's `gfx950:` block
+replaces MoRI, AITER, FlyDSL and vLLM with the Kimi-K3 builds, the ones its vLLM is validated
+with there. From the MAD root:
 
 ```bash
 docker build -f docker/vllm.ubuntu.amd.Dockerfile -t <your-registry>/vllm-disagg:local \
@@ -269,8 +271,10 @@ docker build -f docker/vllm.ubuntu.amd.Dockerfile -t <your-registry>/vllm-disagg
 ```
 
 That image serves every connector (moriio TP and wideEP, rixl NIXL TP, DeepEP wideEP) for
-every model in the table above except `GLM-5.1-FP8` and the Kimi-K3 models. Those have an
-`image:` block in `models.yaml`; name that recipe with `--build-arg MODEL=` (`GLM-5.1-FP8`, or `Kimi-K3` for every Kimi-K3 model, which share one image):
+every model in the table above except `GLM-5.1-FP8` and the Kimi-K3 models, and the
+DeepSeek-V4 recipes. Those have an `image:` block in `models.yaml`; name that recipe with
+`--build-arg MODEL=` (`GLM-5.1-FP8`; `Kimi-K3` for every Kimi-K3 model, which share one image;
+`DeepSeek-V4-Flash-FP8` for Flash and Pro, which share one too):
 
 ```bash
 # Kimi-K3 (the Kimi-K3-MXFP4 recipes share its image: block)
@@ -282,13 +286,22 @@ docker build -f docker/vllm.ubuntu.amd.Dockerfile -t <your-registry>/vllm-disagg
   --build-arg TARGET=vllm-di --build-arg MODEL=GLM-5.1-FP8 \
   --build-arg BASE_IMAGE=<GLM-5.1-FP8 image.base in models.yaml> \
   --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
+
+# DeepSeek-V4 (Flash and Pro): its own base too, the upstream vLLM ROCm 7.2 nightly
+docker build -f docker/vllm.ubuntu.amd.Dockerfile -t <your-registry>/vllm-disagg:dsv4 \
+  --build-arg TARGET=vllm-di --build-arg MODEL=DeepSeek-V4-Flash-FP8 \
+  --build-arg BASE_IMAGE=<DeepSeek-V4-Flash-FP8 image.base in models.yaml> \
+  --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
 ```
 
 GLM-5.1's vLLM, AITER and MoRI builds differ from the release's, and its block leaves out
 UCX, RIXL, rocSHMEM and DeepEP (`null`): MoRI-EP is all it uses. Its vLLM build is a hard
 requirement, not a preference: MAD ships no runtime patchers, so every GLM DSA fix has to be
-in the source of that image. For a future model that needs other builds, give its recipe an
-`image:` block with only what differs; do not add a Dockerfile.
+in the source of that image. DeepSeek-V4's block builds nothing over its base but
+vllm-router `37b37a43@dsv4` and the DeepSeek-V4 fixes baked into the installed vLLM
+(`vllm-dsv4-patches`); MoRI, AITER, vLLM and the transports come from the base (`null`). For a
+future model that needs other builds, give its recipe an `image:` block with only what differs;
+do not add a Dockerfile.
 
 The build prints what it selected and says `NOT VERIFIED` when no run in `compat/rocm.yaml`
 `verified` covers it (it still builds). The image records itself in `/opt/mad/image.json`.
@@ -534,7 +547,7 @@ the node.
 
 **`ROUTER_BINARY`** (both connectors) is the path to the `vllm-router` binary. Images
 that bake the router ship it on `PATH`, so this can be left unset. Runtime-only images
-that do not ship a router (for example the mori121 MoRI-EP image) need
+that do not ship a router (for example the single-node `vllm` target, which has no router) need
 `ROUTER_BINARY=<path>`, pointing at a built `vllm-router` on a shared mount. If it is
 unset and none is on `PATH`, the launcher aborts with a clear error.
 
@@ -719,8 +732,8 @@ The launcher assembles correct argv for all four combinations (checked offline i
 
 | Combo | Live-validated | Image requirement |
 |---|---|---|
-| moriio + TP | yes | MoRI (mori121 image) |
-| moriio + wideEP (mori) | yes, 1P/1D and 2P/2D | MoRI (mori121 image) |
+| moriio + TP | yes | MoRI (the release's `vllm-di` image, gfx942) |
+| moriio + wideEP (mori) | yes, 1P/1D and 2P/2D | MoRI (the release's `vllm-di` image, gfx942) |
 | rixl + TP | needs a NIXL-validated image | NixlConnector and a working NCCL TP path |
 | rixl + wideEP (deepep) | needs a DeepEP-validated image | DeepEP all2all kernels |
 

@@ -55,7 +55,7 @@ NEEDS = ("weights", "activations", "kv_cache")
 sys.path.insert(0, os.path.join(HERE, ".."))
 import catalog as _catalog  # noqa: E402  (scripts/common/catalog.py: compat/ as one dict)
 
-IMAGES_KEY = _catalog.IMAGES_KEY      # the images: stacks (compat/stacks) and any named madengine specs
+IMAGES_KEY = _catalog.IMAGES_KEY      # the images: framework images (compat/rocm.yaml releases, recipes' image:) and any named madengine specs
 
 
 def load_catalog(path=CATALOG):
@@ -66,8 +66,9 @@ def load_catalog(path=CATALOG):
 def engine_builds(catalog):
     """{build: {arch: capabilities}}: every engine build that states what it runs.
 
-    An image built from a stack (compat/stacks/<image>.yaml) that installs an engine build
-    with `capabilities` in the matrix is <engine>@<image> (e.g. vllm@vllm-kimi-k3); a matrix build with capabilities that no stack installs is <component>=<key>;
+    A framework image (<framework>-<rocm>, or the model whose recipe has the `image:` block) that installs
+    an engine build with `capabilities` in the matrix is <engine>@<image> (e.g. vllm@Kimi-K3); a matrix
+    build with capabilities that no image installs is <component>=<key>;
     an engine the image's base provides keeps its entry in `kernels` (<engine>@<image>)."""
     out = dict(catalog.get("kernels") or {})
     comps = catalog.get("components") or {}
@@ -98,25 +99,26 @@ def engine_builds(catalog):
 
 
 def engine_of(build):
-    """The engine a build id names: vllm@vllm-kimi-k3 and vllm=<key> are vllm builds."""
+    """The engine a build id names: vllm@Kimi-K3 and vllm=<key> are vllm builds."""
     return build.replace("=", "@", 1).split("@", 1)[0]
 
 
-def build_of_components(catalog, components, engine):
+def build_of_components(catalog, components, engine, arch=None):
     """The engine build an image holds, from its component builds (MAD_IMAGE_COMPONENTS:
-    name=key,...; madengine passes them for an image built from a spec), or None."""
+    name=key,...), or None. On `arch`, an image's builds on that GPU."""
     builds = engine_builds(catalog)
     for pair in (components or "").split(","):
         name, _, key = pair.strip().partition("=")
         if name != engine or not key:
             continue
         for image, spec in (catalog.get(IMAGES_KEY) or {}).items():
-            if f"{name}@{image}" in builds and any(sel.get(name) == key for sel in _catalog.selections(spec)):
+            sels = [_catalog.spec_components(spec, arch)] if arch else _catalog.selections(spec)
+            if f"{name}@{image}" in builds and any(sel.get(name) == key for sel in sels):
                 return f"{name}@{image}"
         if f"{name}={key}" in builds:
             return f"{name}={key}"
-    # An engine the image's base provides: the stack whose builds the image holds.
-    image = _catalog.image_of_components(catalog, components)
+    # An engine the image's base provides: the image whose builds the image holds.
+    image = _catalog.image_of_components(catalog, components, arch)
     return build_of_image(catalog, image, engine) if image else None
 
 
@@ -474,8 +476,8 @@ def validate(catalog):
 
 
 def bringup(catalog, arch):
-    """What stands between an accelerator and a run: its compiler target, the stacks that build
-    for it (compat/stacks: a base for it) and the builds they install there, the engine builds
+    """What stands between an accelerator and a run: its compiler target, the images that build
+    for it (compat/rocm.yaml: a base for it) and the builds they install there, the engine builds
     the catalog lists for it.
     {"arch", "target", "images": {name: [components]}, "builds": [...], "missing": [...]}"""
     acc = (catalog.get("accelerators") or {}).get(arch)
@@ -492,7 +494,7 @@ def bringup(catalog, arch):
             out["images"][name] = list(_catalog.spec_components(spec, arch))
     out["builds"] = [b for b, per in engine_builds(catalog).items() if arch in (per or {})]
     if not out["images"]:
-        out["missing"].append("no stack builds for it (compat/stacks: a base for it)")
+        out["missing"].append("no image builds for it (compat/rocm.yaml: a base for it)")
     if not out["builds"]:
         out["missing"].append("no engine build lists what it runs there (compat/rocm.yaml capabilities or kernels)")
     return out
@@ -509,8 +511,8 @@ def main(argv=None):
         p.add_argument("--engine", default="vllm", help="the engine the launcher runs (vllm, sglang)")
         p.add_argument("--platform", default=os.environ.get("MAD_PLATFORM") or None,
                        help="the run's platform (MAD_PLATFORM): platform variants and memory requirements")
-        p.add_argument("--build", help="ENGINE@BUILD, e.g. vllm@vllm-kimi-k3")
-        p.add_argument("--image", help="the image's stack (compat/stacks/<name>.yaml): its engine build")
+        p.add_argument("--build", help="ENGINE@BUILD, e.g. vllm@Kimi-K3")
+        p.add_argument("--image", help="the image (vllm-7.2, or a model with its own image: block, e.g. Kimi-K3): its engine build")
         p.add_argument("--image-components", default=os.environ.get("MAD_IMAGE_COMPONENTS") or None,
                        help="the image's component builds (name=key,...; MAD_IMAGE_COMPONENTS): its engine build")
         p.add_argument("--roles", help="comma-separated (default: the roles the recipe declares)")
@@ -554,10 +556,10 @@ def main(argv=None):
         print(f"{a.model}: declares no roles; nothing to resolve")
         return 0
     if a.image_components and not a.build:
-        a.build = build_of_components(catalog, a.image_components, a.engine)
+        a.build = build_of_components(catalog, a.image_components, a.engine, a.arch)
         if a.build is None:
             comps = dict(p.split("=", 1) for p in a.image_components.split(",") if "=" in p)
-            image = _catalog.image_of_components(catalog, a.image_components)
+            image = _catalog.image_of_components(catalog, a.image_components, a.arch)
             other = build_of_image(catalog, image) if image else None
             if other:
                 a.build = other           # another engine's image: refused below

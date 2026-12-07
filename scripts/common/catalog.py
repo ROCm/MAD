@@ -6,8 +6,9 @@
                            (how a format is asked for), kernels (engines an image's base provides)
     compat/hardware.yaml   formats, accelerators, fabrics, scale-up fabrics, platforms
     compat/sites/*.yaml    example site profiles (one per file: `clusters.<file name>`)
-    compat/stacks/*.yaml   MAD's images (docs/stacks.md): under IMAGES_KEY, each stack as the builds
-                           it installs, per GPU (`components`, and `variants.<arch>` for its other GPUs)
+    MAD's images           (docs/images.md) under IMAGES_KEY: each release's default image per framework
+                           and each model's own, as the builds the framework Dockerfile installs per GPU
+                           (`components`, and `variants.<arch>` for its other GPUs)
     compat/images/*.yaml   named madengine image specs, if any, the same way
 
 MAD_CATALOG naming a file reads that one file as the whole catalog (tests point it at a fixture).
@@ -91,35 +92,68 @@ def load(compat=None):
     return out
 
 
-def _stack_module():
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "stack"))
+def _image_module():
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "image"))
     try:
-        import stack
+        import image
     finally:
         sys.path.pop(0)
-    return stack
+    return image
+
+
+GPUS = ("gfx942", "gfx950")
 
 
 def _stacks(base, catalog):
-    """Every stack in <base>/stacks/ (or `stacks:` in a one-file catalog) in the named-image shape:
-    {base, components: the builds on its first GPU, variants: {arch: {components}} for the others}."""
-    S = _stack_module()
-    matrix = dict(catalog)
-    if os.path.isdir(os.path.join(base, "stacks")):
-        matrix["stacks"] = {**(catalog.get("stacks") or {}),
-                            **{n: v for n, v in _dir(os.path.join(base, "stacks")).items()}}
+    """MAD's framework images, in the named-image shape: each release's default image per framework
+    (<framework>-<rocm>, e.g. vllm-7.2) and each model's own (named by the recipe that owns its
+    `image:` block, e.g. Kimi-K3), as {base, components on its first GPU, variants: {gpu: {components}}}.
+    The builds are what the framework Dockerfile selects (scripts/common/image/image.py)."""
+    I = _image_module()
+    root = os.path.dirname(os.path.abspath(base))
     out = {}
-    for name, raw in (matrix.get("stacks") or {}).items():
-        if (raw or {}).get("abstract"):
-            continue
-        st = S.stack(matrix, name)
-        archs = list(st.get("base") or {})
-        sel = {a: {c: k for c, k, _ in S.items(matrix, S.stack(matrix, name, a), a)} for a in archs}
-        if not archs:
-            continue
-        out[name] = {"stack": True, "base": st["base"], "components": sel[archs[0]],
-                     "variants": {a: {"components": sel[a]} for a in archs[1:]}}
+    for rocm, rel in (catalog.get("releases") or {}).items():
+        for fw in (rel.get("frameworks") or {}):
+            path = os.path.join(root, I.RECIPES.get(fw, ""))
+            recipes = _read(path) if os.path.isfile(path) else {}
+            names, seen = [(f"{fw}-{rocm}", None)], []
+            for model, r in recipes.items():
+                img = (r or {}).get("image") if isinstance(r, dict) else None
+                if img and not model.startswith("_") and img not in seen:
+                    seen.append(img)
+                    names.append((model, model))
+            for name, model in names:
+                sel, bases = {}, {}
+                for gfx in GPUS:
+                    try:
+                        s = I.select(catalog, recipes, fw, rocm, gfx, model=model)
+                    except I.ImageError:
+                        continue
+                    sel[gfx] = {c: lab for c, (lab, e) in s["components"].items() if e is not None}
+                    bases[gfx] = s["base"]
+                if sel:
+                    first = next(iter(sel))
+                    out[name] = {"framework_image": True, "framework": fw, "rocm": str(rocm), "base": bases,
+                                 "components": sel[first],
+                                 "variants": {g: {"components": c} for g, c in sel.items() if g != first}}
     return out
+
+
+def image_of_model(framework, model, rocm="7.2", root=None):
+    """The image a run of `model` uses on a framework Dockerfile, from its recipe alone (a plain sbatch
+    run knows only MODEL_NAME): the recipe that owns its `image:` block (following `alias`, and the
+    first recipe with the same block), else the release's default image."""
+    I = _image_module()
+    path = os.path.join(root or os.path.dirname(COMPAT), I.RECIPES.get(framework, ""))
+    recipes = _read(path) if os.path.isfile(path) else {}
+    seen = set()
+    while model in recipes and isinstance(recipes[model], dict) and recipes[model].get("alias") and model not in seen:
+        seen.add(model)
+        model = recipes[model]["alias"]
+    img = (recipes.get(model) or {}).get("image") if isinstance(recipes.get(model), dict) else None
+    if not img:
+        return f"{framework}-{rocm}"
+    return next(m for m, r in recipes.items() if isinstance(r, dict) and not m.startswith("_") and r.get("image") == img)
 
 
 def spec_components(spec, arch=None):
@@ -127,8 +161,8 @@ def spec_components(spec, arch=None):
     comps = dict((spec or {}).get("components") or {})
     if arch:
         var = ((spec or {}).get("variants") or {}).get(arch, {}).get("components")
-        if var is not None and (spec or {}).get("stack"):
-            comps = {}                     # a stack's other GPU: exactly its own builds, not an overlay
+        if var is not None and (spec or {}).get("framework_image"):
+            comps = {}                     # a framework image's other GPU: exactly its own builds, not an overlay
         comps.update(var or {})
     return {str(k): str(v) for k, v in comps.items()}
 
@@ -144,11 +178,12 @@ def selections(spec):
 
 
 def image_of_card(card, catalog=None):
-    """The image a card builds: its stack (MAD_STACK in docker_build_arg or env_vars), else the named
-    spec it names ("image_spec": "${images.<name>}", or extending one), or None."""
-    stack = (card.get("docker_build_arg") or {}).get("MAD_STACK") or (card.get("env_vars") or {}).get("MAD_STACK")
-    if stack:
-        return stack
+    """The image a card builds: on a framework Dockerfile, its MODEL's image, else the release's default
+    (<framework>-<rocm>); else the named spec it names ("image_spec": "${images.<name>}"), or None."""
+    args = card.get("docker_build_arg") or {}
+    fw = os.path.basename(card.get("dockerfile") or "")
+    if fw in ("vllm", "sglang"):
+        return args.get("MODEL") or f"{fw}-{args.get('ROCM', '7.2')}"
     value = card.get("image_spec")
     if isinstance(value, dict):
         value = value.get("extends")
@@ -157,7 +192,7 @@ def image_of_card(card, catalog=None):
 
 
 def components_of_card(card, arch=None, catalog=None):
-    """MAD_IMAGE_COMPONENTS for a card built from a stack or named spec (name=key,...): the builds its
+    """MAD_IMAGE_COMPONENTS for a card built from a framework Dockerfile or named spec (name=key,...): the builds its
     image holds on that GPU; None for a card with a hand-written Dockerfile."""
     catalog = catalog if catalog is not None else load(COMPAT)
     name = image_of_card(card)
@@ -167,12 +202,13 @@ def components_of_card(card, arch=None, catalog=None):
     return ",".join(f"{k}={v}" for k, v in sorted(spec_components(spec, arch).items())) or None   # by name
 
 
-def image_of_components(catalog, components):
-    """The named spec whose selected builds an image holds (MAD_IMAGE_COMPONENTS), or None. Specs
-    that select the same builds (one composed from others) name the same image: the first is given."""
+def image_of_components(catalog, components, arch=None):
+    """The image whose builds an image holds (MAD_IMAGE_COMPONENTS), or None: on `arch`, compared with
+    each image's builds on that GPU (an image can hold different builds per GPU). Images that hold the
+    same builds name the same image: the first is given."""
     have = dict(p.split("=", 1) for p in (components or "").split(",") if "=" in p)
     for name, spec in (catalog.get(IMAGES_KEY) or {}).items():
-        for sel in selections(spec):
+        for sel in ([spec_components(spec, arch)] if arch else selections(spec)):
             if sel and all(have.get(k) == v for k, v in sel.items()):
                 return name
     return None

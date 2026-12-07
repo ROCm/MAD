@@ -147,10 +147,10 @@ The capability catalog is `compat/` (read as one by `scripts/common/catalog.py`)
 
 | File | Holds |
 |---|---|
-| `compat/rocm.yaml` | the compatibility matrix: ROCm releases, indexes, component builds (what the stacks install; a fork build is declared under `deltas`) -- an engine build with the `capabilities` it has per GPU (the weight, activation and KV-cache formats it runs, the conversions it makes, where weights may live); `kernels` for engines an image's base provides; `engines` (the arguments and variables that select a format) |
+| `compat/rocm.yaml` | the compatibility matrix: ROCm releases, indexes, component builds and each release's framework images (`releases.<rocm>.frameworks`: the base and default builds, per GPU where they differ; a fork build says so in its `note`) -- an engine build with the `capabilities` it has per GPU (the weight, activation and KV-cache formats it runs, the conversions it makes, where weights may live); `kernels` for engines an image's base provides; `engines` (the arguments and variables that select a format) |
 | `compat/hardware.yaml` | `formats`; `accelerators` (what each GPU's matrix cores compute on, memory, wave size, scale-up domain); fabrics; scale-up fabrics; platforms |
-| `compat/stacks/*.yaml` | the stacks (one per image: its base per GPU and the builds it installs); the recipe check names an image's engine build `<engine>@<stack>` |
 | `compat/sites/*.yaml` | example site profiles (`MAD_CLUSTER`) |
+| `models.yaml` `image:` | what a model's image builds differently from the release ([images.md](images.md)); the recipe check names an image's engine build `<engine>@<image>`: `vllm@vllm-7.2` for a release's default image, `vllm@Kimi-K3` for a model's own |
 
 Nothing absent from the catalog is assumed.
 
@@ -176,14 +176,14 @@ Both reach the container by name (`docker run -e NAME`, `node_role_env_args`), a
 
 ```
 python3 scripts/common/recipe/recipe.py check   --recipes scripts/vllm_dissag/models.yaml \
-        --model Kimi-K3-MXFP4 --arch gfx942 --build vllm@vllm-kimi-k3
+        --model Kimi-K3-MXFP4 --arch gfx942 --build vllm@Kimi-K3
 python3 scripts/common/recipe/recipe.py explain ...   # the same, every role as JSON
 python3 scripts/common/recipe/recipe.py validate      # the catalog's own references
 ```
 
 Every vLLM and SGLang recipe declares its roles, except gpt-oss-120b (whose MXFP4 support in
 the v1.2.1 vLLM build on gfx942 is not yet recorded in the catalog). The tests require each
-card's recipe to resolve, with the engine build of the card's stack, on exactly the GPUs the
+card's recipe to resolve, with the engine build of the card's image, on exactly the GPUs the
 card runs on.
 
 The launchers run the same check right after the GPU-architecture gate
@@ -191,12 +191,13 @@ The launchers run the same check right after the GPU-architecture gate
 also passes the card's `COLOCATED_EXTRA_ARGS`, where its engine flags live), against the
 detected GPU and the image's engine
 build: `MAD_ENGINE_BUILD=ENGINE@IMAGE` when set, else `MAD_IMAGE_COMPONENTS`, the builds an image
-built from a spec holds, which madengine (every path) and the pipeline pass from the build plan.
-The engine build is the image's own (`vllm@vllm-kimi-k3`: the vLLM build the vllm-kimi-k3 spec
+holds, which madengine (every path) and the pipeline pass from the build plan.
+The engine build is the image's own (`vllm@Kimi-K3`: the vLLM build the Kimi-K3 image
 selects, with the capabilities it states in the matrix); an image whose engine build states none,
 or an image of another engine, is refused for a recipe that declares roles. With neither (a plain
-`sbatch` of an image built by hand), the first catalog build for that GPU that resolves the recipe
-is used, and named. The resolution is
+`sbatch`), `MAD_IMAGE_COMPONENTS` is taken from MAD's framework image for the model on that GPU (its
+recipe's `image:` block, else the release's defaults: `catalog.image_of_model`); an image built some
+other way sets one of the two, or `RECIPE_CHECK=0`. The resolution is
 recorded in `config.resolved.json` as `MAD_RECIPE_ROLES`. `RECIPE_CHECK=0` skips the check;
 a recipe without `roles:` passes as before.
 
@@ -356,7 +357,7 @@ whose weights do not fit. It ignores overlap and kernels: it ranks, it does not 
 exist, `perf/calibration.yaml` (per platform: `efficiency`, measured / modelled) corrects it.
 
 `scripts/common/perf/registry.py` records measured runs (model, platform, launcher, the card's
-shape, image (its stack), serving type, SLO, accuracy, throughput, what reproduces them, and `apply`: the
+shape, image (its name, e.g. `vllm-7.2` or `Kimi-K3`), serving type, SLO, accuracy, throughput, what reproduces them, and `apply`: the
 recipe keys that made them). `best` returns the highest throughput meeting its SLO and an accuracy
 floor; `promote` copies it into `scripts/common/perf/best_known.jsonl`.
 
@@ -377,7 +378,7 @@ Each is a data change plus the check that proves it; no launcher or role script 
 | To add | Change | Proves it |
 |---|---|---|
 | An accelerator (GPU generation) | `compat/hardware.yaml accelerators`: target, products (HBM), matmul formats, peak TFLOPS, partition sizes | `recipe.py validate`; `recipe.py bringup --arch X` lists what is still missing |
-| An engine build for it | the build in `compat/rocm.yaml components` with its `capabilities.<arch>` (formats it runs, conversions, placements; `kernels.<engine>@<image>` for an engine the base image provides), and a base for the arch in the stack's `compat/images/<stack>.yaml` | `madengine build --explain` (the spec composes); `recipe.py bringup --arch X`; recipe tests |
+| An engine build for it | the build in `compat/rocm.yaml components` with its `capabilities.<arch>` (formats it runs, conversions, placements; `kernels.<engine>@<image>` for an engine the base image provides), and a base for the arch in the release's `frameworks` entry in `compat/rocm.yaml` (or the model's `image:` block) | `image.py select --gfx X` (the image selects); `image.py check`; `recipe.py bringup --arch X`; recipe tests |
 | A node type | `platforms`: accelerator, product, GPUs per node, scale-up domain, NICs per GPU and speeds | `recipe.py validate`; `platform_assert.sh`; `MAD_PLATFORM=<name>` on a run |
 | A NIC family | `fabrics`: match names, GID, interface, drivers, KV NIC, rails, RDMA QoS, own settings; add it to `fabric_detection.order` | `cluster_fabric_assert.sh` with a fake sysfs tree of that node |
 | A site | `clusters` example, or a site file passed as `MAD_CLUSTER_FILE` | `platform_assert.sh` |
@@ -400,6 +401,6 @@ None of these need GPUs; run them from the MAD root. The full list is in
 | Node program | `bash scripts/common/tests/node_lib_assert.sh` |
 | Site fabric, platform | `bash scripts/common/tests/cluster_fabric_assert.sh`, `bash scripts/common/tests/platform_assert.sh` |
 | Kubernetes | `python3 -m unittest discover -s scripts/common/k8s/tests` |
-| Stacks | `python3 scripts/common/stack/stack.py check`; `python3 -m unittest discover -s scripts/common/stack/tests` |
+| Images | `python3 scripts/common/image/image.py check`; `python3 -m unittest discover -s scripts/common/image/tests` |
 | Performance model, registry | `python3 -m unittest discover -s scripts/common/perf/tests` |
 | Recipe roles, variants, capability catalog | `python3 scripts/common/recipe/recipe.py validate`; `python3 -m unittest discover -s scripts/common/recipe/tests`; `bash scripts/common/tests/recipe_check_assert.sh` |

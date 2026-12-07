@@ -3,4 +3,4 @@
 version: 2
 defaults: [../../../common/workloads/base.yaml, ../../../common/workloads/serve/sglang-disagg-mori-io.yaml, ../../../common/workloads/bench/sweep.yaml]
 model:
-  env: {MAD_STACK: sglang-disagg, MODEL_NAME: Qwen3-32B, xP: "1", yD: "1", BENCHMARK_COMBINATIONS: "1024/1024"}
+  env: {MODEL_NAME: Qwen3-32B, xP: "1", yD: "1", BENCHMARK_COMBINATIONS: "1024/1024"}

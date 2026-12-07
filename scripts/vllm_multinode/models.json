@@ -187,11 +187,11 @@
     {
         "name": "pyt_vllm_kimi-k3_pp2xtp8",
         "url": "",
-        "dockerfile": "../../docker/mad_stack",
+        "dockerfile": "../../docker/vllm",
         "dockercontext": ".",
         "docker_build_arg": {
-            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
-            "MAD_STACK": "vllm-kimi-k3"
+            "TARGET": "vllm-di",
+            "MODEL": "Kimi-K3"
         },
         "scripts": "run_multinode.slurm",
         "data": "huggingface",
@@ -216,7 +216,6 @@
             "time": "24:00:00"
         },
         "env_vars": {
-            "MAD_STACK": "vllm-kimi-k3",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "Kimi-K3",
             "TP_SIZE": "8",
@@ -232,11 +231,11 @@
     {
         "name": "pyt_vllm_kimi-k3_wideep_allgather",
         "url": "",
-        "dockerfile": "../../docker/mad_stack",
+        "dockerfile": "../../docker/vllm",
         "dockercontext": ".",
         "docker_build_arg": {
-            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
-            "MAD_STACK": "vllm-kimi-k3"
+            "TARGET": "vllm-di",
+            "MODEL": "Kimi-K3"
         },
         "scripts": "run_multinode.slurm",
         "data": "huggingface",
@@ -261,7 +260,6 @@
             "time": "24:00:00"
         },
         "env_vars": {
-            "MAD_STACK": "vllm-kimi-k3",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "Kimi-K3",
             "TP_SIZE": "8",
@@ -278,11 +276,11 @@
     {
         "name": "pyt_vllm_kimi-k3_wideep_moriep",
         "url": "",
-        "dockerfile": "../../docker/mad_stack",
+        "dockerfile": "../../docker/vllm",
         "dockercontext": ".",
         "docker_build_arg": {
-            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
-            "MAD_STACK": "vllm-kimi-k3"
+            "TARGET": "vllm-di",
+            "MODEL": "Kimi-K3"
         },
         "scripts": "run_multinode.slurm",
         "data": "huggingface",
@@ -308,7 +306,6 @@
             "time": "24:00:00"
         },
         "env_vars": {
-            "MAD_STACK": "vllm-kimi-k3",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "Kimi-K3",
             "TP_SIZE": "8",
@@ -325,11 +322,10 @@
     {
         "name": "pyt_e2e_qwen3-32b_replicas_lora",
         "url": "",
-        "dockerfile": "../../docker/mad_stack",
+        "dockerfile": "../../docker/vllm",
         "dockercontext": ".",
         "docker_build_arg": {
-            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
-            "MAD_STACK": "vllm-per-gpu"
+            "TARGET": "vllm-di"
         },
         "scripts": "run_multinode.slurm",
         "data": "huggingface",
@@ -353,7 +349,6 @@
             "time": "06:00:00"
         },
         "env_vars": {
-            "MAD_STACK": "vllm-per-gpu",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MAD_CONFIG": "workloads/e2e/qwen3-32b-replicas-lora.yaml"
         },
@@ -362,11 +357,10 @@
     {
         "name": "pyt_e2e_qwen3-embedding_replicas",
         "url": "",
-        "dockerfile": "../../docker/mad_stack",
+        "dockerfile": "../../docker/vllm",
         "dockercontext": ".",
         "docker_build_arg": {
-            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
-            "MAD_STACK": "vllm-per-gpu"
+            "TARGET": "vllm-di"
         },
         "scripts": "run_multinode.slurm",
         "data": "huggingface",
@@ -390,7 +384,6 @@
             "time": "06:00:00"
         },
         "env_vars": {
-            "MAD_STACK": "vllm-per-gpu",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MAD_CONFIG": "workloads/e2e/qwen3-embedding-replicas.yaml"
         },

@@ -246,7 +246,31 @@ DeepSeek-R1:
     tp: *deepseek_tp
 
 # DeepSeek-V4-Flash-FP8 (MoRI-EP; image from docker/vllm_disagg_gfx942_inference.dsv4.ubuntu.amd.Dockerfile).
+# The DeepSeek-V4 image, shared by its two recipes (docker/vllm.ubuntu.amd.Dockerfile, docs/images.md):
+# the upstream vLLM ROCm 7.2 nightly at vLLM 83c078d as the base (ROCm 7.2.3, torch, triton, AITER,
+# FlyDSL, MoRI and the NIC libraries all from it; nothing rebuilt), vllm-router at 37b37a43, and the
+# four DeepSeek-V4 fixes baked into the installed vLLM (a fork build; its note says why and the PRs).
+# The same image as develop's docker/vllm_disagg_gfx942_inference.dsv4.ubuntu.amd.Dockerfile.
+_deepseek_v4_image: &deepseek_v4_image
+  base: vllm/vllm-openai-rocm:nightly-rocm72-83c078d955cd6e0c63d3b12abe669c8de936a370
+  components:
+    mori: null
+    amd-aiter: null
+    flydsl: null
+    vllm: null
+    ucx: null
+    googletest: null
+    rixl: null
+    rocshmem: null
+    deepep: null
+    vllm-router: 37b37a43@dsv4
+    vllm-dsv4-patches: 64fe5a00@dsv4  # installed right after vLLM (install --extras)
+  checks:
+    # The base must bring what this image does not build.
+    - 'python3 -c ''import importlib.util as u; m = [n for n in ("mori", "aiter", "vllm.third_party.triton_kernels") if u.find_spec(n) is None]; assert not m, m'''
+
 DeepSeek-V4-Flash-FP8:
+  image: *deepseek_v4_image
   env:
     VLLM_USE_V1: "1"
     VLLM_USE_V2_MODEL_RUNNER: "0"
@@ -326,6 +350,7 @@ DeepSeek-V4-Flash-FP8:
 # with 748 MiB free. seqs=4 / max-model-len 8192 did not shrink it — cap
 # max-num-batched-tokens. TEP TP2×EP8 stays off (back burner).
 DeepSeek-V4-Pro-FP8:
+  image: *deepseek_v4_image
   env:
     VLLM_USE_V1: "1"
     VLLM_USE_V2_MODEL_RUNNER: "0"

@@ -20,9 +20,9 @@ This is unchanged:
 
 ```json
 {"name": "pyt_vllm_disagg_mori_deepseek-v3", "scripts": "run_xPyD_models.slurm",
- "dockerfile": "../../docker/mad_stack", "dockercontext": ".",
- "docker_build_arg": {"BASE_DOCKER": "<the stack's base>", "MAD_STACK": "vllm-mori121"},
- "env_vars": {"MAD_STACK": "vllm-mori121", "MODEL_NAME": "DeepSeek-V3", "xP": "1", "yD": "1"}, ...}
+ "dockerfile": "../../docker/vllm", "dockercontext": ".",
+ "docker_build_arg": {"TARGET": "vllm-di"},
+ "env_vars": {"MODEL_NAME": "DeepSeek-V3", "xP": "1", "yD": "1"}, ...}
 ```
 
 ```yaml
@@ -111,16 +111,17 @@ model:
 an existing card runs, the ones marked *demo* show a mechanism.
 
 **An image described, not written.** A distributed-inference card does not get a Dockerfile of
-its own: it names a stack, one small file in `compat/stacks/` (the base per GPU and the builds to
-install on it, in order), built with the one generic Dockerfile. A model that needs other builds
-gets a new stack, usually `extends:` an existing one and listing what differs; the builds live in
-`compat/rocm.yaml`, the dependency state of what works together ([stacks.md](stacks.md)):
+its own: it builds its framework's one Dockerfile (`docker/vllm`, `docker/sglang`), which installs the
+release's default builds from `compat/rocm.yaml`, the dependency state of what works together. A model
+that needs other builds gets an `image:` block in its recipe listing only what differs, and its card
+names it with the `MODEL` build argument ([images.md](images.md)):
 
 ```yaml
-# compat/stacks/vllm-glm51.yaml
-extends: vllm-di
-base: {gfx942: rocm/vllm-dev:ci_base-dedbf6be...@sha256:...}
-components: [mori 624002c8@di, amd-aiter 624e4358@glm51, flydsl 0.3.1@di, vllm 094820b5@glm51, vllm-router 82dc9811@di]
+# scripts/vllm_dissag/models.yaml
+GLM-5.1-FP8:
+  image:
+    base: rocm/vllm-dev:ci_base-dedbf6be...@sha256:...
+    components: {mori: 624002c8@di, amd-aiter: 624e4358@glm51, flydsl: 0.3.1@di, vllm: 094820b5@glm51, ucx: null, ...}
 ```
 
 **The best-known configuration.** A recorded best configuration for the model, platform and
@@ -144,7 +145,7 @@ What platform and CI owners maintain, and runs read on their own:
 |---|---|
 | Software matrix, engine builds and what each runs per GPU | `compat/rocm.yaml` |
 | GPUs, fabrics, node platforms | `compat/hardware.yaml` |
-| Stacks (what each image installs on its base) | `compat/stacks/` |
+| What each framework image installs on its base, per release and GPU ([images.md](images.md)) | `compat/rocm.yaml` `releases` |
 | Example sites | `compat/sites/` (a site keeps its own outside the repository: `MAD_CLUSTER_FILE`) |
 | Topology specs | `scripts/common/topology/specs/` |
 | Best-known configurations | `scripts/common/perf/best_known.jsonl` |

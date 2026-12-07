@@ -328,7 +328,7 @@ or by hand, from the repository root (the card's other build arguments, `TARGET`
 on the command line too):
 
 ```bash
-docker build -f docker/vllm.ubuntu.amd.Dockerfile -t <registry>/vllm-kimi-k3:gfx942 \
+docker build -f docker/vllm.ubuntu.amd.Dockerfile -t <registry>/vllm-di:kimi-k3-gfx942 \
   --build-arg TARGET=vllm-di --build-arg MODEL=Kimi-K3 --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
 ```
 

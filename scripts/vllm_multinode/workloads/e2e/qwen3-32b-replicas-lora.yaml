@@ -5,4 +5,4 @@
 version: 2
 defaults: [../../../common/workloads/base.yaml, ../../../common/workloads/serve/replicas.yaml, ../../../common/workloads/bench/lora.yaml]
 model:
-  env: {MAD_STACK: vllm-per-gpu, MODEL_NAME: Qwen3-32B-LoRA, MODEL_WEIGHTS_NAME: Qwen3-32B, COLOCATED_EXTRA_ARGS: "--max-model-len 8192"}
+  env: {MODEL_NAME: Qwen3-32B-LoRA, MODEL_WEIGHTS_NAME: Qwen3-32B, COLOCATED_EXTRA_ARGS: "--max-model-len 8192"}

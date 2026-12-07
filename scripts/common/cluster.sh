@@ -638,7 +638,8 @@ cluster_gpu_arch_for_recipe() {
 # cluster_check_recipe MODELS_YAML MODEL ENGINE [ROLES [FLAGS]]: resolve the recipe's declared serving roles
 # (models.yaml `roles:`) against this allocation's GPU and the image's engine build -- named by
 # MAD_ENGINE_BUILD (ENGINE@IMAGE), else by MAD_IMAGE_COMPONENTS (the image's builds; when unset, the
-# builds of the card's stack, MAD_STACK, on this GPU) -- using scripts/common/recipe/recipe.py with the
+# builds MAD's framework image for this model holds on this GPU: docs/images.md) -- using
+# scripts/common/recipe/recipe.py with the
 # capability catalog in compat/ (scripts/common/catalog.py). A recipe that declares no roles passes. A refusal
 # names what the hardware or build lacks. FLAGS: the engine flags of roles the recipe holds no
 # flags for (colocated serving: the card's COLOCATED_EXTRA_ARGS). RECIPE_CHECK=0 skips it. The resolution is recorded
@@ -670,11 +671,16 @@ sys.exit(0 if models.has_variants(yaml.safe_load(open(sys.argv[2])) or {}, sys.a
         echo "WARN: no capability catalog (${catalog}); ${model}'s roles are NOT being checked" >&2
         return 0
     fi
-    if [ -z "${MAD_ENGINE_BUILD:-}" ] && [ -z "${MAD_IMAGE_COMPONENTS:-}" ] && [ -n "${MAD_STACK:-}" ]; then
-        # The image is the card's stack: its builds on this GPU are what the image holds.
+    if [ -z "${MAD_ENGINE_BUILD:-}" ] && [ -z "${MAD_IMAGE_COMPONENTS:-}" ]; then
+        # Nothing names the image's builds: MAD's framework image for this model (its recipe's image:
+        # block, else the release's defaults) on this GPU. Another image: set MAD_IMAGE_COMPONENTS or
+        # MAD_ENGINE_BUILD, or RECIPE_CHECK=0.
         MAD_IMAGE_COMPONENTS="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import catalog
-print(catalog.components_of_card({"env_vars": {"MAD_STACK": sys.argv[2]}}, sys.argv[3], catalog.load(sys.argv[4])) or "")' \
-            "$(dirname "$tool")/.." "$MAD_STACK" "$MAD_GPU_ARCH" "$catalog" 2>/dev/null)" || MAD_IMAGE_COMPONENTS=""
+fw, model, gfx, cat = sys.argv[2:6]
+img = catalog.image_of_model(fw, model)
+args = {} if img.startswith(fw + "-") else {"MODEL": img}
+print(catalog.components_of_card({"dockerfile": "../../docker/" + fw, "docker_build_arg": args}, gfx, catalog.load(cat)) or "")' \
+            "$(dirname "$tool")/.." "$engine" "$model" "$MAD_GPU_ARCH" "$catalog" 2>/dev/null)" || MAD_IMAGE_COMPONENTS=""
     fi
     exports="$(mktemp)"
     out="$(python3 "$tool" check --catalog "$catalog" --recipes "$yaml" --model "$model" --exports "$exports" \

@@ -73,7 +73,7 @@ class SwitchTheRecipe(unittest.TestCase):
         self.assertEqual((flag(base, 0, "--kv-cache-memory-bytes"), flag(other, 0, "--kv-cache-memory-bytes")),
                          ("8000000000", "40000000000"))
         self.assertEqual(flag(other, 0, "--max-model-len"), "1000000")
-        self.assertIn("Kimi-K3 resolves on gfx942 with vllm@vllm-kimi-k3", recipe_line(other))
+        self.assertIn("Kimi-K3 resolves on gfx942 with vllm@Kimi-K3", recipe_line(other))
 
     def test_one_recipe_value_at_submit(self):
         got = go(KIMI, "gfx950", EP_TP_SIZE="2")
@@ -88,8 +88,8 @@ class SwitchTheRecipe(unittest.TestCase):
 
 class AModelCardBuiltByInheritance(unittest.TestCase):
     def test_deepseek_v3_mtp_on_each_gpu(self):
-        for arch, build, kv in (("gfx942", "vllm@vllm-mori121", "19200000000"),
-                                ("gfx950", "vllm@vllm-kimi-k3", "28800000000")):
+        for arch, build, kv in (("gfx942", "vllm@vllm-7.2", "19200000000"),
+                                ("gfx950", "vllm@vllm-7.2", "28800000000")):
             with self.subTest(arch=arch):
                 got = go(MTP, arch)
                 self.assertIn(f"DeepSeek-V3-MTP resolves on {arch} with {build}", recipe_line(got))

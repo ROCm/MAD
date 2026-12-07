@@ -903,11 +903,11 @@
     {
         "name": "pyt_vllm_disagg_mori_kimi-k3_auto",
         "url": "",
-        "dockerfile": "../../docker/mad_stack",
+        "dockerfile": "../../docker/vllm",
         "dockercontext": ".",
         "docker_build_arg": {
-            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
-            "MAD_STACK": "vllm-kimi-k3"
+            "TARGET": "vllm-di",
+            "MODEL": "Kimi-K3"
         },
         "scripts": "run_xPyD_models.slurm",
         "data": "huggingface",
@@ -933,7 +933,6 @@
             "time": "24:00:00"
         },
         "env_vars": {
-            "MAD_STACK": "vllm-kimi-k3",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "Kimi-K3",
             "xP": "2",
@@ -949,11 +948,11 @@
     {
         "name": "pyt_vllm_disagg_mori_kimi-k3-mxfp4_auto",
         "url": "",
-        "dockerfile": "../../docker/mad_stack",
+        "dockerfile": "../../docker/vllm",
         "dockercontext": ".",
         "docker_build_arg": {
-            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
-            "MAD_STACK": "vllm-kimi-k3"
+            "TARGET": "vllm-di",
+            "MODEL": "Kimi-K3"
         },
         "scripts": "run_xPyD_models.slurm",
         "data": "huggingface",
@@ -979,7 +978,6 @@
             "time": "24:00:00"
         },
         "env_vars": {
-            "MAD_STACK": "vllm-kimi-k3",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "Kimi-K3-MXFP4",
             "xP": "2",
@@ -995,11 +993,11 @@
     {
         "name": "pyt_e2e_kimi-k3_disagg_niah",
         "url": "",
-        "dockerfile": "../../docker/mad_stack",
+        "dockerfile": "../../docker/vllm",
         "dockercontext": ".",
         "docker_build_arg": {
-            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
-            "MAD_STACK": "vllm-kimi-k3"
+            "TARGET": "vllm-di",
+            "MODEL": "Kimi-K3"
         },
         "scripts": "run_xPyD_models.slurm",
         "data": "huggingface",
@@ -1023,7 +1021,6 @@
             "time": "06:00:00"
         },
         "env_vars": {
-            "MAD_STACK": "vllm-kimi-k3",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MAD_CONFIG": "workloads/e2e/kimi-k3-disagg-niah.yaml"
         },
@@ -1032,11 +1029,10 @@
     {
         "name": "pyt_e2e_deepseek-v3_disagg_mtp",
         "url": "",
-        "dockerfile": "../../docker/mad_stack",
+        "dockerfile": "../../docker/vllm",
         "dockercontext": ".",
         "docker_build_arg": {
-            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
-            "MAD_STACK": "vllm-per-gpu"
+            "TARGET": "vllm-di"
         },
         "scripts": "run_xPyD_models.slurm",
         "data": "huggingface",
@@ -1060,7 +1056,6 @@
             "time": "06:00:00"
         },
         "env_vars": {
-            "MAD_STACK": "vllm-per-gpu",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MAD_CONFIG": "workloads/e2e/deepseek-v3-mtp.yaml"
         },
@@ -1069,11 +1064,10 @@
     {
         "name": "pyt_e2e_deepseek-v3_dq",
         "url": "",
-        "dockerfile": "../../docker/mad_stack",
+        "dockerfile": "../../docker/vllm",
         "dockercontext": ".",
         "docker_build_arg": {
-            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
-            "MAD_STACK": "vllm-per-gpu"
+            "TARGET": "vllm-di"
         },
         "scripts": "run_xPyD_models.slurm",
         "data": "huggingface",
@@ -1097,7 +1091,6 @@
             "time": "06:00:00"
         },
         "env_vars": {
-            "MAD_STACK": "vllm-per-gpu",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MAD_CONFIG": "workloads/e2e/deepseek-v3-dq.yaml"
         },
@@ -1106,11 +1099,11 @@
     {
         "name": "pyt_e2e_kimi-k3_helios",
         "url": "",
-        "dockerfile": "../../docker/mad_stack",
+        "dockerfile": "../../docker/vllm",
         "dockercontext": ".",
         "docker_build_arg": {
-            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
-            "MAD_STACK": "vllm-kimi-k3"
+            "TARGET": "vllm-di",
+            "MODEL": "Kimi-K3"
         },
         "scripts": "run_xPyD_models.slurm",
         "data": "huggingface",
@@ -1134,7 +1127,6 @@
             "time": "06:00:00"
         },
         "env_vars": {
-            "MAD_STACK": "vllm-kimi-k3",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MAD_CONFIG": "workloads/e2e/kimi-k3-helios.yaml"
         },
@@ -1142,12 +1134,10 @@
     },
     {
         "name": "pyt_e2e_llama-3.1-405b_disagg",
-        "dockerfile": "../../docker/mad_stack",
+        "dockerfile": "../../docker/vllm",
         "dockercontext": ".",
         "docker_build_arg": {
-            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
-            "MAD_STACK": "vllm-mori121",
-            "MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"
+            "TARGET": "vllm-di"
         },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
@@ -1168,7 +1158,6 @@
             "nnodes": 2
         },
         "env_vars": {
-            "MAD_STACK": "vllm-mori121",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MAD_CONFIG": "workloads/e2e/llama-405b-disagg.yaml"
         },
@@ -1182,11 +1171,12 @@
     {
         "name": "pyt_e2e_deepseek-v4-flash_validate",
         "url": "",
-        "dockerfile": "../../docker/mad_stack",
+        "dockerfile": "../../docker/vllm",
         "dockercontext": ".",
         "docker_build_arg": {
-            "BASE_DOCKER": "vllm/vllm-openai-rocm:nightly-rocm72-83c078d955cd6e0c63d3b12abe669c8de936a370",
-            "MAD_STACK": "vllm-dsv4"
+            "TARGET": "vllm-di",
+            "MODEL": "DeepSeek-V4-Flash-FP8",
+            "BASE_IMAGE": "vllm/vllm-openai-rocm:nightly-rocm72-83c078d955cd6e0c63d3b12abe669c8de936a370"
         },
         "scripts": "run_xPyD_models.slurm",
         "data": "huggingface",
@@ -1211,7 +1201,6 @@
             "time": "08:00:00"
         },
         "env_vars": {
-            "MAD_STACK": "vllm-dsv4",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MAD_CONFIG": "workloads/e2e/deepseek-v4-flash-validate.yaml"
         },
@@ -1220,11 +1209,12 @@
     {
         "name": "pyt_e2e_deepseek-v4-pro_validate",
         "url": "",
-        "dockerfile": "../../docker/mad_stack",
+        "dockerfile": "../../docker/vllm",
         "dockercontext": ".",
         "docker_build_arg": {
-            "BASE_DOCKER": "vllm/vllm-openai-rocm:nightly-rocm72-83c078d955cd6e0c63d3b12abe669c8de936a370",
-            "MAD_STACK": "vllm-dsv4"
+            "TARGET": "vllm-di",
+            "MODEL": "DeepSeek-V4-Flash-FP8",
+            "BASE_IMAGE": "vllm/vllm-openai-rocm:nightly-rocm72-83c078d955cd6e0c63d3b12abe669c8de936a370"
         },
         "scripts": "run_xPyD_models.slurm",
         "data": "huggingface",
@@ -1249,7 +1239,6 @@
             "time": "08:00:00"
         },
         "env_vars": {
-            "MAD_STACK": "vllm-dsv4",
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MAD_CONFIG": "workloads/e2e/deepseek-v4-pro-validate.yaml"
         },

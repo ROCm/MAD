@@ -140,7 +140,8 @@ class Reproductions(unittest.TestCase):
 
 # Reproductions of a submit script rather than a card: develop runs DeepSeek-V4 through
 # run_wideep.sh (BENCH MODEL TOPO -> env -> sbatch run_xPyD_models.slurm) with its own Dockerfile;
-# the example cards run the same workload from workload files on the shared layers and a stack.
+# the example cards run the same workload from workload files on the shared layers and the vLLM
+# framework image with the DeepSeek-V4 recipe's image: block.
 SUBMITS = {
     ("vllm_dissag", "pyt_e2e_deepseek-v4-flash_validate"): ("validate", "dsv4fls", "ep32"),
     ("vllm_dissag", "pyt_e2e_deepseek-v4-pro_validate"): ("validate", "dsv4pro", "ep32"),
@@ -181,7 +182,7 @@ def container_env(rank):
 
 class DeepSeekV4BothPaths(unittest.TestCase):
     """DeepSeek-V4 two ways: develop's submit script and its Dockerfile, and the migrated cards
-    (workload files on the shared layers, the vllm-dsv4 stack, compat/stacks/vllm-dsv4.yaml). Every node runs the same
+    (workload files on the shared layers, the vLLM framework image with MODEL=DeepSeek-V4-Flash-FP8). Every node runs the same
     container and the same engine command either way (docs/context_as_code_developer_guide.md,
     "One workload, two paths: DeepSeek-V4")."""
 
@@ -207,25 +208,33 @@ class DeepSeekV4BothPaths(unittest.TestCase):
                     self.assertEqual({k: ea[k] for k in ONLY_SUBMIT_SCRIPT}, {k: str(recipe_env[k]) for k in ONLY_SUBMIT_SCRIPT})
                     self.assertEqual({k: v for k, v in ea.items() if k in eb and eb[k] != v}, {})
 
-    def test_the_stack_is_the_dockerfile(self):
-        """What the DeepSeek-V4 Dockerfile pins, the stack installs: the same base, router and patches."""
+    def test_the_model_image_is_the_dockerfile(self):
+        """What the DeepSeek-V4 Dockerfile pins, the recipe's image: block selects: the same base, router
+        and patches, and nothing else built over the base."""
         dockerfile = (SCRIPTS.parent / "docker" / "vllm_disagg_gfx942_inference.dsv4.ubuntu.amd.Dockerfile").read_text()
-        stack = yaml.safe_load((SCRIPTS.parent / "compat" / "stacks" / "vllm-dsv4.yaml").read_text())
-        matrix = yaml.safe_load((SCRIPTS.parent / "compat" / "rocm.yaml").read_text())["components"]
-        builds = dict(ref.split() for ref in stack["components"])
-        self.assertIn(f"ARG BASE_IMAGE={stack['base']['gfx942']}\n", dockerfile)
+        I = image_module()
+        matrix, recipes = I._yaml(I.MATRIX), I._yaml(str(SCRIPTS / "vllm_dissag" / "models.yaml"))
+        sel = I.select(matrix, recipes, "vllm", "7.2", "gfx942", model="DeepSeek-V4-Flash-FP8", target="vllm-di")
+        self.assertIn(f"ARG BASE_IMAGE={sel['base']}\n", dockerfile)
+        built = {c: e for c, (_, e) in sel["components"].items() if e is not None}
+        self.assertEqual(sorted(built), ["vllm-dsv4-patches", "vllm-router"])
         for name, arg in (("vllm-router", "ROUTER_REF"), ("vllm-dsv4-patches", "PATCHES_REF")):
-            commit = matrix[name][builds[name]]["source"]["commit"]
-            self.assertIn(f"ARG {arg}={commit}\n", dockerfile)
-        self.assertIn(f"ARG PATCHES_REPO={matrix['vllm-dsv4-patches'][builds['vllm-dsv4-patches']]['source']['repo']}\n",
-                      dockerfile)
-        for k, v in stack["env"].items():
-            self.assertRegex(dockerfile, rf"\b{k}={v}\b")
+            self.assertIn(f"ARG {arg}={built[name]['source']['commit']}\n", dockerfile)
+        self.assertIn(f"ARG PATCHES_REPO={built['vllm-dsv4-patches']['source']['repo']}\n", dockerfile)
+
+
+def image_module():
+    sys.path.insert(0, str(SCRIPTS / "common" / "image"))
+    try:
+        import image
+    finally:
+        sys.path.pop(0)
+    return image
 
 
 # madengine's build can generalize a hand-built image (emit-config); it still writes an image spec over
-# compat/images, which MAD's images no longer are (they are stacks, compat/stacks/). Its tests return
-# when madengine writes stacks.
+# compat/images, which MAD's images no longer are (they are the framework Dockerfiles). Its tests
+# return when madengine writes framework-image build args.
 MAD = SCRIPTS.parent
 
 
@@ -243,36 +252,45 @@ class FromACardToItsExample(unittest.TestCase):
         self.assertEqual(["../../../common/workloads/base.yaml"] + got["defaults"], example["defaults"])
         self.assertEqual(dict(got["model"]["env"], MAD_BEST_REGISTRY=example["model"]["env"]["MAD_BEST_REGISTRY"]),
                          example["model"]["env"])
-        self.assertEqual(got["image"]["dockerfile"], "../../docker/mad_stack")
-        self.assertEqual(got["image"]["docker_build_arg"]["MAD_STACK"], "vllm-kimi-k3")
+        self.assertEqual(got["image"]["dockerfile"], "../../docker/vllm")
+        self.assertEqual(got["image"]["docker_build_arg"], {"TARGET": "vllm-di", "MODEL": "Kimi-K3"})
 
 
-class PerGpuStack(unittest.TestCase):
-    """compat/stacks/vllm-per-gpu.yaml: on each GPU, that GPU's validated stack."""
+class PerGpuRelease(unittest.TestCase):
+    """compat/rocm.yaml release 7.2's vLLM gfx950 block: the release's default image builds, on each GPU,
+    what was validated there (gfx942: the release defaults; gfx950: Kimi-K3's builds)."""
 
-    def test_each_gpu_gets_the_stack_validated_there(self):
+    RELEASE = {"dockerfile": "../../docker/vllm", "docker_build_arg": {"TARGET": "vllm-di"}}
+    KIMI = {"dockerfile": "../../docker/vllm", "docker_build_arg": {"TARGET": "vllm-di", "MODEL": "Kimi-K3"}}
+
+    def test_each_gpu_gets_the_builds_validated_there(self):
         sys.path.insert(0, str(SCRIPTS / "common"))
         sys.path.insert(0, str(SCRIPTS / "common" / "recipe"))
         import catalog
         import recipe
         c = catalog.load()
-        demo = {"docker_build_arg": {"MAD_STACK": "vllm-per-gpu"}}
-        for arch, source in (("gfx942", "vllm-mori121"), ("gfx950", "vllm-kimi-k3")):
-            with self.subTest(arch=arch):
-                self.assertEqual(catalog.components_of_card(demo, arch, c),
-                                 catalog.components_of_card({"docker_build_arg": {"MAD_STACK": source}}, arch, c))
-        caps = recipe.engine_builds(c)["vllm@vllm-per-gpu"]
+        self.assertEqual(catalog.components_of_card(self.RELEASE, "gfx950", c),
+                         catalog.components_of_card(self.KIMI, "gfx950", c))
+        self.assertNotEqual(catalog.components_of_card(self.RELEASE, "gfx942", c),
+                            catalog.components_of_card(self.KIMI, "gfx942", c))
+        caps = recipe.engine_builds(c)["vllm@vllm-7.2"]
         self.assertEqual(sorted(caps), ["gfx942", "gfx950"])
 
-    def test_built_for_each_gpu_it_is_that_gpus_stack(self):
-        sys.path.insert(0, str(SCRIPTS / "common" / "stack"))
-        import stack as S
-        m = S.load()
-        for arch, source in (("gfx942", "vllm-mori121"), ("gfx950", "vllm-kimi-k3")):
-            with self.subTest(arch=arch):
-                mine, theirs = S.resolve(m, "vllm-per-gpu", arch), S.resolve(m, source, arch)
-                for f in ("env.sh", "setup.sh", "packages.sh", "install.sh", "finish.sh"):
-                    self.assertEqual(mine[f].replace("vllm-per-gpu", source), theirs[f], f)
+    def test_built_on_gfx950_it_is_kimi_k3s_build(self):
+        """The same install steps, build env and pip constraints (Kimi-K3 adds only its own checks)."""
+        I = image_module()
+        matrix, recipes = I._yaml(I.MATRIX), I._yaml(str(SCRIPTS / "vllm_dissag" / "models.yaml"))
+        out = {}
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            for name, model in (("release", None), ("kimi", "Kimi-K3")):
+                d = tmp / name
+                I.write(matrix, I.select(matrix, recipes, "vllm", "7.2", "gfx950", model=model, target="vllm-di"), str(d))
+                out[name] = {str(f.relative_to(d)): f.read_text() for f in sorted(d.rglob("*"))
+                             if f.is_file() and f.name not in ("checks", "plan.json")}
+        finally:
+            shutil.rmtree(tmp)
+        self.assertEqual(out["release"], out["kimi"])
 
 
 class Examples(unittest.TestCase):

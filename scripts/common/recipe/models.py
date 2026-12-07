@@ -180,7 +180,8 @@ def best_record(name, env=None):
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
         import catalog
         return r["image"] == catalog.image_of_components(catalog.load(catalog.COMPAT),
-                                                         env.get("MAD_IMAGE_COMPONENTS", ""))
+                                                         env.get("MAD_IMAGE_COMPONENTS", ""),
+                                                         env.get("MAD_GPU_ARCH") or None)
     rows = [r for r in rows if platform_ok(r) and shape_ok(r) and image_ok(r)]
     return max(rows, key=lambda r: r.get("throughput", 0)) if rows else None
 

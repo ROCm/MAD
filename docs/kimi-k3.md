@@ -503,7 +503,7 @@ are recipe settings in `models.yaml`, not build steps.
 Build by hand, from the repository root:
 
 ```bash
-docker build -f docker/vllm.ubuntu.amd.Dockerfile -t <registry>/vllm-kimi-k3:gfx942 \
+docker build -f docker/vllm.ubuntu.amd.Dockerfile -t <registry>/vllm-di:kimi-k3-gfx942 \
   --build-arg TARGET=vllm-di --build-arg MODEL=Kimi-K3 \
   --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
 ```
@@ -558,7 +558,7 @@ Build arguments (the full list and their values are in [images.md](images.md)):
 |---|---|---|
 | `MAD_SYSTEM_GPU_ARCHITECTURE` | none (required) | `gfx942` or `gfx950` |
 | `TARGET` | `vllm` | `vllm-di` for these cards |
-| `MODEL` | empty | `Kimi-K3`, `Kimi-K3-MXFP4` or `Kimi-K3-MXFP4-MI355X`: applies the recipe's `image:` block |
+| `MODEL` | empty | `Kimi-K3`: applies the recipe's `image:` block, which every Kimi-K3 recipe shares (the cards all pass `Kimi-K3`) |
 | `BASE_IMAGE` | `rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491` | Open ROCm vLLM CI base |
 | `MORI`, `AITER`, `FLYDSL`, `VLLM`, `ROUTER`, `UCX`, `GOOGLETEST`, `RIXL`, `ROCSHMEM`, `DEEPEP` | the selection above | Override one component: a build key from `compat/rocm.yaml`, a wheel URL, `git+<repo>@<commit>`, a pip requirement, or `none`. The build then says `NOT VERIFIED`. |
 
