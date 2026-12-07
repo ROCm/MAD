@@ -1024,34 +1024,30 @@ def run_agentic(model, config):
         _kill_server_now(server)
 
 
-def run_serving_profile_torch(model, config):
+def run_serving_torch_profile(model, config):
     """Single-pass profiling for the serving benchmark using torch profiler.
 
     Runs `vllm serve` with torch.profiler enabled, producing JSON trace files.
-    Trace files are organized into model-named folders and named with pattern:
-    model_isl_osl_conc.json
+    Traces go to traces/ so run.sh can move them to MAD_OUTPUT_TRACE_DIR.
     """
     if not config.get("num_prompts"):
-        config["num_prompts"] = str(min(2, int(config["max_concurrency"])))
+        config["num_prompts"] = str(min(5, 10 * int(config["max_concurrency"])))
 
-    model_name = config['model'].replace('/', '_')
-    profile_name = f"{model_name}_serving_{config['tp']}_{config['inp']}_{config['out']}_{config['num_prompts']}_{config['max_concurrency']}"
-    profile_dir = f"../torch_profiler/{profile_name}"
-    os.makedirs(profile_dir, exist_ok=True)
+    trace_dir = os.path.abspath("traces")
+    os.makedirs(trace_dir, exist_ok=True)
 
     env = config.pop('env', "")
     extra_args = config.pop('extra_args', "")
     bench_args = config.pop('bench_args', {})
 
     print("=" * 60)
-    print("  PROFILE: torch.profiler with kineto backend")
-    print(f"  Output directory: {profile_dir}")
+    print(f"  TORCH PROFILE (vLLM): traces -> {trace_dir}")
     print("=" * 60)
 
     watchdog_env = "TORCH_NCCL_HEARTBEAT_TIMEOUT_SEC=1800 TORCH_NCCL_ENABLE_MONITORING=1"
     combined_env = f"{watchdog_env} {env}"
 
-    profiler_config = f'{{"profiler": "torch", "torch_profiler_dir": "{profile_dir}"}}'
+    profiler_config = f'{{"profiler": "torch", "torch_profiler_dir": "{trace_dir}"}}'
     profiler_flags = f"--profiler-config '{profiler_config}'"
 
     warmup_flags = (
@@ -1065,47 +1061,34 @@ def run_serving_profile_torch(model, config):
     print(server_cmd)
     server = subprocess.Popen(server_cmd, shell=True)
 
-    result_json = f"{model_name}_serving_{config['tp']}_{config['inp']}_{config['out']}_{config['num_prompts']}_{config['max_concurrency']}.json"
-    result_json_path = os.path.join(profile_dir, result_json)
-
     try:
         if not _wait_for_server(server, timeout=5400):
-            print("Server failed to start for profiling run")
+            print("Server failed to start for torch profiling run")
             return [config]
-        print(f"Server at {server.pid} ready for profiling", flush=True)
+        print(f"Server at {server.pid} ready for torch profiling", flush=True)
+
+        _warmup(model, config)
 
         bench_cmd = _build_bench_serve_cmd(
             model, config, bench_args,
-            extra_flags=f"--save-result --result-filename {result_json_path} --profile",
+            extra_flags="--profile",
         )
         print(bench_cmd)
         subprocess.run(bench_cmd, shell=True, check=True)
 
+        # Allow the server to flush trace buffers to disk before teardown
         time.sleep(3)
     finally:
         _kill_server(server)
 
-    trace_files = [f for f in os.listdir(profile_dir)
-                   if f.endswith(('.json', '.json.gz', '.tar.gz', '.gz'))]
-    if trace_files:
-        print(f"Torch profiler traces generated: {len(trace_files)} file(s) in {profile_dir}")
-        for trace_file in trace_files[:5]:
-            print(f"  - {trace_file}")
-    else:
-        print(f"WARNING: No trace files found in {profile_dir}")
-        all_files = os.listdir(profile_dir)
-        if all_files:
-            print(f"Files in directory: {all_files}")
+    traces = []
+    for root, _, files in os.walk(trace_dir):
+        traces.extend(files)
+    print(f"Traces captured ({len(traces)} files): {traces[:5]}", flush=True)
 
-    if os.path.exists(result_json_path):
-        print(f"Result JSON saved: {result_json_path}")
-    else:
-        print(f"WARNING: Result JSON not found at {result_json_path}")
-
-    result = {"performance": "N/A", "metric": "profile", "unit": "trace", **config}
+    result = {"performance": "N/A", "metric": "torch_profile", "unit": "trace", **config}
     result["cmd"] = server_cmd
-    result["trace_dir"] = profile_dir
-    result["result_file"] = result_json_path
+    result["trace_dir"] = trace_dir
     return [result]
 
 
@@ -1383,6 +1366,11 @@ def main():
             if getattr(args, 'warmup', False):
                 config["warmup"] = True
 
+            profile_type = config.pop("profile_type", "rtl")
+            if args.torch_profiler:
+                profile_type = "torch_trace"
+            is_profile = args.profile or args.torch_profiler
+
             # run benchmark
             results = []
             benchmark = config["benchmark"]
@@ -1396,9 +1384,9 @@ def main():
                 serving_config["extra_args"] = _extra_args_to_str(
                     apply_optional_dcp(serving_config.get("extra_args_dict"), args.dcp)
                 )
-                if args.torch_profiler:
-                    serving_results = run_serving_profile_torch(model, serving_config)
-                elif args.profile:
+                if is_profile and profile_type == "torch_trace":
+                    serving_results = run_serving_torch_profile(model, serving_config)
+                elif is_profile:
                     serving_results = run_serving_profile(model, serving_config)
                 else:
                     serving_results = run_serving(model, serving_config)
@@ -1541,9 +1529,9 @@ def main():
                 config["extra_args"] = _extra_args_to_str(
                     apply_optional_dcp(config.get("extra_args_dict"), args.dcp)
                 )
-                if args.torch_profiler:
-                    results = run_serving_profile_torch(model, config)
-                elif args.profile:
+                if is_profile and profile_type == "torch_trace":
+                    results = run_serving_torch_profile(model, config)
+                elif is_profile:
                     results = run_serving_profile(model, config)
                 else:
                     results = run_serving(model, config)

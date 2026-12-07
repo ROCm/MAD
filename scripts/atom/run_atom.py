@@ -718,8 +718,12 @@ def run_serving_torch_profile(model, config):
         subprocess.run(warmup_cmd, shell=True)
         print("Warmup done.", flush=True)
 
-        r = subprocess.run("curl -s -X POST http://localhost:8000/start_profile",
+        r = subprocess.run("curl -sf -X POST http://localhost:8000/start_profile",
                            shell=True, capture_output=True, text=True)
+        if r.returncode != 0:
+            print(f"ERROR: /start_profile failed — traces will be empty. "
+                  f"stderr: {r.stderr.strip()}", flush=True)
+            return [config]
         print(f"Torch profiler started (response: {r.stdout.strip()})", flush=True)
 
         bench_cmd = (
@@ -743,10 +747,15 @@ def run_serving_torch_profile(model, config):
         print(bench_cmd)
         subprocess.run(bench_cmd, shell=True, check=True)
 
-        r = subprocess.run("curl -s -X POST http://localhost:8000/stop_profile",
+        r = subprocess.run("curl -sf -X POST http://localhost:8000/stop_profile",
                            shell=True, capture_output=True, text=True)
-        print(f"Torch profiler stopped (response: {r.stdout.strip()}) -- traces in {trace_dir}",
-              flush=True)
+        if r.returncode != 0:
+            print(f"WARNING: /stop_profile failed — traces may be incomplete. "
+                  f"stderr: {r.stderr.strip()}", flush=True)
+        else:
+            print(f"Torch profiler stopped (response: {r.stdout.strip()}) -- traces in {trace_dir}",
+                  flush=True)
+        # Allow the server to flush trace buffers to disk before teardown
         time.sleep(5)
 
     finally:

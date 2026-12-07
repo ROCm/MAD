@@ -1200,6 +1200,7 @@ def run_serving_torch_profile(model, config):
         print("Warmup done.", flush=True)
 
         active_iterations = config.get("active_iterations", 0)
+        # Effectively unlimited — profiling runs until /stop_profile is called
         num_steps = 100000 if active_iterations == 0 else active_iterations
         profile_payload = json.dumps({
             "output_dir": trace_dir,
@@ -1209,9 +1210,13 @@ def run_serving_torch_profile(model, config):
             "merge_profiles": False,
         })
         r = subprocess.run(
-            f"curl -s -X POST http://localhost:8000/start_profile "
+            f"curl -sf -X POST http://localhost:8000/start_profile "
             f"-H 'Content-Type: application/json' -d {shlex.quote(profile_payload)}",
             shell=True, capture_output=True, text=True)
+        if r.returncode != 0:
+            print(f"ERROR: /start_profile failed — traces will be empty. "
+                  f"stderr: {r.stderr.strip()}", flush=True)
+            return [config]
         print(f"Torch profiler started (response: {r.stdout.strip()})", flush=True)
 
         bench_cmd = (
@@ -1230,17 +1235,29 @@ def run_serving_torch_profile(model, config):
         print(bench_cmd)
         subprocess.run(bench_cmd, shell=True, check=True)
 
-        r = subprocess.run("curl -s -X POST http://localhost:8000/stop_profile",
+        r = subprocess.run("curl -sf -X POST http://localhost:8000/stop_profile",
                            shell=True, capture_output=True, text=True)
-        print(f"Torch profiler stopped (response: {r.stdout.strip()}) -- traces in {trace_dir}",
-              flush=True)
+        if r.returncode != 0:
+            print(f"WARNING: /stop_profile failed — traces may be incomplete. "
+                  f"stderr: {r.stderr.strip()}", flush=True)
+        else:
+            print(f"Torch profiler stopped (response: {r.stdout.strip()}) -- traces in {trace_dir}",
+                  flush=True)
 
     finally:
-        parent = psutil.Process(server.pid)
-        for child in parent.children(recursive=True):
-            child.send_signal(signal.SIGKILL)
-        server.send_signal(signal.SIGKILL)
-        _ = server.communicate()
+        # SIGINT first so the torch profiler can flush trace buffers
+        try:
+            parent = psutil.Process(server.pid)
+            for child in parent.children(recursive=True):
+                child.send_signal(signal.SIGINT)
+            server.send_signal(signal.SIGINT)
+            server.communicate(timeout=180)
+        except Exception:
+            try:
+                server.send_signal(signal.SIGKILL)
+                server.communicate()
+            except Exception:
+                pass
         del server
 
     traces = []
