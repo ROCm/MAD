@@ -9,6 +9,47 @@
 #
 # A component build is keyed "<version or commit>@<origin>". A build from a fork says in its note why,
 # the upstream PR, and what retires it. MAD holds no patch files.
+#
+# The format, every key scripts/common/rocm/rocm.py reads (the examples are of the kind the
+# disaggregated-serving images use):
+#
+#   releases:
+#     "<rocm>":
+#       frameworks:
+#         <framework>:                          # vllm, sglang: a framework Dockerfile
+#           base: <image>@sha256:<digest>       # or one per GPU: {gfx942: <image>@..., gfx950: <image>@...}
+#           components:                         # the build of each component; a component left out
+#             mori: e31d426a@di                 #   keeps what the base ships
+#             amd-aiter: 0.1.16.post3@aiter-release
+#           pip_constraints: ["triton==3.7.0+amd.rocm7.2.0.git89002410"]   # pins for every pip install
+#           build_env: {NVCC_THREADS: "8"}      # environment of the build steps
+#           checks: ["python3 -c 'import mori'"]                            # the finished image must pass
+#           gfx950:                             # what this release builds differently on one GPU:
+#             components: {vllm: 862bfd8c@k3}   #   the same keys as the framework, laid over it
+#
+#   components:
+#     <component>:
+#       <version or commit>@<origin>:
+#         source: {repo: https://github.com/ROCm/mori.git, commit: <full sha>}   # built by its step
+#         url: https://.../amd_aiter-0.1.16.post3...whl                         # or a wheel (or archive)
+#         requirement: flydsl==0.2.4                                            # or a pip requirement
+#         env: {RUST_TOOLCHAIN: "1.95"}       # values its step reads besides those (ROUTER_RUST_TOOLCHAIN)
+#         gpu_arch: [gfx942]                  # only on these GPUs; elsewhere the base's stays
+#         note: "why; the upstream PR; what retires it"
+#
+#   verified:                                 # one entry per combination a run proved, with its evidence
+#     - {rocm: "<rocm>", framework: <framework>, target: <target>, gfx: <gpu, or leave out for any>,
+#        model: <recipe, when its image: block is used>, evidence: "<the run>"}
+#
+# A model's recipe (scripts/<dir>/models.yaml) overrides what it needs with the same keys:
+#
+#   <Model>:
+#     image:
+#       base: <image>@sha256:<digest>         # its own base (the card passes it as BASE_IMAGE too)
+#       components: {vllm: 862bfd8c@k3, ucx: null}    # another build; null leaves one out
+#       pip_constraints: [...]                # these three add to the release's
+#       build_env: {...}
+#       checks: [...]
 
 releases:
   "10.0":
