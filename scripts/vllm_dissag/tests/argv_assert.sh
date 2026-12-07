@@ -449,7 +449,7 @@ for _card in pyt_vllm_disagg_mori_glm-5.1-fp8 pyt_vllm_disagg_mori_glm-5.1-fp8_n
   # The pod-host list EP_TP_SIZE>1 adds is the one peer host, which is where rank 0 went anyway.
   _has "$G" '"moriio_pod_hosts":"10.0.0.1"' "$_card decode: pod hosts = the prefill master only"
 done
-_has "$(grep -A15 '^GLM-5.1-FP8:' "$DIR/models.yaml")" 'KV_BLOCK_SIZE: "1"' "GLM recipe unchanged (block 1)"
+_has "$(python3 -c 'import sys, yaml; print("KV_BLOCK_SIZE=%s" % yaml.safe_load(open(sys.argv[1]))["GLM-5.1-FP8"]["env"]["KV_BLOCK_SIZE"])' "$DIR/models.yaml")" 'KV_BLOCK_SIZE=1' "GLM recipe unchanged (block 1)"
 
 echo ""
 echo "=== rixl passes the resolved GPU_MEMORY_UTILIZATION (as moriio does) ==="
@@ -639,14 +639,6 @@ P0="$(_ARGV_EXTRA=MORIIO_MULTINODE=1 _argv_node moriio 1 mori DeepSeek-V3 /m/DSV
 P1="$(_ARGV_EXTRA=MORIIO_MULTINODE=1 _argv_node moriio 1 mori DeepSeek-V3 /m/DSV3 2 2 1)"
 D2="$(_ARGV_EXTRA=MORIIO_MULTINODE=1 _argv_node moriio 1 mori DeepSeek-V3 /m/DSV3 2 2 2)"
 _hasnot "$(_argv_node moriio 1 mori DeepSeek-V3 /m/DSV3 2 2 0)" "remote_hosts" "DSV3 2P2D by default: master-node ranks, no peer hosts"
-# The layout follows the image's stack (feature moriio.config_peer_hosts), not the model name.
-_has    "$(_ARGV_EXTRA=MAD_STACK_FEATURES=moriio.config_peer_hosts _argv_node moriio 1 mori DeepSeek-V3 /m/DSV3 2 2 1)" '"proxy_ip":""' \
-        "a stack with moriio.config_peer_hosts: the DSV3 child takes the multi-node layout"
-_has    "$(_ARGV_EXTRA=MAD_STACK_FEATURES=moriio.config_peer_hosts _argv_node moriio 1 mori DeepSeek-V3 /m/DSV3 2 2 0)" '"remote_hosts":["10.0.0.3","10.0.0.4"]' \
-        "...and carries the peer hosts"
-_hasnot "$(_ARGV_EXTRA="MAD_STACK_FEATURES=moriio.config_peer_hosts MORIIO_MULTINODE=0" _argv_node moriio 1 mori DeepSeek-V3 /m/DSV3 2 2 0)" "remote_hosts" \
-        "MORIIO_MULTINODE=0 still turns it off"
-_has "$(cat "$SLURM" "$DIR/node.sh")" '${MAD_STACK_FEATURES:+-e "MAD_STACK_FEATURES=$MAD_STACK_FEATURES"}' "node.sh forwards the stack's features"
 B1="$(_argv moriio 1 mori DeepSeek-V3 /m/DSV3)"
 _has    "$P0" '"remote_hosts":["10.0.0.3","10.0.0.4"]' "prefill master: remote_hosts = decode nodes"
 _has    "$P0" '"remote_dp_size_local":8' "prefill master: remote_dp_size_local = GPUs per node"

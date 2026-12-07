@@ -386,8 +386,8 @@ DeepSeek-V4-Pro-FP8:
 #
 # IMAGE CONTRACT: config only, NO vLLM source fixes. The DSA enablement (upstream
 # #47766, DSA indexer KV transfer over MoRIIO) must be IN-SOURCE in the image's vLLM.
-# Build the vllm-glm51 stack (compat/stacks/vllm-glm51.yaml), whose vLLM build (a commit carrying the
-# fixes) IS the contract. DOCKER_IMAGE_NAME is submit-time, not set here.
+# Build docker/vllm.ubuntu.amd.Dockerfile with MODEL=GLM-5.1-FP8 (its image: block below), whose
+# vLLM build IS the contract. DOCKER_IMAGE_NAME is submit-time, not set here.
 #
 # NOT SUPPORTED: images predating the in-source DSA fixes boot and serve but return
 # silently wrong output (rocm/pytorch-private:glm-dockerimage-built-09072026 scored NIAH
@@ -406,6 +406,21 @@ DeepSeek-V4-Pro-FP8:
 # Long-context: the earlier ~18k collapse is fixed in-source (#47766 persistent sparse-MLA
 # metadata), not by config. Left at native max_model_len; capping was tested, no benefit.
 GLM-5.1-FP8:
+  # The image (docker/vllm.ubuntu.amd.Dockerfile, docs/images.md): what differs from release 7.2's vLLM
+  # defaults in compat/rocm.yaml. Builds are keys under compat/rocm.yaml components (their notes say
+  # why, and the upstream PR); null leaves a component out. MoRI-EP only: no rixl transport stack.
+  image:
+    base: rocm/vllm-dev:ci_base-dedbf6be8b1afa17a6220473b9c8c98242ac1c03@sha256:c513ec5e374842bc85b6757dac120385303cad7cbf1882907eb26f2d33b66d56
+    components:
+      mori: 624002c8@di
+      amd-aiter: 624e4358@glm51       # fork commit with ROCm/aiter#4957 (gqa64)
+      flydsl: 0.3.1@di
+      vllm: 094820b5@glm51            # fork commit for GLM-5.1 disaggregated serving
+      ucx: null
+      googletest: null
+      rixl: null
+      rocshmem: null
+      deepep: null
   roles:                                # what every role needs (scripts/common/recipe/recipe.py)
     default: {quantization: {weights: fp8, activations: fp8}, kv_cache: fp8}
     prefill: {}
@@ -495,6 +510,22 @@ GLM-5.1-FP8:
 #     FlyDSL kernel.
 #   - KV_CACHE_MEMORY_BYTES=40e9 gives a 2.84M-token GPU KV cache, required for
 #     single requests beyond ~600K tokens. It also skips the boot profiling forward.
+# The Kimi-K3 image, shared by every Kimi-K3 recipe (docker/vllm.ubuntu.amd.Dockerfile, docs/images.md):
+# what differs from release 7.2's vLLM defaults in compat/rocm.yaml. Builds are keys under
+# compat/rocm.yaml components (their notes say why, and the upstream PR).
+_kimi_k3_image: &kimi_k3_image
+  components:
+    mori: fe12a11a@di
+    amd-aiter: 68e42f5f@di            # carries the Kimi-K3 tuned MoE configs and aiter.ops.triton.conv
+    flydsl: 0.2.4@di
+    vllm: 862bfd8c@k3                 # fork commit for Kimi-K3 serving
+  pip_constraints: ["setuptools<80"]  # setuptools 80+ broke the MoRI wheel build
+  build_env: {NVCC_THREADS: "8"}
+  checks:
+    - pip install pyyaml
+    - 'python3 -c ''import importlib.metadata as m; assert any(str(f).startswith("aiter/ops/triton/conv/") for f in m.files("amd-aiter")), "aiter.ops.triton.conv missing"'''
+    - 'python3 -c ''import importlib.metadata as m; v = m.version("amd-aiter"); assert "68e42f5f" in v, "AITER replaced by the vLLM install: " + v'''
+
 _kimi_k3_recipe_env: &kimi_k3_recipe_env
   EP_TP_SIZE: "2"                       # TP2 x DP8 per pool (see WHY TP2 above)
   GPU_ARCHS: "gfx942"                   # int4 requant + MLA-off are gfx942 workarounds
@@ -676,7 +707,15 @@ _kimi_k3_mi355x_dp_flags: &kimi_k3_mi355x_dp_flags >-
   --max-num-seqs 8
   --max-num-batched-tokens 4096
 
+Kimi-K3-MXFP4-MI355X:
+  image: *kimi_k3_image
+  env: *kimi_k3_mi355x_recipe_env
+  prefill:
+    dp: *kimi_k3_mi355x_dp_flags
+  decode:
+    dp: *kimi_k3_mi355x_dp_flags
 Kimi-K3:                                # one recipe: the gfx942 variant above is the default
+  image: *kimi_k3_image
   default_arch: gfx942
   roles:                                # MXFP4 weights, fp8 activations and KV; gfx942 converts to int4
     default:
@@ -703,6 +742,7 @@ Kimi-K3:                                # one recipe: the gfx942 variant above i
 # bring-up recipe, which a card names as Kimi-K3-MXFP4-MI355X. Placed after both sets of
 # anchors, which YAML needs defined first.
 Kimi-K3-MXFP4:
+  image: *kimi_k3_image
   default_arch: gfx942
   roles:                                # MXFP4 weights, fp8 activations and KV on every GPU; gfx942
     default:                            # converts the weights to int4 (its flags say so)

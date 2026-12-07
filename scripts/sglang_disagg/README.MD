@@ -21,22 +21,47 @@ This repository contains scripts and documentation to launch PD Disaggregation f
 
 
 ## Building the Docker image
-The cards build the `sglang-disagg` stack ([compat/stacks/sglang-disagg.yaml](../../compat/stacks/sglang-disagg.yaml),
-[docs/stacks.md](../../docs/stacks.md)) with the generic
-[docker/mad_stack.ubuntu.amd.Dockerfile](../../docker/mad_stack.ubuntu.amd.Dockerfile): the SGLang
-release image per GPU architecture as the base, pinned by digest, then its pip extras
-(sglang-router, py-spy, flask, pyyaml), and MoRI `158c7e8` on gfx942 only (gfx950's image ships
-its own). To change what goes in, change that file (builds come from `compat/rocm.yaml`).
-
-From the MAD root:
+The cards build `docker/sglang.ubuntu.amd.Dockerfile`, target `sglang-di`
+(`"dockerfile": "../../docker/sglang"`, `"dockercontext": "."`,
+`"docker_build_arg": {"TARGET": "sglang-di"}`). `MAD_SYSTEM_GPU_ARCHITECTURE` is required and picks
+the base: `lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x` on gfx942 (MoRI built at `158c7e83`),
+`rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924` on gfx950 (its own MoRI). What goes in comes from
+`compat/rocm.yaml`; see [docs/images.md](../../docs/images.md). From the MAD root:
 
 ```bash
-python3 scripts/common/stack/stack.py docker sglang-disagg --arch gfx942   # prints the docker build command
-madengine build --tags pyt_sglang_disagg_mori_io_llama-3.1-8b \
-  --additional-context '{"docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"}}'
+docker build -f docker/sglang.ubuntu.amd.Dockerfile -t sglang_disagg_pd_image \
+  --build-arg TARGET=sglang-di --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
 ```
 
-Use `"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx950"` for MI355X. More in [docs/sglang-disagg.md](../../docs/sglang-disagg.md#building-the-image).
+### Build arguments
+
+| Arg | Default | Description |
+|-----|---------|-------------|
+| `MAD_SYSTEM_GPU_ARCHITECTURE` | none, required | `gfx942` or `gfx950`; selects the base. |
+| `TARGET` | `sglang` | `sglang-di` for disaggregated serving (what the cards build). |
+| `MODEL` | empty | A recipe in `models.yaml` whose `image:` block changes the image. |
+| `SGLANG_ROUTER`, `PY_SPY`, `FLASK`, `PYYAML`, `MORI` | the release's | Override one component: a build key from `compat/rocm.yaml`, a wheel URL, `git+<repo>@<commit>`, a pip requirement, or `none`. |
+
+Examples:
+
+```bash
+# MI355X (gfx950)
+docker build -f docker/sglang.ubuntu.amd.Dockerfile -t sglang_disagg_pd_image \
+  --build-arg TARGET=sglang-di --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx950 .
+
+# Skip MoRI (e.g. when using Mooncake KV transfer only)
+docker build -f docker/sglang.ubuntu.amd.Dockerfile -t sglang_disagg_pd_image \
+  --build-arg TARGET=sglang-di --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 --build-arg MORI=none .
+
+# A different MoRI commit
+docker build -f docker/sglang.ubuntu.amd.Dockerfile -t sglang_disagg_pd_image \
+  --build-arg TARGET=sglang-di --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 \
+  --build-arg MORI=git+https://github.com/ROCm/mori.git@<sha> .
+```
+
+The build prints its selection, and `NOT VERIFIED` when no run in `compat/rocm.yaml` `verified`
+covers it (it still builds). The older `docker/sglang_disagg_inference.ubuntu.amd.Dockerfile` is
+kept for building by hand; the cards build the framework Dockerfile.
 
 ## Scripts
 
@@ -147,7 +172,7 @@ madengine run --tags agentic
 ```bash
 cd scripts/sglang_disagg
 
-export DOCKER_IMAGE_NAME=<mori-sglang-image>          # built from the sglang-disagg stack
+export DOCKER_IMAGE_NAME=<mori-sglang-image>          # e.g. rocm/pytorch-private:sglang-...-mori-YYYYMMDD
 export BENCHMARK_SCRIPT=agentic                        # selects benchmark_agentic.sh
 export RUN_MORI=1 DP_MODE=1 xP=1 yD=1 MODEL_NAME=DeepSeek-V3
 export DURATION=900 AGENTIC_CONC=16 AGENTIC_CACHE_WARMUP_DURATION=300 MAX_MODEL_LEN=160000

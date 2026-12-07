@@ -120,7 +120,6 @@ Required fields: `name`, `dockerfile` (or `image_spec`), `scripts`, `n_gpus`, `o
 | `name` | Unique across all registries. Convention: `{framework}_{project}_{workload}`, e.g. `pyt_vllm_deepseek-r1` |
 | `url` | Git repo cloned into the container; `""` if none |
 | `dockerfile` | Path prefix relative to the registry dir; engine appends `.ubuntu.amd.Dockerfile`, e.g. `../../docker/pyt_vllm` → `docker/pyt_vllm.ubuntu.amd.Dockerfile` |
-| `dockerfile` = `../../docker/mad_stack` | The generic stack Dockerfile, for distributed-inference cards: `docker_build_arg` gives `BASE_DOCKER` (the stack's base) and `MAD_STACK`, `dockercontext` is `"."`, and `env_vars` repeats `MAD_STACK`. What the image holds is the stack, `compat/stacks/<name>.yaml`, over the builds in `compat/rocm.yaml` (`docs/stacks.md`): change or add a stack file, never a per-model Dockerfile; no patch files (a fork commit plus a `deltas:` entry); launchers branch on stack features, not model names. `scripts/common/stack/stack.py check` (in the offline suite) keeps cards and stacks consistent |
 | `image_spec` | Instead of `dockerfile`: the image as a spec over `compat/rocm.yaml`, from which madengine generates the Dockerfile. A shared spec is `"${images.<name>}"` (`compat/images/<name>.yaml`), the folder's is `"${image_spec}"` (`image_spec.yaml` next to the registry), or an object; `{"extends": "${images.<name>}", ...}` overrides part of one. The validator checks every reference and that each selected build is in `compat/rocm.yaml` |
 | `scripts` | Run script relative to the registry dir, e.g. `run.sh` |
 | `n_gpus` | String. `"-1"` = all available |
@@ -154,6 +153,11 @@ Use the `mad-add-model` skill, which walks through these steps and validates the
    ```
    Reuse an existing `docker/*.Dockerfile` of the same stack when possible rather
    than inventing a new base.
+   vLLM and SGLang distributed-inference cards are the exception: they build
+   `docker/vllm` or `docker/sglang` (targets `vllm-di`, `sglang-di`). Never add a
+   per-model DI Dockerfile; put what the model needs in its recipe's `image:` block
+   in `models.yaml`, name it in the card (`docker_build_arg` `MODEL`), and run
+   `python3 scripts/common/image/image.py check`. See `docs/images.md`.
 4. **Script** `scripts/<dir>/run.sh` that runs the workload and ends by echoing
    the `performance: <value> <unit>` line. Everything it calls must live in
    `scripts/<dir>/`.

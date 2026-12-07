@@ -80,7 +80,7 @@ BARRIER_PORT="${BARRIER_PORT:-4342}"
 # =============================================================================
 
 # These are expected to be baked into the image
-# (the sglang-disagg stack, compat/stacks/sglang-disagg.yaml). Install only what is
+# (docker/sglang.ubuntu.amd.Dockerfile, target sglang-di). Install only what is
 # genuinely missing, so a MAD-built image does no work here while an image supplied
 # through DOCKER_IMAGE_NAME still self-heals. The unconditional
 # "--ignore-installed --force-reinstall flask" this replaces mutated the image on

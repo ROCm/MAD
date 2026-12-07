@@ -280,21 +280,6 @@ RUN URL=https://example.com/model-data.zip && \
 WORKDIR /workspace
 ```
 
-#### Distributed-inference images: stacks
-
-The distributed-inference cards (`scripts/vllm_dissag`, `scripts/sglang_disagg`,
-`scripts/vllm_multinode`) do not have a Dockerfile each. They build a *stack*
-(`compat/stacks/<name>.yaml`) with one generic Dockerfile,
-[`docker/mad_stack.ubuntu.amd.Dockerfile`](docker/mad_stack.ubuntu.amd.Dockerfile):
-the workload's own base image, then the stack's builds in order (wheels where
-they exist, source builds at pinned commits otherwise), with plain
-`docker build` or madengine. See [docs/stacks.md](docs/stacks.md) and the
-[tutorial](docs/stacks-tutorial.md) (users and developers).
-
-```bash
-python3 scripts/common/stack/stack.py docker vllm-kimi-k3 --arch gfx942   # prints the docker build command
-```
-
 #### Alternative: Declarative `image_spec`
 
 A workload folder can describe its image instead of pointing at a Dockerfile.
@@ -341,6 +326,15 @@ for yet are listed as candidates for new `compat/rocm.yaml` entries.
   workloads differ; `stack harvest <index>` lists what an index offers.
 - `build_manifest.json` records the resolved plan (`build_plan`) and the installed
   stack (`image_info`) for each image.
+
+#### vLLM and SGLang distributed-inference images
+
+The distributed-inference cards build one Dockerfile per framework,
+`docker/vllm.ubuntu.amd.Dockerfile` (targets `vllm`, `vllm-di`) and
+`docker/sglang.ubuntu.amd.Dockerfile` (targets `sglang`, `sglang-di`), from the builds
+`compat/rocm.yaml` lists per release. A model that needs other builds says so in its recipe's
+`image:` block and its card's `MODEL` build argument; there is no Dockerfile per model. See
+[docs/images.md](docs/images.md).
 
 #### Step 4: Script Implementation
 
