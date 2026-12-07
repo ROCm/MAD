@@ -447,7 +447,7 @@ for _card in pyt_vllm_disagg_mori_glm-5.1-fp8 pyt_vllm_disagg_mori_glm-5.1-fp8_n
   # The pod-host list EP_TP_SIZE>1 adds is the one peer host, which is where rank 0 went anyway.
   _has "$G" '"moriio_pod_hosts":"10.0.0.1"' "$_card decode: pod hosts = the prefill master only"
 done
-_has "$(grep -A15 '^GLM-5.1-FP8:' "$DIR/models.yaml")" 'KV_BLOCK_SIZE: "1"' "GLM recipe unchanged (block 1)"
+_has "$(python3 -c 'import sys, yaml; print("KV_BLOCK_SIZE=%s" % yaml.safe_load(open(sys.argv[1]))["GLM-5.1-FP8"]["env"]["KV_BLOCK_SIZE"])' "$DIR/models.yaml")" 'KV_BLOCK_SIZE=1' "GLM recipe unchanged (block 1)"
 
 echo ""
 echo "=== rixl passes the resolved GPU_MEMORY_UTILIZATION (as moriio does) ==="
