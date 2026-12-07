@@ -189,10 +189,8 @@
     VLLM_ROCM_AITER_MOE_DISPATCH_POLICY: 2
     VLLM_USE_RUST_FRONTEND: 1
   extra_args:
-    --max-num-seqs: 256
     --gdn-prefill-backend: aiter_flydsl
     --enable-expert-parallel: true
-    --compilation-config.max_prefill_cudagraph_capture_tokens: 8192
 
 ## Kimi K2.6 INT4.
 - model: moonshotai/Kimi-K2.6
