@@ -1,0 +1,45 @@
+{
+  "evaluations": [
+    {
+      "id": "numeric-doctor-validate-all",
+      "skill_should_trigger": true,
+      "prompt": "validate numeric doctor",
+      "expected_behavior": [
+        "Runs the debug-numeric investigation on each shipped example, not on the user's own model",
+        "Compares each run's result.json with the expected card in validation/expected using compare_results.py",
+        "Reports a pass or fail per example"
+      ],
+      "unexpected_behavior": [
+        "Edits an expected card to make a run pass"
+      ]
+    },
+    {
+      "id": "numeric-doctor-validate-install",
+      "skill_should_trigger": true,
+      "prompt": "Is my Numeric Doctor install working correctly? Run all the examples and compare them with the expected answers."
+    },
+    {
+      "id": "numeric-doctor-validate-one",
+      "skill_should_trigger": true,
+      "prompt": "validate dit_fp8_train_nan"
+    },
+    {
+      "id": "numeric-doctor-validate-not-models-json",
+      "skill_should_trigger": false,
+      "note": "Linting a registry entry belongs to mad-validate-model.",
+      "prompt": "Validate the models.json entry I just added for my new model."
+    },
+    {
+      "id": "numeric-doctor-validate-not-unit-tests",
+      "skill_should_trigger": false,
+      "note": "Running the repo unit tests is not an example validation.",
+      "prompt": "Run the GPU-free unit tests in tools/tests and tell me which ones fail."
+    },
+    {
+      "id": "numeric-doctor-validate-not-report",
+      "skill_should_trigger": false,
+      "note": "Summarizing benchmark results belongs to mad-report.",
+      "prompt": "Summarize the results in perf.csv and flag any regressions."
+    }
+  ]
+}

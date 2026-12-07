@@ -32,7 +32,10 @@ claude          # or: codex, or open the folder in Cursor
 There is nothing to install. The skills live in `tools/numeric-doctor/skills/` and are linked into
 `.claude/skills/` (Claude Code, Cursor) and `.agents/skills/` (Codex CLI), so an agent started at
 the MAD root sees them. Starting it in the package (`cd MAD/tools/numeric-doctor`, then `claude`)
-works too, and paths may then be given relative to it (`examples/training/...`). The model itself runs in a container (docker, podman or apptainer) or a
+works too, and paths may then be given relative to it (`examples/training/...`). The skill folder
+holds only the instructions; the tools it calls stay in this directory. If the skill is installed on
+its own (for example from the AMD skills catalog), start the agent inside a MAD checkout, or set
+`NUMERIC_DOCTOR_ROOT` to its `tools/numeric-doctor`; with neither, step 0 asks for the path. The model itself runs in a container (docker, podman or apptainer) or a
 Python venv, chosen by an execution profile:
 
 | Profile (`tools/numeric-doctor/scripts/env/profiles/`) | For |

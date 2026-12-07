@@ -373,6 +373,33 @@ class SkillDiscoveryTest(unittest.TestCase):
                              text=True, check=True)
         self.assertEqual(out.stdout.strip(), str(ND.resolve()))
 
+    def test_debug_skill_installed_alone_finds_the_tools_from_a_checkout(self) -> None:
+        # A catalog install holds only the skill folder, so step 0 must find the tools
+        # from the session's directory (the MAD root) or from NUMERIC_DOCTOR_ROOT, and
+        # report NONE (to stop and ask) when it can find neither.
+        import shutil
+
+        text = (ND / "skills" / "debug-numeric" / "SKILL.md").read_text()
+        block = re.search(r"```bash\n(S=<SKILL_DIR>.*?\ndone\n)", text, re.S).group(1)
+        base_env = {k: v for k, v in os.environ.items() if k != "NUMERIC_DOCTOR_ROOT"}
+
+        def resolve(cwd: Path, skill_dir: Path, **extra: str) -> str:
+            script = block.replace("<SKILL_DIR>", str(skill_dir)) + 'echo "$R"\n'
+            out = subprocess.run(["bash", "-c", script], cwd=cwd, env={**base_env, **extra},
+                                 capture_output=True, text=True, check=True)
+            return out.stdout.strip()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            installed = Path(tmp) / "skills" / "mad-numeric-doctor"
+            shutil.copytree(ND / "skills" / "debug-numeric", installed)
+            elsewhere = Path(tmp) / "elsewhere"
+            elsewhere.mkdir()
+            self.assertEqual(resolve(REPO, installed), str(ND.resolve()), "session at the MAD root")
+            self.assertEqual(resolve(REPO / "tools", installed), str(ND.resolve()), "session inside the checkout")
+            self.assertEqual(resolve(elsewhere, installed), "", "no checkout: NONE")
+            self.assertEqual(resolve(elsewhere, installed, NUMERIC_DOCTOR_ROOT=str(ND)), str(ND.resolve()),
+                             "override variable")
+
     def test_validate_skill_finds_the_package_root_through_the_symlink(self) -> None:
         out = subprocess.run(["bash", "-c", "cd -P .claude/skills/validate-examples/../.. && pwd -P"],
                              cwd=REPO, capture_output=True, text=True, check=True)
@@ -410,6 +437,59 @@ class SkillValidatorTest(unittest.TestCase):
         validator = skill_validator.SkillValidator()
         validator.validate()
         self.assertEqual(validator.errors, [])
+
+
+class CatalogReadinessTest(unittest.TestCase):
+    """What amd/skills asks of a federated skill folder (docs/skill-requirements.md):
+    SKILL.md limits, skill-card.md and evals/evals.json beside it, and no unscoped Bash."""
+
+    def test_skill_md_limits(self) -> None:
+        for skill in SKILLS:
+            path = ND / "skills" / skill / "SKILL.md"
+            fm = frontmatter(path)
+            desc = re.search(r"^description: (.*)$", fm, re.M)
+            self.assertTrue(desc and desc.group(1).strip(), skill)
+            self.assertLessEqual(len(desc.group(1)), 1024, skill)
+            self.assertNotRegex(skill, r"anthropic|claude")
+            self.assertLessEqual(len(path.read_text().splitlines()), 500, skill)
+
+    def test_skill_card_has_three_filled_sections(self) -> None:
+        for skill in SKILLS:
+            card = (ND / "skills" / skill / "skill-card.md").read_text()
+            for section in ("Description", "Owner", "License"):
+                body = re.search(rf"^## {section}\n\n(.+?)(?=\n## |\Z)", card, re.S | re.M)
+                self.assertTrue(body and body.group(1).strip(), f"{skill}: {section}")
+
+    def test_evals_meet_the_minimums_and_ids_are_unique(self) -> None:
+        import json
+
+        seen = set()
+        for skill in SKILLS:
+            evals = json.loads((ND / "skills" / skill / "evals" / "evals.json").read_text())["evaluations"]
+            yes = [e for e in evals if e["skill_should_trigger"] is True]
+            no = [e for e in evals if e["skill_should_trigger"] is False]
+            self.assertGreaterEqual(len(yes), 3, skill)
+            self.assertGreaterEqual(len(no), 2, skill)
+            self.assertTrue(any(e.get("expected_behavior") or e.get("unexpected_behavior") for e in yes), skill)
+            for e in no:
+                self.assertLessEqual(set(e), {"id", "prompt", "note", "skill_should_trigger"}, e["id"])
+            for e in evals:
+                self.assertNotIn(e["id"], seen, e["id"])
+                seen.add(e["id"])
+
+    def test_allowed_tools_write_and_edit_are_scoped_and_bash_is_not(self) -> None:
+        # Bash stays unscoped: a live Claude Code session showed that a Bash pattern
+        # allowlist blocks the skill's own shell gate (variables, $(...)), while the
+        # unscoped tool runs it without a prompt. Write and Edit are limited to artifacts.
+        for skill in SKILLS:
+            tools = re.search(r"^allowed-tools: (.*)$", frontmatter(ND / "skills" / skill / "SKILL.md"), re.M)
+            self.assertTrue(tools, skill)
+            entries = tools.group(1).split()
+            self.assertIn("Bash", entries, skill)
+            for name in ("Write", "Edit"):
+                scoped = [e for e in entries if e.startswith(f"{name}(")]
+                self.assertTrue(scoped, f"{skill}: {name} is not scoped")
+                self.assertNotIn(name, entries, f"{skill}: bare {name}")
 
 
 class DocsTest(unittest.TestCase):

@@ -1,7 +1,7 @@
 ---
 name: debug-numeric
-description: Numeric Doctor (mad-numeric-doctor). Root-cause a numeric failure -- a NaN, an Inf, a magnitude spike (loss / grad-norm explosion) or a wrong finite value -- produced by a PyTorch model on AMD Instinct GPUs, MI300X or newer -- MI300X, MI325X, MI350X/MI355X, MI455X -- (other GPUs are untested and get a warning; PyTorch only -- a JAX, TensorFlow or other non-PyTorch model is refused with a warning) -- bisect the component, capture the op that first produced the bad value as a capsule from the live model, replay it without the model, package a reproducer, then optionally root-cause the failure from that reproducer and fix it. Use for "my training run NaNs", "debug this NaN", "the loss explodes", "the model outputs garbage / wrong values", "is this a kernel or library bug", "root cause the NaN", "debug <script or example> with numeric doctor".
-allowed-tools: Read, Edit, Write, Bash, Glob, Grep, Agent
+description: Finds why a PyTorch model on an AMD Instinct GPU (MI300X or newer) produces NaN, Inf, a loss or gradient blow-up, or wrong finite values. It captures the first operation that went bad from the live model, replays it without the model as a small reproducer, then finds the root cause and tests a fix. Also called Numeric Doctor (mad-numeric-doctor). Use for "my training run NaNs", "debug this NaN", "the loss explodes", "the model outputs garbage / wrong values", "is this a kernel or library bug", "root cause the NaN", "debug <script or example> with numeric doctor". Not for JAX or TensorFlow models (refused with a warning), non-AMD GPUs, or throughput tuning (use mad-tune).
+allowed-tools: Read Grep Glob Agent Edit(**/artifacts/**) Write(**/artifacts/**) Bash
 ---
 
 # Debug a numeric failure
@@ -95,13 +95,11 @@ file.
 | 8 | `step8-fix.md` | entered only with a valid `<ROOT_CAUSE>` from step 7 |
 | 9 | `step9-report.md` | `step9-report-sweep.md`: step 7's recipe track ran |
 
-`[E<n>]` tags cite the maintainers' evidence notes, which are not part of this
-repository; the rule they back stands on its own.
-
 
 ## Rules at every step
 
-1. **Paths.** `<REPO_ROOT>` (step 0) is substituted everywhere. Tools:
+1. **Paths.** `<REPO_ROOT>` (step 0) is substituted everywhere; it is the `tools/numeric-doctor`
+   directory of a ROCm/MAD checkout, not this skill folder. Tools:
    `<REPO_ROOT>/scripts/*.py` (flat; on `PYTHONPATH` inside every runtime); the
    execution environment: `<REPO_ROOT>/scripts/nd` (below: `nd`), its layers in
    `scripts/env/`, its jobs in `scripts/jobs/` (`env.md`).
@@ -289,8 +287,8 @@ repository; the rule they back stands on its own.
 `<SKILL_DIR>` = this file's directory, and `<RUN_SCRIPT>` if the request names it:
 
 ```bash
-S=<SKILL_DIR>; R=
-for d in "$NUMERIC_DOCTOR_ROOT" "$S/../.." "$PWD" "$(git rev-parse --show-toplevel 2>/dev/null)"; do
+S=<SKILL_DIR>; R=; G=$(git rev-parse --show-toplevel 2>/dev/null)
+for d in "$NUMERIC_DOCTOR_ROOT" "$S/../.." "$PWD" "$PWD/tools/numeric-doctor" "$G" "$G/tools/numeric-doctor"; do
   [ -n "$d" ] && [ -f "$d/scripts/replay_nan_op.py" ] && { R=$(cd -P "$d" && pwd -P); break; }
 done
 echo "SKILL_DIR=$(cd -P "$S" && pwd -P) REPO_ROOT=${R:-NONE} SKILL_COMMIT=$(git -C "$S" rev-parse --short HEAD 2>/dev/null || echo none)"
@@ -304,7 +302,10 @@ In the same turn, read `<SKILL_DIR>/reference/step1-ask.md` whole with the Read 
 `cat`'s budget, rule 9); env.md gets its own call, in step 1.
 
 `REPO_ROOT` is the first match, verbatim. **`NONE` or a `MISSING` line: stop and ask**
--- never guess. No artifact dir or ledger yet: `<RUN_TAG>` names the model, so step 1
+-- never guess. `NONE` usually means this skill was installed on its own (the tools are
+not in the skill folder) and the session is not in a ROCm/MAD checkout: ask for the path
+of a checkout, or offer `git clone https://github.com/ROCm/MAD.git`; the root is its
+`tools/numeric-doctor`, which the user can also give as `NUMERIC_DOCTOR_ROOT`. No artifact dir or ledger yet: `<RUN_TAG>` names the model, so step 1
 creates both once `<RUN_SCRIPT>` is known. The gates, each on its last line:
 
 * **PyTorch gate** (`FRAMEWORK=<f> VERDICT=<v>`; static, login node) -- the first thing
