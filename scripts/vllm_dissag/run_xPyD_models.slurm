@@ -90,6 +90,8 @@ VALID_MODELS=( \
     "GLM-5.1-FP8" \
     "DeepSeek-V4-Flash-FP8" \
     "DeepSeek-V4-Pro-FP8" \
+    "GLM-5.3-Flash-FP8-gfx942" \
+    "GLM-5.3-Flash-MXFP4-gfx942" \
     "Kimi-K3.1-Pro-gfx942" \
     "Kimi-K3.1-Pro-gfx942-dspark" \
 )
@@ -102,6 +104,8 @@ MORI_EP_VALID_MODELS=( \
     "GLM-5.1-FP8" \
     "DeepSeek-V4-Flash-FP8" \
     "DeepSeek-V4-Pro-FP8" \
+    "GLM-5.3-Flash-FP8-gfx942" \
+    "GLM-5.3-Flash-MXFP4-gfx942" \
 )
 
 # Models allowed for CONNECTOR=rixl WIDE_EP=1 EP_BACKEND=deepep (legacy RUN_DEEPEP=1)
@@ -188,7 +192,7 @@ WIDE_EP="${WIDE_EP:-0}"
 # in TP mode is unsupported — the TP argv would double the model's own
 # --compilation-config and drop the mandatory +quant_fp8 op. Reject early.
 # GLM-5.1-FP8 (MLA+DSA) is validated only under MoRI-EP wideEP; moriio+TP is untested.
-WIDE_EP_ONLY_MODELS=( "DeepSeek-V3" "DeepSeek-V3-5layer" "DeepSeek-R1" "GLM-5.1-FP8" "DeepSeek-V4-Flash-FP8" "DeepSeek-V4-Pro-FP8" )
+WIDE_EP_ONLY_MODELS=( "DeepSeek-V3" "DeepSeek-V3-5layer" "DeepSeek-R1" "GLM-5.1-FP8" "DeepSeek-V4-Flash-FP8" "DeepSeek-V4-Pro-FP8" "GLM-5.3-Flash-FP8-gfx942" "GLM-5.3-Flash-MXFP4-gfx942" )
 model_is_wide_ep_only() {
   local m="$1"
   for x in "${WIDE_EP_ONLY_MODELS[@]}"; do [[ "$m" == "$x" ]] && return 0; done
@@ -693,6 +697,8 @@ docker run --rm \
     ${ROUTER_INTRA_NODE_DP:+-e ROUTER_INTRA_NODE_DP=$ROUTER_INTRA_NODE_DP} \
     ${PREFILL_EXTRA_FLAGS:+-e PREFILL_EXTRA_FLAGS="$PREFILL_EXTRA_FLAGS"} \
     ${DECODE_EXTRA_FLAGS:+-e DECODE_EXTRA_FLAGS="$DECODE_EXTRA_FLAGS"} \
+    ${PREFILL_EXTRA_ENV+-e PREFILL_EXTRA_ENV="$PREFILL_EXTRA_ENV"} \
+    ${DECODE_EXTRA_ENV+-e DECODE_EXTRA_ENV="$DECODE_EXTRA_ENV"} \
     ${RUN_MORI:+-e RUN_MORI=$RUN_MORI} \
     ${RUN_DEEPEP:+-e RUN_DEEPEP=$RUN_DEEPEP} \
     ${VLLM_ALL2ALL_BACKEND:+-e VLLM_ALL2ALL_BACKEND=$VLLM_ALL2ALL_BACKEND} \
