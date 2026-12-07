@@ -280,21 +280,6 @@ RUN URL=https://example.com/model-data.zip && \
 WORKDIR /workspace
 ```
 
-#### Distributed-inference images: stacks
-
-The distributed-inference cards (`scripts/vllm_dissag`, `scripts/sglang_disagg`,
-`scripts/vllm_multinode`) do not have a Dockerfile each. They build a *stack*
-(`compat/stacks/<name>.yaml`) with one generic Dockerfile,
-[`docker/mad_stack.ubuntu.amd.Dockerfile`](docker/mad_stack.ubuntu.amd.Dockerfile):
-the workload's own base image, then the stack's builds in order (wheels where
-they exist, source builds at pinned commits otherwise), with plain
-`docker build` or madengine. See [docs/stacks.md](docs/stacks.md) and the
-[tutorial](docs/stacks-tutorial.md) (users and developers).
-
-```bash
-python3 scripts/common/stack/stack.py docker vllm-kimi-k3 --arch gfx942   # prints the docker build command
-```
-
 #### Alternative: Declarative `image_spec`
 
 A workload folder can describe its image instead of pointing at a Dockerfile.

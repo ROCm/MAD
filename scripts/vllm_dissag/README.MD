@@ -63,32 +63,30 @@ path). The DeepSeek family is wideEP plus moriio+TP (`MORIIO_TP_MODELS`), the TP
 | `DeepSeek-R1` | MoE | 2 (moriio TP), 3, 4 | needs a co-versioned AITER image (see Caveats) |
 | `DeepSeek-V4-Flash-FP8` | MoE | 3 (moriio wideEP) | own image (`dsv4` Dockerfile); MoRI-EP only; submit via `run_wideep.sh` |
 | `DeepSeek-V4-Pro-FP8` | MoE | 3 (moriio wideEP) | own image (`dsv4` Dockerfile); MoRI-EP only; submit via `run_wideep.sh` |
-| `GLM-5.1-FP8` | MoE + DSA | 3 (moriio wideEP only) | own stack (`vllm-glm51`); 2P/2D EP16 and 4P/4D EP32 validated on the current pins (NIAH ~93-97%) |
-| `Kimi-K3` | MoE | 3 (moriio wideEP only) | MI300X gfx942 2P/2D; **TP2×DP8** (`EP_TP_SIZE=2`); `vllm-kimi-k3` image; card `pyt_vllm_disagg_mori_kimi-k3` |
-| `Kimi-K3-MXFP4` | MoE | 3 (moriio wideEP only) | MI300X gfx942 2P/2D; **TP2×DP8**; `vllm-kimi-k3` image; card `pyt_vllm_disagg_mori_kimi-k3-mxfp4` |
-| `Kimi-K3-MXFP4-MI355X` | MoE | 3 (moriio wideEP only) | **MI355X gfx950, bring-up (not yet run)**; native MXFP4, TP1×DP16 (`EP_TP_SIZE=1`); `vllm-kimi-k3` image (built for gfx950); card `pyt_vllm_disagg_mori_kimi-k3-mxfp4_mi355x` |
+| `GLM-5.1-FP8` | MoE + DSA | 3 (moriio wideEP only) | own image (`glmv5.1` Dockerfile); 2P/2D EP16 and 4P/4D EP32 validated on the current pins (NIAH ~93-97%) |
+| `Kimi-K3` | MoE | 3 (moriio wideEP only) | MI300X gfx942 2P/2D; **TP2×DP8** (`EP_TP_SIZE=2`); `docker/vllm_kimi_k3` image; card `pyt_vllm_disagg_mori_kimi-k3` |
+| `Kimi-K3-MXFP4` | MoE | 3 (moriio wideEP only) | MI300X gfx942 2P/2D; **TP2×DP8**; `docker/vllm_kimi_k3` image; card `pyt_vllm_disagg_mori_kimi-k3-mxfp4` |
+| `Kimi-K3-MXFP4-MI355X` | MoE | 3 (moriio wideEP only) | **MI355X gfx950, bring-up (not yet run)**; native MXFP4, TP1×DP16 (`EP_TP_SIZE=1`); `docker/vllm_kimi_k3` image (built for gfx950); card `pyt_vllm_disagg_mori_kimi-k3-mxfp4_mi355x` |
 
 Standalone reference launcher (debug / OCI): the Kimi-K3 disagg recipe in PR#241 (out of tree; not part of this framework-only branch).
 
 See [ARCHITECTURE.md — Kimi-K3 worker taxonomy](ARCHITECTURE.md#5-kimi-k3-mxfp4-worker-taxonomy-w1w5) for W1–W5 ↔ `NODE_RANK` mapping.
 
-**Docker image:** every Kimi-K3 card builds the `vllm-kimi-k3` stack
-([compat/stacks/vllm-kimi-k3.yaml](../../compat/stacks/vllm-kimi-k3.yaml), [docs/stacks.md](../../docs/stacks.md)) with the generic
-Dockerfile, for the GPU given as `MAD_SYSTEM_GPU_ARCHITECTURE` (gfx942 or gfx950). The vLLM, AITER
-and connector fixes are builds pinned by commit in the stack; the vLLM fork commit is a declared
-delta (`stack.py ledger`).
+**Docker image (in-tree):** every Kimi-K3 card builds `docker/vllm_kimi_k3.ubuntu.amd.Dockerfile`,
+for the GPU given as `MAD_SYSTEM_GPU_ARCHITECTURE` (gfx942 or gfx950; madengine and the MAD CI
+pipeline pass it). MAD integration is launcher + yaml + this Dockerfile; the vLLM fork, AITER
+and connector fixes are pinned in it by commit.
 
 ```bash
-# Build (once per cluster / after the stack moves), from the MAD repo root, then tag the
-# image as kimik3-wideep-disagg:latest (or push it where the nodes can pull it):
-python3 ../common/stack/stack.py docker vllm-kimi-k3 --arch gfx942     # the plain docker build command
-madengine build --tags pyt_vllm_disagg_mori_kimi-k3 \
-  --additional-context '{"docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"}}'
+# Build (once per cluster / after vLLM pin change), from the MAD repo root:
+docker build -f docker/vllm_kimi_k3.ubuntu.amd.Dockerfile \
+  --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 \
+  -t kimik3-wideep-disagg:latest .
 
 # Run via unified launcher (sbatch options, --export included, go BEFORE the script;
 # anything after it is passed to the script as an argument and silently ignored):
 sbatch -N 4 \
-  --export=ALL,MODEL_NAME=Kimi-K3-MXFP4,CONNECTOR=moriio,WIDE_EP=1,xP=2,yD=2,MAD_STACK=vllm-kimi-k3,DOCKER_IMAGE_NAME=kimik3-wideep-disagg:latest \
+  --export=ALL,MODEL_NAME=Kimi-K3-MXFP4,CONNECTOR=moriio,WIDE_EP=1,xP=2,yD=2,DOCKER_IMAGE_NAME=kimik3-wideep-disagg:latest \
   run_xPyD_models.slurm
 ```
 
@@ -118,42 +116,37 @@ come from `scripts/common/cluster.sh`, which detects the fabric from the adapter
 
 ## Building the Docker image
 
-No public prebuilt image ships. Every card builds a stack from
-[compat/rocm.yaml](../../compat/rocm.yaml) with the one generic Dockerfile,
-[docker/mad_stack.ubuntu.amd.Dockerfile](../../docker/mad_stack.ubuntu.amd.Dockerfile): the card's
-base image, then the stack's builds in order -- wheels where they exist, source builds at pinned
-commits otherwise ([docs/stacks.md](../../docs/stacks.md)). The card says which:
-
-```json
-"dockerfile": "../../docker/mad_stack",
-"dockercontext": ".",
-"docker_build_arg": {"BASE_DOCKER": "<the stack's base>", "MAD_STACK": "vllm-mori121"},
-```
-
-| Stack | Models | Transport stack (rixl, DeepEP) |
-|-------|--------|--------------------------------|
-| `vllm-mori121` | every model above except `GLM-5.1-FP8` and the Kimi-K3 models | on |
-| `vllm-glm51` | `GLM-5.1-FP8` | off (MoRI-EP only) |
-| `vllm-kimi-k3` | the Kimi-K3 models | on |
-
-`amd-Llama-3.3-70B-Instruct-FP8-KV` boots and benchmarks on `vllm-mori121` but answers incorrectly;
-it runs on the DeepSeek-V4 image instead. The DeepSeek-V4 models are not on a stack yet: they build
-from their own Dockerfile (`docker/vllm_disagg_gfx942_inference.dsv4.ubuntu.amd.Dockerfile`) and are
-submitted with `run_wideep.sh`.
-
-From the MAD root:
+No public prebuilt image ships — build your own from the fullsource Dockerfile (MoRI +
+AITER + vLLM + vllm-router + optional UCX/RIXL/rocSHMEM/DeepEP, from Git pins on an open
+ROCm ci_base):
 
 ```bash
-python3 scripts/common/stack/stack.py show vllm-mori121     # what it installs, its deltas and features
-python3 scripts/common/stack/stack.py docker vllm-mori121   # the plain docker build command
-madengine build --tags <card> --additional-context '{"docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"}}'
+cd MAD
+docker build -t <your-registry>/vllm-disagg:local \
+  -f docker/vllm_disagg_inference.ubuntu.amd.Dockerfile .
 ```
 
-The three stacks extend `vllm-di` (build prerequisites, env, cache locations, the smoke check) and
-list builds from `compat/rocm.yaml`, where each build's commit, steps and notes are kept; a build
-from a fork commit is a declared delta (`stack.py ledger`). MAD ships no runtime patchers and no
-patch files, so every fix a model needs is a commit in its stack's builds. A future model that needs
-other builds gets its own stack (usually a few lines extending `vllm-di`), not a new Dockerfile.
+That image serves all connectors for every model in the table above **except**
+`GLM-5.1-FP8`, and `amd-Llama-3.3-70B-Instruct-FP8-KV`, which boots and benchmarks
+on it but answers incorrectly (see the `dsv4` image below). `WITH_NIXL=1` (default)
+builds every transport (moriio TP/wideEP + rixl NIXL TP + DeepEP wideEP); add
+`--build-arg WITH_NIXL=0` for a lean MoRI-EP-only image (moriio + deepep-from-base,
+faster build).
+
+`GLM-5.1-FP8` needs its own per-model image, because its vLLM/AITER/MoRI pins differ
+from the DeepSeek-V3/R1 stack the shared Dockerfile is pinned to:
+
+```bash
+docker build -t <your-registry>/vllm-disagg:glmv5.1 \
+  -f docker/vllm_disagg_inference.glmv5.1.ubuntu.amd.Dockerfile .
+```
+
+That Dockerfile defaults to `WITH_NIXL=0` (MoRI-EP only, which is all GLM-5.1 uses) and
+its `VLLM_REF` is a hard requirement, not a preference — MAD ships no runtime patchers
+for model fixes (the only patches are the two temporary, non-fatal KV-offload ones under
+`KV_OFFLOAD` below), so every GLM DSA fix has to be in-source in that image. Add a
+`vllm_disagg_inference.<model>.ubuntu.amd.Dockerfile` per future model that needs its
+own pins rather than repinning the shared one.
 
 `DeepSeek-V4-Flash-FP8` / `DeepSeek-V4-Pro-FP8` need their own image for the same
 reason, and follow the same per-model naming:
@@ -453,13 +446,13 @@ but each combo also needs the connector's transport built into the image:
 
 | Combo | Live-validated | Image requirement |
 |-------|----------------|-------------------|
-| moriio + TP | ✅ | MoRI (`vllm-mori121` image; Llama-3.3-70B on the DeepSeek-V4 image, see above) |
-| moriio + wideEP (mori) | ✅ 1P/1D + 2P/2D | MoRI (`vllm-mori121` image) |
+| moriio + TP | ✅ | MoRI (`dsv4` image for Llama-3.3-70B; the mori121 image answers incorrectly) |
+| moriio + wideEP (mori) | ✅ 1P/1D + 2P/2D | MoRI (mori121 image) |
 | rixl + TP | needs a NIXL-validated image | NixlConnector + working NCCL TP path |
 | rixl + wideEP (deepep) | needs a DeepEP-validated image | DeepEP all2all kernels |
 
-rixl/DeepEP combos need an image whose stack builds the transport stack (`vllm-mori121`,
-`vllm-kimi-k3`); the moriio paths are the validated ones.
+The `mori_ep_fullsource` Dockerfile builds the MoRI stack; rixl/DeepEP combos need an image
+where those transports are validated (e.g. develop's `vllm_disagg_inference` for NIXL).
 
 ## DeepEP options (optional)
 

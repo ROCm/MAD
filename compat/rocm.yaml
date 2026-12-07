@@ -1,26 +1,20 @@
-# Compatibility matrix: the ROCm capabilities MAD authorizes.
+# Compatibility matrix: the ROCm releases, indexes and component builds MAD knows work together.
 #
-# MAD's stacks (compat/stacks/) install builds from this file. madengine reads it
-# too: a workload's scripts/<dir>/image_spec.yaml selects from it, and madengine
-# adds every build a selection requires (requires:), orders them so each installs
-# after what it requires, and fails before building if a requirement has no
-# authorized build.
+# MAD's framework Dockerfiles (docker/vllm.ubuntu.amd.Dockerfile, docker/sglang.ubuntu.amd.Dockerfile;
+# docs/images.md) read this file during the build: a release says, per framework, which base image
+# and which build of each component it uses by default; a model's recipe (models.yaml, `image:`)
+# overrides what it needs; a build argument overrides anything. madengine reads it too: a workload's
+# scripts/<dir>/image_spec.yaml selects from it.
 #
-# Component builds are keyed "<version>@<origin>": the same version can exist as
-# different builds, one per framework stack, and each is a separate capability.
-# An entry installs as an exact wheel (url), a pip requirement against a named
-# index (requirement + index), or a pinned source build (source). "{gpu_arch}"
-# becomes the target (TheRock "device-all" when unknown). Shell variables in
-# source steps are written $VAR, or \${VAR:-default}: ${...} is interpolation.
+# Only what the wheels and indexes do not already say belongs here. A component build is keyed
+# "<version or commit>@<origin>" and installs as an exact wheel (url), a pip requirement against a
+# named index (requirement + index), a pinned source build (source: repo, commit, steps), or steps
+# (run). `requires` and `exclude` record what a wheel's own metadata gets wrong or leaves out.
+# "{gpu_arch}" becomes the target GPU. Source steps are plain shell, run in order in the checkout.
 #
-# MAD holds no patch files: a change not merged upstream yet is built from the
-# commit that carries it (any fork) and declared under `deltas` below; MAD's
-# stack check fails on a build with `patches`. A build may also say what it runs
-# on each GPU (capabilities: formats run and converted), which MAD's recipe check
-# reads.
-#
-# MAD's own images are stacks (compat/stacks/, docs/stacks.md): a base image plus
-# builds from here, built with one generic Dockerfile and no madengine.
+# MAD holds no patch files: a change not upstream yet is built from the commit that carries it (any
+# fork), and its note says why, the upstream PR, and what retires it. A build may also say what it
+# runs on each GPU (capabilities), which MAD's recipe check reads.
 #
 # Index locations: https://github.com/ROCm/TheRock/blob/main/RELEASES.md and
 # docs/packaging/legacy_multi_arch_releases.md; frameworks wheels from
@@ -42,6 +36,35 @@ releases:
   "7.2":
     default_install: legacy
     legacy_installer_url: https://repo.radeon.com/amdgpu-install/7.2/ubuntu/noble/amdgpu-install_7.2.70200-1_all.deb
+    # What MAD's framework Dockerfiles build on this release by default: the base image (one for every
+    # GPU, or one per GPU), and the build of each component. A model's recipe (models.yaml `image:`)
+    # overrides what it needs; a component missing here stays as the base ships it.
+    frameworks:
+      vllm:
+        base: rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298
+        components:
+          mori: e31d426a@di
+          amd-aiter: 0.1.16.post3@aiter-release
+          flydsl: 0.2.2@di
+          vllm: 1ba8a2a9@wide-ep
+          # disaggregated serving (the vllm-di target)
+          vllm-router: 82dc9811@di
+          ucx: da3fac2a@di
+          googletest: 1.14.0@di
+          rixl: f33a5599@di
+          rocshmem: 9c43b232@di
+          deepep: 0f63d3e9@di-cx7
+      sglang:
+        base:
+          gfx942: lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a
+          gfx950: rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf
+        components:
+          # disaggregated serving (the sglang-di target)
+          sglang-router: 0.3.2@pypi
+          py-spy: 0.4.2@pypi
+          flask: 3.1.3@pypi
+          pyyaml: 6.0.1@pypi
+          mori: 158c7e83@sglang          # gfx942 only (gpu_arch); gfx950's base ships the MoRI it needs
   "7.13":
     default_install: therock
     index: therock_multi_arch
@@ -114,7 +137,7 @@ components:
         - pip uninstall -y amd_aiter amd-aiter aiter 2>/dev/null || true
         - pip install --no-build-isolation --no-deps -v .
         - cd / && rm -rf /tmp/aiter-src /opt/vllm_cache/aiter_jit /root/.aiter
-      note: Built from the commit that carries the change (see deltas). AITER with ROCm/aiter#4957 (gqa64)
+      note: 'A fork commit, not upstream yet: AITER with the gqa64 fix GLM-5.1 needs. Upstream: ROCm/aiter#4957; retires when an AITER release with ROCm/aiter#4957.'
 
   flash-attn:
     "2.8.3@frameworks-vllm":
@@ -152,7 +175,7 @@ components:
       requires:
       - mori
       - amd-aiter
-      note: Built from the commit that carries the change (see deltas). vLLM for Kimi-K3
+      note: 'A fork commit, not upstream yet: Kimi-K3 serving (KDA gather OOB guard and others), one commit on upstream 9a7ae4b8. Upstream: not yet proposed upstream; retires when a vLLM release that carries the Kimi-K3 changes.'
     1ba8a2a9@wide-ep:
       source:
         repo: https://github.com/shikamd123/vllm.git
@@ -166,7 +189,7 @@ components:
       requires:
       - mori
       - amd-aiter
-      note: 'Built from the commit that carries the change (see deltas). Wide-EP multi-pod PD WRITE mode with the MoRIIO disagg fixes (#39276 notify, #41751 LL split, DP-rank hash-failsafe) native. Branch tip on 2026-11-03 (last commit 2026-06-26)'
+      note: 'A fork commit, not upstream yet: Wide-EP multi-pod PD WRITE mode with the MoRI-IO disagg fixes (#39276 notify, #41751 LL split, DP-rank hash failsafe). Upstream: not yet proposed upstream; retires when a vLLM release with Wide-EP WRITE mode.'
     094820b5@glm51:
       source:
         repo: https://github.com/raviguptaamd/vllm.git
@@ -180,7 +203,7 @@ components:
       requires:
       - mori
       - amd-aiter
-      note: Built from the commit that carries the change (see deltas). vLLM for GLM-5.1 disaggregated serving
+      note: 'A fork commit, not upstream yet: vLLM for GLM-5.1 disaggregated serving. Upstream: not yet proposed upstream; retires when a vLLM release that carries the GLM-5.1 changes.'
   mori:
     "1.2.3.post1@kvcache":
       source:
@@ -279,6 +302,7 @@ components:
         - ../configure --prefix=/usr/local/ucx/ --with-rocm=/opt/rocm --disable-go --disable-java --disable-assertions --enable-mt
         - make -j && make install
         - cd / && rm -rf /tmp/ucx
+        - test -x /usr/local/ucx/bin/ucx_info
       system_packages:
       - autoconf
       - automake
@@ -357,7 +381,8 @@ components:
         - cargo build --release
         - install -m 755 target/release/vllm-router /usr/local/bin/vllm-router
         - cd / && rm -rf /tmp/vllm-router-src
-      note: Built from the commit that carries the change (see deltas). vllm-router with DP-rank round-robin (11841c0d) and the 2P2D KV-notify fix (remote_dp_rank_override + remote_dp_size); without the latter 2P2D EP=16 wedges with 'remote blocks never arrived'
+        - vllm-router --help 2>&1 | grep -q moriio
+      note: 'A fork commit, not upstream yet: DP-rank round-robin and the 2P2D KV-notify fix (remote_dp_rank_override + remote_dp_size); without it 2P2D EP=16 wedges with "remote blocks never arrived". Upstream: vllm-project/router#181; retires when a vllm-router release with vllm-project/router#181.'
 
   googletest:
     1.14.0@di:
@@ -431,52 +456,10 @@ components:
       - pip install pyyaml==6.0.1
       note: as in the validated image (rocm/sgl-dev v0.5.20 gfx950 build), read from its pip list on 2026-11-03
 
-# =============================================================================================
-# MAD stacks: what MAD's own images are, one file each in compat/stacks/<name>.yaml (the file name
-# is the stack name, MAD_STACK). A stack keeps its workload's base image and installs on it, in
-# order, builds from `components` above; it is built with the one generic Dockerfile,
-# docker/mad_stack.ubuntu.amd.Dockerfile. The builds, their deltas and the features stay here,
-# shared by every stack. See compat/stacks/README.md and docs/stacks.md.
-# =============================================================================================
-
-# Owners whose repositories count as upstream or a project organization. A build from any other
-# owner's repository is a personal fork: allowed (engineers on other teams carry fixes there first),
-# never anonymous -- `stack.py ledger` lists it and every one needs a delta.
-organizations: [vllm-project, ROCm, ROCmSoftwarePlatform, AMD-AGI, ai-dynamo, pytorch, sgl-project,
-                openucx, Dao-AILab, kvcache-ai, triton-lang, deepseek-ai, google]
-
-# Deltas: every build that is not upstream's, keyed "<component> <build>": why it exists, the upstream
-# PR that carries it (or "not yet proposed upstream"), and what retires it. Where it lives (upstream,
-# organization, personal fork) is read from its repository.
-deltas:
-  amd-aiter 624e4358@glm51:
-    why: AITER with the gqa64 fix GLM-5.1 needs
-    upstream: ROCm/aiter#4957
-    retires_when: an AITER release with ROCm/aiter#4957
-  vllm 862bfd8c@k3:
-    why: Kimi-K3 serving (KDA gather OOB guard and others), one commit on upstream 9a7ae4b8
-    upstream: not yet proposed upstream
-    retires_when: a vLLM release that carries the Kimi-K3 changes
-  vllm 1ba8a2a9@wide-ep:
-    why: "Wide-EP multi-pod PD WRITE mode with the MoRI-IO disagg fixes (#39276 notify, #41751 LL split,
-      DP-rank hash failsafe)"
-    upstream: not yet proposed upstream
-    retires_when: a vLLM release with Wide-EP WRITE mode
-  vllm 094820b5@glm51:
-    why: vLLM for GLM-5.1 disaggregated serving
-    upstream: not yet proposed upstream
-    retires_when: a vLLM release that carries the GLM-5.1 changes
-  vllm-router 82dc9811@di:
-    why: DP-rank round-robin and the 2P2D KV-notify fix (remote_dp_rank_override + remote_dp_size);
-      without it 2P2D EP=16 wedges with "remote blocks never arrived"
-    upstream: vllm-project/router#181
-    retires_when: a vllm-router release with vllm-project/router#181
-
-# Features: what an image can do, one rule per feature. A stack has a feature when one of its builds
+# Features: what an image can do, one rule per feature. An image has a feature when one of its builds
 # matches: `builds` (exact "<component> <build>", for a change carried before a release) or `min` (the
-# build's version is at least this; versions are read from the build key at plan time and from the
-# installed packages in the image). Launchers branch on features (MAD_STACK_FEATURES), never on model
-# names.
+# installed version is at least this). The framework Dockerfiles record an image's features in
+# /opt/mad/image.json; launch scripts branch on features, never on model names.
 features:
   moriio.config_peer_hosts:
     why: the MoRI-IO connector reads remote_hosts / remote_dp_size_local from kv_connector_extra_config,
@@ -485,3 +468,18 @@ features:
   router.moriio_dp_size:
     why: vllm-router takes --moriio-dp-size and remote_dp_rank_override (vllm-project/router#181)
     builds: ["vllm-router 82dc9811@di"]
+
+# Verified: the combinations a run has shown to work, with the evidence. A build of anything else
+# prints that it is not verified, and builds. Add an entry when a run passes; never edit one.
+verified:
+  - {rocm: "7.2", framework: vllm, target: vllm-di, gfx: gfx942,
+     evidence: "DeepSeek-V3/R1 and Llama FP8 disaggregated cards on MI300X (the vllm_disagg_inference image)"}
+  - {rocm: "7.2", framework: vllm, target: vllm-di, model: GLM-5.1-FP8, gfx: gfx942,
+     evidence: "2P/2D EP16 and 4P/4D EP32, NIAH about 93-97% (the glmv5.1 image)"}
+  - {rocm: "7.2", framework: vllm, target: vllm-di, model: Kimi-K3, gfx: gfx942,
+     evidence: "2P/2D NIAH 10K-900K (PR #193); built with this file 2026-12-03, Python packages identical to the vllm_kimi_k3 image"}
+  - {rocm: "7.2", framework: sglang, target: sglang-di, gfx: gfx942,
+     evidence: "sglang_disagg cards on MI300X (the sglang_disagg_inference image)"}
+  - {rocm: "7.2", framework: sglang, target: sglang-di, gfx: gfx950,
+     evidence: "sglang_disagg cards on MI355X (SGLang release image for gfx950)"}
+

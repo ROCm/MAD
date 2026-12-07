@@ -57,10 +57,7 @@ Example, from [`scripts/vllm_dissag/models.json`](../scripts/vllm_dissag/models.
 ```json
 {
   "name": "pyt_vllm_disagg_mori_kimi-k3",
-  "dockerfile": "../../docker/mad_stack",
-  "dockercontext": ".",
-  "docker_build_arg": {"BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99...@sha256:c08a4e70...",
-                       "MAD_STACK": "vllm-kimi-k3"},
+  "dockerfile": "../../docker/vllm_kimi_k3",
   "scripts": "run_xPyD_models.slurm",
   "multiple_results": "perf_Kimi-K3.csv",
   "tags": ["pyt", "vllm", "vllm_disagg", "mori_ep", "inference"],
@@ -69,7 +66,6 @@ Example, from [`scripts/vllm_dissag/models.json`](../scripts/vllm_dissag/models.
   "distributed": { "launcher": "slurm_multi", "nnodes": 4 },
   "slurm": { "nodes": 4, "gpus_per_node": 8, "time": "24:00:00" },
   "env_vars": {
-    "MAD_STACK": "vllm-kimi-k3",
     "DOCKER_IMAGE_NAME": "<supply-your-image>",
     "MODEL_NAME": "Kimi-K3",
     "xP": "2", "yD": "2", "EP_TP_SIZE": "2",
@@ -86,14 +82,14 @@ Example, from [`scripts/vllm_dissag/models.json`](../scripts/vllm_dissag/models.
 
 | Field | What it holds | Who reads it |
 |---|---|---|
-| `dockerfile` | The Dockerfile prefix. `../../docker/mad_stack` means `docker/mad_stack.ubuntu.amd.Dockerfile`, the generic Dockerfile every distributed-inference card builds its stack with ([stacks.md](stacks.md)). | madengine build |
+| `dockerfile` | The Dockerfile prefix. `../../docker/vllm_kimi_k3` means `docker/vllm_kimi_k3.ubuntu.amd.Dockerfile`. | madengine build |
 | `scripts` | The launcher, relative to the card's directory. | madengine; you under `sbatch` |
 | `env_vars` | The launcher's contract: model name, topology, benchmark selection, model properties such as `REQUIRE_LOCAL_WEIGHTS`. | madengine exports them into the generated batch script; under plain `sbatch` you export them yourself |
 | `slurm` | Allocation for this card: `nodes`, `gpus_per_node`, `time`. madengine copies `partition`, `nodes`, `gpus_per_node`, `time`, `exclusive`, `reservation`, `output_dir` and `nodelist` from it, but only for keys you did not set in `--additional-context`. | madengine |
 | `distributed` | `launcher` (`slurm_multi` for every multinode card here) and `nnodes`. `slurm_multi` means the card's own script manages its per-node containers. | madengine |
 | `args` | Arguments. madengine passes them to the launcher script, not to `sbatch`. See the note below. | madengine; you |
 | `skip_gpu_arch` | GPU architectures the card must not run on. madengine enforces it before submission. | madengine |
-| `docker_build_arg` | Build arguments for this card's image. A distributed-inference card gives its base (`BASE_DOCKER`) and stack (`MAD_STACK`) here. The additional context overrides the card for the same key. | madengine build |
+| `docker_build_arg` | Build arguments for this card's image. The additional context overrides the card for the same key. | madengine build |
 | `timeout` | madengine's per-model timeout in seconds. `0` or `-1` means no timeout. | madengine |
 | `multiple_results` | The CSV name the launcher publishes for madengine. | madengine |
 
@@ -682,13 +678,11 @@ Where each of these values comes from when you do not pass it is in the
 
 ## 8. `MAD_SYSTEM_GPU_ARCHITECTURE` for images built per GPU
 
-Some images compile for exactly one GPU. The generic stack Dockerfile,
-[`docker/mad_stack.ubuntu.amd.Dockerfile`](../docker/mad_stack.ubuntu.amd.Dockerfile), declares
-`ARG MAD_SYSTEM_GPU_ARCHITECTURE` with no default. A stack with one base (`vllm-mori121`,
-`vllm-glm51`) builds for that base's GPU; a stack that builds for several (`vllm-kimi-k3`,
-`sglang-disagg`) refuses to build without the value, because an image built for the wrong GPU
-fails at run time. MoRI's JIT target, the vLLM compile, rocSHMEM and DeepEP follow it, and SGLang
-takes a different base per GPU.
+Some Dockerfiles compile for exactly one GPU and have no default. The Kimi-K3 image,
+[`docker/vllm_kimi_k3.ubuntu.amd.Dockerfile`](../docker/vllm_kimi_k3.ubuntu.amd.Dockerfile),
+declares `ARG MAD_SYSTEM_GPU_ARCHITECTURE` and refuses anything but `gfx942` or `gfx950`. MoRI's
+JIT target, the vLLM compile, and (with `WITH_NIXL=1`) rocSHMEM and DeepEP follow it. An image
+built for the wrong arch fails at run time, so the build refuses to guess.
 
 Where the value comes from:
 
@@ -706,10 +700,8 @@ madengine build --tags pyt_vllm_disagg_mori_kimi-k3 --registry <your-registry> \
 - By hand:
 
 ```bash
-python3 scripts/common/stack/stack.py docker vllm-kimi-k3 --arch gfx942    # prints:
-docker build -f docker/mad_stack.ubuntu.amd.Dockerfile -t mad/vllm-kimi-k3:gfx942 \
-  --build-arg BASE_DOCKER=<the stack's base> \
-  --build-arg MAD_STACK=vllm-kimi-k3 --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
+docker build -f docker/vllm_kimi_k3.ubuntu.amd.Dockerfile \
+  --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 -t <registry>/vllm-kimi-k3:gfx942 .
 ```
 
 Runtime differences between the arches (AITER MLA on gfx950 only, the int4 MoE requant on gfx942)
@@ -873,7 +865,7 @@ written as `<set>`.
 | Log location | `LOG_PATH` | |
 | Benchmark knobs | Card or `--additional-context` `env_vars`: `BENCHMARK_SCRIPT`, `BENCHMARK_COMBINATIONS`, `BENCHMARK_CON`, `BENCHMARK_ITR`, `NIAH_WORDS`, `DURATION`, `AGENTIC_*` | Or `benchmark:` in `mad-config.yaml` |
 | Image | `--use-image` on `madengine build`, or `MAD_CONTAINER_IMAGE`; plain `sbatch`: `DOCKER_IMAGE_NAME` | The card's `dockerfile` for what madengine builds |
-| Image base or builds | The card's stack, `compat/stacks/<name>.yaml`, and the builds in `compat/rocm.yaml` ([stacks.md](stacks.md)); `docker_build_arg` in the card or the additional context for the base and stack | e.g. `BASE_DOCKER`, `MAD_STACK` |
+| Image base or build pins | `docker_build_arg` in the card or the additional context | e.g. `BASE_DOCKER`, `WITH_NIXL` |
 | GPU arch for a build | `docker_build_arg.MAD_SYSTEM_GPU_ARCHITECTURE` | `--build-arg` by hand |
 | GPU arch check | `GPU_ARCHS` in the recipe; card `skip_gpu_arch`; `GPU_ARCH_CHECK=0` to bypass | |
 | One-off override for a single run | `--additional-context '{"env_vars": {...}, "slurm": {...}}'`; plain `sbatch`: `export` before `sbatch` | Only forwarded names reach the container |

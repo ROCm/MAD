@@ -253,10 +253,11 @@ fi
 
 if [[ -z "${DOCKER_IMAGE_NAME:-}" ]]; then
   echo "Error: DOCKER_IMAGE_NAME is not set. Please export DOCKER_IMAGE_NAME before running." >&2
-  echo "  There is no public prebuilt image. Build the card's stack (docs/stacks.md); from the MAD root," >&2
-  echo "  this prints the docker build command:" >&2
-  echo "    python3 scripts/common/stack/stack.py docker ${MAD_STACK:-<stack>} --arch gfx942" >&2
-  echo "  then: export DOCKER_IMAGE_NAME=<the image it built>" >&2
+  echo "  There is no public prebuilt image. Build your own from the provided Dockerfile:" >&2
+  echo "    docker build -f docker/vllm_disagg_inference.ubuntu.amd.Dockerfile \\" >&2
+  echo "      -t <your-registry>/vllm-disagg:local .   # all connectors (WITH_NIXL=1 default)" >&2
+  echo "    (add --build-arg WITH_NIXL=0 for a lean MoRI-EP-only image)" >&2
+  echo "  then: export DOCKER_IMAGE_NAME=<your-registry>/vllm-disagg:local" >&2
   exit 1
 fi
 export DOCKER_IMAGE_NAME
@@ -321,14 +322,6 @@ echo "Nodes: $(echo "$ALL_NODES" | tr '\n' ' ')"
 
 # Before the weights probe: the wrong GPU should cost seconds, not a checkpoint read.
 cluster_require_gpu_arch "${MODEL_NAME}" "${GPU_ARCHS}" || exit 1
-
-# The image's stack (compat/stacks/<MAD_STACK>.yaml) says what the image can do; the role
-# scripts branch on these features, never on model names. Set MAD_STACK_FEATURES to state them yourself.
-if [ -n "${MAD_STACK:-}" ] && [ -z "${MAD_STACK_FEATURES:-}" ]; then
-    MAD_STACK_FEATURES="$(python3 "${SCRIPT_DIR}/../common/stack/stack.py" features "${MAD_STACK}" ${MAD_GPU_ARCH:+--arch "${MAD_GPU_ARCH}"})" || exit 1
-    echo "Stack ${MAD_STACK}: features ${MAD_STACK_FEATURES:-<none>}"
-fi
-export MAD_STACK_FEATURES="${MAD_STACK_FEATURES:-}"
 cluster_report_rdma_rails
 # MoRI JIT-compiles its EP kernels for MORI_GPU_ARCHS. connectors/moriio.env pins it to
 # gfx942, which on MI355X builds kernels for the wrong GPU. Follow the detected arch

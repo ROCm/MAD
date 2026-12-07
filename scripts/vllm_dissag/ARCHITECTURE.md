@@ -294,9 +294,9 @@ Reference standalone launcher: the Kimi-K3 disagg recipe in PR#241 (out of tree;
 
 ### Docker image
 
-Every Kimi-K3 card (MI300X and MI355X, disagg and colocated) builds the `vllm-kimi-k3` stack
-([compat/stacks/vllm-kimi-k3.yaml](../../compat/stacks/vllm-kimi-k3.yaml), [docs/stacks.md](../../docs/stacks.md)) with the generic
-[docker/mad_stack.ubuntu.amd.Dockerfile](../../docker/mad_stack.ubuntu.amd.Dockerfile): on the ROCm CI
-base, MoRI `fe12a11a`, AITER 68e42f5f from source, the vLLM fork commit `862bfd8` (a declared delta),
-the DP-rank vllm-router and the rixl transport, built for `MAD_SYSTEM_GPU_ARCHITECTURE`. Operators
-building by hand tag the image themselves and pass `DOCKER_IMAGE_NAME` to slurm.
+Every Kimi-K3 card (MI300X and MI355X, disagg and colocated) builds one in-tree
+`docker/vllm_kimi_k3.ubuntu.amd.Dockerfile`, a K3-pinned sibling of the generalized
+`docker/vllm_disagg_inference.ubuntu.amd.Dockerfile`: vLLM fork `862bfd8`
+(`kimi-k3-wideep-disagg-fullsource-v3`), MoRI v1.2.2, AITER 68e42f5f from source, the
+DP-rank vllm-router, built for `MAD_SYSTEM_GPU_ARCHITECTURE`. Operators building by hand
+tag it themselves and pass `DOCKER_IMAGE_NAME` to slurm.

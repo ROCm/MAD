@@ -21,22 +21,34 @@ This repository contains scripts and documentation to launch PD Disaggregation f
 
 
 ## Building the Docker image
-The cards build the `sglang-disagg` stack ([compat/stacks/sglang-disagg.yaml](../../compat/stacks/sglang-disagg.yaml),
-[docs/stacks.md](../../docs/stacks.md)) with the generic
-[docker/mad_stack.ubuntu.amd.Dockerfile](../../docker/mad_stack.ubuntu.amd.Dockerfile): the SGLang
-release image per GPU architecture as the base, pinned by digest, then its pip extras
-(sglang-router, py-spy, flask, pyyaml), and MoRI `158c7e8` on gfx942 only (gfx950's image ships
-its own). To change what goes in, change that file (builds come from `compat/rocm.yaml`).
-
-From the MAD root:
+Access the Dockerfile located at `docker/sglang_disagg_inference.ubuntu.amd.Dockerfile`.
+It uses `lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x` as the base docker image.
 
 ```bash
-python3 scripts/common/stack/stack.py docker sglang-disagg --arch gfx942   # prints the docker build command
-madengine build --tags pyt_sglang_disagg_mori_io_llama-3.1-8b \
-  --additional-context '{"docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"}}'
+docker build  -t sglang_disagg_pd_image -f sglang_disagg_inference.ubuntu.amd.Dockerfile .
 ```
 
-Use `"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx950"` for MI355X. More in [docs/sglang-disagg.md](../../docs/sglang-disagg.md#building-the-image).
+### Build arguments
+
+| Arg | Default | Description |
+|-----|---------|-------------|
+| `INSTALL_MORI` | `1` | When `1`, builds and installs MoRI at `MORI_COMMIT`. Set to any other value (e.g. `0`) to skip MoRI installation entirely. |
+| `MORI_COMMIT` | `158c7e8335a0b19b3f1f422ff134d7869252135e` | MoRI commit to check out and install when `INSTALL_MORI=1`. |
+| `BASE_DOCKER` | `lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x` | Base SGLang ROCm image. |
+| `GPU_ARCH` | `gfx942` | Target AMD GPU architecture. |
+
+Examples:
+
+```bash
+# Default build: installs MoRI pinned at MORI_COMMIT
+docker build -t sglang_disagg_pd_image -f sglang_disagg_inference.ubuntu.amd.Dockerfile .
+
+# Skip MoRI (e.g. when using Mooncake KV transfer only)
+docker build --build-arg INSTALL_MORI=0 -t sglang_disagg_pd_image -f sglang_disagg_inference.ubuntu.amd.Dockerfile .
+
+# Pin a different MoRI commit
+docker build --build-arg MORI_COMMIT=<sha> -t sglang_disagg_pd_image -f sglang_disagg_inference.ubuntu.amd.Dockerfile .
+```
 
 ## Scripts
 
@@ -147,7 +159,7 @@ madengine run --tags agentic
 ```bash
 cd scripts/sglang_disagg
 
-export DOCKER_IMAGE_NAME=<mori-sglang-image>          # built from the sglang-disagg stack
+export DOCKER_IMAGE_NAME=<mori-sglang-image>          # e.g. rocm/pytorch-private:sglang-...-mori-YYYYMMDD
 export BENCHMARK_SCRIPT=agentic                        # selects benchmark_agentic.sh
 export RUN_MORI=1 DP_MODE=1 xP=1 yD=1 MODEL_NAME=DeepSeek-V3
 export DURATION=900 AGENTIC_CONC=16 AGENTIC_CACHE_WARMUP_DURATION=300 MAX_MODEL_LEN=160000
