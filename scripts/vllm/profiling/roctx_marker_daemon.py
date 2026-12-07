@@ -83,9 +83,6 @@ def main():
                     print("[roctx_marker_daemon] empty label, skipping",
                           file=sys.stderr, flush=True)
                     continue
-                # torch.cuda.synchronize() ensures the daemon's per-process trace DB
-                # has GPU ops so rtl's merge step doesn't skip it.
-                torch.cuda.synchronize()
                 mark(label.encode())
                 print(f"[roctx_marker_daemon] mark: {label}",
                       file=sys.stderr, flush=True)
