@@ -71,6 +71,7 @@ RUN set -e; case "${MAD_SYSTEM_GPU_ARCHITECTURE}" in \
       --matrix /mad/compat/rocm.yaml --recipes /mad/recipes.yaml --out /opt/mad/image \
       --rocm "${ROCM}" --gfx "${MAD_SYSTEM_GPU_ARCHITECTURE}" --model "${MODEL}" --target "${TARGET}" \
       --base "${base}" \
+      --named sglang-router,py-spy,flask,pyyaml,mori \
       --set sglang-router="${SGLANG_ROUTER}" --set py-spy="${PY_SPY}" --set flask="${FLASK}" \
       --set pyyaml="${PYYAML}" --set mori="${MORI}"; \
     rm -rf /tmp/pyyaml
@@ -89,6 +90,7 @@ RUN bash /opt/mad/image/install py-spy
 RUN bash /opt/mad/image/install flask
 RUN bash /opt/mad/image/install pyyaml
 RUN bash /opt/mad/image/install mori
+RUN bash /opt/mad/image/install --extras
 RUN python3 -c 'import importlib.metadata as m, sglang, mori; print("sglang", m.version("sglang"))'
 
 # ---------------------------------------------------------------------------------- the image

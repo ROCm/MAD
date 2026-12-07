@@ -77,6 +77,7 @@ RUN set -e; python3 -c 'import yaml' 2>/dev/null || pip install -q --no-cache-di
       --matrix /mad/compat/rocm.yaml --recipes /mad/recipes.yaml --out /opt/mad/image \
       --rocm "${ROCM}" --gfx "${MAD_SYSTEM_GPU_ARCHITECTURE}" --model "${MODEL}" --target "${TARGET}" \
       --base "${BASE_IMAGE}" \
+      --named mori,amd-aiter,flydsl,vllm,vllm-router,ucx,googletest,rixl,rocshmem,deepep \
       --set mori="${MORI}" --set amd-aiter="${AITER}" --set flydsl="${FLYDSL}" --set vllm="${VLLM}" \
       --set vllm-router="${ROUTER}" --set ucx="${UCX}" --set googletest="${GOOGLETEST}" \
       --set rixl="${RIXL}" --set rocshmem="${ROCSHMEM}" --set deepep="${DEEPEP}"; \
@@ -97,6 +98,8 @@ RUN bash /opt/mad/image/install mori
 RUN bash /opt/mad/image/install amd-aiter
 RUN bash /opt/mad/image/install flydsl
 RUN bash /opt/mad/image/install vllm
+# Any other build the selection holds (a model's own, e.g. fixes baked into vLLM), in its order.
+RUN bash /opt/mad/image/install --extras
 
 # ------------------------------------------------------------------------- disaggregated serving
 FROM vllm AS vllm-di

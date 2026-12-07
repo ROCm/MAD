@@ -84,6 +84,14 @@ class Selection(unittest.TestCase):
         self.assertEqual((entry["source"]["repo"], entry["source"]["commit"]), ("https://github.com/ROCm/aiter.git", "abc1234"))
         self.assertTrue(entry["source"]["steps"])
 
+    def test_a_release_can_build_differently_on_one_gpu(self):
+        m = copy.deepcopy(M)
+        m["releases"]["7.2"]["frameworks"]["vllm"]["gfx950"] = {"components": {"vllm": "862bfd8c@k3"}}
+        self.assertEqual(builds(I.select(m, VLLM, "vllm", "7.2", "gfx950"))["vllm"], "862bfd8c@k3")
+        self.assertEqual(builds(I.select(m, VLLM, "vllm", "7.2", "gfx942"))["vllm"], "1ba8a2a9@wide-ep")
+        self.assertEqual(builds(I.select(m, VLLM, "vllm", "7.2", "gfx950", model="GLM-5.1-FP8"))["vllm"],
+                         "094820b5@glm51")                                       # the model still wins
+
     def test_a_build_for_another_gpu_is_left_out(self):
         self.assertIn("mori", builds(I.select(M, SGLANG, "sglang", "7.2", "gfx942", target="sglang-di")))
         self.assertNotIn("mori", builds(I.select(M, SGLANG, "sglang", "7.2", "gfx950", target="sglang-di")))
@@ -129,6 +137,14 @@ class TheFiles(TempDir):
         for name in ["install", "checks"] + [os.path.join("components", f) for f in os.listdir(os.path.join(out, "components"))]:
             r = subprocess.run(["bash", "-n", os.path.join(out, name)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, (name, r.stderr))
+
+    def test_extras_are_what_no_step_names(self):
+        out = self.tmp()
+        recipes = copy.deepcopy(VLLM)
+        recipes["Kimi-K3"]["image"]["components"]["googletest"] = "1.14.0@di"
+        named = ("mori", "amd-aiter", "flydsl", "vllm", "vllm-router", "ucx", "rixl", "rocshmem", "deepep")
+        I.write(M, I.select(M, recipes, "vllm", "7.2", "gfx942", model="Kimi-K3", target="vllm-di", named=named), out)
+        self.assertEqual(open(os.path.join(out, "extras")).read(), "googletest\n")
 
     def test_install_runs_a_selected_component_and_skips_the_rest(self):
         out = self.tmp()
@@ -219,11 +235,19 @@ class TheDockerfiles(unittest.TestCase):
                 self.assertNotIn(word, text, (fw, word))
 
     def test_each_component_has_its_own_step_in_build_order(self):
-        steps = [l.split()[-1] for l in self.code("vllm") if "/opt/mad/image/install " in l]
+        steps = [l.split()[-1] for l in self.code("vllm") if "/opt/mad/image/install " in l and "--extras" not in l]
         self.assertEqual(steps, ["mori", "amd-aiter", "flydsl", "vllm", "vllm-router", "ucx", "googletest",
                                  "rixl", "rocshmem", "deepep"])
         release = M["releases"]["7.2"]["frameworks"]["vllm"]["components"]
         self.assertEqual(set(steps), set(release))                               # nothing selected goes unbuilt
+
+    def test_the_named_list_is_the_install_steps(self):
+        for fw in ("vllm", "sglang"):
+            code = self.code(fw)
+            steps = [l.split()[-1] for l in code if "/opt/mad/image/install " in l and "--extras" not in l]
+            named = next(l for l in code if "--named " in l).split("--named ")[1].split()[0].split(",")
+            self.assertEqual(steps, named, fw)
+            self.assertTrue(any("/opt/mad/image/install --extras" in l for l in code), fw)
 
     def test_the_default_bases_are_the_releases(self):
         vllm = "".join(self.code("vllm"))

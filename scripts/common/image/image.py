@@ -104,16 +104,18 @@ def _override(matrix, comp, value, current):
     return {"run": [f"pip install {shlex.quote(value)}"]}, value
 
 
-def select(matrix, recipes, framework, rocm, gfx, model=None, target=None, base=None, overrides=None):
+def select(matrix, recipes, framework, rocm, gfx, model=None, target=None, base=None, overrides=None, named=()):
     """The image's selection: base, {component: (build label, entry)}, extras, and whether verified."""
     if not gfx:
         raise ImageError("set MAD_SYSTEM_GPU_ARCHITECTURE (--build-arg): an image is built for one GPU, "
                          "and an image built for the wrong one fails at run time")
     fw = defaults(matrix, framework, rocm)
+    per_gpu = fw.get(gfx) or {}      # what the release builds differently on this GPU (optional)
     img = model_image(recipes, model)
     comps = matrix.get("components") or {}
     chosen, notes = {}, []
-    for comp, key in {**(fw.get("components") or {}), **(img.get("components") or {})}.items():
+    for comp, key in {**(fw.get("components") or {}), **(per_gpu.get("components") or {}),
+                      **(img.get("components") or {})}.items():
         if key is None:
             chosen[comp] = ("none", None)
             continue
@@ -130,7 +132,7 @@ def select(matrix, recipes, framework, rocm, gfx, model=None, target=None, base=
             chosen[comp] = (f"{label} (not on {gfx})", None)
         if entry and (entry.get("source") or {}).get("patches"):
             raise ImageError(f"{comp} {label}: MAD holds no patch files; build from the commit that carries the change")
-    want = base_for(img.get("base") or fw["base"], gfx)
+    want = base_for(img.get("base") or per_gpu.get("base") or fw["base"], gfx)
     if base and base != want:
         notes.append(f"base {base} (release/model base: {want})")
     verified = None
@@ -141,7 +143,8 @@ def select(matrix, recipes, framework, rocm, gfx, model=None, target=None, base=
                 verified = v
                 break
     return {"framework": framework, "rocm": str(rocm), "gfx": gfx, "model": model or None, "target": target,
-            "base": base or want, "components": chosen, "img": img, "overridden": notes, "verified": verified}
+            "base": base or want, "components": chosen, "img": img, "overridden": notes, "verified": verified,
+            "named": tuple(named)}
 
 
 # ------------------------------------------------------------------------------------- the files
@@ -221,8 +224,14 @@ def write(matrix, sel, out):
         "packages.txt": " ".join(dict.fromkeys(packages)) + "\n",
         "checks": "#!/bin/bash\nset -eo pipefail\n" + "".join(f"{fill(c, gfx)}\n" for c in img.get("checks") or []),
         "install": ("#!/bin/bash\n# install COMPONENT: its build, as compat/rocm.yaml and the model's recipe select it.\n"
-                    'f="$(dirname "$0")/components/$1.sh"\n'
-                    'if [ -f "$f" ]; then echo "== $1"; bash "$f"; else echo "== $1: not selected; the base\'s stays"; fi\n'),
+                    "# install --extras: the selected components no step of the Dockerfile names (a model's own\n"
+                    "# extra builds), in the order selected.\n"
+                    'set -e; d="$(dirname "$0")"\n'
+                    'one() { if [ -f "$d/components/$1.sh" ]; then echo "== $1"; bash "$d/components/$1.sh"; '
+                    'else echo "== $1: not selected; the base\'s stays"; fi; }\n'
+                    'if [ "$1" = "--extras" ]; then for c in $(cat "$d/extras"); do one "$c"; done; else one "$1"; fi\n'),
+        "extras": "".join(f"{c}\n" for c, (_, e) in sel["components"].items()
+                          if e is not None and c not in (sel.get("named") or ())),
         "plan.json": json.dumps(plan(matrix, sel), indent=2) + "\n",
     }
     for name, text in files.items():
@@ -350,6 +359,9 @@ def check(matrix, root=MAD):
             if not d.get("base"):
                 problems.append(f"release {rocm} {fw}: no base")
             builds_exist(f"release {rocm} {fw}", d.get("components"))
+            for gfx, per in d.items():
+                if gfx.startswith("gfx"):
+                    builds_exist(f"release {rocm} {fw} {gfx}", (per or {}).get("components"))
     for fw, rec in recipes.items():
         for model, r in rec.items():
             if isinstance(r, dict) and r.get("image") and not model.startswith("_"):
@@ -419,6 +431,7 @@ def main(argv=None):
     s.add_argument("--target", default="")
     s.add_argument("--base", default="")
     s.add_argument("--set", action="append", default=[], metavar="COMPONENT=VALUE")
+    s.add_argument("--named", default="", help="the components the Dockerfile's own steps install, comma-separated")
     s.add_argument("--out", required=True)
     s = sub.add_parser("record")
     s.add_argument("dir")
@@ -432,7 +445,8 @@ def main(argv=None):
         if a.cmd == "select":
             overrides = dict(x.split("=", 1) for x in a.set)
             sel = select(_yaml(a.matrix), _yaml(a.recipes), a.framework, a.rocm, a.gfx, a.model or None,
-                         a.target or None, a.base or None, overrides)
+                         a.target or None, a.base or None, overrides,
+                         tuple(n for n in a.named.split(",") if n))
             write(_yaml(a.matrix), sel, a.out)
             print(summary(sel))
         elif a.cmd == "record":

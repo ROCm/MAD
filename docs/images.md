@@ -177,6 +177,9 @@ components:
           - cd / && rm -rf /tmp/aiter-src /opt/vllm_cache/aiter_jit /root/.aiter
 ```
 
+A release can build differently on one GPU, still from the same Dockerfile: a `gfx950:` block inside
+its framework entry overrides `components` (or `base`) on that GPU only.
+
 A build is one of: `url` (a wheel), `requirement` + `index` (a pinned requirement on an index),
 `source` (a commit and its steps), or `run` (steps, e.g. `pip install flydsl==0.2.4`). Wheels first; a
 source build when no wheel exists. `{gpu_arch}` becomes the GPU being built for.
@@ -201,7 +204,9 @@ Kimi-K3:
 ```
 
 Keys of `image:`: `base` (one, or one per GPU), `components` (a build key, or `null` to leave a
-component out), `pip_constraints`, `build_env` (environment for the build steps), `checks`.
+component out), `pip_constraints`, `build_env` (environment for the build steps), `checks`. A
+component no step of the Dockerfile names (a model's own extra build, such as fixes baked into the
+installed vLLM) is installed right after vLLM by the `install --extras` step, in the order listed.
 
 ### 2.4 Exercise 1: a new model on an existing image
 
