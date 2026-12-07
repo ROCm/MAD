@@ -85,7 +85,7 @@ RUN set -e; python3 -c 'import yaml' 2>/dev/null || pip install -q --no-cache-di
 
 # Build tools and the system packages the selected builds need.
 RUN sed -i 's|http://|https://|g' /etc/apt/sources.list 2>/dev/null || true; \
-    sed -i 's|http://|https://|g' /etc/apt/sources.list.d/*.list 2>/dev/null || true; \
+    sed -i 's|http://|https://|g' /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true; \
     cp /opt/mad/image/pip-constraints.txt /etc/pip-constraints.txt; \
     pip install meson==0.64.0 'pybind11[global]' tqdm prettytable
 RUN apt-get update -y && apt-get install -y --no-install-recommends \
