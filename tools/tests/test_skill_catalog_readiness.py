@@ -87,6 +87,10 @@ class CatalogReadinessTest(unittest.TestCase):
         for skill in CATALOG_SKILLS:
             files += [SKILLS_DIR / skill / "skill-card.md", SKILLS_DIR / skill / "evals" / "evals.json"]
             files += [p for p in (SKILLS_DIR / skill / "evals").rglob("*") if p.is_file()]
+        inside = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--is-inside-work-tree"],
+                                capture_output=True, check=False)
+        if inside.returncode != 0:
+            self.skipTest("not a git checkout")
         for path in files:
             ignored = subprocess.run(["git", "-C", str(REPO), "check-ignore", "-q", str(path)], check=False)
             self.assertEqual(ignored.returncode, 1, f"{path.relative_to(REPO)} is git-ignored")
