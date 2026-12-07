@@ -171,11 +171,12 @@ RUN . /opt/mad/rocm.env; \
     cd / && rm -rf /tmp/vllm-router; \
     vllm-router --help 2>&1 | grep -q moriio
 
-# UCX (for RIXL), and the RDMA packages it builds against.
+# UCX (for RIXL), and the RDMA packages it builds against (with their recommended packages, as the
+# validated images have them: iproute2 among them).
 RUN . /opt/mad/rocm.env; \
     if [ -z "${UCX_COMMIT:-}" ]; then echo "UCX: none"; exit 0; fi; \
     apt-get update -y; \
-    apt-get install -y --no-install-recommends autoconf automake libtool autogen m4 gcc make \
+    apt-get install -y autoconf automake libtool autogen m4 gcc make \
       librdmacm-dev rdmacm-utils infiniband-diags ibverbs-utils perftest ethtool libibverbs-dev rdma-core \
       strace libgflags-dev libaio-dev liburing-dev libcpprest-dev libgrpc-dev libgrpc++-dev \
       libprotobuf-dev protobuf-compiler-grpc; \
