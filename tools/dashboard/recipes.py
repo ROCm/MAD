@@ -63,6 +63,12 @@ UNI_DOCKER_STEP_TITLES = (
     "Run (uni-docker option 2: fully formed madengine command)",
 )
 
+# File in a model's registry directory (scripts/<registry>/) whose components give the wheel URLs
+# of the uni-docker command, and the docker_build_arg key that carries those wheel URLs.
+
+IMAGE_SPEC_FILE_NAME = "image_spec.yaml"
+COMPONENT_RELEASE_URL_BUILD_ARG = "COMPONENT_RELEASE_URL_THEROCK"
+
 # (key, label, help) for the recipe page's cluster choice, in display order.
 CLUSTERS = [
     ("local", "Single node", "Run on one machine with its GPUs."),
@@ -159,6 +165,47 @@ def resolve_uni_docker_additional_context(tag, jsonlib_directory="jsonlib"):
             "resolved from static placeholder docker_build_arg values")
 
 
+def customize_uni_docker_cmd(row, uni_docker_context, uni_docker_context_source, repo_root=None):
+    """
+    Customize the --additional-context value of the uni-docker `madengine run` command for one model.
+
+    A model whose registry directory holds image_spec.yaml gets COMPONENT_RELEASE_URL_THEROCK formed
+    from that file by collect.component_release_urls; any other model keeps its context as given.
+
+    Input:
+        row: snapshot row of the model, dict
+            registry: directory of the model under scripts/, looked up for image_spec.yaml, str
+            ...
+        uni_docker_context: value passed to --additional-context before the customization, dict
+            docker_build_arg: Docker build argument name mapped to its value, dict
+            ...
+        uni_docker_context_source: where uni_docker_context came from, shown in the step note, str
+        repo_root: MAD checkout that holds scripts/ and compat/rocm.yaml; the checkout of this
+            module when not given, str
+    Output:
+        uni_docker_context: value passed to --additional-context after the customization, dict
+            docker_build_arg: Docker build argument name mapped to its value, dict
+            ...
+        uni_docker_context_source: where uni_docker_context came from, naming image_spec.yaml
+            when it formed COMPONENT_RELEASE_URL_THEROCK, str
+    """
+    import collect  # collect imports this module through oob, so it cannot be imported at the top
+
+    image_spec_relative_path = os.path.normpath(os.path.join("scripts", row["registry"], IMAGE_SPEC_FILE_NAME))
+    image_spec_path = os.path.join(repo_root or collect.REPO_ROOT, image_spec_relative_path)
+    if not os.path.isfile(image_spec_path):
+        return uni_docker_context, uni_docker_context_source
+
+    # The wheel URLs of the image_spec.yaml components replace COMPONENT_RELEASE_URL_THEROCK in a
+    # copy of the context, so the context the caller holds (jsonlib file or placeholders) stays as read.
+
+    docker_build_arguments = dict(uni_docker_context.get("docker_build_arg") or {})
+    docker_build_arguments[COMPONENT_RELEASE_URL_BUILD_ARG] = collect.component_release_urls(image_spec_path)
+    customized_context = dict(uni_docker_context, docker_build_arg=docker_build_arguments)
+    return (customized_context,
+            f"{uni_docker_context_source}, with {COMPONENT_RELEASE_URL_BUILD_ARG} formed from {image_spec_relative_path}")
+
+
 def get_mad(row, ref=None, repo=DEFAULT_REPO):
     """Clone MAD; a frozen release pins the commit it was frozen from."""
     lines = [f"git clone https://github.com/{repo}.git", "cd " + repo.rsplit("/", 1)[-1]]
@@ -220,7 +267,8 @@ def madengine_steps(row, sku, ref=None, repo=DEFAULT_REPO):
                 uni_docker_context = row["uni_docker_context"]
                 uni_docker_context_source = row.get("uni_docker_context_source", "saved in frozen snapshot")
             else:
-                uni_docker_context, uni_docker_context_source = resolve_uni_docker_additional_context(tag)
+                uni_docker_context, uni_docker_context_source = customize_uni_docker_cmd(
+                    row, *resolve_uni_docker_additional_context(tag))
             uni_docker_context_json = json.dumps(uni_docker_context, separators=(",", ":"))
             uni_docker_command = f"export MAD_SECRETS_HFTOKEN=<your-hf-token>   {HF_TOKEN_NOTE}\n" + continued(
                 f"madengine run --tags {tag}",

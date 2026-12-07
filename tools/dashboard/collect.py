@@ -732,8 +732,10 @@ def build_snapshot(status, version=None, state="live", repo_root=REPO_ROOT, sour
     # uni-docker `madengine run` command with the context the release was frozen with.
 
     for model_row in rows:
-        model_row["uni_docker_context"], model_row["uni_docker_context_source"] = (
-            recipes.resolve_uni_docker_additional_context(model_row["name"], os.path.join(repo_root, "jsonlib")))
+        model_row["uni_docker_context"], model_row["uni_docker_context_source"] = recipes.customize_uni_docker_cmd(
+            model_row,
+            *recipes.resolve_uni_docker_additional_context(model_row["name"], os.path.join(repo_root, "jsonlib")),
+            repo_root)
 
     if oob_enabled:
         oob.attach(rows, repo_root, warnings)
