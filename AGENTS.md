@@ -157,7 +157,7 @@ Use the `mad-add-model` skill, which walks through these steps and validates the
    `docker/vllm` or `docker/sglang` (targets `vllm-di`, `sglang-di`). Never add a
    per-model DI Dockerfile; put what the model needs in its recipe's `image:` block
    in `models.yaml`, name it in the card (`docker_build_arg` `MODEL`), and run
-   `python3 scripts/common/image/image.py check`. See `docs/images.md`.
+   `python3 scripts/common/rocm/rocm.py check`. See `docs/images.md`.
 4. **Script** `scripts/<dir>/run.sh` that runs the workload and ends by echoing
    the `performance: <value> <unit>` line. Everything it calls must live in
    `scripts/<dir>/`.

@@ -155,7 +155,7 @@ GLM DSA fix has to be in-source in that image. A future model that needs other b
 an `image:` block with only what differs, not a Dockerfile.
 
 The build prints its selection and says `NOT VERIFIED` when no run in `compat/rocm.yaml`
-`verified` covers it (it still builds); the image records itself in `/opt/mad/image.json`.
+`verified` covers it (it still builds); `/opt/mad/rocm.env` in the image records what it was built with.
 Per-component build args (`MORI`, `AITER`, `FLYDSL`, `VLLM`, `ROUTER`, `UCX`, `GOOGLETEST`,
 `RIXL`, `ROCSHMEM`, `DEEPEP`) override one build by hand. The older per-model Dockerfiles
 (`docker/vllm_disagg_inference.ubuntu.amd.Dockerfile` and its siblings) are kept for building
@@ -355,9 +355,9 @@ connector copies them into each request when the router sends none
 ([vLLM #65098](https://github.com/vllm-project/vllm/pull/65098), merged 2026-11-14). This needs a
 vLLM image with that PR (`vllm/vllm-openai-rocm:nightly` from 2026-11-15 on). Older images cannot
 serve child-node ranks and the request hangs on the KV handshake. A stock `vllm-router` works; no
-router flags or runtime patch are involved. The launcher takes this layout when the image's record
-(`/opt/mad/image.json`) lists the feature `moriio.config_peer_hosts`; `MORIIO_MULTINODE=1/0` forces it
-either way. `MORIIO_CONFIG_PEER_HOSTS=0` drops the keys. READ mode
+router flags or runtime patch are involved. The launcher takes this layout when `MORIIO_MULTINODE=1`
+(the DeepSeek-V4 recipes set it in their `env`; any recipe or run can). `MORIIO_CONFIG_PEER_HOSTS=0`
+drops the keys. READ mode
 is unsupported for multi-node roles (the connector's READ handshake ignores per-node hosts).
 
 **Router policy.** For MoRI-IO the router's prefill policy defaults to `cache_aware` when the engines run with

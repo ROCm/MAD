@@ -94,10 +94,8 @@ docker build -f docker/vllm.ubuntu.amd.Dockerfile -t <tag> \
   --build-arg TARGET=vllm-di --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
 ```
 
-The image records what it holds, and its features, in `/opt/mad/image.json`. The launch scripts
-read features from it instead of model names; for example the MoRI-IO connector uses the
-multi-node peer-host layout when the image has `moriio.config_peer_hosts` (`MORIIO_MULTINODE=1/0`
-overrides). The older per-model Dockerfiles (`docker/vllm_disagg_inference.ubuntu.amd.Dockerfile`
+The image keeps the values it was built with, and whether that combination was verified, in
+`/opt/mad/rocm.env`. The older per-model Dockerfiles (`docker/vllm_disagg_inference.ubuntu.amd.Dockerfile`
 and its siblings) are kept for building by hand; the cards build the framework Dockerfile.
 The full explanation is in [images.md](images.md).
 

@@ -291,7 +291,7 @@ in the source of that image. For a future model that needs other builds, give it
 `image:` block with only what differs; do not add a Dockerfile.
 
 The build prints what it selected and says `NOT VERIFIED` when no run in `compat/rocm.yaml`
-`verified` covers it (it still builds). The image records itself in `/opt/mad/image.json`.
+`verified` covers it (it still builds). `/opt/mad/rocm.env` in the image records what it was built with.
 To try one component by hand, use its build argument (`MORI`, `AITER`, `FLYDSL`, `VLLM`,
 `ROUTER`, `UCX`, `GOOGLETEST`, `RIXL`, `ROCSHMEM`, `DEEPEP`). The older per-model Dockerfiles
 (`docker/vllm_disagg_inference.ubuntu.amd.Dockerfile` and its siblings) are kept for building

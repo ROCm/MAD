@@ -220,6 +220,12 @@ DeepSeek-R1:
 # DeepSeek-V4-Flash-FP8 (MoRI-EP; image from docker/vllm_disagg_gfx942_inference.dsv4.ubuntu.amd.Dockerfile).
 DeepSeek-V4-Flash-FP8:
   env:
+    # The multi-node MoRI-IO layout (connectors/moriio.sh), and its transfer tuning: 4 QPs,
+    # 4 workers, unbatched posts (the connector reads these from its config, not the environment).
+    MORIIO_MULTINODE: "1"
+    VLLM_MORIIO_QP_PER_TRANSFER: "4"
+    VLLM_MORIIO_NUM_WORKERS: "4"
+    VLLM_MORIIO_POST_BATCH_SIZE: "-1"
     VLLM_USE_V1: "1"
     VLLM_USE_V2_MODEL_RUNNER: "0"
     VLLM_ROCM_USE_AITER: "1"
@@ -299,6 +305,12 @@ DeepSeek-V4-Flash-FP8:
 # max-num-batched-tokens. TEP TP2×EP8 stays off (back burner).
 DeepSeek-V4-Pro-FP8:
   env:
+    # The multi-node MoRI-IO layout (connectors/moriio.sh), and its transfer tuning: 4 QPs,
+    # 4 workers, unbatched posts (the connector reads these from its config, not the environment).
+    MORIIO_MULTINODE: "1"
+    VLLM_MORIIO_QP_PER_TRANSFER: "4"
+    VLLM_MORIIO_NUM_WORKERS: "4"
+    VLLM_MORIIO_POST_BATCH_SIZE: "-1"
     VLLM_USE_V1: "1"
     VLLM_USE_V2_MODEL_RUNNER: "0"
     VLLM_ROCM_USE_AITER: "1"

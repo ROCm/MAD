@@ -509,8 +509,8 @@ docker build -f docker/vllm.ubuntu.amd.Dockerfile -t <registry>/vllm-kimi-k3:gfx
 ```
 
 Build once per cluster, and again after a pin change. Operators building by hand tag the image
-themselves and pass `DOCKER_IMAGE_NAME` to the slurm script. The build prints what it selected;
-`/opt/mad/image.json` in the image records it.
+themselves and pass `DOCKER_IMAGE_NAME` to the slurm script. The build prints what it installs;
+`/opt/mad/rocm.env` in the image records it.
 
 What it builds, every source pinned to an immutable commit SHA on the open ROCm vLLM CI base
 (`rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491`). MoRI, AITER, FlyDSL and vLLM
