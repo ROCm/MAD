@@ -1,6 +1,6 @@
 # What a single-node SGLang model needs differently from its release's image (compat/rocm.yaml),
 # read by docker/sglang.ubuntu.amd.Dockerfile when a card names the model (docker_build_arg MODEL).
-# Keys of `image:`: base (one, or one per GPU), components (a build key, or null to leave one out),
+# Keys of `image:`: base, components (a build key, or null to leave one out),
 # pip_constraints, build_env, checks. docs/images.md explains it.
 
 Muse-Spark-Open-816B-A42B:

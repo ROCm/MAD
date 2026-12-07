@@ -95,6 +95,15 @@ class Selection(unittest.TestCase):
             R.select(m, SGLANG, "sglang", REL, "", target="sglang")
         self.assertEqual(R.select(m, SGLANG, "sglang", REL, "gfx950", target="sglang")["base"], "b@sha256:2")
 
+    def test_a_verified_entry_covers_the_base_its_run_used(self):
+        """The weekly vLLM bump moves the release's base; the new image is not verified until a run is."""
+        m = copy.deepcopy(M)
+        m["releases"][REL]["frameworks"]["vllm"]["base"] = "vllm/vllm-openai-rocm:v0.99.0@sha256:0"
+        self.assertIsNone(R.select(m, VLLM, "vllm", REL, "", target="vllm")["verified"])
+        m["verified"].append({"rocm": REL, "framework": "vllm", "target": "vllm",
+                              "base": "vllm/vllm-openai-rocm:v0.99.0@sha256:0", "evidence": "a run"})
+        self.assertEqual(R.select(m, VLLM, "vllm", REL, "", target="vllm")["verified"]["evidence"], "a run")
+
     def test_another_base_is_not_verified(self):
         other = R.select(M, VLLM, "vllm", REL, "", target="vllm", base="some/other-base")
         self.assertIsNone(other["verified"])
@@ -171,7 +180,7 @@ class TheCheck(TempDir):
 
     def test_a_model_with_its_own_base_must_pass_it(self):
         p = self.problems(docker_build_arg={"TARGET": "sglang", "MODEL": MUSE}, skip_gpu_arch="gfx942")
-        self.assertTrue(any("set docker_build_arg BASE_IMAGE=lmsysorg/sglang-rocm:muse-spark-open" in x for x in p), p)
+        self.assertTrue(any("set docker_build_arg BASE_DOCKER=lmsysorg/sglang-rocm:muse-spark-open" in x for x in p), p)
 
     def test_target_and_context(self):
         p = self.problems(dockercontext="", docker_build_arg={"TARGET": "nope"})
@@ -186,13 +195,15 @@ class TheCheck(TempDir):
         self.assertTrue(any("x@run is a run build" in x for x in p), p)
 
     def test_the_dockerfile_default_base_is_the_releases(self):
-        root = self.root(dockerfile_edit=lambda t: t.replace("vllm-openai-rocm:v0.33.0@", "vllm-openai-rocm:v0.32.0@", 1))
+        root = self.root(dockerfile_edit=lambda t: t.replace("BASE_DOCKER=vllm/vllm-openai-rocm:v0.33.0@", "BASE_DOCKER=vllm/vllm-openai-rocm:v0.32.0@", 1))
         self.assertTrue(any("default base for gfx942" in x for x in R.check(M, root=root)))
 
-    def test_every_base_is_pinned_by_digest(self):
+    def test_every_base_is_pinned_by_digest_and_one_per_image(self):
         m = copy.deepcopy(M)
         m["releases"][REL]["frameworks"]["vllm"]["base"] = "vllm/vllm-openai-rocm:latest"
         self.assertTrue(any("not pinned by digest" in x for x in R.check(m)))
+        m["releases"][REL]["frameworks"]["vllm"]["base"] = {"gfx942": "a@sha256:1", "gfx950": "b@sha256:2"}
+        self.assertTrue(any("one BASE_DOCKER" in x for x in R.check(m)))
 
 
 class TheDockerfiles(unittest.TestCase):
@@ -239,6 +250,7 @@ class TheDockerfiles(unittest.TestCase):
         for fw in R.DOCKERFILES:
             code = self.code(fw)
             self.assertIn("USER root", code)
+            self.assertIn("FROM ${BASE_DOCKER} AS", code)                       # the base argument develop's Dockerfiles use
             self.assertIn("WORKDIR $WORKSPACE_DIR", code)                       # /workspace, as before
             self.assertNotRegex(code, r"(?m)^ENV (PIP_|VLLM_TARGET|PYTORCH_ROCM_ARCH|MAX_JOBS)")   # build settings stay out
 

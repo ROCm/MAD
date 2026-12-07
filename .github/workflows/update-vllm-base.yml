@@ -72,11 +72,11 @@ jobs:
           echo "tag=$LATEST" >> "$GITHUB_OUTPUT"
           echo "Latest stable tag: $LATEST"
 
-      - name: Get current pinned tag from Dockerfile
+      - name: Get current pinned tag (the vLLM Dockerfile's default base, release 10.0's in compat/rocm.yaml)
         id: current
         run: |
-          CURRENT=$(grep -oP 'vllm/vllm-openai-rocm:\Kv[0-9]+\.[0-9]+\.[0-9]+' \
-            docker/pyt_vllm.ubuntu.amd.Dockerfile | head -1)
+          CURRENT=$(grep -oP '^ARG BASE_DOCKER=vllm/vllm-openai-rocm:\Kv[0-9]+\.[0-9]+\.[0-9]+' \
+            docker/vllm.ubuntu.amd.Dockerfile | head -1)
           if [[ -z "$CURRENT" ]]; then
             echo "::error::Could not parse current vLLM tag from Dockerfile"
             exit 1
@@ -126,10 +126,29 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git checkout -b "$BRANCH"
 
+          # The new tag's digest: bases are pinned by digest.
+          DIGEST=$(curl -sf "https://hub.docker.com/v2/repositories/vllm/vllm-openai-rocm/tags/${NEW_TAG}" | jq -r '.digest // empty')
+          if [[ "$DIGEST" != sha256:* ]]; then
+            echo "::error::Could not read the digest of vllm/vllm-openai-rocm:${NEW_TAG}"
+            exit 1
+          fi
+          NEW_BASE="vllm/vllm-openai-rocm:${NEW_TAG}@${DIGEST}"
+
+          # The release's base (unquoted) and the Dockerfile's default, together. The `verified`
+          # entries keep the base their runs used (quoted), so the new image builds NOT VERIFIED
+          # until a run on it passes.
+          sed -i -E "s|^(\s+base: )vllm/vllm-openai-rocm:${OLD_TAG}@sha256:[0-9a-f]+\s*$|\1${NEW_BASE}|" compat/rocm.yaml
+          sed -i -E "s|^ARG BASE_DOCKER=vllm/vllm-openai-rocm:${OLD_TAG}@sha256:[0-9a-f]+$|ARG BASE_DOCKER=${NEW_BASE}|" \
+            docker/vllm.ubuntu.amd.Dockerfile
+          # The template the skills render from.
           sed -i "s|vllm/vllm-openai-rocm:${OLD_TAG}|vllm/vllm-openai-rocm:${NEW_TAG}|" \
             docker/pyt_vllm.ubuntu.amd.Dockerfile
 
-          git add docker/pyt_vllm.ubuntu.amd.Dockerfile
+          # The Dockerfile, the release and the cards still agree.
+          pip install -q pyyaml
+          python3 scripts/common/rocm/rocm.py check
+
+          git add compat/rocm.yaml docker/vllm.ubuntu.amd.Dockerfile docker/pyt_vllm.ubuntu.amd.Dockerfile
           git commit -m "chore: bump vLLM ROCm base image ${OLD_TAG} -> ${NEW_TAG}"
           git push origin "$BRANCH" --force
 
@@ -143,11 +162,15 @@ jobs:
           - **Image:** vllm/vllm-openai-rocm
           - **Previous:** ${OLD_TAG}
           - **New:** ${NEW_TAG}
-          - **Dockerfile:** docker/pyt_vllm.ubuntu.amd.Dockerfile
+          - **New base:** ${NEW_BASE}
 
           ### What this changes
 
-          Updates the default BASE_DOCKER ARG in docker/pyt_vllm.ubuntu.amd.Dockerfile.
+          Moves release 10.0's vLLM base in compat/rocm.yaml and the default BASE_DOCKER of
+          docker/vllm.ubuntu.amd.Dockerfile (what the vLLM cards build) to the new image, and the
+          template docker/pyt_vllm.ubuntu.amd.Dockerfile. Until a run on it passes, the image builds
+          NOT VERIFIED: compat/rocm.yaml's verified entry names the base its run used. If the new image
+          is on another ROCm release, move it to that release instead.
 
           ### What this does NOT change
 
@@ -160,6 +183,7 @@ jobs:
 
           - [ ] Run serving benchmarks against this image on key models
           - [ ] Verify no regressions in throughput or latency
+          - [ ] Add a verified entry to compat/rocm.yaml for the new base, with the run as evidence
           - [ ] Update perf.yaml model-specific overrides if appropriate
           PREOF
 

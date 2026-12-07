@@ -31,22 +31,14 @@
 # scripts/sglang/models.yaml; a build argument overrides either. From the MAD root:
 #
 #   docker build -f docker/sglang.ubuntu.amd.Dockerfile -t mad/sglang .
-#   ... --build-arg MODEL=Muse-Spark-Open-816B-A42B --build-arg BASE_IMAGE_GFX950=<its base> \
-#       --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx950                    # a model with its own base
-#
-# A release can ship one SGLang image per GPU; MAD_SYSTEM_GPU_ARCHITECTURE picks it (gfx942 when unset).
+#   ... --build-arg MODEL=Muse-Spark-Open-816B-A42B --build-arg BASE_DOCKER=<its base>   # a model with its own base
 
-ARG BASE_IMAGE_GFX942=lmsysorg/sglang:v0.5.22-rocm10-mi35x@sha256:1438dd8b9000adaefb5828edb1cc5713992815d4296f4ad1a1e98dee4e9c7e5f
-ARG BASE_IMAGE_GFX950=lmsysorg/sglang:v0.5.22-rocm10-mi35x@sha256:1438dd8b9000adaefb5828edb1cc5713992815d4296f4ad1a1e98dee4e9c7e5f
-ARG MAD_SYSTEM_GPU_ARCHITECTURE=
+ARG BASE_DOCKER=lmsysorg/sglang:v0.5.22-rocm10-mi35x@sha256:1438dd8b9000adaefb5828edb1cc5713992815d4296f4ad1a1e98dee4e9c7e5f
 ARG TARGET=sglang
-FROM ${BASE_IMAGE_GFX942} AS base-gfx942
-FROM ${BASE_IMAGE_GFX950} AS base-gfx950
 
 # ---------------------------------------------------------------------------------- single node
-FROM base-${MAD_SYSTEM_GPU_ARCHITECTURE:-gfx942} AS sglang
-ARG BASE_IMAGE_GFX942
-ARG BASE_IMAGE_GFX950
+FROM ${BASE_DOCKER} AS sglang
+ARG BASE_DOCKER
 ARG TARGET
 ARG ROCM=10.0
 ARG MAD_SYSTEM_GPU_ARCHITECTURE
@@ -66,13 +58,12 @@ COPY compat/rocm.yaml /opt/mad/compat/rocm.yaml
 COPY scripts/sglang/models.yaml /opt/mad/models/sglang.yaml
 COPY scripts/sglang_disagg/models.yaml /opt/mad/models/sglang_disagg.yaml
 COPY scripts/common/rocm/rocm.py /opt/mad/rocm.py
-RUN case "$MAD_SYSTEM_GPU_ARCHITECTURE" in gfx950) base="$BASE_IMAGE_GFX950" ;; *) base="$BASE_IMAGE_GFX942" ;; esac; \
-    python3 -c 'import yaml' 2>/dev/null || pip install -q --no-cache-dir --target /tmp/pyyaml pyyaml; \
+RUN python3 -c 'import yaml' 2>/dev/null || pip install -q --no-cache-dir --target /tmp/pyyaml pyyaml; \
     PYTHONPATH=/tmp/pyyaml python3 /opt/mad/rocm.py resolve --framework sglang \
       --matrix /opt/mad/compat/rocm.yaml --recipes /opt/mad/models/sglang.yaml \
       --recipes /opt/mad/models/sglang_disagg.yaml --out /opt/mad \
       --rocm "$ROCM" --gfx "$MAD_SYSTEM_GPU_ARCHITECTURE" --model "$MODEL" --target "$TARGET" \
-      --base "$base" \
+      --base "$BASE_DOCKER" \
       --set TYPER="$TYPER" --set PYTORCH_FID="$PYTORCH_FID" --set PILLOW="$PILLOW"; \
     rm -rf /tmp/pyyaml; \
     cp /opt/mad/pip-constraints.txt /etc/pip-constraints.txt

@@ -182,9 +182,11 @@ def select(matrix, recipes, framework, rocm, gfx, model=None, target=None, base=
     verified = None
     if not notes:
         for v in matrix.get("verified") or []:
-            # An entry without `gfx` covers the combination on any GPU.
+            # An entry without `gfx` covers the combination on any GPU; one with `base` covers it on
+            # that base only (a new base is not verified until a run on it passes).
             if (str(v.get("rocm")), v.get("framework"), v.get("target"), v.get("model")) == \
-                    (str(rocm), framework, target, model or None) and v.get("gfx") in (None, gfx):
+                    (str(rocm), framework, target, model or None) and v.get("gfx") in (None, gfx) \
+                    and v.get("base") in (None, base or want):
                 verified = v
                 break
     # pip constraints, build env and checks add up: the release's, its GPU's, then the model's.
@@ -283,9 +285,11 @@ def check(matrix, root=MAD):
                                 f"Dockerfile's step installs {' or '.join(COMPONENTS[fw][comp][1])}")
 
     def pinned(where, base):
-        for b in (base.values() if isinstance(base, dict) else [base]):
-            if b and "@sha256:" not in str(b):
-                problems.append(f"{where}: base {b} is not pinned by digest (@sha256:...)")
+        if isinstance(base, dict):
+            problems.append(f"{where}: one base, not one per GPU: a framework Dockerfile takes one "
+                            f"BASE_DOCKER (a different base is a different image)")
+        elif base and "@sha256:" not in str(base):
+            problems.append(f"{where}: base {base} is not pinned by digest (@sha256:...)")
 
     for comp, builds in comps.items():
         for key, entry in builds.items():
@@ -324,7 +328,7 @@ def check(matrix, root=MAD):
                 want = base_for(rel["base"], gfx)
             except RocmError:
                 continue
-            given = args.get(f"BASE_IMAGE_{gfx.upper()}") or args.get("BASE_IMAGE")
+            given = args.get("BASE_DOCKER")
             if given != want:
                 problems.append(f"{path}: default base for {gfx} is {given}; compat/rocm.yaml release "
                                 f"{rocm} says {want}")
@@ -374,11 +378,11 @@ def check(matrix, root=MAD):
             except RocmError:
                 problems.append(f"{where}: no base for {gfx}; the card must skip it (skip_gpu_arch)")
                 continue
-            given = args.get(f"BASE_IMAGE_{gfx.upper()}") or args.get("BASE_IMAGE")
+            given = args.get("BASE_DOCKER")
             if given and given != want:
                 problems.append(f"{where}: base for {gfx} is {given}; the release/model base is {want}")
             if not given and want != base_for(fwd["base"], gfx):
-                problems.append(f"{where}: the model's base differs from the release's; set docker_build_arg BASE_IMAGE={want}")
+                problems.append(f"{where}: the model's base differs from the release's; set docker_build_arg BASE_DOCKER={want}")
     return problems
 
 

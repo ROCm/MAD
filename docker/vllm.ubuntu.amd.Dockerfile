@@ -36,12 +36,12 @@
 #   ... --build-arg AITER=git+https://github.com/ROCm/aiter.git@<commit> \
 #       --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942                                   # a source build is for one GPU
 
-ARG BASE_IMAGE=vllm/vllm-openai-rocm:v0.33.0@sha256:4fcd39b758b660c4e9c345c021e2ea8f0ccdb31e3c32507d676cc3005ae83fba
+ARG BASE_DOCKER=vllm/vllm-openai-rocm:v0.33.0@sha256:4fcd39b758b660c4e9c345c021e2ea8f0ccdb31e3c32507d676cc3005ae83fba
 ARG TARGET=vllm
 
 # ---------------------------------------------------------------------------------- single node
-FROM ${BASE_IMAGE} AS vllm
-ARG BASE_IMAGE
+FROM ${BASE_DOCKER} AS vllm
+ARG BASE_DOCKER
 ARG TARGET
 ARG ROCM=10.0
 ARG MAD_SYSTEM_GPU_ARCHITECTURE=
@@ -64,7 +64,7 @@ RUN python3 -c 'import yaml' 2>/dev/null || pip install -q --no-cache-dir --targ
     PYTHONPATH=/tmp/pyyaml python3 /opt/mad/rocm.py resolve --framework vllm \
       --matrix /opt/mad/compat/rocm.yaml --recipes /opt/mad/models/vllm_dissag.yaml --out /opt/mad \
       --rocm "$ROCM" --gfx "$MAD_SYSTEM_GPU_ARCHITECTURE" --model "$MODEL" --target "$TARGET" \
-      --base "$BASE_IMAGE" \
+      --base "$BASE_DOCKER" \
       --set MORI="$MORI" --set AITER="$AITER" --set FLYDSL="$FLYDSL" --set VLLM="$VLLM"; \
     rm -rf /tmp/pyyaml; \
     cp /opt/mad/pip-constraints.txt /etc/pip-constraints.txt

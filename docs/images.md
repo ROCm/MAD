@@ -66,8 +66,8 @@ export TYPER_REQUIREMENT='typer>=0.17.0'
 
 and the image keeps it: `docker run --rm --entrypoint cat <image> /opt/mad/rocm.env`.
 
-`MAD_SYSTEM_GPU_ARCHITECTURE` is needed only when the image is built for one GPU: a component built
-from source, or a release whose base differs per GPU. The build says so when it is missing.
+`MAD_SYSTEM_GPU_ARCHITECTURE` is needed only when the image is built for one GPU (a component built
+from source). The build says so when it is missing.
 
 ## Change what an image holds
 
@@ -105,11 +105,11 @@ Muse-Spark-Open-816B-A42B:
 
 ```json
 "docker_build_arg": {"TARGET": "sglang", "MODEL": "Muse-Spark-Open-816B-A42B",
-                     "BASE_IMAGE_GFX950": "lmsysorg/sglang-rocm:muse-spark-open@sha256:72065dfc..."}
+                     "BASE_DOCKER": "lmsysorg/sglang-rocm:muse-spark-open@sha256:72065dfc..."}
 ```
 
 (Docker needs a base before anything reads the yaml, so a model's own base is also passed as a build
-argument; `rocm.py check` holds the two equal.) Keys of `image:`: `base` (one, or one per GPU),
+argument, `BASE_DOCKER`; `rocm.py check` holds the two equal.) Keys of `image:`: `base`,
 `components` (a build key, or `null` to leave one out), `pip_constraints`, `build_env`, `checks`.
 When the model's needs reach a release, delete the block.
 
@@ -123,9 +123,15 @@ reads it. A new component is a new step, a build argument, and a line in `rocm.p
 table (the offline tests fail until the three agree).
 
 **A new release.** Add `releases."<rocm>".frameworks.<framework>` with its base (pinned by digest) and
-default builds; build with `--build-arg ROCM=<rocm>` and that base. To make it the default, change the
-Dockerfile's `ROCM` and base defaults with it; `rocm.py check` fails while they disagree. When a run
-verifies a combination, add it to `verified` (never edit an entry).
+default builds; build with `--build-arg ROCM=<rocm>` and `--build-arg BASE_DOCKER=<that base>`. To make
+it the default, change the Dockerfile's `ROCM` and `BASE_DOCKER` defaults with it; `rocm.py check` fails
+while they disagree. When a run verifies a combination, add it to `verified` (never edit an entry),
+with the base it ran on.
+
+**The weekly vLLM base bump.** `.github/workflows/update-vllm-base.yml` opens a PR when vLLM publishes
+a newer ROCm release image: it moves release 10.0's vLLM base (tag and digest) in `compat/rocm.yaml`
+and the Dockerfile's default together. Because `verified` names the base a run used, the new image
+builds `NOT VERIFIED` until a run on it passes and its entry is added.
 
 **Something unexpected in an image.** Each component is its own `RUN` step, so the build log says which
 one installed it. A component's install pulling it in for every image: that component's step. A
