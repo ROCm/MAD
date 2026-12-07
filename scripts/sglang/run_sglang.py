@@ -2413,7 +2413,7 @@ def main():
                     is_profile_flag = serving_config.pop("profile", False) or profile
                     if is_profile_flag and profile_type == "torch_trace":
                         serving_results = run_serving_torch_profile(model, serving_config)
-                    elif is_profile_flag and profile_type == "rtl":
+                    elif is_profile_flag:
                         serving_results = run_serving_rtl_profile(model, serving_config)
                     else:
                         serving_results = run_serving(model, serving_config)
@@ -2429,7 +2429,7 @@ def main():
                     is_profile_flag = config.pop("profile", False) or profile
                     if is_profile_flag and profile_type == "torch_trace":
                         results = run_serving_torch_profile(model, config)
-                    elif is_profile_flag and profile_type == "rtl":
+                    elif is_profile_flag:
                         results = run_serving_rtl_profile(model, config)
                     else:
                         results = run_serving(model, config)
