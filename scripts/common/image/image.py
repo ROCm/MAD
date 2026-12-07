@@ -142,8 +142,14 @@ def select(matrix, recipes, framework, rocm, gfx, model=None, target=None, base=
                     (str(rocm), framework, target, gfx, model or None):
                 verified = v
                 break
+    # pip constraints, build env and checks add up: the release's, its GPU's, then the model's.
+    extras = {"pip_constraints": [], "build_env": {}, "checks": []}
+    for layer in (fw, per_gpu, img):
+        extras["pip_constraints"] += [c for c in layer.get("pip_constraints") or [] if c not in extras["pip_constraints"]]
+        extras["build_env"].update(layer.get("build_env") or {})
+        extras["checks"] += list(layer.get("checks") or [])
     return {"framework": framework, "rocm": str(rocm), "gfx": gfx, "model": model or None, "target": target,
-            "base": base or want, "components": chosen, "img": img, "overridden": notes, "verified": verified,
+            "base": base or want, "components": chosen, "img": extras, "overridden": notes, "verified": verified,
             "named": tuple(named)}
 
 

@@ -92,6 +92,17 @@ class Selection(unittest.TestCase):
         self.assertEqual(builds(I.select(m, VLLM, "vllm", "7.2", "gfx950", model="GLM-5.1-FP8"))["vllm"],
                          "094820b5@glm51")                                       # the model still wins
 
+    def test_constraints_env_and_checks_add_up_across_release_gpu_and_model(self):
+        m = copy.deepcopy(M)
+        fw = m["releases"]["7.2"]["frameworks"]["vllm"]
+        fw["build_env"] = {"A": "1"}
+        fw["gfx950"] = {"pip_constraints": ["setuptools<80"], "build_env": {"B": "2"}, "checks": ["true"]}
+        img = I.select(m, VLLM, "vllm", "7.2", "gfx950", model="Kimi-K3")["img"]
+        self.assertEqual(img["pip_constraints"], ["setuptools<80"])               # once, though the model has it too
+        self.assertEqual(img["build_env"], {"A": "1", "B": "2", "NVCC_THREADS": "8"})
+        self.assertEqual(img["checks"][0], "true")
+        self.assertEqual(len(img["checks"]), 1 + len(VLLM["Kimi-K3"]["image"]["checks"]))
+
     def test_a_build_for_another_gpu_is_left_out(self):
         self.assertIn("mori", builds(I.select(M, SGLANG, "sglang", "7.2", "gfx942", target="sglang-di")))
         self.assertNotIn("mori", builds(I.select(M, SGLANG, "sglang", "7.2", "gfx950", target="sglang-di")))
