@@ -93,12 +93,13 @@ def load(compat=None):
 
 
 def _image_module():
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "image"))
-    try:
-        import image
-    finally:
-        sys.path.pop(0)
-    return image
+    """scripts/common/rocm/rocm.py, by its path (scripts/common/rocm is also a directory name)."""
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rocm", "rocm.py")
+    spec = importlib.util.spec_from_file_location("mad_rocm", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 GPUS = ("gfx942", "gfx950")
@@ -108,7 +109,7 @@ def _stacks(base, catalog):
     """MAD's framework images, in the named-image shape: each release's default image per framework
     (<framework>-<rocm>, e.g. vllm-7.2) and each model's own (named by the recipe that owns its
     `image:` block, e.g. Kimi-K3), as {base, components on its first GPU, variants: {gpu: {components}}}.
-    The builds are what the framework Dockerfile selects (scripts/common/image/image.py)."""
+    The builds are what the framework Dockerfile installs (scripts/common/rocm/rocm.py selects them)."""
     I = _image_module()
     root = os.path.dirname(os.path.abspath(base))
     out = {}
@@ -127,7 +128,7 @@ def _stacks(base, catalog):
                 for gfx in GPUS:
                     try:
                         s = I.select(catalog, recipes, fw, rocm, gfx, model=model)
-                    except I.ImageError:
+                    except I.RocmError:
                         continue
                     sel[gfx] = {c: lab for c, (lab, e) in s["components"].items() if e is not None}
                     bases[gfx] = s["base"]

@@ -51,7 +51,7 @@ ARG MAD_SYSTEM_GPU_ARCHITECTURE
 ARG MODEL=
 # Overrides, one per component: a build key from compat/rocm.yaml, git+<repo>@<commit>, a wheel URL,
 # a pip requirement, or "none" (keep the base's, or leave it out).
-ARG MORI= AITER= FLYDSL= VLLM= ROUTER= UCX= GOOGLETEST= RIXL= ROCSHMEM= DEEPEP=
+ARG MORI= AITER= FLYDSL= VLLM= VLLM_FIXES= ROUTER= UCX= GOOGLETEST= RIXL= ROCSHMEM= DEEPEP=
 SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
 
 ENV PIP_BREAK_SYSTEM_PACKAGES=1 \
@@ -80,6 +80,7 @@ RUN python3 -c 'import yaml' 2>/dev/null || pip install -q --no-cache-dir --targ
       --rocm "$ROCM" --gfx "$MAD_SYSTEM_GPU_ARCHITECTURE" --model "$MODEL" --target "$TARGET" \
       --base "$BASE_IMAGE" \
       --set MORI="$MORI" --set AITER="$AITER" --set FLYDSL="$FLYDSL" --set VLLM="$VLLM" \
+      --set VLLM_FIXES="$VLLM_FIXES" \
       --set ROUTER="$ROUTER" --set UCX="$UCX" --set GOOGLETEST="$GOOGLETEST" --set RIXL="$RIXL" \
       --set ROCSHMEM="$ROCSHMEM" --set DEEPEP="$DEEPEP"; \
     rm -rf /tmp/pyyaml; \
@@ -135,6 +136,18 @@ RUN . /opt/mad/rocm.env; \
       pip install --no-deps --no-build-isolation -v .; \
       cd / && rm -rf /tmp/vllm; \
     else echo "vLLM: the base's"; fi
+
+# Fixes not in a vLLM release yet, baked into the installed vLLM: a directory of a repository (at a
+# commit) whose bake.sh applies them. Selected by a model whose base vLLM needs them.
+RUN . /opt/mad/rocm.env; \
+    if [ -z "${VLLM_FIXES_COMMIT:-}" ]; then echo "vLLM fixes: none"; exit 0; fi; \
+    git clone --no-checkout --filter=blob:none "$VLLM_FIXES_REPO" /tmp/vllm-fixes && cd /tmp/vllm-fixes; \
+    git sparse-checkout set --cone "$VLLM_FIXES_PATH"; \
+    git checkout --detach "$VLLM_FIXES_COMMIT" || { git fetch -q origin "$VLLM_FIXES_COMMIT" && git checkout --detach FETCH_HEAD; }; \
+    test -f "$VLLM_FIXES_PATH/bake.sh"; \
+    rm -rf "$VLLM_FIXES_DEST" && mkdir -p "$VLLM_FIXES_DEST" && cp -a "$VLLM_FIXES_PATH/." "$VLLM_FIXES_DEST/"; \
+    cd / && rm -rf /tmp/vllm-fixes; \
+    bash "$VLLM_FIXES_DEST/bake.sh"
 
 # ------------------------------------------------------------------------- disaggregated serving
 FROM vllm AS vllm-di

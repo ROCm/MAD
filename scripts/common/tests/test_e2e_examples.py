@@ -209,27 +209,28 @@ class DeepSeekV4BothPaths(unittest.TestCase):
                     self.assertEqual({k: v for k, v in ea.items() if k in eb and eb[k] != v}, {})
 
     def test_the_model_image_is_the_dockerfile(self):
-        """What the DeepSeek-V4 Dockerfile pins, the recipe's image: block selects: the same base, router
-        and patches, and nothing else built over the base."""
+        """What the DeepSeek-V4 Dockerfile pins, the recipe's image: block selects: the same base (its tag,
+        pinned here by digest), router and fixes, and nothing else built over the base."""
         dockerfile = (SCRIPTS.parent / "docker" / "vllm_disagg_gfx942_inference.dsv4.ubuntu.amd.Dockerfile").read_text()
-        I = image_module()
-        matrix, recipes = I._yaml(I.MATRIX), I._yaml(str(SCRIPTS / "vllm_dissag" / "models.yaml"))
-        sel = I.select(matrix, recipes, "vllm", "7.2", "gfx942", model="DeepSeek-V4-Flash-FP8", target="vllm-di")
-        self.assertIn(f"ARG BASE_IMAGE={sel['base']}\n", dockerfile)
-        built = {c: e for c, (_, e) in sel["components"].items() if e is not None}
-        self.assertEqual(sorted(built), ["vllm-dsv4-patches", "vllm-router"])
-        for name, arg in (("vllm-router", "ROUTER_REF"), ("vllm-dsv4-patches", "PATCHES_REF")):
-            self.assertIn(f"ARG {arg}={built[name]['source']['commit']}\n", dockerfile)
-        self.assertIn(f"ARG PATCHES_REPO={built['vllm-dsv4-patches']['source']['repo']}\n", dockerfile)
+        R = rocm_module()
+        matrix, recipes = R._yaml(R.MATRIX), R._yaml(str(SCRIPTS / "vllm_dissag" / "models.yaml"))
+        sel = R.select(matrix, recipes, "vllm", "7.2", "gfx942", model="DeepSeek-V4-Flash-FP8", target="vllm-di")
+        self.assertIn(f"ARG BASE_IMAGE={sel['base'].split('@sha256:')[0]}\n", dockerfile)
+        v = dict(R.variables(sel))
+        self.assertEqual(sorted(k for k in v if k.endswith("_COMMIT")), ["ROUTER_COMMIT", "VLLM_FIXES_COMMIT"])
+        self.assertIn(f"ARG ROUTER_REF={v['ROUTER_COMMIT']}\n", dockerfile)
+        self.assertIn(f"ARG RUST_TOOLCHAIN={v['ROUTER_RUST_TOOLCHAIN']}\n", dockerfile)
+        self.assertIn(f"ARG PATCHES_REF={v['VLLM_FIXES_COMMIT']}\n", dockerfile)
+        self.assertIn(f"ARG PATCHES_REPO={v['VLLM_FIXES_REPO']}\n", dockerfile)
+        self.assertIn(f"ARG PATCHES_PATH={v['VLLM_FIXES_PATH']}\n", dockerfile)
 
 
-def image_module():
-    sys.path.insert(0, str(SCRIPTS / "common" / "image"))
-    try:
-        import image
-    finally:
-        sys.path.pop(0)
-    return image
+def rocm_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("mad_rocm", SCRIPTS / "common" / "rocm" / "rocm.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 # madengine's build can generalize a hand-built image (emit-config); it still writes an image spec over
@@ -277,20 +278,13 @@ class PerGpuRelease(unittest.TestCase):
         self.assertEqual(sorted(caps), ["gfx942", "gfx950"])
 
     def test_built_on_gfx950_it_is_kimi_k3s_build(self):
-        """The same install steps, build env and pip constraints (Kimi-K3 adds only its own checks)."""
-        I = image_module()
-        matrix, recipes = I._yaml(I.MATRIX), I._yaml(str(SCRIPTS / "vllm_dissag" / "models.yaml"))
-        out = {}
-        tmp = Path(tempfile.mkdtemp())
-        try:
-            for name, model in (("release", None), ("kimi", "Kimi-K3")):
-                d = tmp / name
-                I.write(matrix, I.select(matrix, recipes, "vllm", "7.2", "gfx950", model=model, target="vllm-di"), str(d))
-                out[name] = {str(f.relative_to(d)): f.read_text() for f in sorted(d.rglob("*"))
-                             if f.is_file() and f.name not in ("checks", "plan.json")}
-        finally:
-            shutil.rmtree(tmp)
-        self.assertEqual(out["release"], out["kimi"])
+        """The same values for every step, build env and pip constraints (Kimi-K3 adds only its own checks)."""
+        R = rocm_module()
+        matrix, recipes = R._yaml(R.MATRIX), R._yaml(str(SCRIPTS / "vllm_dissag" / "models.yaml"))
+        release, kimi = (R.select(matrix, recipes, "vllm", "7.2", "gfx950", model=m, target="vllm-di")
+                         for m in (None, "Kimi-K3"))
+        self.assertEqual(R.variables(release), R.variables(kimi))
+        self.assertEqual(release["extras"]["pip_constraints"], kimi["extras"]["pip_constraints"])
 
 
 class Examples(unittest.TestCase):

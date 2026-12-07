@@ -771,8 +771,8 @@ python3 scripts/common/tests/snapshot/snapshot.py --spec-file  # every card run 
 python3 -m unittest discover -s scripts/common/topology/tests -v
 python3 -m unittest discover -s scripts/common/config/tests -v
 python3 -m unittest discover -s scripts/common/k8s/tests -v
-python3 scripts/common/image/image.py check                     # releases, recipes' image: blocks, cards and verified agree
-python3 -m unittest discover -s scripts/common/image/tests -v   # images resolve into the framework Dockerfiles' scripts
+python3 scripts/common/rocm/rocm.py check                       # Dockerfiles, releases, recipes' image: blocks, cards and verified agree
+python3 -m unittest discover -s scripts/common/rocm/tests -v    # images resolve into the values the framework Dockerfiles' steps read
 python3 scripts/common/recipe/recipe.py validate               # the capability catalog in compat/
 python3 -m unittest discover -s scripts/common/recipe/tests -v  # recipe roles against GPUs and engine builds
 bash scripts/common/tests/recipe_check_assert.sh               # the launchers' recipe gate

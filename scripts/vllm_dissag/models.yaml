@@ -252,7 +252,7 @@ DeepSeek-R1:
 # four DeepSeek-V4 fixes baked into the installed vLLM (a fork build; its note says why and the PRs).
 # The same image as develop's docker/vllm_disagg_gfx942_inference.dsv4.ubuntu.amd.Dockerfile.
 _deepseek_v4_image: &deepseek_v4_image
-  base: vllm/vllm-openai-rocm:nightly-rocm72-83c078d955cd6e0c63d3b12abe669c8de936a370
+  base: vllm/vllm-openai-rocm:nightly-rocm72-83c078d955cd6e0c63d3b12abe669c8de936a370@sha256:55968af15ce4c1535ad20f95919738900004e99bbde9c0debe43891fee022128
   components:
     mori: null
     amd-aiter: null
@@ -264,7 +264,7 @@ _deepseek_v4_image: &deepseek_v4_image
     rocshmem: null
     deepep: null
     vllm-router: 37b37a43@dsv4
-    vllm-dsv4-patches: 64fe5a00@dsv4  # installed right after vLLM (install --extras)
+    vllm-fixes: 64fe5a00@dsv4         # the DeepSeek-V4 fixes, baked into the base's vLLM
   checks:
     # The base must bring what this image does not build.
     - 'python3 -c ''import importlib.util as u; m = [n for n in ("mori", "aiter", "vllm.third_party.triton_kernels") if u.find_spec(n) is None]; assert not m, m'''

@@ -376,7 +376,7 @@ Each is a data change plus the check that proves it; no launcher or role script 
 | To add | Change | Proves it |
 |---|---|---|
 | An accelerator (GPU generation) | `compat/hardware.yaml accelerators`: target, products (HBM), matmul formats, peak TFLOPS, partition sizes | `recipe.py validate`; `recipe.py bringup --arch X` lists what is still missing |
-| An engine build for it | the build in `compat/rocm.yaml components` with its `capabilities.<arch>` (formats it runs, conversions, placements; `kernels.<engine>@<image>` for an engine the base image provides), and a base for the arch in the release's `frameworks` entry in `compat/rocm.yaml` (or the model's `image:` block) | `image.py select --gfx X` (the image selects); `image.py check`; `recipe.py bringup --arch X`; recipe tests |
+| An engine build for it | the build in `compat/rocm.yaml components` with its `capabilities.<arch>` (formats it runs, conversions, placements; `kernels.<engine>@<image>` for an engine the base image provides), and a base for the arch in the release's `frameworks` entry in `compat/rocm.yaml` (or the model's `image:` block) | `rocm.py resolve --gfx X` (the image resolves); `rocm.py check`; `recipe.py bringup --arch X`; recipe tests |
 | A node type | `platforms`: accelerator, product, GPUs per node, scale-up domain, NICs per GPU and speeds | `recipe.py validate`; `platform_assert.sh`; `MAD_PLATFORM=<name>` on a run |
 | A NIC family | `fabrics`: match names, GID, interface, drivers, KV NIC, rails, RDMA QoS, own settings; add it to `fabric_detection.order` | `cluster_fabric_assert.sh` with a fake sysfs tree of that node |
 | A site | `clusters` example, or a site file passed as `MAD_CLUSTER_FILE` | `platform_assert.sh` |
@@ -399,6 +399,6 @@ None of these need GPUs; run them from the MAD root. The full list is in
 | Node program | `bash scripts/common/tests/node_lib_assert.sh` |
 | Site fabric, platform | `bash scripts/common/tests/cluster_fabric_assert.sh`, `bash scripts/common/tests/platform_assert.sh` |
 | Kubernetes | `python3 -m unittest discover -s scripts/common/k8s/tests` |
-| Images | `python3 scripts/common/image/image.py check`; `python3 -m unittest discover -s scripts/common/image/tests` |
+| Images | `python3 scripts/common/rocm/rocm.py check`; `python3 -m unittest discover -s scripts/common/rocm/tests` |
 | Performance model, registry | `python3 -m unittest discover -s scripts/common/perf/tests` |
 | Recipe roles, variants, capability catalog | `python3 scripts/common/recipe/recipe.py validate`; `python3 -m unittest discover -s scripts/common/recipe/tests`; `bash scripts/common/tests/recipe_check_assert.sh` |

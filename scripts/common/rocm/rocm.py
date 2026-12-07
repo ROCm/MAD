@@ -42,6 +42,7 @@ COMPONENTS = {
         "amd-aiter": ("AITER", ("source", "url")),
         "flydsl": ("FLYDSL", ("requirement", "url")),
         "vllm": ("VLLM", ("source", "url")),
+        "vllm-fixes": ("VLLM_FIXES", ("source",)),
         "vllm-router": ("ROUTER", ("source",)),
         "ucx": ("UCX", ("source",)),
         "googletest": ("GOOGLETEST", ("url",)),

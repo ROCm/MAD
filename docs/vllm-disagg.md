@@ -299,14 +299,14 @@ UCX, RIXL, rocSHMEM and DeepEP (`null`): MoRI-EP is all it uses. Its vLLM build 
 requirement, not a preference: MAD ships no runtime patchers, so every GLM DSA fix has to be
 in the source of that image. DeepSeek-V4's block builds nothing over its base but
 vllm-router `37b37a43@dsv4` and the DeepSeek-V4 fixes baked into the installed vLLM
-(`vllm-dsv4-patches`); MoRI, AITER, vLLM and the transports come from the base (`null`). For a
+(`vllm-fixes`); MoRI, AITER, vLLM and the transports come from the base (`null`). For a
 future model that needs other builds, give its recipe an `image:` block with only what differs;
 do not add a Dockerfile.
 
 The build prints what it selected and says `NOT VERIFIED` when no run in `compat/rocm.yaml`
 `verified` covers it (it still builds). `/opt/mad/rocm.env` in the image records what it was built with.
 To try one component by hand, use its build argument (`MORI`, `AITER`, `FLYDSL`, `VLLM`,
-`ROUTER`, `UCX`, `GOOGLETEST`, `RIXL`, `ROCSHMEM`, `DEEPEP`). The older per-model Dockerfiles
+`VLLM_FIXES`, `ROUTER`, `UCX`, `GOOGLETEST`, `RIXL`, `ROCSHMEM`, `DEEPEP`). The older per-model Dockerfiles
 (`docker/vllm_disagg_inference.ubuntu.amd.Dockerfile` and its siblings) are kept for building
 by hand; the cards build the framework Dockerfile. See [images.md](images.md).
 
@@ -668,7 +668,8 @@ cluster-specific; override per fabric by exporting the same name:
 | `HSA_ENABLE_SDMA` | `1` |
 
 The MoRIIO transfer tuning — `VLLM_MORIIO_QP_PER_TRANSFER`, `VLLM_MORIIO_NUM_WORKERS`,
-`VLLM_MORIIO_POST_BATCH_SIZE` — is not set by default. The connector reads these only from
+`VLLM_MORIIO_POST_BATCH_SIZE` — is not set by default (the DeepSeek-V4 recipes set 4, 4 and -1 in
+their `env`). The connector reads these only from
 `kv_connector_extra_config` (it ignores them as environment variables), so the launcher puts each
 one there when you export it; unset, the connector uses 1 QP, 1 worker and -1.
 

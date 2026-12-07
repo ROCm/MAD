@@ -1176,7 +1176,7 @@
         "docker_build_arg": {
             "TARGET": "vllm-di",
             "MODEL": "DeepSeek-V4-Flash-FP8",
-            "BASE_IMAGE": "vllm/vllm-openai-rocm:nightly-rocm72-83c078d955cd6e0c63d3b12abe669c8de936a370"
+            "BASE_IMAGE": "vllm/vllm-openai-rocm:nightly-rocm72-83c078d955cd6e0c63d3b12abe669c8de936a370@sha256:55968af15ce4c1535ad20f95919738900004e99bbde9c0debe43891fee022128"
         },
         "scripts": "run_xPyD_models.slurm",
         "data": "huggingface",
@@ -1214,7 +1214,7 @@
         "docker_build_arg": {
             "TARGET": "vllm-di",
             "MODEL": "DeepSeek-V4-Flash-FP8",
-            "BASE_IMAGE": "vllm/vllm-openai-rocm:nightly-rocm72-83c078d955cd6e0c63d3b12abe669c8de936a370"
+            "BASE_IMAGE": "vllm/vllm-openai-rocm:nightly-rocm72-83c078d955cd6e0c63d3b12abe669c8de936a370@sha256:55968af15ce4c1535ad20f95919738900004e99bbde9c0debe43891fee022128"
         },
         "scripts": "run_xPyD_models.slurm",
         "data": "huggingface",

@@ -96,7 +96,7 @@ One file, both GPUs; nothing in the workload names a GPU.
   what the image's engine build runs, the allocation against the shape, the nodes' GPUs against the
   recipe. A run that cannot work is refused with the reason, before any engine starts.
 - **Reproducible from its record.** Every run records every value and where it came from; every
-  image records what it selected, its builds and installed versions (`/opt/mad/image.json`); any card can be
+  image records the builds and values it was built with (`/opt/mad/rocm.env`); any card can be
   written as a workload file (`emit.py`), and running it from that file gives the same engine
   commands and environment (checked for every card on every GPU it runs on).
 - **The same run everywhere it is launched.** SLURM, Kubernetes, madengine or the pipeline's
@@ -396,9 +396,9 @@ python3 scripts/common/config/workload.py env scripts/vllm_dissag/workloads/e2e/
 python3 scripts/common/recipe/models.py scripts/vllm_dissag/models.yaml Kimi-K3-MXFP4 --arch gfx950
 ```
 
-What the image holds, from inside it: `/opt/mad/image.json` (what was selected, whether a run has
-verified it, the installed versions and its features) and the scripts that installed each component,
-`/opt/mad/image/components/*.sh`.
+What the image holds, from inside it: `/opt/mad/rocm.env` (each component's build and its values,
+and whether a run has verified them); the commands that installed each component are its step in the
+framework Dockerfile.
 
 ## When a run is refused
 
@@ -554,13 +554,26 @@ _kimi_k3_image: &kimi_k3_image
 ```
 
 Each build is an entry under `components:` in [`compat/rocm.yaml`](../compat/rocm.yaml): a wheel
-when one exists, else a source build at a pinned commit with its steps. See what an image installs,
-without building:
+when one exists, else a source build at a pinned commit; the commands are that component's step in
+the framework Dockerfile. See what an image installs, without building:
 
 ```bash
-python3 scripts/common/image/image.py select --framework vllm --recipes scripts/vllm_dissag/models.yaml \
-    --rocm 7.2 --gfx gfx942 --model Kimi-K3 --target vllm-di --out $HOME/kimi-k3-image   # the selection, and the scripts the build runs
-cat $HOME/kimi-k3-image/components/vllm.sh                                                # exactly what the build runs for vLLM
+python3 scripts/common/rocm/rocm.py resolve --framework vllm --recipes scripts/vllm_dissag/models.yaml \
+    --rocm 7.2 --gfx gfx942 --model Kimi-K3 --target vllm-di --out $HOME/kimi-k3-image   # the values the build installs
+cat $HOME/kimi-k3-image/rocm.env                                                          # what the image's /opt/mad/rocm.env will say
+```
+
+```
+# vllm vllm-di on ROCm 7.2 for gfx942, MODEL=Kimi-K3
+# base rocm/vllm-dev:ci_base-0fcd9b99...@sha256:c08a4e70...
+# VERIFIED: 2P/2D NIAH 10K-900K (PR #193); ...
+export MORI_BUILD=fe12a11a@di
+export MORI_REPO=https://github.com/ROCm/mori.git
+export MORI_COMMIT=fe12a11a7d6c6acd0771b772366ed9ed5e0d3d44
+export AITER_BUILD=68e42f5f@di
+...
+export VLLM_BUILD=862bfd8c@k3
+...
 ```
 
 **Bring your own image.** Keep your Dockerfile: a card can still name its own `dockerfile`, and the
@@ -624,7 +637,6 @@ python3 scripts/common/recipe/models.py scripts/vllm_dissag/models.yaml Kimi-K3-
 | framework image | what a card runs in: the framework's one Dockerfile (`docker/vllm`, `docker/sglang`) built for a GPU, a release's base and builds from the matrix, and what the model's `image:` block changes ([images.md](images.md)) |
 | release | `releases.<rocm>.frameworks.<framework>` in `compat/rocm.yaml`: the base and default build of each component, per GPU where they differ |
 | fork build | a build that is not upstream's (a fork commit); its `note` in `compat/rocm.yaml` says why, the upstream PR and what retires it |
-| feature | what an image can do (`features:` in `compat/rocm.yaml`); the image records its features in `/opt/mad/image.json`, and the role scripts read them there |
 | matrix | [`compat/rocm.yaml`](../compat/rocm.yaml): every authorized build, what it needs, what an engine build runs |
 | site profile | where a run goes: scheduler, platform, fabric, mounts |
 | platform, fabric | the node's GPUs and their interconnect; the network between nodes ([`compat/hardware.yaml`](../compat/hardware.yaml)) |
@@ -644,6 +656,6 @@ python3 scripts/common/recipe/models.py scripts/vllm_dissag/models.yaml Kimi-K3-
     the DeepSeek-V3 MTP card, step by step.
   - [Change the cluster, the recipe and the image of a run](context_as_code_developer_guide.md#change-the-cluster-the-recipe-and-the-image-of-a-run).
   - [The images](context_as_code_developer_guide.md#the-images): every image the examples use.
-- [images.md](images.md): how images are built, wheels and source builds, fork builds and features.
+- [images.md](images.md): how images are built, wheels and source builds, and fork builds.
 - [configuring-a-model.md](configuring-a-model.md): adding or tuning a model, step by step.
 - [benchmarks-and-results.md](benchmarks-and-results.md): every benchmark and `perf.csv`.
