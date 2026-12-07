@@ -352,8 +352,8 @@ components:
           - mkdir -p /usr/local/bin/etcd && tar -xf /tmp/etcd.tar.gz -C /usr/local/bin/etcd --strip-components=1 && rm /tmp/etcd.tar.gz
       note: v1.4.1 plus ai-dynamo/nixl#2191 (ROCm fix, not in v1.4.1). Replaces any NIXL the base ships.
 
-  # Distributed-inference builds the stacks in compat/stacks/ select (scripts/vllm_dissag, sglang_disagg,
-  # vllm_multinode). A build from a fork commit is a delta (see deltas:).
+  # Distributed-inference builds (scripts/vllm_dissag, sglang_disagg, vllm_multinode): release 7.2's
+  # framework defaults and the recipes' image: blocks select them. A fork build's note says why.
   flydsl:
     0.2.4@di:
       run:
