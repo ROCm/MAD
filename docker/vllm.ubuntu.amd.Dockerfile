@@ -141,15 +141,19 @@ FROM vllm AS vllm-di
 ENV LD_LIBRARY_PATH=/usr/local/ucx/lib:/usr/local/lib:/usr/local/RIXL/install/lib:${LD_LIBRARY_PATH} \
     PATH=/usr/local/ucx/bin:${PATH}
 
-# vllm-router, with the MoRI-IO options the launcher uses.
+# vllm-router, with the MoRI-IO options the launcher uses, built with the Rust toolchain its build
+# names (cargo needs more open files than the default 1024).
 RUN . /opt/mad/rocm.env; \
     if [ -z "${ROUTER_COMMIT:-}" ]; then echo "vllm-router: none"; exit 0; fi; \
-    command -v cargo >/dev/null 2>&1 || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-      | sh -s -- -y --default-toolchain "${ROUTER_RUST_TOOLCHAIN:-stable}"; \
+    rust="${ROUTER_RUST_TOOLCHAIN:-stable}"; \
+    command -v rustup >/dev/null 2>&1 || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+      | sh -s -- -y --default-toolchain "$rust"; \
     export PATH=/root/.cargo/bin:$PATH; \
+    rustup toolchain install "$rust"; \
+    ulimit -n 1048576 || ulimit -n 65536 || true; \
     git clone "$ROUTER_REPO" /tmp/vllm-router && cd /tmp/vllm-router; \
     git checkout --detach "$ROUTER_COMMIT" || { git fetch -q origin "$ROUTER_COMMIT" && git checkout --detach FETCH_HEAD; }; \
-    cargo build --release; \
+    cargo +"$rust" build --release; \
     install -m 755 target/release/vllm-router /usr/local/bin/vllm-router; \
     cd / && rm -rf /tmp/vllm-router; \
     vllm-router --help 2>&1 | grep -q moriio
