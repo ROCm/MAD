@@ -163,28 +163,47 @@ ARCH_OVERRIDES_KEY = 'arch_overrides'
 # (`tp`, `inp`, ... are scalars, so replacing is what you want there).
 ARCH_MERGE_SECTIONS = ('env', 'extra_args', 'bench_args')
 
+# Blackwell sub-architectures share tuning with the base sm_100 family.
+_ARCH_FAMILY = {'sm_103': 'sm_100', 'sm_107': 'sm_100'}
+_CANONICAL_ARCH_RE = re.compile(r'^(gfx\d+|sm_\d+)$')
+
 
 @functools.lru_cache(maxsize=1)
 def _detect_arch():
-    """Ask ROCm for the local gfx target; '' when it cannot be determined."""
+    """Ask ROCm or NVIDIA for the local architecture; '' when it cannot be determined."""
     try:
         out = subprocess.run(['rocm_agent_enumerator'], capture_output=True,
                              text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
-        return ''
-    # gfx000 is the CPU agent and is always listed; ignore it.
-    targets = [t for t in out.stdout.split() if t.startswith('gfx') and t != 'gfx000']
-    return targets[0] if targets else ''
+        pass
+    else:
+        targets = [t for t in out.stdout.split() if t.startswith('gfx') and t != 'gfx000']
+        if targets:
+            return targets[0]
+
+    try:
+        out = subprocess.run(['nvidia-smi', '--query-gpu=compute_cap', '--format=csv,noheader'],
+                             capture_output=True, text=True, timeout=10)
+        caps = [c.strip() for c in out.stdout.split('\n') if c.strip()]
+        if caps:
+            major, minor = caps[0].split('.')
+            return f"sm_{major}{minor}"
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+
+    return ''
 
 
 def current_arch():
-    """GPU architecture for this host, e.g. 'gfx950'; 'unknown' if undetermined.
+    """GPU architecture for this host, e.g. 'gfx950' or 'sm_90'; 'unknown' if undetermined.
 
-    madengine exports MAD_SYSTEM_GPU_ARCHITECTURE, but these scripts are also
-    run by hand, so fall back to probing ROCm directly rather than silently
-    matching no arch_overrides block and dropping the tuning.
+    The env var may contain a product name (e.g. 'NVIDIA B200') rather than a
+    canonical architecture id — only trust gfx*/sm_* values.
     """
-    return os.environ.get('MAD_SYSTEM_GPU_ARCHITECTURE') or _detect_arch() or 'unknown'
+    env_arch = os.environ.get('MAD_SYSTEM_GPU_ARCHITECTURE', '')
+    if env_arch and _CANONICAL_ARCH_RE.match(env_arch):
+        return env_arch
+    return _detect_arch() or 'unknown'
 
 
 def _overlay(common, override):
@@ -217,7 +236,8 @@ def apply_arch_overrides(entry, arch):
     resolved = dict(entry or {})
     sections = resolved.pop(ARCH_OVERRIDES_KEY, None) or {}
     applied = {}
-    for key, value in (sections.get(arch) or {}).items():
+    match = sections.get(arch) or sections.get(_ARCH_FAMILY.get(arch, '')) or {}
+    for key, value in match.items():
         if key in ARCH_MERGE_SECTIONS:
             resolved[key] = _overlay(resolved.get(key) or {}, value)
             applied[key] = sorted(value or {})

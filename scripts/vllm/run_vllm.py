@@ -25,6 +25,7 @@
 #################################################################################
 
 import os
+import re
 import sys
 import csv
 import copy
@@ -417,12 +418,13 @@ def parse_args():
 def expand_configs(args, configs: List[Dict]):
     # Apply architecture specific overrides to config
     cfgs = []
-    arch = os.environ.get('MAD_SYSTEM_GPU_ARCHITECTURE', 'unknown')
+    arch = current_arch()
     for config in configs:
         cfg = config.copy()
         # pop all architecture specific overrides from config
         arch_overrides = cfg.pop('arch_overrides', {})
-        if arch_override := arch_overrides.get(arch, {}):
+        arch_override = arch_overrides.get(arch) or arch_overrides.get(_ARCH_FAMILY.get(arch, '')) or {}
+        if arch_override:
             print(f"Detected {arch} architecture, applying override {arch_override} to config {cfg}")
             cfg.update(arch_override)
         cfgs.append(cfg)
@@ -857,19 +859,45 @@ def _cli_flag_value(extra_args, flag):
     return None
 
 
+_ARCH_FAMILY = {'sm_103': 'sm_100', 'sm_107': 'sm_100'}
+_CANONICAL_ARCH_RE = re.compile(r'^(gfx\d+|sm_\d+)$')
+
+
 @functools.lru_cache(maxsize=1)
 def _detect_arch():
+    """Ask ROCm or NVIDIA for the local architecture; '' when it cannot be determined."""
     try:
         out = subprocess.run(['rocm_agent_enumerator'], capture_output=True,
                              text=True, timeout=10)
+        targets = [t for t in out.stdout.split() if t.startswith('gfx') and t != 'gfx000']
+        if targets:
+            return targets[0]
     except (OSError, subprocess.SubprocessError):
-        return ''
-    targets = [t for t in out.stdout.split() if t.startswith('gfx') and t != 'gfx000']
-    return targets[0] if targets else ''
+        pass
+
+    try:
+        out = subprocess.run(['nvidia-smi', '--query-gpu=compute_cap', '--format=csv,noheader'],
+                             capture_output=True, text=True, timeout=10)
+        caps = [c.strip() for c in out.stdout.split('\n') if c.strip()]
+        if caps:
+            major, minor = caps[0].split('.')
+            return f"sm_{major}{minor}"
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+
+    return ''
 
 
 def current_arch():
-    return os.environ.get('MAD_SYSTEM_GPU_ARCHITECTURE') or _detect_arch() or 'unknown'
+    """GPU architecture for this host, e.g. 'gfx950' or 'sm_90'; 'unknown' if undetermined.
+
+    The env var may contain a product name (e.g. 'NVIDIA B200') rather than a
+    canonical architecture id — only trust gfx*/sm_* values.
+    """
+    env_arch = os.environ.get('MAD_SYSTEM_GPU_ARCHITECTURE', '')
+    if env_arch and _CANONICAL_ARCH_RE.match(env_arch):
+        return env_arch
+    return _detect_arch() or 'unknown'
 
 
 def _agentic_precision(config, extra_args):
