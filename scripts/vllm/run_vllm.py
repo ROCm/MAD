@@ -860,7 +860,7 @@ def _cli_flag_value(extra_args, flag):
 
 
 _ARCH_FAMILY = {'sm_103': 'sm_100', 'sm_107': 'sm_100'}
-_CANONICAL_ARCH_RE = re.compile(r'^(gfx\d+|sm_\d+)$')
+_CANONICAL_ARCH_RE = re.compile(r'^(gfx[0-9a-f]+|sm_\d+)$')
 
 
 @functools.lru_cache(maxsize=1)

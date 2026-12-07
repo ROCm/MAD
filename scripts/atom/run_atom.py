@@ -345,7 +345,7 @@ def dict_to_env(env_dict: Dict) -> str:
     return " ".join(f"{k}={v}" for k, v in env_dict.items())
 
 _ARCH_FAMILY = {'sm_103': 'sm_100', 'sm_107': 'sm_100'}
-_CANONICAL_ARCH_RE = re.compile(r'^(gfx\d+|sm_\d+)$')
+_CANONICAL_ARCH_RE = re.compile(r'^(gfx[0-9a-f]+|sm_\d+)$')
 
 def _current_arch():
     env_arch = os.environ.get('MAD_SYSTEM_GPU_ARCHITECTURE', '')
