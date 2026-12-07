@@ -337,6 +337,11 @@ belongs, without a new mechanism:
 | A model must have, or must not have, something | the model's `checks`: a failing check fails the build |
 | The installed set changed in a way that matters | the combination is not `verified` until a run proves it |
 
+An example: AITER built from source replaces the base's triton with builds from AMD's index (its
+`setup.py` runs its own install script), so which triton an image got depended on that index on the
+day. Release 7.2 pins them in its `pip_constraints`, and its `checks` fail the build if triton went
+missing.
+
 ### 2.12 Debug a build
 
 Without Docker, see the values a build would install:

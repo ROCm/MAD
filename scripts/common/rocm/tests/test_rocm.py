@@ -22,6 +22,7 @@ import rocm as R  # noqa: E402
 M = R._yaml(R.MATRIX)
 VLLM = R._yaml(os.path.join(R.MAD, R.RECIPES["vllm"]))
 SGLANG = R._yaml(os.path.join(R.MAD, R.RECIPES["sglang"]))
+RELEASE_PINS = M["releases"]["7.2"]["frameworks"]["vllm"].get("pip_constraints") or []
 
 
 def builds(sel):
@@ -57,7 +58,7 @@ class Selection(unittest.TestCase):
         self.assertEqual(builds(sel)["vllm"], "862bfd8c@k3")
         self.assertEqual(builds(sel)["mori"], "fe12a11a@di")
         self.assertEqual(builds(sel)["vllm-router"], "82dc9811@di")          # the release's
-        self.assertEqual(sel["extras"]["pip_constraints"], ["setuptools<80"])
+        self.assertEqual(sel["extras"]["pip_constraints"], RELEASE_PINS + ["setuptools<80"])
 
     def test_a_model_can_leave_components_out_and_name_its_base(self):
         sel = R.select(M, VLLM, "vllm", "7.2", "gfx942", model="GLM-5.1-FP8", target="vllm-di")
@@ -107,10 +108,11 @@ class Selection(unittest.TestCase):
         fw["build_env"] = {"A": "1"}
         fw["gfx950"] = {"pip_constraints": ["setuptools<80"], "build_env": {"B": "2"}, "checks": ["true"]}
         x = R.select(m, VLLM, "vllm", "7.2", "gfx950", model="Kimi-K3")["extras"]
-        self.assertEqual(x["pip_constraints"], ["setuptools<80"])                # once, though the model has it too
+        self.assertEqual(x["pip_constraints"], RELEASE_PINS + ["setuptools<80"])  # once, though the model has it too
         self.assertEqual(x["build_env"], {"A": "1", "B": "2", "NVCC_THREADS": "8"})
-        self.assertEqual(x["checks"][0], "true")
-        self.assertEqual(len(x["checks"]), 1 + len(VLLM["Kimi-K3"]["image"]["checks"]))
+        release_checks = fw.get("checks") or []
+        self.assertEqual(x["checks"][:len(release_checks) + 1], release_checks + ["true"])   # release, GPU, then model
+        self.assertEqual(len(x["checks"]), len(release_checks) + 1 + len(VLLM["Kimi-K3"]["image"]["checks"]))
 
     def test_a_build_for_another_gpu_is_left_out(self):
         self.assertIn("mori", builds(R.select(M, SGLANG, "sglang", "7.2", "gfx942", target="sglang-di")))
@@ -162,7 +164,7 @@ class TheValues(TempDir):
                            capture_output=True, text=True, check=True)
         self.assertEqual(r.stdout.split(), ["https://github.com/ROCm/aiter.git", "68e42f5f461556596ae294200f1a3f13378c8582",
                                             "1.88.0", "cx7", "8"])
-        self.assertEqual(read(os.path.join(out, "pip-constraints.txt")), "setuptools<80\n")
+        self.assertEqual(read(os.path.join(out, "pip-constraints.txt")), "".join(f"{c}\n" for c in RELEASE_PINS + ["setuptools<80"]))
         self.assertEqual(subprocess.run(["bash", "-n", os.path.join(out, "checks.sh")]).returncode, 0)
         self.assertIn("NOT VERIFIED", read(env))                          # Kimi-K3 on gfx950: no run yet
 
