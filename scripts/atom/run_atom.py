@@ -783,7 +783,7 @@ def run_serving_torch_profile(model, config):
     return [result]
 
 
-def run_serving_profile(model, config):
+def run_serving_rtl_profile(model, config):
     """Single-pass profiling for the ATOM serving benchmark (Component 5, kernel breakdown).
 
     Serves `atom.entrypoints.openai_server` under rocm-trace-lite (`rtl trace --mode full`) with roctx
@@ -1199,7 +1199,7 @@ def main():
                 if profile and profile_type == "torch_trace":
                     serving_results = run_serving_torch_profile(model, serving_config)
                 elif profile:
-                    serving_results = run_serving_profile(model, serving_config)
+                    serving_results = run_serving_rtl_profile(model, serving_config)
                 else:
                     serving_results = run_serving(model, serving_config)
 
@@ -1285,7 +1285,7 @@ def main():
                 if profile and profile_type == "torch_trace":
                     results = run_serving_torch_profile(model, config)
                 elif profile:
-                    results = run_serving_profile(model, config)
+                    results = run_serving_rtl_profile(model, config)
                 else:
                     results = run_serving(model, config)
             elif benchmark == "accuracy":

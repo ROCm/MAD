@@ -1270,13 +1270,13 @@ def run_serving_torch_profile(model, config):
     return [result]
 
 
-def run_serving_profile(model, config):
+def run_serving_rtl_profile(model, config):
     """Single-pass profiling for the serving benchmark (Component 5, kernel breakdown).
 
     Runs `sglang.launch_server` under rocm-trace-lite (`rtl trace --mode full`) with roctx
     prefill/decode/mixed phase markers (scripts/sglang/profiling/), producing rtl_trace.db (GPU
     kernels + per-pass roctx markers), then aggregates it into ./profile/kernel_summary_payload.json
-    for the client-perf-hub uploader. Mirrors the vLLM producer's run_serving_profile.
+    for the client-perf-hub uploader. Mirrors the vLLM producer's run_serving_rtl_profile.
     """
     if not config.get("num_prompts"):
         config["num_prompts"] = str(min(5, 10 * int(config["max_concurrency"])))
@@ -2414,7 +2414,7 @@ def main():
                     if is_profile_flag and profile_type == "torch_trace":
                         serving_results = run_serving_torch_profile(model, serving_config)
                     elif is_profile_flag and profile_type == "rtl":
-                        serving_results = run_serving_profile(model, serving_config)
+                        serving_results = run_serving_rtl_profile(model, serving_config)
                     else:
                         serving_results = run_serving(model, serving_config)
 
@@ -2430,7 +2430,7 @@ def main():
                     if is_profile_flag and profile_type == "torch_trace":
                         results = run_serving_torch_profile(model, config)
                     elif is_profile_flag and profile_type == "rtl":
-                        results = run_serving_profile(model, config)
+                        results = run_serving_rtl_profile(model, config)
                     else:
                         results = run_serving(model, config)
                 elif benchmark == "latency":

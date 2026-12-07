@@ -561,7 +561,7 @@ def run_throughput(model, config):
 
 
 # ---------------------------------------------------------------------------
-# Serving helpers (shared by run_serving and run_serving_profile)
+# Serving helpers (shared by run_serving and run_serving_rtl_profile)
 # ---------------------------------------------------------------------------
 
 def _kill_server(server):
@@ -1092,7 +1092,7 @@ def run_serving_torch_profile(model, config):
     return [result]
 
 
-def run_serving_profile(model, config):
+def run_serving_rtl_profile(model, config):
     """Single-pass profiling for the serving benchmark.
 
     Runs `vllm serve` under rocm-trace-lite (`rtl trace --mode full`) with roctx prefill/decode/mixed
@@ -1387,7 +1387,7 @@ def main():
                 if is_profile and profile_type == "torch_trace":
                     serving_results = run_serving_torch_profile(model, serving_config)
                 elif is_profile:
-                    serving_results = run_serving_profile(model, serving_config)
+                    serving_results = run_serving_rtl_profile(model, serving_config)
                 else:
                     serving_results = run_serving(model, serving_config)
 
@@ -1532,7 +1532,7 @@ def main():
                 if is_profile and profile_type == "torch_trace":
                     results = run_serving_torch_profile(model, config)
                 elif is_profile:
-                    results = run_serving_profile(model, config)
+                    results = run_serving_rtl_profile(model, config)
                 else:
                     results = run_serving(model, config)
                 for result in results:
