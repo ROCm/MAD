@@ -1151,7 +1151,7 @@ def run_serving_profile(model, config):
     os.makedirs(profile_dir, exist_ok=True)
     rtl_trace_path = os.path.join(profile_dir, "rtl_trace.db")
 
-    server_cmd = (
+    sglang_cmd = (
         "python -m sglang.launch_server "
         f"--model-path {model} "
         f"--dtype {config['dtype']} "
@@ -1170,8 +1170,32 @@ def run_serving_profile(model, config):
     # `sglang.launch_server` that `rtl trace` launches. See scripts/sglang/profiling/.
     profiling_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "profiling")
     roctx_env = f"PYTHONPATH={profiling_dir}${{PYTHONPATH:+:$PYTHONPATH}} SGLANG_ROCTX_PHASE_MARKERS=1"
-    rtl_env = f"{roctx_env} rtl trace --mode full -o {rtl_trace_path}"
-    server_cmd = f"{env} {rtl_env} {server_cmd} {extra_args}".strip()
+    sglang_cmd = f"{sglang_cmd} {extra_args}".strip()
+
+    marker_socket = f"/tmp/roctx_marker_{os.getpid()}.sock"
+    marker_ready = f"{marker_socket}.ready"
+    inner_env = f"ROCTX_MARKER_SOCKET={marker_socket} {roctx_env} {env}"
+
+    marker_daemon_script = os.path.join(profiling_dir, "roctx_marker_daemon.py")
+    inner_script = os.path.join(profile_dir, "_rtl_inner.sh")
+    with open(inner_script, "w") as f:
+        f.write("#!/bin/bash\n")
+        f.write(f"rm -f {marker_ready}\n")
+        f.write(f"{inner_env} python3 {marker_daemon_script} &\n")
+        f.write("DAEMON_PID=$!\n")
+        f.write(f"for i in $(seq 1 30); do [ -f {marker_ready} ] && break; sleep 1; done\n")
+        f.write(f"[ ! -f {marker_ready} ] && echo 'WARNING: roctx marker daemon did not start' >&2\n")
+        f.write(f"{inner_env} {sglang_cmd}\n")
+        f.write("SGLANG_RC=$?\n")
+        f.write("kill $DAEMON_PID 2>/dev/null; wait $DAEMON_PID 2>/dev/null\n")
+        f.write("exit $SGLANG_RC\n")
+    os.chmod(inner_script, 0o755)
+    server_cmd = f"rtl trace --mode full -o {rtl_trace_path} -- bash {inner_script}"
+
+    os.environ["ROCTX_MARKER_SOCKET"] = marker_socket
+    sys.path.insert(0, profiling_dir)
+    from roctx_marker_client import roctx_mark
+
     config["cmd"] = server_cmd
 
     print("=" * 60)
@@ -1184,6 +1208,9 @@ def run_serving_profile(model, config):
             print("Server failed to start for profiling run")
             return [config]
         print(f"Server at {server.pid} ready for profiling", flush=True)
+
+        _warmup(model, config)
+        roctx_mark("WARMUP_END")
 
         bench_cmd = (
             "python -m sglang.bench_serving "
