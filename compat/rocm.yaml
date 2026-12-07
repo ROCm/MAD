@@ -56,6 +56,16 @@ releases:
           rixl: f33a5599@di
           rocshmem: 9c43b232@di
           deepep: 0f63d3e9@di-cx7
+        # AITER built from source replaces the base's triton with "AITER-compatible" builds from AMD's
+        # index (its setup.py runs .github/scripts/install_triton.sh: triton==3.7.0, triton-kernels==1.0.0,
+        # AMD's index as an extra one). Which build pip takes depended on that index on the day, and a
+        # failure there is skipped, leaving no triton. Pinned to the ROCm 7.2 builds AITER intends; the
+        # check fails the build if triton went missing.
+        pip_constraints:
+          - triton==3.7.0+amd.rocm7.2.0.git89002410
+          - triton-kernels==1.0.0+amd.rocm7.2.0.git89002410
+        checks:
+          - 'python3 -c ''import importlib.metadata as m; print("triton", m.version("triton"))'''
       sglang:
         base:
           gfx942: lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a
