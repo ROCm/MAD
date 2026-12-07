@@ -72,6 +72,9 @@ venv.bak/
 !models.json
 # rocprofv3 and Triton output the kernel-tools test reads.
 !tools/tests/fixtures/kernel/**
+# Skill evals (evals.json and their fixture CSVs) are tracked: the AMD skills
+# catalog grades a skill against them.
+!.claude/skills/*/evals/**
 *.log
 *.out
 *.html

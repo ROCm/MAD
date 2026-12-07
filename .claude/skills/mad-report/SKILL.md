@@ -1,6 +1,6 @@
 ---
 name: mad-report
-description: Analyze and summarize MAD benchmark results (perf.csv / perf_entry_super.json) — summarize a run, compare two runs, or flag regressions. Use when the user asks about benchmark results, performance numbers, or comparing runs.
+description: Summarizes MAD (madengine) benchmark results from perf.csv, perf_entry_super.json or a TraceLens summary, compares two runs, and flags regressions. Use when the user asks about benchmark results, performance numbers, tokens per second or samples per second in a perf.csv, or wants two runs compared. Read-only, it does not run or profile anything (use mad-benchmark or mad-profile).
 argument-hint: "[csv-or-json path] [compare-to path]"
 context: fork
 agent: mad-perf-analyst
@@ -46,3 +46,9 @@ A profiled `perf.csv` row is not a clean score.
   to the `mad-perf-analyst` subagent (Cursor reads `.claude/agents/`); in Codex, spawn the
   `mad_perf_analyst` agent (`.codex/agents/`). Otherwise run it inline and
   read `.claude/agents/mad-perf-analyst.md` first for the conventions it assumes.
+- Installed on its own, outside a MAD checkout (for example from the AMD skills
+  catalog), there is no `.claude/agents/` or `mad-common/` beside this skill. Run
+  inline and follow this file; the MAD files named above are optional. Without
+  `kernel-analysis.md`, quote the kernel JSON fields as they are, and do not upgrade
+  an `unknown` bound. `madengine report` needs madengine on PATH; without it, read
+  the files directly.

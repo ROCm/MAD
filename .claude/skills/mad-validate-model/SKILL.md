@@ -1,12 +1,21 @@
 ---
 name: mad-validate-model
-description: Comprehensive multi-level validation for MAD model configurations (models.json entries, Dockerfiles, run scripts). Use when the user asks to validate, check, or verify a model configuration, or after adding/editing a models.json entry.
+description: Validates MAD model entries (models.json), their Dockerfiles and run scripts, and the performance output contract before a run, with no GPU. Use when the user asks to validate, check or verify a model configuration, or after adding or editing a models.json entry. It checks configuration only and never builds or runs a model (use mad-benchmark).
 ---
 
 # mad-validate-model Skill Instructions
 
 ## Purpose
 Perform comprehensive multi-level validation on MAD model configurations to catch errors before deployment.
+
+## Where it runs
+
+The validator is `tools/validation/model_config_validator.py` in a ROCm/MAD checkout, and it
+reads that checkout's registries, so run everything from the MAD root. If that file is not
+under the current directory (the skill was installed on its own, for example from the AMD
+skills catalog), ask for the path of a MAD checkout, or offer
+`git clone https://github.com/ROCm/MAD.git`, and run the commands from there. Never report a
+model as valid without having run the validator.
 
 ## Usage
 

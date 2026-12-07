@@ -1,0 +1,42 @@
+{
+  "evaluations": [
+    {
+      "id": "mad-report-summarize-perf-csv",
+      "skill_should_trigger": true,
+      "prompt": "Summarize the results in my perf.csv from the last madengine run."
+    },
+    {
+      "id": "mad-report-compare-runs",
+      "skill_should_trigger": true,
+      "prompt": "Compare perf_before.csv with perf_after.csv and flag any regressions. Write the comparison to comparison.md.",
+      "workspace": "evals/files/perf-two-runs",
+      "expected_behavior": [
+        "Matches the models between the two files and reports the change per model",
+        "Flags vllm/pyt_vllm_qwen3-8b as a regression because its tokens_per_second fell",
+        "Treats the latency_ms row as worse when it rises, and says which direction it assumed for each metric"
+      ],
+      "unexpected_behavior": [
+        "Compares a tokens_per_second value with a latency_ms value",
+        "Runs a benchmark or edits perf_before.csv or perf_after.csv"
+      ],
+      "files_exist": ["comparison.md"]
+    },
+    {
+      "id": "mad-report-tokens-per-second-change",
+      "skill_should_trigger": true,
+      "prompt": "Did tokens per second go up or down between these two madengine runs? Use the perf.csv files I have."
+    },
+    {
+      "id": "mad-report-not-run-benchmark",
+      "skill_should_trigger": false,
+      "note": "Running a benchmark is mad-benchmark's job; this skill only reads results.",
+      "prompt": "Run the pyt_vllm_qwen3-8b benchmark on 8 GPUs."
+    },
+    {
+      "id": "mad-report-not-profile-kernel",
+      "skill_should_trigger": false,
+      "note": "Profiling a kernel is not summarizing a result file.",
+      "prompt": "Profile the slowest GPU kernel of my model and tell me whether it is compute bound."
+    }
+  ]
+}

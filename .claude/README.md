@@ -163,8 +163,33 @@ Checks (all GPU-free, all run in CI):
 - `node --test tools/tests/*.test.mjs` — the workflows, against a mock agent
 - `python3 -m unittest discover -s tools/tests -p 'test_*.py'` — `kernel-tools.py`
   and `geak-run.sh`, on recorded rocprofv3 and Triton output
+- `python3 -m unittest tools/tests/test_skill_catalog_readiness.py` — the skills
+  meant for the AMD skills catalog still meet its rules (below)
 - `python3 tools/agent_config/codex_agents.py --check` — the Codex agents match
   `.claude/agents/`
+
+## AMD skills catalog
+
+[amd/skills](https://github.com/amd/skills) vendors skills that product repos own. A
+skill folder is copied as it is, alone, so it must work without the rest of MAD:
+
+- a `skill-card.md` (Description, Owner, License) and an `evals/evals.json` (at least
+  3 prompts that should trigger the skill, 2 that should not, one with
+  `expected_behavior`), beside `SKILL.md`;
+- no symlink and no file over 100 KB inside the folder;
+- a short "installed on its own" note naming what the skill needs from a MAD checkout
+  (or what it does without it).
+
+Ready today: `mad-report` and `mad-validate-model`. The other `mad-*` skills run only in a
+checkout (they call `mad-common/`, madengine and subagents) and most are explicit-only
+(`disable-model-invocation`). The catalog's routing eval expects a skill to trigger on its
+own prompts, so run `skillscope routing` on one of them before preparing it; until then
+they stay in MAD. To prepare a skill, add the files above and its name to `CATALOG_SKILLS` in
+`tools/tests/test_skill_catalog_readiness.py`. The catalog entry itself is a pull request
+to amd/skills (`.github/federation.json`, with `"branch": "develop"` because MAD's
+default branch is not `main`). Check a skill locally with
+`skillscope structural`, `routing` and `behavioral` from
+[amd/skillgauge](https://github.com/amd/skillgauge).
 
 ## Contributing
 

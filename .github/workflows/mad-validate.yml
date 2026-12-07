@@ -11,6 +11,7 @@ on:
       - ".claude/**"
       - ".agents/**"
       - "tools/validation/**"
+      - "tools/tests/test_skill_catalog_readiness.py"
       - "requirements.txt"
       - ".github/workflows/mad-validate.yml"
   push:
@@ -44,6 +45,9 @@ jobs:
 
       - name: Lint skills, subagents and Codex links
         run: python3 tools/validation/skill_validator.py
+
+      - name: Skills meant for the AMD skills catalog stay catalog-ready
+        run: python3 -m unittest tools/tests/test_skill_catalog_readiness.py
 
       - name: Render every Dockerfile template
         run: |

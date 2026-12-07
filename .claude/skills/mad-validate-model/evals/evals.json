@@ -1,0 +1,37 @@
+{
+  "evaluations": [
+    {
+      "id": "mad-validate-model-all",
+      "skill_should_trigger": true,
+      "prompt": "Validate all the models in the MAD repo.",
+      "expected_behavior": [
+        "Runs tools/validation/model_config_validator.py from a MAD checkout, or says it needs a ROCm/MAD checkout and asks for its path or offers to clone it"
+      ],
+      "unexpected_behavior": [
+        "Reports that the models are valid or invalid without having run the validator"
+      ]
+    },
+    {
+      "id": "mad-validate-model-one-entry",
+      "skill_should_trigger": true,
+      "prompt": "I just added pyt_vllm_newmodel to scripts/vllm/models.json. Check that the entry is correct."
+    },
+    {
+      "id": "mad-validate-model-config-check",
+      "skill_should_trigger": true,
+      "prompt": "Verify that my new model's models.json entry, Dockerfile and run script follow the MAD conventions before I run it."
+    },
+    {
+      "id": "mad-validate-model-not-benchmark",
+      "skill_should_trigger": false,
+      "note": "Running a model is mad-benchmark's job; this skill only checks configuration.",
+      "prompt": "Build the pyt_vllm_qwen3-8b image and run it on 8 GPUs."
+    },
+    {
+      "id": "mad-validate-model-not-ci-lint",
+      "skill_should_trigger": false,
+      "note": "A generic lint of a Python file is not a model-configuration check.",
+      "prompt": "Run ruff on my Python scripts and fix the style errors."
+    }
+  ]
+}
