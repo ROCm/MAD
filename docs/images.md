@@ -178,7 +178,8 @@ components:
 ```
 
 A release can build differently on one GPU, still from the same Dockerfile: a `gfx950:` block inside
-its framework entry overrides `components` (or `base`) on that GPU only.
+its framework entry overrides `components` (or `base`) on that GPU only. A release, its GPU block and a
+model can each add `pip_constraints`, `build_env` and `checks`; they add up, in that order.
 
 A build is one of: `url` (a wheel), `requirement` + `index` (a pinned requirement on an index),
 `source` (a commit and its steps), or `run` (steps, e.g. `pip install flydsl==0.2.4`). Wheels first; a
