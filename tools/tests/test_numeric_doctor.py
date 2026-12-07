@@ -395,7 +395,11 @@ class SkillDiscoveryTest(unittest.TestCase):
             elsewhere = Path(tmp) / "elsewhere"
             elsewhere.mkdir()
             self.assertEqual(resolve(REPO, installed), str(ND.resolve()), "session at the MAD root")
-            self.assertEqual(resolve(REPO / "tools", installed), str(ND.resolve()), "session inside the checkout")
+            in_git = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--is-inside-work-tree"],
+                                    capture_output=True, check=False).returncode == 0
+            if in_git:  # the git top level is how step 0 finds the root from a subdirectory
+                self.assertEqual(resolve(REPO / "tools", installed), str(ND.resolve()),
+                                 "session inside the checkout")
             self.assertEqual(resolve(elsewhere, installed), "", "no checkout: NONE")
             self.assertEqual(resolve(elsewhere, installed, NUMERIC_DOCTOR_ROOT=str(ND)), str(ND.resolve()),
                              "override variable")
