@@ -95,6 +95,13 @@ class CatalogReadinessTest(unittest.TestCase):
             ignored = subprocess.run(["git", "-C", str(REPO), "check-ignore", "-q", str(path)], check=False)
             self.assertEqual(ignored.returncode, 1, f"{path.relative_to(REPO)} is git-ignored")
 
+    def test_catalog_skills_trigger_on_their_own(self) -> None:
+        # The catalog's routing eval needs the skill to fire on its prompts, so an
+        # explicit-only skill (disable-model-invocation: true) cannot be catalog-ready.
+        for skill in CATALOG_SKILLS:
+            fm, _ = frontmatter_and_body(SKILLS_DIR / skill / "SKILL.md")
+            self.assertNotRegex(fm, r"(?m)^disable-model-invocation:\s*true", f"{skill}: explicit-only")
+
     def test_skill_says_what_to_do_without_a_mad_checkout(self) -> None:
         for skill in CATALOG_SKILLS:
             text = (SKILLS_DIR / skill / "SKILL.md").read_text()

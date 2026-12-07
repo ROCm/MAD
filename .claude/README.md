@@ -180,11 +180,13 @@ skill folder is copied as it is, alone, so it must work without the rest of MAD:
 - a short "installed on its own" note naming what the skill needs from a MAD checkout
   (or what it does without it).
 
-Ready today: `mad-report` and `mad-validate-model`. The other `mad-*` skills run only in a
-checkout (they call `mad-common/`, madengine and subagents) and most are explicit-only
-(`disable-model-invocation`). The catalog's routing eval expects a skill to trigger on its
-own prompts, so run `skillscope routing` on one of them before preparing it; until then
-they stay in MAD. To prepare a skill, add the files above and its name to `CATALOG_SKILLS` in
+Ready today: `mad-report` and `mad-validate-model`. The other `mad-*` skills are
+explicit-only (`disable-model-invocation`) and run only in a checkout (they call
+`mad-common/`, madengine and subagents). The catalog's routing eval needs a skill to
+trigger on its own prompts, and an explicit-only skill does not: measured with
+skillscope v0.1.2 on `mad-benchmark`, 0 of 3 trigger prompts fired (one missed, two ended
+with no routing decision). They stay in MAD. To prepare a skill, add the files above and
+its name to `CATALOG_SKILLS` in
 `tools/tests/test_skill_catalog_readiness.py`. The catalog entry itself is a pull request
 to amd/skills (`.github/federation.json`, with `"branch": "develop"` because MAD's
 default branch is not `main`). Check a skill locally with
