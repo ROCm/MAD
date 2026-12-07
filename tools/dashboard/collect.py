@@ -726,6 +726,15 @@ def build_snapshot(status, version=None, state="live", repo_root=REPO_ROOT, sour
     for r in [r for r in rows if not r["skus"]]:
         warn(f"{r['name']}: runs on none of {', '.join(SKUS)}; left out", warnings)
     rows = [r for r in rows if r["skus"]]
+    import recipes  # the uni-docker additional context is resolved there
+
+    # Each model row keeps its uni-docker additional context, so a frozen release shows the
+    # uni-docker `madengine run` command with the context the release was frozen with.
+
+    for model_row in rows:
+        model_row["uni_docker_context"], model_row["uni_docker_context_source"] = (
+            recipes.resolve_uni_docker_additional_context(model_row["name"], os.path.join(repo_root, "jsonlib")))
+
     if oob_enabled:
         oob.attach(rows, repo_root, warnings)
     merge_one_page(rows, status["frameworks"])

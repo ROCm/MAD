@@ -23,6 +23,7 @@ import json
 import os
 import re
 import shlex
+from pathlib import Path
 
 DEFAULT_REPO = "ROCm/MAD"
 ISA_OF = {"MI300X": "gfx942", "MI325X": "gfx942", "MI350X": "gfx950", "MI355X": "gfx950",
@@ -40,6 +41,27 @@ DOCKER_RUN_OPTS = [
 ]
 
 HF_TOKEN_NOTE = "# Hugging Face token; required for gated models"
+
+# CONFIG_ENABLE_UNIDOCKER_DISPLAY_CMDS = 1 adds the uni-docker `madengine run` steps to the
+# madengine recipe of a single-node model; 0 leaves the madengine recipe as it was.
+
+CONFIG_ENABLE_UNIDOCKER_DISPLAY_CMDS = 0
+
+# docker_build_arg values the uni-docker command shows when no jsonlib file matches the model.
+
+UNI_DOCKER_STATIC_DOCKER_ARGS = {
+    "BASE_DOCKER": "<placeholder>",
+    "COMPONENT_RELEASE_URL_THEROCK": "<placeholder>",
+    "COMPONENT_REPOS": "<placeholder>",
+    "PIP_PREREQS_EXTRA": "<placeholder>",
+}
+
+# Titles of the two uni-docker steps, in display order; both steps show the same command.
+
+UNI_DOCKER_STEP_TITLES = (
+    "Run (uni-docker option 1: jsonlib additional-context file, exact tag-token match)",
+    "Run (uni-docker option 2: fully formed madengine command)",
+)
 
 # (key, label, help) for the recipe page's cluster choice, in display order.
 CLUSTERS = [
@@ -99,6 +121,44 @@ def placeholder(value):
     return bool(re.fullmatch(r"<[^<>]+>", value.strip()))
 
 
+def resolve_uni_docker_additional_context(tag, jsonlib_directory="jsonlib"):
+    """
+    Resolve the --additional-context value of the uni-docker `madengine run` command for one model.
+
+    Input:
+        tag: model name; its last "/" segment is matched against jsonlib file names, str
+        jsonlib_directory: directory searched recursively for *.json context files; a relative
+            path is taken from the MAD checkout that holds this module, str
+    Output:
+        uni_docker_context: value passed to --additional-context, dict
+            docker_build_arg: Docker build argument name mapped to its value, dict
+            ...
+        uni_docker_context_source: where uni_docker_context came from, shown in the step note, str
+    """
+    jsonlib_path = Path(__file__).resolve().parents[2] / jsonlib_directory
+    tag_token = tag.rsplit("/", 1)[-1]
+    file_name_pattern = re.compile(rf"(^|_){re.escape(tag_token)}(_|\.)")
+
+    # The first jsonlib file, in sorted path order, whose name holds the tag token as a whole
+    # "_"-delimited token supplies the context; a missing directory leaves no candidates.
+
+    candidate_files = sorted(jsonlib_path.rglob("*.json")) if jsonlib_path.is_dir() else []
+    matched_files = [candidate_file for candidate_file in candidate_files
+                     if file_name_pattern.search(candidate_file.name)]
+
+    # A matched file that cannot be read or parsed falls back to the static placeholders,
+    # so the recipe page still shows a complete command.
+
+    if matched_files:
+        try:
+            with matched_files[0].open("r", encoding="utf-8") as jsonlib_file:
+                return json.load(jsonlib_file), f"resolved from {matched_files[0].as_posix()}"
+        except (OSError, ValueError):
+            pass
+    return ({"docker_build_arg": dict(UNI_DOCKER_STATIC_DOCKER_ARGS)},
+            "resolved from static placeholder docker_build_arg values")
+
+
 def get_mad(row, ref=None, repo=DEFAULT_REPO):
     """Clone MAD; a frozen release pins the commit it was frozen from."""
     lines = [f"git clone https://github.com/{repo}.git", "cd " + repo.rsplit("/", 1)[-1]]
@@ -149,6 +209,33 @@ def madengine_steps(row, sku, ref=None, repo=DEFAULT_REPO):
             "note": f"madengine detects the {sku} ({ISA_OF[sku]}), builds the image, runs the benchmark and "
                     "appends the result to perf.csv in the MAD directory.",
         })
+        if CONFIG_ENABLE_UNIDOCKER_DISPLAY_CMDS:
+
+            # A frozen release shows the context saved in its snapshot row, so its command stays
+            # the one the release was frozen with; a live build resolves the context from jsonlib.
+
+            if ref:
+                if "uni_docker_context" not in row:
+                    raise ValueError(f"Frozen snapshot for {tag} has no saved uni-docker context; regenerate the snapshot.")
+                uni_docker_context = row["uni_docker_context"]
+                uni_docker_context_source = row.get("uni_docker_context_source", "saved in frozen snapshot")
+            else:
+                uni_docker_context, uni_docker_context_source = resolve_uni_docker_additional_context(tag)
+            uni_docker_context_json = json.dumps(uni_docker_context, separators=(",", ":"))
+            uni_docker_command = f"export MAD_SECRETS_HFTOKEN=<your-hf-token>   {HF_TOKEN_NOTE}\n" + continued(
+                f"madengine run --tags {tag}",
+                ["--live-output", "--additional-context " + shlex.quote(uni_docker_context_json)])
+
+            # Both uni-docker steps carry the same fully resolved command and note; only the
+            # step title tells the two options apart.
+
+            for uni_docker_step_title in UNI_DOCKER_STEP_TITLES:
+                steps.append({
+                    "title": uni_docker_step_title,
+                    "code": uni_docker_command,
+                    "note": "All uni-docker parameters are resolved in recipe generation; "
+                            f"additional context is {uni_docker_context_source}.",
+                })
         return steps
 
     env = {k: v for k, v in row["run"]["env_vars"].items() if placeholder(v)}
