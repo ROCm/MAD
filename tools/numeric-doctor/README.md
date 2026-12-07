@@ -35,7 +35,10 @@ the MAD root sees them. Starting it in the package (`cd MAD/tools/numeric-doctor
 works too, and paths may then be given relative to it (`examples/training/...`). The skill folder
 holds only the instructions; the tools it calls stay in this directory. If the skill is installed on
 its own (for example from the AMD skills catalog), start the agent inside a MAD checkout, or set
-`NUMERIC_DOCTOR_ROOT` to its `tools/numeric-doctor`; with neither, step 0 asks for the path. The model itself runs in a container (docker, podman or apptainer) or a
+`NUMERIC_DOCTOR_ROOT` to its `tools/numeric-doctor`; with neither, step 0 asks for the path. The
+skills may write files only under an `artifacts/` directory (Claude Code's `Write` and `Edit` are
+limited to it), so when the checkout is not the agent's own working directory, Claude Code asks
+before the first write there. The model itself runs in a container (docker, podman or apptainer) or a
 Python venv, chosen by an execution profile:
 
 | Profile (`tools/numeric-doctor/scripts/env/profiles/`) | For |
