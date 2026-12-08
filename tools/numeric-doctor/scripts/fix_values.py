@@ -11,7 +11,7 @@ kernel. The child reports the libpath it actually saw.
 
 Solo, so the stock run normally stays finite (a contention-gated NaN needs load): this
 checks values and cost; the NaN rate under load is the sweep harness's job
-(step8-fix.md).
+(step8-binary.md).
 
     python3 fix_values.py <capsule.pt> --overlay <dir> [--iters 2000] [--json out]
                           [--rtol 1e-2] [--synthesize]
@@ -92,7 +92,9 @@ def main():
     base = rg.restore_env_dict(cap)
     for k in ("HIPBLASLT_TENSILE_LIBPATH", "TENSILE_LIBPATH"):
         base.pop(k, None)
-    work = os.path.dirname(os.path.abspath(args.json or args.capsule))
+    # outputs to a temp dir: beside --json they landed in fix/ and would ship in fix.tar.gz (2026-12-06-4)
+    import tempfile
+    work = tempfile.mkdtemp(prefix='fix_values.')
     res = {}
     for mode in ("stock", "patched"):
         env = dict(base)
@@ -124,6 +126,8 @@ def main():
                                             if res[mode]["finite"] else None)
     report.update(res)
     report["patched_bitwise_equal_stock"] = torch.equal(outs["stock"], outs["patched"])
+    import shutil
+    shutil.rmtree(work, ignore_errors=True)
     # one timed run per arm, run back to back: a ratio, not a cost -- 0.67 ("faster") read as a
     # measurement on 2026-11-20; quote a cost from a repeated A/B, not from this
     report["time_ratio_patched_over_stock_1run"] = (res["patched"]["ms_per_launch"]

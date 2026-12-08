@@ -4,7 +4,8 @@
 #   PYTHONPATH=<REPO_ROOT>/scripts/inductor_override \
 #   NAN_FIX_INDUCTOR_OVERRIDES='exp:tl_math.exp(=libdevice.exp(' python3 train.py ...
 #
-# NAN_FIX_INDUCTOR_OVERRIDES: comma-separated <TritonOverrides method>:<old text>=<new text>; each method's
+# NAN_FIX_INDUCTOR_OVERRIDES: comma-separated <TritonOverrides method>:<old text>=<new text> (a new item starts
+# at a comma followed by `<method>:`, so a replacement may hold commas); each method's
 # generated string has its first <old> replaced by <new>.  Loaded at interpreter start (sitecustomize), so
 # neither the model nor torch is edited; prints one `[fix] ...` marker line per override (grep it from every
 # trial: a dropped PYTHONPATH reads as a clean pass).  Private Inductor API (torch 2.10
@@ -16,6 +17,7 @@
 import os
 import sys
 
+import re as _re
 _spec = os.environ.get("NAN_FIX_INDUCTOR_OVERRIDES", "")
 _strict = os.environ.get("NAN_FIX_INDUCTOR_OVERRIDES_STRICT", "1") != "0"
 if _spec:
@@ -41,7 +43,8 @@ if _spec:
                 return text
             return op
 
-        for item in filter(None, (x.strip() for x in _spec.split(","))):
+        # an item starts at a comma followed by `<method>:` -- a comma inside a replacement stays (inductor_fix_values.py)
+        for item in filter(None, (x.strip() for x in _re.split(r",(?=\s*[A-Za-z_]\w*:)", _spec))):
             name, sub = item.split(":", 1)
             old, new = sub.split("=", 1)
             orig = getattr(_t.TritonOverrides, name)

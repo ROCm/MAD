@@ -13,7 +13,7 @@
 #   <gpu>|<arm>|<env VAR=VALUE ...>|<command, bash -c in WORKDIR>
 #   0|cap||python3 /path/train.py --steps 100
 #   6|ctl||python3 /path/train.py --steps 100
-#   5|f2|PYTHONPATH=$ND_ART/fix/R1-<name>|python3 /path/train.py --steps 100
+#   5|f2|PYTHONPATH=$ND_ART/fix/patch|python3 /path/train.py --steps 100
 #   env words are shell-quoted (V='a b' or V=a, both reach the trial as the bare value); each must be VAR=VALUE
 #   0,1|ctl||python3 /path/serve.py --tp 2     (a GPU list: ONE trial over those GPUs -- TP / torchrun on
 #                                             one node; its names use 0-1: nd-wave-<tag>-0-1, 0-1_0-1.ctl...)
@@ -40,7 +40,7 @@
 # MIN_CAPSULES (1) capsules have settled -- none written in the last 15 s), WAIT_CONTROLS (1 =
 # also wait for every control trial to end), WAIT_ARMS (the arms WAIT_CONTROLS waits for, default
 # `ctl`; e.g. `ctl c0 c1` when the compiled track's C0/C1 lines ride in the capture wave:
-# step4-run.md *Compiled NaN predicted*), CONTROLS=none (no control arm, with WAIT_CONTROLS),
+# step4-compiled.md *Compiled NaN predicted*), CONTROLS=none (no control arm, with WAIT_CONTROLS),
 # EARLY_STOP_CMD (stop when `bash -c` of it exits 0), NAN_SIGNAL / NAN_ERROR / WAVE_NAME_RE (for
 # wave_summary.py), WAVE_SUMMARY (its output, wave_summary.<tag>.txt beside WAVE_DIR), WAVE_LOGS /
 # CONTROL_LOGS (globs, WAVE_SCRIPT mode).
@@ -120,7 +120,9 @@ if [ -n "${SPEC:-}" ]; then
       envs+=(--env "ND_TRIAL_SLOT=${slot[$g]:-0}"); slot[$g]=$(( ${slot[$g]:-0} + 1 ))
     fi
     env_words "$(sub "$env")"
-    nd_bg_trial "$log" "${ND_LAUNCH[@]}" "$ND" run --gpus "$g" --name "nd-wave-$tag-$idx" --workdir "$WORKDIR" "${envs[@]}" -- "$(sub "$cmd")"
+    # the container name by GPU and line: idx alone collides when a spec mixes one and two trials per GPU (line 3
+    # on a shared GPU and the lone trial on GPU 3 were both 3 -- one died rc 137, 2026-12-07-4)
+    nd_bg_trial "$log" "${ND_LAUNCH[@]}" "$ND" run --gpus "$g" --name "nd-wave-$tag-$gid-$i" --workdir "$WORKDIR" "${envs[@]}" -- "$(sub "$cmd")"
     pids+=($!)
   done
   WAVE_LOGS=$WAVE/*.$tag.$host.log

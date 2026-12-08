@@ -13,21 +13,30 @@ update the card. `DIFFERENT` is a failure to explain. Rates, hosts, call sites a
 wording are printed as notes and never judged.
 
 These are the answers: they live outside `examples/` on purpose. The skill never reads this
-directory, and a `PRIORS=none` run must not be pointed at it (step1-ask.md Q7).
+directory, and a `PRIORS=none` run must not be pointed at it (step1-ask.md Q7). Built 2026-11-20
+from two validation rounds per example (each card's `evidence`), skill 15442b0.
 
 `deepseek_mla_decode_wrong.json` (no NaN: wrong finite values) was added from two blind `PRIORS=none`
-runs. Its `fix.alternatives` are accepted answers: a run that ships one of them compares
+runs, skill d9801c0. Its `fix.alternatives` are accepted answers: a run that ships one of them compares
 `REFINED` (`vmcnt0@0x2848` where the card has the minimal `vmcnt(18)@0x2848`). An alternative may be
 another kind of fix, so a run that ships one compares `REFINED` on `fix.status` / `fix.kind` too (2026-12-01:
 a validated Triton real fix where the card recommends an Inductor override). Env values are compared as
 numbers, `<atol>_<rtol>` pairs element by element (`0.1_0.1` == `1e-1_1e-1`).
 
-`dit_fp8_train_nan.json` is a blind `PRIORS=none` run's card (2026-11-27, `PRIORS=none`); it replaced a provisional
-card drafted from the example's own investigation. Its primary fix is the targeted one (the mixed-fp8 TunableOp rows set
-to `Default`); `PYTORCH_TUNABLEOP_ENABLED=0` and the tuning-time numerical check are accepted alternatives. Which GEMM
-shape and hipBLASLt solution TunableOp picks varies per trainer, so `bug.geometry`, `bug.kernel` and
-`root_cause.location.kernel` are null: a field an expected card leaves null is open, and `compare_results.py` prints it
-under `notes` without judging it.
+`qwen3_moe_gradient_nan_nohint.json` was updated from blind run 11 (2026-11-27, skill 1922d3a, `PRIORS=none`): the run
+went past the earlier card's mechanism to the chunk value hipBLASLt's origami computes (`WGMXCCCHUNK` = tiles/8, not a
+multiple of the 8 XCDs), so `root_cause.location.source` names `origami.cpp` and `ContractionSolution.cpp`, and the fix is
+the targeted `TENSILE_FIXED_WGMXCCCHUNK=0`. The earlier card's `TENSILE_FIXED_WGMXCC=1` (the remap off) and the other
+stream-K knobs are accepted alternatives: older runs compare `REFINED`.
+Updated again from blind run 14 (2026-11-27, skill b645210, `PRIORS=none`, partly blind: step 7 kept a generic narrowing
+paragraph written from run 11): solution 13817's code object holds the classic wgmXCC remap, which reads the field the host
+packs the chunk into (`internalArgs1[31:22]`, `ContractionSolution::kernelArgs`) as its XCC group size -- the chunked
+transform that would read it as a chunk is not in that kernel. So `root_cause.location.source` names `calculateAutoWGM` and
+`kernelArgs`, the real fix is a capability gate on the packing, and run 11's origami location is an accepted alternative
+(`location.source_alternatives`, a list of accepted sets; a run matching one compares `REFINED`). A run that names Tensile's
+kernel generator (`StreamK.py`) as the source compares DIFFERENT on `root_cause`.
+`calculateInternalArgs` alone (the `kernelArgs` helper that packs `internalArgs1`) was added as an alternative after
+blind run 15 (2026-12-05) located the packing there.
 
 ## Reading the fix level
 
@@ -35,10 +44,5 @@ under `notes` without judging it.
 compares only the run's **primary** change set with the card's `fix.status` / `fix.alternatives`. A run recommends one
 valid fix among several and the choice varies between runs of the same example, so a `DIFFERENT` that is on the `fix`
 level alone needs reading before it is called a regression: open the run's `fix/` and see whether it validated.
-
-* `dit_fp8_train_nan`: root cause SAME; bug DIFFERENT when the run's verdict is `KERNEL_BUG_UNVERIFIED` (`_scaled_mm`
-  has no reference computation to judge against, so the replay cannot say `KERNEL_BUG`), and fix DIFFERENT when the same
-  change to the tuned-results rows is written differently (the run names a results file with those rows set to `Default`).
-  A proposed card edit: accept `KERNEL_BUG_UNVERIFIED` for this verdict, and list that spelling.
 
 A card edit is always proposed to the user and never applied by a validation run.

@@ -218,7 +218,9 @@ if [[ $result != ERROR* && "${CAPSULE_KERNEL_ID:-1}" == 1 ]]; then
   # a grouped GEMM: name the WRONG group's solution, not the first group's (the copies'
   # value check printed GROUPED_WRONG_ROWS=)
   gw=$(grep -hos 'GROUPED_WRONG_ROWS=[0-9,]*' "$OUT_DIR"/c*/g*_k*.log | head -n 1 | cut -d= -f2)
-  RNG="python3 -m replay_nan_op $CAPSULE_RT --restore-env${synth:+ $synth}${gw:+ --grouped-wrong-rows $gw}"
+  # --no-reference: naming the kernel needs one launch, not the fp64 check the copies just ran
+  # (a large FP8 GEMM's CPU product cost ~3 min here, per package, per node -- 2026-12-05)
+  RNG="python3 -m replay_nan_op $CAPSULE_RT --restore-env --no-reference${synth:+ $synth}${gw:+ --grouped-wrong-rows $gw}"
   "$ND" run --gpus 0 --name "nd-ladder-$tag-kernel" -- \
     "out=\$($RNG --list-mutations 2>&1); echo \"\$out\"; idx=\$(grep -m1 -oP 'solution_index: \\K\\d+' <<<\"\$out\"); $RNG --bench \${idx:+--solution-index \$idx}" \
     >"$klog" 2>&1

@@ -117,7 +117,7 @@ replay is single-node anyway (R1). `NODE_LADDER=0`: one wave on all `<NODES>` no
 
 **Every later model run uses `<CAPTURE_NODES>`** -- a recapture (`NAN_CAPTURE_RECORD_COLLECTIVE`
 for R3, real values), R2's `torchrun` (world size = `<CAPTURE_NODES>` x 8), the 5N multi-rank
-stand-in's starting size, and step 8's model A/B (`model_ab.sh --nodes`, `step8-fix.md`). Rates
+stand-in's starting size, and step 8's model A/B (`model_ab.sh --nodes`, `step8-multirank.md`). Rates
 are bound to it (SKILL.md rule 5): a rate measured on `<NODES>` nodes is not one on
 `<CAPTURE_NODES>`.
 

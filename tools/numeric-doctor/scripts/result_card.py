@@ -3,6 +3,7 @@
 
     python3 scripts/result_card.py draft <ARTIFACT_DIR>     # facts from disk, TODO for the rest
     python3 scripts/result_card.py check <ARTIFACT_DIR>     # no TODO left, every enum valid
+    python3 scripts/result_card.py escalate <ARTIFACT_DIR>  # stopped early? re-run steps 7-8 at higher effort
     python3 scripts/compare_results.py <ART_A> <ART_B>      # same result? (two runs, two skill versions)
 
 report.md is prose: two runs of the same example could not be told apart from it -- the root
@@ -34,6 +35,7 @@ import glob
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 
@@ -73,6 +75,16 @@ def last(pattern, lines, group=1):
     return None
 
 
+def submitted(A, key):
+    """KEY's value in <ART>/capture.submit (capture_to_repro.sh writes it shell-escaped), or None."""
+    m = re.search(r"^%s=(.*)$" % key, read(os.path.join(A, "capture.submit")) or "", re.M)
+    try:
+        v = shlex.split(m.group(1)) if m else []
+    except ValueError:
+        return None
+    return v[0] if len(v) == 1 else None
+
+
 def model_ab_stock(A):
     """step 8's model A/B stock arms, from model_ab.sh's own `AB r<n>_STOCK ...` lines in the job logs:
     the only model rate a run without a control arm has, and prose ledger lines spell it every which way
@@ -93,10 +105,12 @@ def facts(A):
     f = {"schema": SCHEMA, "artifact_dir": os.path.basename(A.rstrip("/"))}
     # a free-form ledger note "RUN_SCRIPT=x/run.sh; NAN_SIGNAL=..." must not leave the ';' (2026-11-26)
     f["run_script"] = last(r"\bRUN_SCRIPT=([^\s;,]+)", led)
-    # an unquoted signal is a phrase too ("NAN_SIGNAL=Loss is not finite; PRIORS=none" drafted "Loss",
-    # 2026-11-28): it runs to the next ';', ' (' or KEY=
-    f["nan_signal"] = last(r"\bNAN_SIGNAL='([^']*)'", led) or last(
-        r"\bNAN_SIGNAL=(?!')(.+?)(?=\s*;|\s+\(|\s+[A-Z][A-Z0-9_]{2,}=|\s*$)", led)
+    # the capture job's own value first (capture.submit, shell-escaped): an unquoted ledger line was read up to
+    # the first space and gave "Gradient" for 'Gradient norm is not finite|...' (2026-12-05).  A ledger line is
+    # a phrase too ("NAN_SIGNAL=Loss is not finite; PRIORS=none" drafted "Loss", 2026-11-28): it runs to the
+    # next ';', ' (' or KEY=
+    f["nan_signal"] = (submitted(A, "NAN_SIGNAL") or last(r"\bNAN_SIGNAL='([^']*)'", led) or last(
+        r"\bNAN_SIGNAL=(?!')(.+?)(?=\s*;|\s+\(|\s+[A-Z][A-Z0-9_]{2,}=|\s*$)", led))
     pr = last(r"\bPRIORS=(use|none)\b", led)
     f["priors"] = pr or ("none" if any("prior: skipped" in l for l in led) else "use")
     # the skill version that RAN (ledger.py records SKILL_COMMIT= at `start step1`); the card's own
@@ -281,9 +295,63 @@ def problems(card):
     return p
 
 
+def blank(v):
+    return v in (None, "", TODO, "-", "--") or (isinstance(v, str) and not v.strip())
+
+
+def escalate(A, card):
+    """Signs that root-causing / fixing stopped short -- checkable without knowing the answer.  A lower
+    effort (or a short budget) fails this way rather than by shipping a wrong validated answer: the
+    validation gates are scripts.  Claude alone on the hard kernel bugs (2026-12-06-3): kernel and
+    conditions found, no mechanism / site, a TF32-off workaround shipped as the result.
+    [(level, reason)]: ESCALATE = re-run steps 7-8 at a higher effort; CHECK = read before trusting."""
+    out = []
+    # only what steps 7-8 write: a bug.* gap (verdict_confirmed unset in a card transcribed from a prose
+    # report) is not a sign root-causing stopped short (false alarm, 2026-12-07-9)
+    left = [x for x in problems(card) if x.startswith(("root_cause", "fix"))]
+    if left:
+        out.append(("ESCALATE", "root cause / fix incomplete (%d open: %s)" % (len(left), left[0])))
+    rc, fx = card.get("root_cause", {}), card.get("fix", {})
+    loc = rc.get("location", {}) or {}
+    st = rc.get("status")
+    if st == "SKIPPED":
+        out.append(("CHECK", "root-causing was turned off: nothing to escalate, by choice"))
+        return out
+    if st == "NO_ROOT_CAUSE":
+        out.append(("ESCALATE", "root_cause.status=NO_ROOT_CAUSE"))
+    elif st == "FOUND":
+        if blank(rc.get("mechanism")):
+            out.append(("ESCALATE", "root cause FOUND without a mechanism"))
+        if not any(loc.get(k) for k in ("sites", "source", "env", "config")):
+            out.append(("ESCALATE", "root cause located only at the kernel (no site, source, env or config)"))
+        if card.get("context", {}).get("nan_origin") == "system" and rc.get("component") in (
+                "hipblaslt", "rocblas", "aiter", "ck", "miopen", "rccl", "triton", "inductor") \
+                and not (loc.get("sites") or loc.get("source")):
+            out.append(("ESCALATE", "a %s fault with no instruction site and no source location" % rc.get("component")))
+    fs = fx.get("status")
+    if st == "FOUND" and fs == "NO_FIX":
+        out.append(("ESCALATE", "fix.status=NO_FIX with a root cause found"))
+    if fs in ("FIX", "WORKAROUND"):
+        v = fx.get("validated", {}) or {}
+        if blank(v.get("reproducer")) and blank(v.get("model")):
+            out.append(("ESCALATE", "fix shipped with no validation numbers (reproducer or model)"))
+        led = os.path.join(A, "ledger.md")
+        res = re.findall(r"VALIDATE_RESULT=(\w+)", read(led))
+        if not os.path.exists(led):
+            out.append(("CHECK", "no ledger.md: the as-shipped validation could not be checked"))
+        elif not res:
+            out.append(("ESCALATE", "no VALIDATE_RESULT in the ledger: the shipped fix was never run as shipped"))
+        elif res[-1] != "PASS":
+            out.append(("ESCALATE", "last VALIDATE_RESULT=%s (not PASS)" % res[-1]))
+    if fs == "WORKAROUND" and not fx.get("untested"):
+        out.append(("CHECK", "workarounds only, no real fix written (fix.untested empty): fine for closed code; "
+                              "open source should get one (step8-fix.md)"))
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("cmd", choices=("draft", "check"))
+    ap.add_argument("cmd", choices=("draft", "check", "escalate"))
     ap.add_argument("artifact_dir")
     a = ap.parse_args()
     A = os.path.abspath(a.artifact_dir)
@@ -310,6 +378,13 @@ def main():
         card = json.load(open(path))
     except (OSError, ValueError) as e:
         sys.exit("result_card: %s: %s" % (path, e))
+    if a.cmd == "escalate":
+        found = escalate(A, card)
+        for lvl, why in found:
+            print("%s: %s" % (lvl, why))
+        esc = any(lvl == "ESCALATE" for lvl, _ in found)
+        print("ESCALATE=%s %s" % ("yes" if esc else "no", path))
+        return 1 if esc else 0
     left = problems(card)
     for x in left:
         print("  " + x)

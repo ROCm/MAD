@@ -226,10 +226,10 @@ nd_jobs_dir() {
 # minutes to a reproducer on 2026-11-19 (three jobs, three fresh nodes).  rt_prepare's success
 # records "<host> <IMAGE>" in <ART>/jobs/image_nodes; nd submit pins an idle one (nd_pick_image_node).
 nd_image_nodes_file() { echo "$ND_ART_HOST/jobs/image_nodes"; }
-nd_note_image_node() {
+nd_note_image_node() {   # [host]: this node by default; verify_nodes.sh names the nodes its package ran on
   case $RUNTIME in docker|podman) ;; *) return 0 ;; esac
   [ -n "${ND_ART_HOST:-}" ] && [ -d "$ND_ART_HOST/jobs" ] || return 0
-  local f h l; f=$(nd_image_nodes_file); h=$(hostname -s); l="$h $IMAGE${IMAGE_ID:+ ${IMAGE_ID#sha256:}}"
+  local f h l; f=$(nd_image_nodes_file); h=${1:-$(hostname -s)}; l="$h $IMAGE${IMAGE_ID:+ ${IMAGE_ID#sha256:}}"
   grep -qxF "$l" "$f" 2>/dev/null || echo "$l" >>"$f" 2>/dev/null
   return 0
 }

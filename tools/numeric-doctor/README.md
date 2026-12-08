@@ -60,7 +60,7 @@ To check the install, run the examples against their expected outcomes. At the a
 > validate numeric doctor
 ```
 
-or a subset, e.g. `> validate numeric doctor dit_fp8_train_nan`. The name `mad-numeric-doctor` works
+or a subset, e.g. `> validate numeric doctor qwen3_moe_gradient_nan_nohint`. The name `mad-numeric-doctor` works
 in any prompt as well (`> validate mad-numeric-doctor`, `... with mad-numeric-doctor`), and so does the
 standalone package's path: `mad-numeric-doctor/examples/...` and `mad-numeric-doctor/artifacts/...` are
 `tools/numeric-doctor/examples/...` and `tools/numeric-doctor/artifacts/...` here. Each example's expected result card
@@ -79,10 +79,10 @@ e.g. `claude -p "<prompt>" --allowedTools "Skill,Read,Glob,Grep,Bash,Write,Edit,
 
 ## 2. Debug a job
 
-Tell Numeric Doctor which job to debug. For the bundled FP8 DiT training example (8 gfx950 GPUs):
+Tell Numeric Doctor which job to debug. For the bundled Qwen3 MoE training example (8 gfx950 GPUs):
 
 ```
-> debug tools/numeric-doctor/examples/training/dit_fp8_train_nan with numeric doctor
+> debug tools/numeric-doctor/examples/training/qwen3_moe_gradient_nan_nohint with numeric doctor
 ```
 
 For a wrong-value case with no NaN, try `tools/numeric-doctor/examples/inference/deepseek_mla_decode_wrong` instead. For your
@@ -90,7 +90,7 @@ own model, name the script that runs it: `> debug path/to/run.sh with numeric do
 
 Numeric Doctor then works toward the three outputs. Everything the session writes goes under
 `tools/numeric-doctor/artifacts/<date>-<tag>/` (for example
-`artifacts/2026-11-24-dit_fp8_train_nan/`), which git ignores.
+`artifacts/2026-11-24-qwen3_moe_gradient_nan_nohint/`), which git ignores.
 
 1. **Mini-reproducer.** Capture the chain of ops that produced the bad value from the running
    model, replay it without the model, and package the replay as a tarball with its own README. It

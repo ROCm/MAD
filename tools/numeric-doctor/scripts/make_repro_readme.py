@@ -80,6 +80,11 @@ KB_RERUN = ("The op is not repeatable: each counted run executes it twice, the s
             "identical copies of its operands (and the same random-number state), and the two "
             "outputs differ by more than rounding noise. A correct deterministic kernel returns the "
             "same bits; this one returns another answer -- a race inside it, whatever the operands are.")
+# what KERNEL_BUG does and does not say: a blind run read it as "the kernel's code is wrong" where the
+# caller had passed the kernel wrong arguments (2026-12-05)
+KB_SCOPE = (" `KERNEL_BUG` names the op's call -- the framework's dispatch into the library and the kernel it "
+            "runs -- not yet which of them is wrong: a caller passing wrong types, layouts or arguments reads "
+            "the same here. Step 7 names the component.")
 KB_SYNTH = ("On these operands -- synthesized from the capsule's per-tensor statistics, "
             "since the capsule holds no floating-point values -- the fp64 CPU reference is finite and "
             "fits the output dtype, so a correct kernel returns no non-finite value from them. "
@@ -223,7 +228,10 @@ def pack(repro, ledger, step, verdict):
     # 4 min with gzip and outran the agent's tool timeout on a --repack, 2026-11-21)
     z = ['-I', 'pigz'] if shutil.which('pigz') else ['-z']
     subprocess.check_call(['tar', *z, '-cf', tgz, '-C', os.path.dirname(repro),
-                           '--exclude', 'out', os.path.basename(repro)])
+                           # never ship bytecode: an A/B that imported fix/'s tools left __pycache__, packed it,
+                           # and forced a re-verify of an otherwise identical package (2026-12-07)
+                           '--exclude', 'out', '--exclude', '__pycache__', '--exclude', '*.pyc',
+                           os.path.basename(repro)])
     line = '%s  %s  size=%d' % (sha256(tgz), tgz, os.path.getsize(tgz))
     print('SHA256 ' + line)
     if ledger and os.path.exists(ledger):
@@ -417,7 +425,7 @@ training code**.
 ## How the operands were validated
 
 <!-- CHECK: proposed {verdict} from the [C1] walk ({why}); confirm against step5-read.md -->
-{sentence}
+{sentence}{scope}
 
 {kernel_md}## The one command
 
@@ -457,6 +465,7 @@ node of a model and not on another (2026-11-14: 64000/64000 on one MI350X node, 
                            'RUNTIME=..., IMAGE=..., NGPUS=..., CAPSULE_ITER_COUNT=... to override'}.get(
                          runner, 'docker; IMAGE=..., NGPUS=..., CAPSULE_ITER_COUNT=... to override'),
            site=_site_line(repro), kernel_md=kernel_md, synth_note=(SYNTH_NOTE + (SYNTH_INCONSISTENT if inconsistent else SYNTH_DERIVED if derived else '') if synth else ''), verdict=verdict, why=why, sentence=sentence,
+           scope=KB_SCOPE if verdict.startswith('KERNEL_BUG') and sentence else '',
            conc=conc, gpus=gpus, rate=rate, copies='copy' if conc == 1 else 'copies',
            probe_first='' if a.cotenant else ('first one copy alone on GPU 0 (the deterministic probe: a fault that '
                                               'hits every run there ends it), else '),

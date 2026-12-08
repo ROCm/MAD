@@ -44,7 +44,7 @@ for arm in STOCK=1 $ARMS; do
   # comparable across arms, but not the count the power calculation used, 2026-12-01); ARM_SECONDS=<s> caps
   out=$(env $arm python3 -m replay_nan_op "$CAP" --chain --chain-fallback --chain-iters "$ITERS" \
           --iters "$ITERS" --seconds "${ARM_SECONDS:-0}" "$@" 2>&1); rc=$?
-  # libpath: the library the replay was given -- step8-fix.md asks for it on every patched arm, and a dropped
+  # libpath: the library the replay was given -- step8-binary.md asks for it on every patched arm, and a dropped
   # overlay reads as "the fix still NaNs" (it was filtered out here, 2026-12-01)
   sel=$(grep -E '^libpath:|WRONG VALUE|non-finite on|terminal fp64|first op to go|^\[verdict\]|stopped at --seconds' <<<"$out" | head -10)
   if [ -n "$sel" ]; then echo "$sel"

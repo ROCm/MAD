@@ -22,8 +22,22 @@
 # IMAGE=<another release> for a differential replay).  SLURM_* is not kept, so a package script that
 # resubmits itself from a login node (no /dev/kfd) is not fooled into thinking it is the job; here it
 # runs on the allocated GPU node and starts its runtime directly.
+# TARBALLS='<fix.tar.gz> <repro-G1.tar.gz>' EXTRACT=<dir>: the job extracts them into EXTRACT (emptied first)
+# and prints each one's sha256 -- extracting a 200-400 MB reproducer on the login node held the agent's
+# call 1.5-2 min, and the sha256 in the log names the tarball that was checked (the one
+# shipped must match: a later repack changed it twice).  PACKAGE is then the dir inside EXTRACT.
 # Last line: PACKAGE_RC=<rc>.
 set -uo pipefail
+if [ -n "${TARBALLS:-}" ]; then
+  : "${EXTRACT:?EXTRACT=<dir to extract TARBALLS into>}"
+  rm -rf -- "$EXTRACT" && mkdir -p -- "$EXTRACT" || { echo "PACKAGE_RC=2 (cannot make $EXTRACT)"; exit 2; }
+  for t in $TARBALLS; do
+    echo "TARBALL $(sha256sum "$t" | cut -c1-64) $t"
+    # everything but the docs: a later README-only repack must match it (the repack overwrites the tarball)
+    echo "PAYLOAD $(tar -xzOf "$t" --exclude='*.md' | sha256sum | cut -c1-64) $t"
+    tar -xzf "$t" -C "$EXTRACT" || { echo "PACKAGE_RC=2 (cannot extract $t)"; exit 2; }
+  done
+fi
 P=${PACKAGE:?PACKAGE=<extracted package dir>}
 S=${SCRIPT:-run.sh}
 P=$(cd -- "$P" && pwd -P) || { echo "PACKAGE_RC=2 (no dir $PACKAGE)"; exit 2; }

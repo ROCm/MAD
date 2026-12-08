@@ -675,6 +675,63 @@ class DocsTest(unittest.TestCase):
         self.assertRegex(text, r"(?m)^/tools/numeric-doctor/\s+@\S+")
 
 
+class AiterFixValidateTest(unittest.TestCase):
+    """aiter_fix_validate.sh: a fix arm passes only with 0 hits in every one of its runs. ROUNDS=N runs each
+    arm N fresh times and sums the hits, so an arm's full count is N x ITERS; fewer is TRUNCATED.
+    The replay and the overlay build are stubs: no GPU, no aiter."""
+
+    STUB_REPLAY = (
+        "import os, sys\n"
+        "a = sys.argv\n"
+        "iters = int(a[a.index('--iters') + 1])\n"
+        "g = int(os.environ['HIP_VISIBLE_DEVICES'])\n"
+        "if g == 0:\n"
+        "    hits, n = int(os.environ['STOCK_HITS']), iters\n"
+        "else:\n"
+        "    hits, n = int(os.environ.get('FIX_HITS', '0')), int(os.environ.get('FIX_N') or iters)\n"
+        "    print('hipModuleLoad: %s/overlay_fixed/x.co' % os.environ['OUT'])\n"
+        "print('non-finite on %d/%d launches' % (hits, n))\n")
+
+    def run_validate(self, **env: str) -> str:
+        with tempfile.TemporaryDirectory() as d:
+            scripts = Path(d, "scripts")
+            scripts.mkdir()
+            (scripts / "aiter_fix_validate.sh").write_text((ND / "scripts" / "aiter_fix_validate.sh").read_text())
+            (scripts / "aiter_overlay.sh").write_text("echo true\n")
+            (scripts / "replay_nan_op.py").write_text(self.STUB_REPLAY)
+            out = Path(d, "out")
+            r = subprocess.run(["bash", str(scripts / "aiter_fix_validate.sh"), "cap.pt", "gfx950/mla/x.co",
+                                "fixed=patched.co"], capture_output=True, text=True,
+                               env={**os.environ, "PYTHONPATH": str(scripts), "OUT": str(out),
+                                    "ITERS": "10", "STOCK_HITS": "5", **env})
+            return r.stdout + r.stderr
+
+    def test_a_fix_arm_with_no_hits_passes(self) -> None:
+        text = self.run_validate()
+        self.assertIn("FIX_VALIDATE=PASS", text)
+
+    def test_two_rounds_sum_their_hits_and_their_runs(self) -> None:
+        text = self.run_validate(ROUNDS="2")
+        self.assertIn("VALIDATE stock: 10/20", text)
+        self.assertIn("VALIDATE fixed: 0/20", text)
+        self.assertNotIn("TRUNCATED", text)
+        self.assertIn("FIX_VALIDATE=PASS", text)
+
+    def test_an_arm_stopped_early_is_truncated_not_a_pass(self) -> None:
+        text = self.run_validate(FIX_N="4")
+        self.assertIn("fixed TRUNCATED: 4 of 10 runs", text)
+        self.assertIn("FIX_VALIDATE=FAIL", text)
+
+    def test_an_arm_that_finished_half_its_rounds_is_truncated(self) -> None:
+        text = self.run_validate(ROUNDS="2", FIX_N="5")
+        self.assertIn("fixed TRUNCATED: 10 of 20 runs", text)
+        self.assertIn("FIX_VALIDATE=FAIL", text)
+
+    def test_a_fix_arm_that_still_hits_fails(self) -> None:
+        text = self.run_validate(FIX_HITS="1")
+        self.assertIn("FIX_VALIDATE=FAIL", text)
+
+
 class ExampleSetTest(unittest.TestCase):
     """The examples Numeric Doctor ships are the ones upstream ships, each with its expected card."""
 

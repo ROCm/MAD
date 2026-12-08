@@ -183,7 +183,7 @@ def info(path, nframes):
         p("uninit   %s hold allocator garbage (never written before this op)%s"
           % (", ".join(n for n, _ in un),
              ("\n         suspect: %s -- an integer buffer (count / index / flag) the op reads from garbage; "
-              "an out-buffer is expected here. step7-rootcause.md *Read of uninitialized memory*"
+              "an out-buffer is expected here. step7-case-uninit.md"
               % ", ".join(sus)) if sus else
              " -- out-buffers are expected; one the op READS is the bug (step 5N poison test)"))
     try:                # which rows of the operands are zero / non-finite, and the ids that fed them

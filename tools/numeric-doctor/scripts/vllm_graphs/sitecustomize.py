@@ -6,7 +6,7 @@
 #     Overrides compilation_config.cudagraph_mode in every EngineArgs (vLLM has no env switch for it). NONE keeps
 #     torch.compile and turns graph replay off: the per-op capture then sees the compiled pieces' kernels
 #     (op_nan_capture "Inductor launches"), which a replayed graph launches without Python.  The capture arms of a
-#     compiled-NaN investigation run this way (step4-run.md *Compiled NaN predicted*).
+#     compiled-NaN investigation run this way (step4-compiled.md *Compiled NaN predicted*).
 #
 # ND_GRAPH_CHECK=1  (+ ND_GRAPH_CHECK_DIR=<dir>, ND_GRAPH_CHECK_MAX=<n captures, default 1>)
 #     A NaN that only appears with graphs on.  Every graph REPLAY of a CUDAGraphWrapper (piecewise pieces, full

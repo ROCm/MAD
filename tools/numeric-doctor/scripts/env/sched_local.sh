@@ -3,7 +3,7 @@
 #   sch_state <id>   one of PENDING RUNNING DONE FAILED (slurm also HELD: never starts by itself), then the start time
 #   sch_stop <id>
 #   sch_node_state <host>       "idle" when a job would start there now
-#   sch_node_only_mine <host>   true when every job on the node is this user's
+#   sch_node_only_mine <host>   true when every job on the node is this investigation's
 #   sch_job_log <id>            the job's log, for one submitted outside nd (nd adopt / nd wait <id>)
 #
 # A detached process group per job (setsid, nohup, stdin closed) that survives the agent's

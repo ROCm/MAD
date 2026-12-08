@@ -22,7 +22,7 @@ capsule   replays the capsule's chain up to the GEMM-family call --call (default
 sweep     x(M,K) @ w(K,N) for every M in 1..--m-to on fresh random data vs fp32: the bad M
           as ranges, and per range the output tile count for --tile (hipBLASLt's MT<m>x<n>
           from the kernel name: m tiles the output COLUMNS (N), n the ROWS (M)).  Run it
-          once per env knob in its own process (TENSILE_*, step7-rootcause.md): bands that
+          once per env knob in its own process (TENSILE_*, step7-case-gemm.md): bands that
           vanish under a knob are the causal experiment.
 sentinel  pre-fills out= with a sentinel (7, then -3) and reports how many wrong elements
           still hold it: all of them = the kernel never wrote those tiles (the model then

@@ -173,6 +173,10 @@ def parse_args(argv=None):
                          "whether or not this is passed")
     ap.add_argument("--no-reference", action="store_true",
                     help="skip the fp64 CPU reference (it is O(MNK) and single-threaded-ish)")
+    ap.add_argument("--full-reference", action="store_true",
+                    help="_scaled_mm: run the full fp64 CPU product even when the magnitude bound "
+                         "already proves the true result finite (default: the bound plus 128 sampled "
+                         "rows; the full product took minutes on a large FP8 GEMM)")
     ap.add_argument("--stop-on-nan", action="store_true",
                     help="leave the [3] replay loop at the first non-finite launch "
                          "instead of completing --iters. Every mutation trial sets this; "
@@ -4089,6 +4093,55 @@ def _ref_scaled_mm(func, a, kw):
     return r
 
 
+_BOUND_SAMPLE_ROWS = 128
+
+
+def _scaled_mm_bound_ref(a, kw):
+    """aten._scaled_mm's overflow question without the O(MNK) fp64 product -> {"bound", "rows",
+    "sample"}, or None when the scale layout is not modelled (block-scaled / MX) or the operands
+    are not finite.
+
+    |D_ij| <= |scale_result| * (max_i |scale_a_i| * sum_k |A_ik| * max_kj |B_kj * scale_b_j| + max|bias|),
+    so a bound that fits the output dtype says, for every element at once, that no non-finite
+    result is correct on these operands -- what the full reference is asked.  FP8 operands are
+    capped (448 / 57344), so it nearly always fits.  The full product of a 1.2-TFLOP FP8
+    GEMM took 161 s on the CPU (fp64 at ~8 GFLOP/s, no faster at 384 threads)
+    and the ladder paid it in every replay, 4x in 5b alone (2026-12-05).  `sample` is the fp64
+    CPU reference of `rows` (evenly spaced rows of D) for the max |gpu-ref| value comparison."""
+    names = ("self", "mat2", "scale_a", "scale_b", "bias", "scale_result", "out_dtype", "use_fast_accum")
+    v = dict(zip(names, a))
+    v.update({k: kw[k] for k in names if k in kw})
+    A, B, sa, sb = v["self"], v["mat2"], v["scale_a"], v["scale_b"]
+    if not all(isinstance(t, torch.Tensor) for t in (A, B, sa, sb)) or A.dim() != 2 or B.dim() != 2:
+        return None
+    M, N = A.shape[0], B.shape[1]
+    if not (sa.numel() == 1 or tuple(sa.shape) == (M, 1)) or not (sb.numel() == 1 or tuple(sb.shape) == (1, N)):
+        return None
+    f = lambda t: t.detach().to(torch.float32).abs()  # noqa: E731 - FP8 -> fp32 is exact
+    lhs = (f(A).sum(1, dtype=torch.float64) * f(sa).reshape(-1).double()).max().item()
+    rhs = (f(B) * f(sb)).max().item()
+    bias, sr = v.get("bias"), v.get("scale_result")
+    bound = (lhs * rhs + (f(bias).max().item() if isinstance(bias, torch.Tensor) and bias.numel() else 0.0)) \
+        * (f(sr).max().item() if isinstance(sr, torch.Tensor) else 1.0) * (1 + 1e-6)
+    if not math.isfinite(bound):
+        return None
+    rows = torch.linspace(0, M - 1, min(M, _BOUND_SAMPLE_ROWS)).round().long().unique().to(A.device)
+    sub = dict(v)
+    # through a byte view: FP8 dtypes lack some CUDA index kernels
+    sub["self"] = (A.view(torch.uint8).index_select(0, rows).view(A.dtype) if A.element_size() == 1
+                   else A.index_select(0, rows))
+    if sa.numel() > 1:
+        sub["scale_a"] = sa.index_select(0, rows)
+    sample = _ref_scaled_mm(None, [_cpu64(sub[n]) for n in names[:6]], {})
+    return {"bound": bound, "rows": rows.cpu(), "sample": sample}
+
+
+def _bound_fits(fast, out_dtype):
+    """The fast path answers only when the bound is under the output dtype's max."""
+    return (fast is not None and out_dtype is not None and out_dtype.is_floating_point
+            and fast["bound"] <= torch.finfo(out_dtype).max)
+
+
 _MATH_REFERENCES = {
     "aten._scaled_mm.default": _ref_scaled_mm,
     "flash_attn._flash_attn_backward.default": _ref_flash_attn_backward,
@@ -4441,6 +4494,11 @@ def _terminal_reference(cap, gpu_env):
     try:
         a = _bind(rec["args"], gpu_env, cap["pool"], None)
         kw = _bind(rec["kwargs"], gpu_env, cap["pool"], None)
+        if rec["op"] == "aten._scaled_mm.default" and not args.full_reference:
+            fast = _scaled_mm_bound_ref(a, kw)
+            if _bound_fits(fast, cap.get("out_dtype")):
+                return ("finite", "max|.| <= %.3g by the magnitude bound, fits %s (full fp64 product "
+                        "skipped: --full-reference)" % (fast["bound"], cap.get("out_dtype")))
         out = _reference_call(rec["op"], func, a, kw)
     except Exception as e:                             # noqa: BLE001
         return ("unavailable", "ref: %s: %s"
@@ -4497,6 +4555,13 @@ def _chain_reference(cap, dev):
             if rec["op"].startswith("inductor.") and n < len(cap["chain"]) - 1:
                 # its fp64 twin returns the written arguments, not values `produces` maps
                 raise RuntimeError("an upstream Inductor kernel: no chain reference")
+            if (n == len(cap["chain"]) - 1 and rec["op"] == "aten._scaled_mm.default"
+                    and not args.full_reference):
+                # the last row: nothing downstream consumes its fp64 output, so the bound suffices
+                fast = _scaled_mm_bound_ref(a, kw)
+                if _bound_fits(fast, cap.get("out_dtype")):
+                    outcome.append(("finite", "ref: magnitude bound %.3g" % fast["bound"]))
+                    return outcome
             out = _reference_call(rec["op"], func, a, kw)
         except Exception as e:                         # noqa: BLE001
             outcome.append(("unavailable", "ref: %s: %s"
@@ -5230,9 +5295,29 @@ def main():
     # deliberate skip as an unanswered overflow check would relabel each trial's
     # verdict and score the whole sweep ERROR.
     ref_status = "unavailable"
+    ref_rows = None                                    # (rows, fp64 sample) when the bound answered [2]
+    fast = None
+    if cap["op"] == "aten._scaled_mm.default" and not (args.no_reference or args.full_reference):
+        try:
+            fast = _scaled_mm_bound_ref(a, kw)
+        except Exception as e:                         # noqa: BLE001 - the full reference below decides
+            print("  magnitude bound unavailable: %s" % str(e)[:80])
+        if fast is not None and not _bound_fits(fast, cap["out_dtype"]):
+            print("  worst-case |D| <= %.6g exceeds %s max: running the full fp64 product"
+                  % (fast["bound"], cap["out_dtype"]))
+            fast = None
     if args.no_reference:
         print("  skipped (--no-reference)")
         ref, ref_status = None, "skipped"
+    elif fast is not None:
+        # Parsed by replay_verdict.op_terminal: keep "-> the true result is finite AND fits in".
+        print("  worst-case |D| <= %.6g  (max_i |scale_a| sum_k |A| x max |B scale_b| [+ |bias|])"
+              % fast["bound"])
+        print("  reference finite=True  (by the bound; the full fp64 product is skipped, --full-reference"
+              " runs it; values checked on %d sampled rows)" % len(fast["rows"]))
+        print("  -> the true result is finite AND fits in %s, so a non-finite GPU" % cap["out_dtype"])
+        print("     result is a kernel bug.")
+        ref, ref_status, ref_rows = None, "ok", (fast["rows"], fast["sample"])
     else:
         try:
             ref = _reference_call(cap["op"], func, a, kw)
@@ -5483,6 +5568,14 @@ def main():
             if m.any():
                 err = (o.cpu()[m].double() - r[m]).abs().max().item()
                 print("%smax |gpu-ref| over the finite entries: %.6g" % (label, err))
+        elif ref_rows is not None and not _multi:
+            rows, sample = ref_rows
+            os_ = o.cpu().index_select(0, rows).double()
+            m = torch.isfinite(os_)
+            if m.any():
+                err = (os_[m] - sample[m]).abs().max().item()
+                print("%smax |gpu-ref| over the finite entries of %d sampled rows: %.6g"
+                      % (label, len(rows), err))
     if rerun_cap:
         # A rerun capsule needs no reference: different outputs on identical copies of the
         # operands is wrong whatever the operands are (replay_verdict: terminal 'rerun').
@@ -5522,7 +5615,7 @@ def main():
 
     if cap["op"].startswith(("inductor.", "triton.")):
         print("\n  -> REPRODUCED standalone. Next: the kernel's Triton source and its lowering "
-              "(step7-rootcause.md, compiled kernels) -- no library solution to pin.")
+              "(step7-case-compiled.md) -- no library solution to pin.")
     else:
         print("\n  -> REPRODUCED standalone. Next: pin solutions to find the bad one, e.g.")
         print("     for s in <candidates>; do python3 %s %s --solution-index $s --iters 20; done"

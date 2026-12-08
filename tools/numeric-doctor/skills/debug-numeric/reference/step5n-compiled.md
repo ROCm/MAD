@@ -7,7 +7,7 @@ watched`): each launch of a generated kernel -- inside a `NAN_CAPTURE_SUSPEND` r
 the dispatcher ops stay unseen -- is an op `inductor.<kernel>.s<hash>`, and a NaN born there comes
 back as an ordinary group that 5b replays (`step5-read.md`). That is not this track. This track is
 for what the capture still cannot see: kernels replayed from a **CUDA / HIP graph** (vLLM's default
-`cudagraph_mode`; for vLLM run the capture lines graphs off instead, `step4-run.md` *vLLM with graphs*,
+`cudagraph_mode`; for vLLM run the capture lines graphs off instead, `step4-compiled.md` *vLLM with graphs*,
 and a NaN that needs graphs goes to *Graph-only NaN* below), the **C++ wrapper** (`cpp_wrapper`, AOTInductor), a capture run with
 `NAN_CAPTURE_INDUCTOR=0`, or older tools. There the first capsule is the first *eager* op that reads
 the NaN -- `PROPAGATED`, chain stopped at `outside_window` -- and names the consumer, never the
@@ -17,7 +17,7 @@ load, reduction, verdict) still apply.
 
 ## Graph-only NaN (vLLM: the NaN needs graph replay)
 
-The capture lines ran graphs off (`step4-run.md` *vLLM with graphs*) and stayed clean while the
+The capture lines ran graphs off (`step4-compiled.md` *vLLM with graphs*) and stayed clean while the
 graphs-on controls NaN'd; or a model-level A/B -- the run as is vs `PYTHONPATH=$ND_REPO/scripts/vllm_graphs
 ND_VLLM_CUDAGRAPH_MODE=NONE` -- shows NaN only with graphs. Neither the capture nor C1 can see it:
 both need graphs off. The `g` line (`ND_GRAPH_CHECK=1`) checked every graph replay; its log says
@@ -68,7 +68,7 @@ Both apply (a big compiled region *and* a cheap obvious suspect): one 5N candida
 C0 in parallel; whichever localises first wins. Ledger the choice: `5N track: compiled |
 plain -- <which row>`.
 
-**Already in the capture wave?** When step 4 carried the C0 and C1 lines (`step4-run.md` *Compiled
+**Already in the capture wave?** When step 4 carried the C0 and C1 lines (`step4-compiled.md` *Compiled
 NaN predicted*), they ran: read arms `c0` / `c1` in the capture job's `wave_summary.<tag>.txt` and
 logs, `output_code.c1.log` and `capsules_inductor/` -- don't submit the C0/C1 wave below again; go
 to *Kernel capsule*. On `NO_REPLAYABLE_GROUP` the capture job has already replayed the newest kernel
@@ -183,7 +183,7 @@ bit-identical to the model's launch (the capsule stores them); `--info` describe
 Reading:
 
 * **hits, inputs finite**: the kernel turns these real inputs into NaN on its own -- **this is the
-  reproducer** (step 6 *Kernel capsule reproducer*); no hand-written candidate is needed to have
+  reproducer** (`step6-native.md` *Kernel capsule reproducer*); no hand-written candidate is needed to have
   one. 2026-11-19 (a vLLM fused kernel): 100/100, the same non-finite values as the model, from its
   real inputs.
 * The verdict: `fp64_ref=finite` -> the kernel or its lowering; `NON-FINITE` -> `NATIVE_MATH`. Only with

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Replay one Inductor kernel from a kernel capsule, without the model (debug-numeric 5N compiled track).
 
-    replay_inductor_kernel.py <inductor_*.pt> [--iters N] [--info] [--dump-source FILE]
+    replay_inductor_kernel.py <inductor_*.pt> [--iters N] [--info] [--dump-source FILE] [--override SPEC]
 
 The capsule (scripts/inductor_capsule/sitecustomize.py) holds the Triton kernel that Inductor's nan_asserts caught,
 its launch line and every launch argument.  This recompiles the kernel from its source with Inductor's own
@@ -15,7 +15,9 @@ output (the buffer the assert failed on) holds a NaN/Inf.  Last line:
 a capsule from before 2026-11-20, which stored the non-finite count only -- then `same_positions` compares counts).
 A sparse input (`sparse_rows`: only the rows its integer inputs index, verified at capture) is rebuilt full-size
 with those rows in place and NaN elsewhere -- a read of any other row would show.  --info prints the capsule
-without a GPU.
+without a GPU.  --override '<method>:<old>=<new>' (NAN_FIX_INDUCTOR_OVERRIDES's format, repeatable) replays the
+kernel with every <old> in its source replaced by <new>: step 8's check of an Inductor override on this capsule
+(stock and fixed are two runs; an op capsule: inductor_fix_values.py runs both arms in one).
 """
 import argparse
 import re
@@ -114,6 +116,8 @@ def main():
     ap.add_argument("--iters", type=int, default=100)
     ap.add_argument("--info", action="store_true", help="describe the capsule only (no GPU)")
     ap.add_argument("--dump-source", help="write the kernel's Triton source to this file")
+    ap.add_argument("--override", action="append", default=[],
+                    help="'<method>:<old>=<new>': replace <old> by <new> in the kernel source (repeatable)")
     a = ap.parse_args()
     c = torch.load(a.capsule, map_location="cpu", weights_only=False)
     if c.get("kind") != "inductor_kernel":
@@ -128,6 +132,13 @@ def main():
         sys.exit("the capsule has no kernel source (the wrapper format changed): cannot replay")
     if torch.__version__ != c["torch"]:
         print("!! torch %s here, %s at capture: replay in the model's image" % (torch.__version__, c["torch"]))
+    for item in filter(None, (x.strip() for x in ",".join(a.override).split(","))):
+        old, new = item.split(":", 1)[1].split("=", 1)
+        n = c["kernel_source"].count(old)
+        if n == 0:
+            sys.exit("override %r: %r not in the kernel source -- the replay would run the stock kernel" % (item, old))
+        c["kernel_source"] = c["kernel_source"].replace(old, new)
+        print("override %s: %d replaced" % (item, n))
     kern = build_kernel(c)
     from torch._C import _cuda_getCurrentRawStream as get_raw_stream
 

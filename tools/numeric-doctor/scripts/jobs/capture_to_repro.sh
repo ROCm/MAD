@@ -361,7 +361,7 @@ elif [ -z "${GROUP:-}" ]; then
   LG note step4 "wave ${wstop:+stop=$wstop }capsules=$ncap $rates -> $(basename "$wsum")"
   LG end step4
   if [ "$ncap" -eq 0 ]; then
-    # A graph-check line (step4-run.md *vLLM with graphs*) that found a NaN only graph replay makes:
+    # A graph-check line (step4-compiled.md *vLLM with graphs*) that found a NaN only graph replay makes:
     # the capture lines ran graphs off, so their empty dir is that finding, not a broken capture.
     gline=$(grep -h -m1 'GRAPH_CHECK verdict=GRAPH_ONLY' "${WAVE_DIR:-$ART/wave}"/*.log 2>/dev/null | sed 's/^.*GRAPH_CHECK //')
     [ -n "$gline" ] && { LG note step4 "GRAPH_ONLY: $gline"
@@ -380,7 +380,7 @@ fi
 
 # ---- NO_REPLAYABLE_GROUP with a kernel capsule (C1 in the wave, step5n-compiled.md) -------------
 # Every op capsule PROPAGATED, but C1's Inductor assert saved the kernel that made the NaN: replay it
-# here, package repro-kernel/ (step6-finish.md *Kernel capsule reproducer*), verify it from an extracted
+# here, package repro-kernel/ (step6-native.md *Kernel capsule reproducer*), verify it from an extracted
 # copy -- the agent did all three by hand on 2026-11-20 (vLLM, torchcompile).  Sets KRES for the result
 # line.  The verdict still needs the fp64 reference of the kernel's source nodes (5N's job; the
 # package's source_graph.txt is Inductor's FX graph of them).
@@ -488,7 +488,7 @@ inputs (step5n-compiled.md *Kernel capsule*): fp64 non-finite too = NATIVE_MATH;
 EOF
     python3 "$(nd_tool make_repro_readme.py)" --repro "$K" --repack --ledger "$LEDGER" --step "step6[kernel]" \
       --note "kernel capsule ${kname:-?}: ${res} (README auto; CHECK: the fp64 reference)" >/dev/null
-    KRES=" KERNEL_CAPSULE=REPRODUCED $res verified-from-extracted-copy tarball=$K.tar.gz (README auto: its CHECK line needs the fp64 reference of the kernel's source nodes -- step5n-compiled.md *Kernel capsule*, then step6-finish.md *Kernel capsule reproducer*)"
+    KRES=" KERNEL_CAPSULE=REPRODUCED $res verified-from-extracted-copy tarball=$K.tar.gz (README auto: its CHECK line needs the fp64 reference of the kernel's source nodes -- step5n-compiled.md *Kernel capsule*, then step6-native.md *Kernel capsule reproducer*)"
   else
     KRES=" KERNEL_CAPSULE=NOT_REPRODUCED ${res:-error, see ${out#"$ART"/}/run.$tag.$host.out} (0 hits: step5n-compiled.md -- an in_out argument, or the NaN needs neighbouring kernels: C2)"
   fi

@@ -10,7 +10,7 @@ Checks, each one line plus where it looked:
   IMAGE    the image the run script uses, per the profile's RUNTIME (ND_ENV):
            apptainer -> its SIF exists (MISSING = get it now); docker/podman ->
            nd pulls/loads it; a run script that BUILDS its image (Dockerfile,
-           .def) -> build it once first (env.md *Images*).
+           .def) -> build it once first (env-runtime.md *Images*).
   SIGNAL   every alternative of the run script's NaN signal (from --signal, else
            the patterns its grep/zgrep -E calls use) is searched for in the model
            repo and its venv.  NOT RAISED ANYWHERE = the script can never report
@@ -323,7 +323,7 @@ def vllm_check(files, rs, root):
     if serve and not uses:
         print("VLLM     the run script starts a vLLM server (`vllm serve` / api_server): run it as is through\n"
               "           scripts/serve_run.sh --server '<the serve command, --port {port}>' --requests <the user's\n"
-              "           requests.jsonl> -- the capture shims act in the server's workers (step1-ask.md *vLLM*)")
+              "           requests.jsonl> -- the capture shims act in the server's workers (step1-serve.md *vLLM*)")
         return
     both = files + [rs]
     inproc = [h for h in _dedup(grep(r"VLLM_ENABLE_V1_MULTIPROCESSING", both, include=("*.py", "*.sh")))
@@ -334,7 +334,7 @@ def vllm_check(files, rs, root):
               % (short(uses, 1, root=root), short(inproc, 2, root=root) if inproc else "the profile's EXTRA_ENV"))
     else:
         print("VLLM     %s: vLLM V1 runs the model in an engine-core SUBPROCESS by default -- a capture in\n"
-              "           this process sees no model op: add VLLM_ENABLE_V1_MULTIPROCESSING=0 to EXTRA_ENV (step1-ask.md *vLLM*)"
+              "           this process sees no model op: add VLLM_ENABLE_V1_MULTIPROCESSING=0 to EXTRA_ENV (step1-serve.md *vLLM*)"
               % short(uses, 1, root=root))
     tp = [h for h in _dedup(grep(r"tensor_parallel_size\s*=|pipeline_parallel_size\s*=|--tensor-parallel-size", both,
                                  include=("*.py", "*.sh"))) if not re.search(r"=\s*1\b", h[2])]
@@ -343,7 +343,7 @@ def vllm_check(files, rs, root):
               "           get PYTHONPATH=$ND_REPO/scripts/vllm_capture (the capture is built inside every TP worker)\n"
               "           and a GPU-list field (0,1 for TP 2: one trial over those GPUs); pipeline parallel > 1 and\n"
               "           several nodes (vLLM's nnodes / node_rank, not Ray) too -- the manifest tags each rank's stage\n"
-              "           (step1-ask.md *vLLM*)" % short(tp, 2, root=root))
+              "           (step1-serve.md *vLLM*)" % short(tp, 2, root=root))
     forced = _dedup(grep(r"enforce_eager\s*=\s*True", both, include=("*.py", "*.sh")))
     switch = _dedup(grep(r"enforce.eager", both, include=("*.py", "*.sh")))
     if forced:
@@ -366,10 +366,10 @@ def sglang_check(files, rs, root):
     if server and not uses:
         print("SGLANG   the run script starts an SGLang server (sglang.launch_server): run it as is through\n"
               "           scripts/serve_run.sh --api sglang --server '<the command, --port {port}>' --requests <the\n"
-              "           user's requests.jsonl>; capture lines as below (step1-ask.md *SGLang*)")
+              "           user's requests.jsonl>; capture lines as below (step1-serve.md *SGLang*)")
         return
     print("SGLANG   %s: sglang.Engine runs the model in a scheduler SUBPROCESS -- don't wire the request loop;\n"
-          "           capture lines get PYTHONPATH=$ND_REPO/scripts/sglang_capture (step1-ask.md *SGLang*)"
+          "           capture lines get PYTHONPATH=$ND_REPO/scripts/sglang_capture (step1-serve.md *SGLang*)"
           % short(uses, 1, root=root))
     both = files + [rs]
     tp = [h for h in _dedup(grep(r"tp_size\s*=|--tp(-size)?\b|dp_size\s*=|--dp(-size)?\b", both,
@@ -377,7 +377,7 @@ def sglang_check(files, rs, root):
     if tp:
         print("SGLANG   parallel size set at %s: > 1 -- one capture per scheduler rank (a replica's ranks stop\n"
               "           together), one capsule dir per data-parallel replica; a GPU-list field per trial\n"
-              "           (step1-ask.md *SGLang*)" % short(tp, 2, root=root))
+              "           (step1-serve.md *SGLang*)" % short(tp, 2, root=root))
     if (_profile_var("RUNTIME") or "docker") in ("docker", "podman") and _profile_var("DOCKER_AS_USER") != "0":
         print("SGLANG   ROCm SGLang images: aiter writes root-owned dirs (its JIT dir, /tmp/aiter_configs) -- as the\n"
               "           host uid every process fails at import: DOCKER_AS_USER=0 in the profile")
@@ -424,7 +424,7 @@ def thin_dockerfile(path):
 
 def image_check(rs):
     """IMAGE: the image the run script needs, and what to do before any job is spent.
-    Runtime-aware (env.md *Images*): a SIF is a file to check only under apptainer; a docker/
+    Runtime-aware (env-runtime.md *Images*): a SIF is a file to check only under apptainer; a docker/
     podman image is pulled or loaded per node by nd; an image the run script BUILDS must be
     built once by hand -- that one used to surface only after a failed job."""
     text = open(rs, errors="replace").read()
@@ -490,12 +490,12 @@ def image_check(rs):
             if os.path.isfile(p) and os.path.getsize(p) > 0:
                 print("IMAGE    %s  OK (%.1f GB)" % (p, os.path.getsize(p) / 1e9))
             else:
-                print("IMAGE    %s  MISSING -- get it before step 4 (env.md *Images*: IMAGE_TAR=, or\n"
+                print("IMAGE    %s  MISSING -- get it before step 4 (env-runtime.md *Images*: IMAGE_TAR=, or\n"
                       "           `apptainer pull` in a job, ~35 min for ~25 GB)" % p)
     elif rt in ("docker", "podman"):
         if uses_apptainer and not uses_oci and not (builds or builds_cmd):
             print("IMAGE    the run script is apptainer-only%s; on RUNTIME=%s use the docker image it starts\n"
-                  "           from, or build one from its .def -- env.md *Images*"
+                  "           from, or build one from its .def -- env-runtime.md *Images*"
                   % (" (SIF %s)" % sifs[0] if sifs else "", rt or "docker"))
         elif refs and not (builds or builds_cmd):
             print("IMAGE    nd pulls (DOCKER_PULL=1) or loads (IMAGE_TAR=) it on each node: nothing to do now")

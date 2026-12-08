@@ -1,7 +1,7 @@
 #!/bin/bash
 # One trial of a model that runs as a SERVER (`vllm serve`, `python3 -m sglang.launch_server`): start it, wait until
 # it answers, send the requests, stop it -- the command a spec line runs (wave.sh, capture_to_repro.sh) or a diff
-# wave's CMD (diff_wave.sh), in place of an offline driver (`step1-ask.md` *Servers*).
+# wave's CMD (diff_wave.sh), in place of an offline driver (`step1-serve.md` *vLLM* / *SGLang*).
 #
 #   bash $ND_REPO/scripts/serve_run.sh --server '<the server command, with {port}>' --requests <requests.jsonl> \
 #        [--api openai|sglang] [--port auto|N] [--ready-timeout 900] [-- <serve_client.py options>]

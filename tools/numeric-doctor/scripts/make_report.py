@@ -5,7 +5,7 @@
     python3 scripts/make_report.py <ARTIFACT_DIR> --fill <answers.md> [--out report.md]
 
 The draft also drafts <ARTIFACT_DIR>/result.json (result_card.py: the facts on disk, TODO for
-the root cause and fix in fixed spellings); --fill ends with result_card.py check.
+the root cause and fix in fixed spellings); --fill ends with result_card.py check and escalate.
 
 The draft prints its `TODO(agent)` list, numbered, with each one's section -- answer them
 from that list, without reading the report back (a re-draft moves an existing report.md to
@@ -120,7 +120,7 @@ def time_table(led):
 
 
 def result_card(cmd, A):
-    """result_card.py draft|check: the result as data (compare_results.py compares two runs)."""
+    """result_card.py draft|check|escalate: the result as data (compare_results.py compares two runs)."""
     r = subprocess.run([sys.executable, os.path.join(HERE, 'result_card.py'), cmd, A],
                        capture_output=True, text=True)
     print((r.stdout + r.stderr).rstrip())
@@ -193,6 +193,7 @@ def fill(path, answers_path, led):
     print('%d TODO left' % len(left))
     print_todos(lines)
     result_card('check', os.path.dirname(os.path.abspath(path)))
+    result_card('escalate', os.path.dirname(os.path.abspath(path)))
 
 
 def main():

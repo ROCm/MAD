@@ -228,6 +228,11 @@ artifacts/
 \#*\#
 
 # example run outputs, images, fetched sources
+examples/training/qwen3_moe_gradient_nan_nohint/sif/
+examples/training/qwen3_moe_gradient_nan_nohint/model/
+examples/training/qwen3_moe_gradient_nan_nohint/src/
+examples/training/qwen3_moe_gradient_nan_nohint/out/
+examples/training/qwen3_moe_gradient_nan_nohint/logs/
 # examples not yet set up
 examples/tbd/
 

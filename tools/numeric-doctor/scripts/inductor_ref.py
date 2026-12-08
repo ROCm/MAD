@@ -16,7 +16,7 @@ It answers the reference's question -- given exactly these inputs, is a non-fini
 computation? -- the way replay_nan_op's `_cpu64` does for ATen ops: intermediate low-precision casts become
 fp64 too, so a `.to(tl.bfloat16)` mid-kernel does not overflow in the reference.  It is the same algorithm in
 a wider type, not an independent implementation: a defect of the fp64 lowering of the same `tl.*` call would
-be shared (step 7 checks the instruction, `step7-rootcause.md`).  A kernel whose fp64 twin does not compile
+be shared (step 7 checks the instruction, `step7-case-compiled.md`).  A kernel whose fp64 twin does not compile
 (fp64 `tl.dot`, inline asm, a libdevice call with no fp64 variant) raises: callers report `unavailable`.
 
     reference(desc, args) -> tuple of the written arguments' fp64 values (desc["written"] order), on the CPU

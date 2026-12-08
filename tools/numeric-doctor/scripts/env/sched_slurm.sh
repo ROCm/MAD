@@ -10,9 +10,12 @@
 # shut its workload down before the walltime KILL; the job learns the repo and profile from
 # the environment (ND_REPO_HOST, ND_ENV), never from $0 -- Slurm runs a spool copy.
 
-# _sbatch <args>: sbatch, waiting out a per-user submit limit (QOSMaxSubmitJobPerUserLimit /
-# AssocMaxSubmitJobLimit) for up to ND_SUBMIT_WAIT_MIN minutes (default 30) instead of failing the
-# step: ten parallel investigations under one user hit it (2026-12-01, two runs). Other errors fail at once.
+# _sbatch <args>: sbatch; a per-user submit limit (QOSMaxSubmitJobPerUserLimit / AssocMaxSubmitJobLimit:
+# ten parallel investigations under one user hit it, 2026-12-01) returns 75 at once, and nd submit retries
+# it in the background (ND_SUBMIT_BG=1: this loop, up to ND_SUBMIT_WAIT_MIN minutes, default 30).  Waited
+# in the foreground it outlived the 2-min tool call and the 5-min prompt cache (2026-12-06: 9 of 10 runs,
+# a 0.2-0.3M token-eq context re-write each).  SINGLE_SESSION=1 keeps the foreground wait (no background
+# process may hold the session).  Other errors fail at once.
 _sbatch() {
   local out err rc t=0 max=$(( ${ND_SUBMIT_WAIT_MIN:-30} * 60 ))
   err=$(mktemp)
@@ -21,6 +24,9 @@ _sbatch() {
     if [ $rc = 0 ]; then rm -f "$err"; echo "$out"; return 0; fi
     if ! grep -qE 'MaxSubmitJob|SubmitJobLimit' "$err" || [ $t -ge $max ]; then
       cat "$err" >&2; rm -f "$err"; return $rc
+    fi
+    if [ "${ND_SUBMIT_BG:-0}" != 1 ] && [ "${SINGLE_SESSION:-0}" != 1 ]; then
+      head -1 "$err" >&2; rm -f "$err"; return 75
     fi
     [ $t = 0 ] && echo "[nd] $(head -1 "$err") -- retrying every 30 s for up to $(( max / 60 )) min" >&2
     sleep 30; t=$(( t + 30 ))
@@ -41,13 +47,15 @@ sch_submit() {
   args+=(--nodes="$nodes")               # overrides the job script's #SBATCH --nodes=1
   # A site with a GPU flag rejects a job without a GPU request: default to 1.
   if [ -n "${SLURM_GPUS_FLAG:-}" ]; then g=${SLURM_GPUS_FLAG//\{n\}/${gpus:-1}}; args+=($g); fi
-  local id q a
+  local id q a rc
   if head -c2 "$1" | grep -q '^#!'; then
-    id=$(_sbatch "${args[@]}" "$@") || nd_die "sbatch failed"
+    id=$(_sbatch "${args[@]}" "$@"); rc=$?
   else          # sbatch insists on a #! line; run a script without one through bash
     q=""; for a in "$@"; do q="$q $(printf '%q' "$a")"; done
-    id=$(_sbatch "${args[@]}" --wrap "bash$q") || nd_die "sbatch failed"
+    id=$(_sbatch "${args[@]}" --wrap "bash$q"); rc=$?
   fi
+  [ $rc = 75 ] && return 75                          # submit limit: nd submit goes pending
+  [ $rc = 0 ] || nd_die "sbatch failed"
   echo "slurm:${id%%;*}"
 }
 
@@ -63,9 +71,18 @@ sch_node_state() {
   esac
 }
 
-# sch_node_only_mine <host>: true when every job on the node is this user's (or none is)
+# sch_node_only_mine <host>: true when every job on the node is this investigation's (its <ART>/jobs/*.job
+# ids), or none is -- the node frees when our own job ends.  Not "this user's": ten parallel investigations
+# under one user made --prefer-node wait 90 s on each other's long jobs (2026-12-06-4: 4 of 10 runs, 1.5-4
+# min each).  No artifact dir: this user's.
 sch_node_only_mine() {
-  ! squeue -h -w "$1" -o '%u' 2>/dev/null | grep -qvxF "$(id -un)"
+  local ids
+  if [ -n "${ND_ART_HOST:-}" ] && [ -d "$ND_ART_HOST/jobs" ]; then
+    ids=$(sed -n 's/^id=slurm://p' "$ND_ART_HOST"/jobs/*.job 2>/dev/null)
+    ! squeue -h -w "$1" -o '%A' 2>/dev/null | grep -qvxF -f <(printf '%s\n' ${ids:-none})
+  else
+    ! squeue -h -w "$1" -o '%u' 2>/dev/null | grep -qvxF "$(id -un)"
+  fi
 }
 
 # sch_job_log <id>: the job's stdout path -- scontrol while Slurm still holds the job, else sacct

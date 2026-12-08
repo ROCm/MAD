@@ -80,10 +80,18 @@ def cmp_scalar(a, b):
 _PATHFN = re.compile(r"^([^\s:=@]+/)?([^\s/:=@]+\.\w+):([\w.]+)$")
 
 
+def _fn(qual):
+    """`Class.function` without leading underscores per part: `KernelWriter._makeSubIterSchedule` and
+    `KernelWriter.makeSubIterSchedule` are one function written two ways (2026-12-07-3: a run's root cause
+    scored DIFFERENT on the dropped underscore alone)."""
+    return ".".join(x.lstrip("_") for x in qual.split("."))
+
+
 def unify_paths(a, b):
     """`file:Class.function` entries that differ only by how much of the path is written are one site:
     `ops.py:decode_fwd` == `lib/ops.py:decode_fwd` (a path suffix on a `/` boundary, same
-    file and function).  b's spelling is rewritten to a's (2026-11-23 validation: DIFFERENT by spelling)."""
+    file and function; leading underscores of a name part ignored).  b's spelling is rewritten to a's
+    (2026-11-23 validation: DIFFERENT by spelling)."""
     out = set()
     for y in b:
         my = _PATHFN.match(y)
@@ -91,7 +99,7 @@ def unify_paths(a, b):
         if my:
             for x in a:
                 mx = _PATHFN.match(x)
-                if mx and mx.group(2) == my.group(2) and mx.group(3) == my.group(3):
+                if mx and mx.group(2) == my.group(2) and _fn(mx.group(3)) == _fn(my.group(3)):
                     px, py = x.split(":")[0], y.split(":")[0]
                     if px.endswith("/" + py) or py.endswith("/" + px) or px == py:
                         hit = x

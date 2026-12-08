@@ -60,6 +60,10 @@ for h in ${ND_HOSTS//,/ }; do
     *) v=ERROR; errs=$((errs + 1)) ;;
   esac
   res+=("$h:$v")
+  # the package ran and reproduced there: its image is there now and the node shows the bug, so later jobs
+  # can pin it (missing, a verify job pulled the image elsewhere, 2026-12-07-3).  Not a NOT_REPRODUCED node:
+  # pinned there a verify job's stock arm came back clean -- VOID (2026-12-07-4, a node picking another solution)
+  [ "$v" = REPRODUCED ] && nd_note_image_node "$h"
   echo "  $h: ${line:-no result line -- read $f}"
   if [ "$v" = ERROR ]; then
     # a node run cut short shows no result line; this site records preempted and finished jobs alike as

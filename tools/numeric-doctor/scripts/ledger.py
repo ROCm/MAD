@@ -62,6 +62,13 @@ def lines(path):
     return out
 
 
+def is_skip(text):
+    """A `skip` line: `skipped` alone or `skipped  <why>` (two spaces, as `skip` writes it) -- not a note
+    that happens to start with the word (2026-12-06-4: `note step7 "skipped ..."` closed step 7's visit
+    and `end` then refused it)."""
+    return text == 'skipped' or text.startswith('skipped  ')
+
+
 def append(path, step, text):
     ln = '%s  %s  %s' % (now().strftime(FMT), step, text)
     with open(path, 'a') as f:
@@ -124,11 +131,11 @@ def status(path):
     for t, s, x in entries:
         if x.startswith('start'):
             open_[s] = t
-        elif x.startswith('end ') or x.startswith('end\t') or x.startswith('skipped'):
+        elif x.startswith('end ') or x.startswith('end\t') or is_skip(x):
             open_.pop(s, None)
             m = re.search(r'total=(\S+)', x)
             st['steps'] = [r for r in st['steps'] if r['step'] != s]
-            st['steps'].append({'step': s, 'total': m.group(1)} if m and not x.startswith('skipped')
+            st['steps'].append({'step': s, 'total': m.group(1)} if m and not is_skip(x)
                                else {'step': s, 'skipped': x.split(None, 1)[1] if ' ' in x else ''})
     if open_:
         s, t0 = list(open_.items())[-1]
@@ -138,7 +145,7 @@ def status(path):
     s9 = [x for t, s, x in entries if s == 'step9']
     if any(x.startswith('end') for x in s9):
         st['state'] = 'done'
-    elif any(x.startswith('skipped') for x in s9):
+    elif any(is_skip(x) for x in s9):
         st['state'] = 'stopped'
     # reproducer: the latest repro tarball (step6 / step6[G] / step6[native|kernel])
     tb = _first(r'TARBALL\s+([0-9a-f]{64})\s+(\S+)\s+size=(\d+)\s*(.*)', rev, r'step6')
@@ -299,7 +306,7 @@ def open_visit(entries, step):
         w = txt.split()[:1]
         if w == ['start']:
             st = txt
-        elif w in (['end'], ['skipped']):
+        elif w == ['end'] or is_skip(txt):
             st = None
     return st
 
@@ -307,7 +314,7 @@ def open_visit(entries, step):
 def end(path, step):
     entries = lines(path)
     v = visit(entries, step)
-    if any(s == step and txt.split()[:1] == ['skipped'] for _, s, txt in v[1:]):
+    if any(s == step and is_skip(txt) for _, s, txt in v[1:]):
         # a folded / skipped step has no visit: `start step2`, `skip step2 folded`, `end step2` put a
         # visit on a folded step's row (2026-12-01, two runs)
         sys.exit('ledger: %s was skipped after its start -- a skipped or folded step has no visit; '
@@ -388,7 +395,7 @@ def table(path):
     rows, skipped = collections.OrderedDict(), collections.OrderedDict()
     measured = collections.defaultdict(set)     # step -> the columns some visit measured
     for _, s, txt in lines(path):
-        if txt.split()[:1] == ['skipped']:
+        if is_skip(txt):
             skipped[s] = txt.split(None, 1)[1].strip() if len(txt.split()) > 1 else ''
             continue
         if txt.split()[:1] != ['end']:
@@ -480,6 +487,22 @@ def outside_compute(path):
             if sec >= 60:
                 per.append((j, first[j][0], first[j][1], sec))
     return outside, jobs, per
+
+
+def close_earlier(path, step):
+    """Starting step<N>[G] ends every still-open earlier visit of the same group (steps 5b-8 of a
+    group run in order, SKILL.md rule 8): the capture-to-reproducer job joined the agent's open
+    step5b[G1] visit, went on to step6[G1], and nobody ended 5b -- its 8.5-min sweep job then showed
+    as "outside any step" (2026-12-07, two runs)."""
+    m = re.match(r'step\d+[a-z]*\[(.+)\]$', step)
+    if not m:
+        return
+    entries = lines(path)
+    for s in sorted({s for _, s, _ in entries}, key=step_key):
+        if (s != step and s.endswith('[%s]' % m.group(1)) and step_key(s) < step_key(step)
+                and open_visit(entries, s) is not None):
+            print('ledger: %s was still open -- ended by the start of %s' % (s, step), file=sys.stderr)
+            end(path, s)
 
 
 def step_key(s):
@@ -580,6 +603,7 @@ def main():
     text = ' '.join(rest[1:])
     if cmd == 'start':
         warn_untagged(path, step)
+        close_earlier(path, step)
         append(path, step, ('start  ' + text).rstrip())
         if step == 'step1':
             record_skill_commit(path)
@@ -596,7 +620,7 @@ def main():
     elif cmd == 'skip':
         if open_visit(lines(path), step) is not None:
             print('ledger: %s had an open visit -- dropped: a skipped or folded step has no visit '
-                  '(step2-rate.md *Folded*)' % step, file=sys.stderr)
+                  '(step2-folded.md)' % step, file=sys.stderr)
         append(path, step, ('skipped  ' + text).rstrip())
     elif cmd == 'jstart':
         # a job (capture_to_repro.sh) times its own work under the agent's tag; when the agent
@@ -605,6 +629,7 @@ def main():
         if open_visit(lines(path), step) is not None:
             append(path, step, 'note  job joins the open visit')
         else:
+            close_earlier(path, step)
             append(path, step, 'start  (job)')
     elif cmd == 'jend':
         if (open_visit(lines(path), step) or '').startswith('start  (job)'):

@@ -4,7 +4,7 @@ The capsule path saves *one op's values*. When it yields nothing -- or cannot ru
 this model at all -- write the
 reproducer yourself: a standalone script that runs the failing computation with
 synthetic data, at the model's shapes, dtypes and load, and NaNs without the model.
-Then go to step 6 (`step6-finish.md`, *Native reproducer*). Not optional, no user
+Then go to step 6 (`step6-native.md`, *Native reproducer*). Not optional, no user
 decision: entering it is automatic; only the step-1 budget bounds it.
 
 ## When (exactly these exits)
@@ -12,7 +12,7 @@ decision: entering it is automatic; only the step-1 budget bounds it.
 | from | exit | first |
 |---|---|---|
 | 1/4 | `CAPTURE_UNREACHABLE`: no capture can see the ops where the NaN is born, so steps 4-5 never run -- the capture preflight calls the setup unsupported (a Ray cluster, a framework with no capture shim; vLLM TP / PP / several nodes and SGLang TP / PP / DP ARE captured -- `scripts/vllm_capture`, `scripts/sglang_capture`, `step1-ask.md`) and the supported variant (size 1) does not NaN; or any other setup step 4 demonstrably cannot wire (ledger why) | `<NAN_RATE>` measured at the original setup -- an explicit step 2 (`step2-rate.md` *Not folded*); the model must NaN there. Then `$LG skip step4 "capture unreachable: <why>"`, `$LG skip step5 "no capture"` and the size-1 run's rate as the first Ruled-out row |
-| 5 | `CAPTURE_TO_REPRO_RESULT=NO_CAPSULE` | the `step5-read.md` *Empty `<CAPSULE_DIR>`* list: fix and re-run a broken capture once (unwritable dir, missing `sync_stop()`, a filter hiding a NaN outside its op class). Fall back when the capture demonstrably ran and the model NaN'd (`<NAN_SIGNAL>` in a capture or control log) yet no capsule settled -- or the re-run also came back empty |
+| 5 | `CAPTURE_TO_REPRO_RESULT=NO_CAPSULE` | the `step5-empty.md` *Empty `<CAPSULE_DIR>`* list: fix and re-run a broken capture once (unwritable dir, missing `sync_stop()`, a filter hiding a NaN outside its op class). Fall back when the capture demonstrably ran and the model NaN'd (`<NAN_SIGNAL>` in a capture or control log) yet no capsule settled -- or the re-run also came back empty |
 | 4/5a | `NO_REPLAYABLE_GROUP` | -- (every group is an allocator/view false positive or `PROPAGATED` at capture) |
 | 6 | G1 (the largest group) `NOT_REPRODUCED` / `NOT_SET_UP` | `step5-pressure.md` through 5d step 3 -- the fallback starts where that file says "report `NOT_REPRODUCED`" |
 | 6 | G1 `PROPAGATED` | -- the bug is upstream of the capsule; the native script chases the producer |
@@ -118,7 +118,7 @@ the meant value -> none) = a read of uninitialized memory, whatever kernel reads
 this. Allocations made in C++ (`at::empty` inside an extension) are not wrapped: add
 `--free-blocks <v>`, which fills the caching allocator's free pool first. The candidate (N3)
 then calls the suspect wrapper after poisoning, and its README names the poison value that
-hits; step 7 names the buffer (`step7-rootcause.md` *Read of uninitialized memory*).
+hits; step 7 names the buffer (`step7-case-uninit.md`).
 2026-11-21 (a blind validation run): a small integer buffer from `torch.empty`; poison 0 or -1 ->
 200/200, a valid value -> 0/200.
 
@@ -277,5 +277,5 @@ the verdict: `NATIVE_KERNEL_BUG` / `NATIVE_UNVERIFIED` as a kernel reproducer;
 plainly it is not a kernel bug (step 6 *Native reproducer*). Steps 7-8 follow for
 every verdict: after a `NATIVE_MATH` / `NATIVE_FP32_OVERFLOW` package the arithmetic and the
 candidate's clean controls are the mechanism's first evidence; step 7 traces where in the
-model the values come from (`step7-rootcause.md` *Model / numerics NaN*).
+model the values come from (`step7-case-model.md`).
 `NATIVE_NOT_REPRODUCED` goes to step 9.

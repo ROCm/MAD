@@ -272,7 +272,17 @@ def kernel(log):
     print('kernel:         %s' % (name or '? (not identified: see %s)' % os.path.basename(log)))
     print('arch:           %s' % (arch or '?'))
     print('injected:       %s' % inj)
-    print('mutators:       %s' % (', '.join(m for m in muts if m != 'identity') or 'none enumerable'))
+    ms = [m for m in muts if m != 'identity']
+    line = ', '.join(ms)
+    if len(line) > 400:
+        # one line per site made a 38 KB `mutators:` line that an agent's call then carried (2026-12-07-4): the
+        # families with counts here, every name in the log
+        fam = {}
+        for m in ms:
+            fam[m.split('@')[0]] = fam.get(m.split('@')[0], 0) + 1
+        line = '%d (%s; every name: %s)' % (len(ms), ', '.join('%s x%d' % kv for kv in sorted(fam.items())),
+                                            os.path.basename(log))
+    print('mutators:       %s' % (line or 'none enumerable'))
     print('bench:          %s' % (bench or '(no 2-D GEMM geometry, or no solution index)'))
     scan = first(r'^(WAITCNT_SCAN=.+)$')
     if scan:                                         # waitcnt_scan.py, printed by --list-mutations

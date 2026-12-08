@@ -1,6 +1,6 @@
 ---
 name: validate-examples
-description: Validate the debug-numeric skill (and with it the Numeric Doctor install) end to end -- run ../debug-numeric/SKILL.md unattended on every example under examples/training and examples/inference, one background agent per example, and judge each run's result.json against validation/expected/<example>.json with compare_results.py. Use for "validate the examples", "validate the skill", "is numeric doctor installed correctly", "run all examples", or a named subset ("validate dit_fp8_train_nan").
+description: Validate the debug-numeric skill (and with it the Numeric Doctor install) end to end -- run ../debug-numeric/SKILL.md unattended on every example under examples/training and examples/inference, one background agent per example, and judge each run's result.json against validation/expected/<example>.json with compare_results.py. Use for "validate the examples", "validate the skill", "is numeric doctor installed correctly", "run all examples", or a named subset ("validate qwen3_moe_gradient_nan_nohint").
 allowed-tools: Read Grep Glob Agent Edit(**/artifacts/**) Write(**/artifacts/**) Bash
 ---
 

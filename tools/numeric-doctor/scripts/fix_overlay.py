@@ -12,15 +12,13 @@ Run INSIDE the image the NaN reproduces in (<GPU_EXEC>): the overlay symlinks ev
 other library file into that image's /opt/rocm tree. Use it with
     HIPBLASLT_TENSILE_LIBPATH=<overlay> TENSILE_LIBPATH=<overlay>
 set AFTER any capsule env restore (restore_env_dict() unsets HIPBLAS*/TENSILE_* names
-the capture did not have; see step8-fix.md).
+the capture did not have; see step8-binary.md).
 
     python3 fix_overlay.py --out <ARTIFACT_DIR>/fix-overlay-build \\
         --kernel-file <ARTIFACT_DIR>/replay/G1/kernel.<job>.<host>.txt \\
-        [--selector lgkm_wait] [--payload lgkmcnt0] [--addr 0x... --addr 0x...] [--expect-sites 6]
-    --addr (repeat it per address) keeps only those of the selector's sites; `--selector addrs` takes
-    exactly the --addr sites, whatever instruction they hold (a sweep row named `<payload>_each@<addr>`).
+        [--selector lgkm_wait] [--payload lgkmcnt0] [--addr 0x... ...] [--expect-sites 6]
     -> READBACK=OK|FAIL, OVERLAY=<path>, <out>/overlay.json, and the two files step 8 ships
-       in fix/R<n>-<name>/: <out>/kernel.diff (the disassembly before -> after, read back from the
+       in fix/patch/: <out>/kernel.diff (the disassembly before -> after, read back from the
        overlay) and <out>/kernel_name.txt
 """
 import argparse
@@ -60,11 +58,11 @@ def main():
     tempfile.tempdir = os.path.abspath(args.out)
 
     t = kp.PatchTarget(kernel, None, None, work)
-    want = {int(a, 16) for a in args.addr}
-    # the `addrs` selector (a sweep row named `<payload>_each@<addr>`) picks exactly --addr; it got no
-    # opts and selected nothing (2026-11-28)
-    sites = t.select(args.selector, {"addrs": sorted(want)} if args.selector == "addrs" else None)
+    # the sweep's subset rows name selector `addrs` (opts {"addrs": [...]}): step8-binary.md says to reuse the
+    # row's selector, and `--selector addrs --addr ...` found no sites without its opts (2026-12-06-4)
+    sites = t.select(args.selector, {"addrs": [int(a, 16) for a in args.addr]} if args.selector == "addrs" else None)
     if args.addr:
+        want = {int(a, 16) for a in args.addr}
         sites = [s for s in sites if s.addr in want]
         if {s.addr for s in sites} != want:
             sys.exit("--addr not all among the %s sites: %s"
@@ -88,7 +86,7 @@ def main():
            "readback_ok": ok}
     with open(os.path.join(args.out, "overlay.json"), "w") as f:
         json.dump(rec, f, indent=1)
-    # The .diff step8-fix.md ships in its fix/R<n>-<name>/ -- made from the read-back, so it shows what
+    # The .diff step8-binary.md ships in fix/patch/ -- made from the read-back, so it shows what
     # the overlay holds, not what was asked (2026-11-20: none was written; made by hand)
     fmt = lambda d: ["0x%X  %s\n" % (a, d[a]) for a in sorted(d)]
     with open(os.path.join(args.out, "kernel.diff"), "w") as f:

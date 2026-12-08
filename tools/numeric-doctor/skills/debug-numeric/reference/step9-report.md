@@ -32,7 +32,13 @@ report lists groups not replayed, with op and capsule count, as `not replayed
   Give the table to the user.
 * **Fill the result card** -- `<ARTIFACT_DIR>/result.json`, drafted with the report (see
   *Result card*); edit its TODO fields before the `--fill` call, which ends with
-  `result_card.py check` (`RESULT_CARD_CHECK=OK`: done; else it lists what is open).
+  `result_card.py check` (`RESULT_CARD_CHECK=OK`: done; else it lists what is open) and
+  `result_card.py escalate`: signs that steps 7-8 stopped short (no root cause, no mechanism, a
+  library fault with no site or source, `NO_FIX`, a shipped fix whose last `VALIDATE_RESULT` is not
+  `PASS`). `ESCALATE=yes`: ledger its lines and put them in the report's first block with the
+  advice: re-run steps 7-8 at a higher effort -- a session started with `claude --effort high`
+  resumes `<ARTIFACT_DIR>` from `<LEDGER>` and the last `iter-<k>.md`, as a step-7/8 fork does
+  (`step7-rootcause.md`); the step-6 reproducer is reused, steps 1-6 are not re-run. `CHECK:` lines go in the report as notes.
 
 ## Result card
 
@@ -51,7 +57,7 @@ groups, rates); you fill, in these spellings -- the compare matches strings:
 | `root_cause.component` | `hipblaslt` `rocblas` `triton` `inductor` `aiter` `ck` `miopen` `rccl` `pytorch` `framework` (vLLM, SGLang, torchtitan) `model_code` `model_config` `data` `hardware` `unknown` |
 | `root_cause.mechanism` | one line (shown, not judged) |
 | `root_cause.defence` | one line from `ROOT_CAUSE.md` *Defence* (step7-rootcause.md *Why was it not prevented?*): `none` (the condition is unhandled), or the guard and why it did not apply (`<guard> compiled for <arch> only`, `<check> off unless <flag>`); `-` when status is not FOUND |
-| `root_cause.location.kernel` | the GPU kernel that computes the wrong value -- the one `bug.kernel` names: `hipblaslt solution <index>`, the Inductor kernel name, an aiter asm `.co` as its path under `hsa/` (`gfx950/<dir>/<name>.co`, as `bug.kernel.name` drafts it), a Triton `@triton.jit` function as `<pkg> <function>`, a C++/HIP `__global__` kernel as `<pkg> <symbol>` -- the demangled symbol's last name, no namespace, template arguments or `.so` path (`<pkg> <namespace>::<kernel><T...>` -> `<pkg> <kernel>`; the template arguments go in `conditions`). The library op (`aiter <op>`) only when no kernel name is known (an op-level capture). Never prose: a parenthetical is not part of the name |
+| `root_cause.location.kernel` | the GPU kernel that computes the wrong value -- the one `bug.kernel` names: `hipblaslt solution <index>`, the Inductor kernel name, an aiter asm `.co` as its path under `hsa/` (`gfx950/<dir>/<name>.co`, as `bug.kernel.name` drafts it), a Triton `@triton.jit` function as `<pkg> <function>`, a C++/HIP `__global__` kernel as `<pkg> <symbol>` -- the demangled symbol's last name, no namespace, template arguments or `.so` path (`<pkg> <namespace>::<kernel><T...>` -> `<pkg> <kernel>`; the template arguments go in `conditions`). The library op (`aiter <op>`) only when no kernel name is known (an op-level capture). A model / config root cause (`<NAN_ORIGIN>` = `model`) still names the kernel that computed the non-finite value, faithfully -- never `-` or empty (2026-12-07-4: `-` scored DIFFERENT). Never prose: a parenthetical is not part of the name |
 | `root_cause.location.sites` | the instruction addresses the causal experiment named, hex (`0x1A2C`) -- the minimal set, not every candidate |
 | `root_cause.location.env` / `.config` / `.source` | `VAR=VALUE` / `key=value` (the faulty setting, e.g. `max_position_embeddings=2048`) / `file.py:Class.function` -- **no line numbers** |
 | `root_cause.location.source` -- which site | **the faulty code**, as `file:Class.function` (`fused_moe.py:fused_moe`, `custom_all_reduce.cuh:CustomAllreduce.allreduce`). When that code is not Python you could name -- a compiler's lowering, a closed library -- **the nearest Python that selects it** (Inductor's `torch/_inductor/codegen/triton.py:TritonOverrides.<op>`, which emits the faulty `tl.<op>`). **Never the model's call site** that merely triggers it: that goes in `conditions`. A model / config bug's faulty code IS the model (`model.py:Class.function`, or `.config`). A code generator's output (a Tensile kernel, an Inductor kernel): the generator's code that emits the faulty sequence -- and only once the kernel was shown to run that sequence (disassembly, its own trace), not inferred from the generator. 2026-11-23: one run named the model's router, another the Inductor emitter -- compared DIFFERENT on the same root cause |
