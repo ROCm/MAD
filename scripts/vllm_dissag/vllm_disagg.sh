@@ -628,7 +628,9 @@ _model_config_to_array() {
     local -n _out="$2"
     _out=()
     [[ -z "$_mc" ]] && return 0
-    mapfile -t _out < <(python3 -c 'import shlex,sys; print("\n".join(shlex.split(sys.argv[1])))' "$_mc")
+    # Quote-aware split (no eval), then ${VAR} references expanded per word from the environment,
+    # as eval did: a recipe can name a path relative to MODEL_PATH (the DSpark draft next to it).
+    mapfile -t _out < <(python3 -c 'import os,shlex,sys; print("\n".join(os.path.expandvars(w) for w in shlex.split(sys.argv[1])))' "$_mc")
 }
 
 # =============================================================================
@@ -733,8 +735,10 @@ if [ "$_HOSTS_ROUTER" = 1 ]; then
     # shared harness (scripts/common/agentic_lib.sh) gates readiness + served-model
     # resolution on GET /v1/models, so start a tiny side-port shim that answers
     # /v1/models (gated on the router's /health) and stream-proxies everything else
-    # to the router, then point AGENTIC_PORT at the shim. Byte-for-byte no-op for the
-    # default sweep (guarded by BENCHMARK_SCRIPT_FILE).
+    # to the router, then point AGENTIC_PORT at the shim. aiperf traffic still goes to the
+    # router directly (AGENTIC_TRAFFIC_PORT), so measured TTFT/ITL do not depend on the
+    # shim's relay. Byte-for-byte no-op for the default sweep (guarded by
+    # BENCHMARK_SCRIPT_FILE).
     _agentic_shim_pid=""
     if [[ "${BENCHMARK_SCRIPT:-}" == "agentic" ]]; then
         _shim_port="${AGENTIC_SHIM_PORT:-$((BENCHMARK_PORT + 1))}"
@@ -746,8 +750,8 @@ if [ "$_HOSTS_ROUTER" = 1 ]; then
             python3 "$NIXL_COOKBOOK_PATH/agentic_models_shim.py" \
             > >(tee /run_logs/${SLURM_JOB_ID}/agentic_models_shim_NODE${NODE_RANK}.log >/dev/null) 2>&1 &
         _agentic_shim_pid=$!
-        export AGENTIC_PORT="${_shim_port}"
-        echo "[agentic-shim] models shim on :${_shim_port} -> router :${BENCHMARK_PORT} (model=${_shim_model})"
+        export AGENTIC_PORT="${_shim_port}" AGENTIC_TRAFFIC_PORT="${BENCHMARK_PORT}"
+        echo "[agentic-shim] models shim on :${_shim_port} -> router :${BENCHMARK_PORT} (model=${_shim_model}); aiperf -> router :${BENCHMARK_PORT}"
         sleep 3
     fi
 

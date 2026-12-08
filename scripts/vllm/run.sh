@@ -88,21 +88,47 @@ pip install -qqq lm-eval[api] hf-transfer
 
 # install profiling dependencies only when needed
 if $PROFILE; then
-    TRACELENS_BRANCH=${TRACELENS_BRANCH:-"main"}
-    #pip install -qqq rocm-trace-lite-*.whl --find-links https://github.com/sunway513/rocm-trace-lite/releases/latest
-
-    # TODO: Convert to support centos later
     apt install libsqlite3-dev g++
-    git clone https://github.com/amathews-amd/rocm-trace-lite.git
+
+    git clone https://github.com/sunway513/rocm-trace-lite.git
     cd rocm-trace-lite
-    git checkout amathews-amd/sig_handle
-    sed -i 's/sys.exit(result.returncode if result is not None else 0)/sys.exit(getattr(result, "returncode", 0) if "result" in dir() else 0)/g' rocm_trace_lite/cmd_trace.py
-    sed -i 's/    _generate_perfetto(output, json_file)/    pass  # perfetto JSON export disabled: 300+ GB penalty on Kimi K2, unused (kernels read from the .db)/' rocm_trace_lite/cmd_trace.py
+    git checkout 0f8f6b6
+    sed -i 's/    _generate_perfetto(output, json_file)/    pass  # perfetto JSON export disabled: 300+ GB penalty, unused (kernels read from the .db)/' rocm_trace_lite/cmd_trace.py
     make -j
     make install
     pip install -e .
     cd ..
-    #pip install -qqq "git+https://github.com/amathews-amd/TraceLens.git@${TRACELENS_BRANCH}"
+
+    # Apply upstream HSA fix for vLLM >=0.30.0 (vllm-project/vllm#64752).
+    # The 'HSA_TOOLS_LIB' in src check below auto-skips once vLLM ships the fix.
+    python3 -c "
+from packaging.version import Version
+import vllm, sys
+ver = Version(vllm.__version__.split('+')[0].split('.dev')[0])
+if ver < Version('0.30.0'):
+    print(f'vLLM {vllm.__version__}: too old for HSA patch (needs >=0.30.0); skipping')
+    sys.exit(0)
+import vllm.env_override as m, inspect, os
+fn = getattr(m, '_maybe_promote_torch_symbols_for_rocm', None)
+if fn is None:
+    print(f'vLLM {vllm.__version__}: no RTLD_GLOBAL promotion function found; skipping HSA patch')
+    sys.exit(0)
+src = inspect.getsource(fn)
+if 'HSA_TOOLS_LIB' in src:
+    print('HSA_TOOLS_LIB guard already present')
+    sys.exit(0)
+p = os.path.abspath(inspect.getfile(m))
+t = open(p).read()
+old = 'if _get_torch_version_attr(\"hip\") is None:'
+new = old.rstrip(':') + ' or os.environ.get(\"HSA_TOOLS_LIB\"):'
+if old in t:
+    open(p,'w').write(t.replace(old, new, 1))
+    print(f'Patched: {p}')
+else:
+    print(f'WARNING: pattern not found in {p} — RTL trace will likely record zero kernels')
+    sys.exit(1)
+"
+
 fi
 
 # Run benchmark; use -u to make python prints unbuffered

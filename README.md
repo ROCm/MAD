@@ -247,11 +247,17 @@ directories.
 | `timeout` | ❌ | Model-specific timeout override in seconds |
 | `multiple_results` | ❌ | CSV file for multiple results |
 | `image_spec` | ❌ | Declarative image instead of `dockerfile` (see below) |
+| `dockercontext` | ❌ | Build context; `"."` (the MAD root) for the framework Dockerfiles |
+| `docker_build_arg` | ❌ | Build arguments, e.g. `{"TARGET": "vllm"}` for the framework Dockerfiles |
 
 #### Step 3: Docker Setup
 
-Create `docker/<name>.ubuntu.amd.Dockerfile` (reuse an existing Dockerfile of
-the same stack when you can). The `# CONTEXT` header must be the first line:
+A vLLM or SGLang model uses its framework's Dockerfile (`"dockerfile": "../../docker/vllm"` or
+`"../../docker/sglang"`, `"dockercontext": "."`, `"docker_build_arg": {"TARGET": "vllm"}`); what that
+image holds comes from `compat/rocm.yaml`, and a model that needs something else says so in its
+recipe ([docs/images.md](docs/images.md)). Otherwise create `docker/<name>.ubuntu.amd.Dockerfile`
+(reuse an existing Dockerfile of the same stack when you can). The `# CONTEXT` header must be the
+first line:
 
 ```dockerfile
 # CONTEXT {'gpu_vendor': 'AMD', 'guest_os': 'UBUNTU'}
