@@ -289,11 +289,18 @@ def oob_steps(row, sku, ref=None, repo=DEFAULT_REPO):
 
     data = row["oob"][ISA_OF[sku]]
     image = image_name(row)
+    # `vllm serve` and `vllm bench serve` read no MAD_* variable: run_vllm.py --recipe already
+    # applied the architecture and the benchmark when it wrote them, and HF_TOKEN is what vLLM
+    # reads. A card that runs its own script (no server_cmd) still needs them.
+    options = oob.for_product(data["run_options"], sku)
+    token = ['-e MAD_SECRETS_HFTOKEN="$HF_TOKEN"']
+    if "server_cmd" in data:
+        options, token = oob.without_mad_env(options), []
     container = continued(f"docker run -it --rm --name {OOB_CONTAINER}", [
-        *oob.for_product(data["run_options"], sku),
+        *options,
         '-v "$PWD":/myworkspace -w /myworkspace',
         "-e HF_TOKEN",
-        '-e MAD_SECRETS_HFTOKEN="$HF_TOKEN"',
+        *token,
         image,
         "bash",
     ])

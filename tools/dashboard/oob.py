@@ -184,6 +184,20 @@ def run_options(raw, built_image):
     return kept
 
 
+def without_mad_env(options):
+    """The run options minus madengine's own MAD_* variables, for a recipe that runs the server
+    by hand and so reads none of them. Any other environment the card sets stays."""
+    kept = []
+    for option in options:
+        tokens = shlex.split(option)
+        flag, _, inline = tokens[0].partition("=")
+        value = tokens[1] if len(tokens) > 1 else inline
+        if flag in ("-e", "--env") and value.startswith("MAD_"):
+            continue
+        kept.append(option)
+    return kept
+
+
 PRODUCT_ENV = re.compile(r"(MAD_SYSTEM_GPU_PRODUCT_NAME=)[^\s'\"]+")
 
 

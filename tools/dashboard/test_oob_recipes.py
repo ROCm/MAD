@@ -146,10 +146,21 @@ class TestOobSteps:
             "  --device=/dev/dri \\\n"
             '  -v "$PWD":/myworkspace -w /myworkspace \\\n'
             "  -e HF_TOKEN \\\n"
-            '  -e MAD_SECRETS_HFTOKEN="$HF_TOKEN" \\\n'
             f"  {IMAGE} \\\n"
             "  bash"
         )
+
+    def test_a_recipe_with_a_server_shows_no_mad_variable(self):
+        row = vllm_row()
+        row["oob"]["gfx942"]["run_options"] += [
+            "--env MAD_MODEL_NAME=vllm/pyt_vllm_qwen3-next", "--env MAD_SYSTEM_GPU_ARCHITECTURE=gfx942",
+            "--env 'MAD_MULTI_NODE_RUNNER=torchrun --standalone'", "-e MAD_DATANAME=huggingface",
+            "--env HF_HOME=/data",
+        ]
+        steps = recipes.oob_steps(row, "MI300X", "main", "ROCm/MAD")
+        code = {s["title"]: s for s in steps}["Start a container"]["code"]
+        assert "MAD_" not in code
+        assert "--env HF_HOME=/data" in code and "-e HF_TOKEN" in code
 
     def test_the_server_command_is_laid_out_one_option_per_line(self):
         step = self.by_title(self.steps())["Start the model server"]
@@ -276,7 +287,7 @@ class TestGpuNameInTheContainer:
     DRY_RUN_NAME = {"gfx942": "MI300X", "gfx950": "MI350X"}
 
     def container(self, sku):
-        row = vllm_row()
+        row = container_only_row(registry="sglang")  # runs its own script, so keeps the MAD_* variables
         isa = recipes.ISA_OF[sku]
         row["oob"][isa]["run_options"].append(f"--env {self.NAME}={self.DRY_RUN_NAME[isa]}")
         steps = recipes.oob_steps(row, sku, "main", "ROCm/MAD")
