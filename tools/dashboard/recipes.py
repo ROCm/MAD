@@ -50,9 +50,14 @@ HF_TOKEN_NOTE = "# Hugging Face token; required for gated models"
 CONFIG_ENABLE_UNIDOCKER_DISPLAY_CMDS = 1
 
 # CONFIG_ENABLE_DYN_CMD_IMAGE_SPEC = 1 adds the BUILD CONFIGURATION drop-down list and its text boxes
-# below Method on the recipe page of every model; 0 leaves the recipe page as it was.
+# below Method on the recipe page of a model that a compat/rocm.yaml `verified:` entry selects by
+# its `scope` and `tag`; 0 leaves the recipe page as it was.
 
 CONFIG_ENABLE_DYN_CMD_IMAGE_SPEC = 1
+
+# `tag` of a compat/rocm.yaml `verified:` entry that selects every model card of its `scope`.
+
+BUILD_CONFIG_TAG_ALL = "all"
 
 # docker_build_arg values the uni-docker command shows when no jsonlib file matches the model.
 
@@ -213,22 +218,31 @@ def customize_uni_docker_cmd(row, uni_docker_context, uni_docker_context_source,
             f"{uni_docker_context_source}, with {COMPONENT_RELEASE_URL_BUILD_ARG} formed from {image_spec_relative_path}")
 
 
-def gather_build_configs(repo_root=None):
+def gather_build_configs(repo_root=None, model_rows=None):
     """
     Gather the build configurations of the BUILD CONFIGURATION drop-down list of a model recipe page.
 
     A build configuration is one {} entry under the top-level `verified:` key of compat/rocm.yaml,
-    as merged from branch pr-341.
+    as merged from branch pr-341. `scope` and `tag` of an entry decide the recipe pages that display
+    it: `scope` is the scripts/<scope> directory of the model cards, and `tag` is `all` (or missing)
+    for every model card of that directory, or a comma separated list of model card names for the
+    recipe pages of those model cards.
 
     Input:
         repo_root: MAD checkout that holds compat/rocm.yaml; the checkout of this module when not
             given, str
+        model_rows: snapshot rows of the model cards of one recipe page; every `verified:` entry is
+            gathered when not given, list of dict
+            registry: directory of the model card under scripts/, compared with `scope`, str
+            name: model card name, compared with the names in `tag` with and without its
+                <registry>/ prefix, str
+            ...
     Output:
-        build_configs: field names, then one build configuration per `verified:` entry; empty when
-            compat/rocm.yaml is missing or has no `verified:` entry, list of list of str
-            build_configs[0]: field names found inside the {} of the entries, in first-seen order
-                (rocm, framework, target, base, evidence, model, gfx)
-            build_configs[1:]: values of one `verified:` entry each, in the field order of
+        build_configs: field names, then one build configuration per displayed `verified:` entry;
+            empty when compat/rocm.yaml is missing or no entry is displayed, list of list of str
+            build_configs[0]: field names found inside the {} of all entries, in first-seen order
+                (rocm, framework, target, tag, scope, base, evidence, model, gfx)
+            build_configs[1:]: values of one displayed entry each, in the field order of
                 build_configs[0]; "" where the entry does not have the field
     """
     import collect  # collect imports this module through oob, so it cannot be imported at the top
@@ -238,8 +252,6 @@ def gather_build_configs(repo_root=None):
         return []
     with open(compatibility_matrix_path) as compatibility_matrix_file:
         verified_entries = (yaml.safe_load(compatibility_matrix_file) or {}).get("verified") or []
-    if not verified_entries:
-        return []
 
     # The entries do not all carry the same fields (only some name `model` and `gfx`), so the field
     # names are gathered across every entry first and each entry is then laid out in that one order:
@@ -248,8 +260,26 @@ def gather_build_configs(repo_root=None):
     field_names = []
     for verified_entry in verified_entries:
         field_names += [field_name for field_name in verified_entry if field_name not in field_names]
+
+    # An entry is displayed on the recipe page when its `scope` is the scripts/ directory of a model
+    # card of the page and its `tag` selects the page: a missing `tag` or `tag: all` selects every
+    # page of the scope, and any other `tag` is split at "," and selects the pages of the model cards
+    # it names. An entry without `scope` is displayed on no page.
+
+    displayed_entries = verified_entries
+    if model_rows is not None:
+        registry_directories = {model_row["registry"] for model_row in model_rows}
+        selecting_tags = {BUILD_CONFIG_TAG_ALL}
+        for model_row in model_rows:
+            selecting_tags.update((model_row["name"], model_row["name"].rsplit("/", 1)[-1]))
+        displayed_entries = [
+            verified_entry for verified_entry in verified_entries
+            if verified_entry.get("scope") in registry_directories and selecting_tags.intersection(
+                entry_tag.strip() for entry_tag in str(verified_entry.get("tag") or BUILD_CONFIG_TAG_ALL).split(","))]
+    if not displayed_entries:
+        return []
     return [field_names] + [[str(verified_entry.get(field_name, "")) for field_name in field_names]
-                            for verified_entry in verified_entries]
+                            for verified_entry in displayed_entries]
 
 
 def get_mad(row, ref=None, repo=DEFAULT_REPO):

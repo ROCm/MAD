@@ -47,8 +47,9 @@
   .row a.pill { color: var(--ink); }
   .row a.pill:hover { text-decoration: none; }
   .row a.pill[aria-current="page"] { border-color: var(--sel-line); background: var(--sel-bg); color: var(--sel-ink); font-weight: 600; }
-  .row .build-config { font: 12.5px var(--mono); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px; width: 100%; box-sizing: border-box; }
-  .row .build-config-field { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 10px; align-items: center; margin-top: 6px; }
+  .row .build-config { font: 12.5px var(--mono); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px; width: 230px; }
+  .row .build-config-fields { margin-top: 8px; gap: 8px 14px; }
+  .row .build-config-field { display: inline-flex; gap: 6px; align-items: center; }
   .row .build-config-field label { font: 600 11px var(--sans); letter-spacing: .06em; color: var(--ink-3); }
   .crumbs { font-size: 13px; color: var(--ink-3); margin-bottom: 10px; }
   .crumbs a { color: var(--ink-2); }
@@ -226,14 +227,16 @@
             <option value="{{ loop.index }}">{{ loop.index }}{% for field_name in BUILD_CONFIG_OPTION_FIELDS %}_{{ build_config[build_configs[0].index(field_name)] if field_name in build_configs[0] else "" }}{% endfor %}</option>
           {% endfor %}
           </select>
+          <div class="opts build-config-fields">
           {% for field_name in build_configs[0] %}
           {% if field_name not in BUILD_CONFIG_HIDDEN_FIELDS %}
-          <div class="build-config-field">
-            <label for="build-config-{{ field_name }}">{{ field_name }}</label>
-            <input class="build-config" type="text" id="build-config-{{ field_name }}" data-build-config-field="{{ loop.index0 }}" value="{{ build_configs[1][loop.index0] }}">
-          </div>
+            <div class="build-config-field">
+              <label for="build-config-{{ field_name }}">{{ field_name }}</label>
+              <input class="build-config" type="text" id="build-config-{{ field_name }}" data-build-config-field="{{ loop.index0 }}" value="{{ build_configs[1][loop.index0] }}">
+            </div>
           {% endif %}
           {% endfor %}
+          </div>
         </div>
       </div>
       {% endif %}
