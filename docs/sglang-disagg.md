@@ -55,15 +55,14 @@ the valid ones:
 
 ## Building the image
 
-The Dockerfile is [`docker/sglang.ubuntu.amd.Dockerfile`](../docker/sglang.ubuntu.amd.Dockerfile).
-Every card builds its `sglang-di` target (`"dockerfile": "../../docker/sglang"`,
-`"dockercontext": "."`, `docker_build_arg` `{"TARGET": "sglang-di", "ROCM": "7.2", "IMAGE": "sglang-di",
-"BASE_DOCKER_GFX942": ..., "BASE_DOCKER_GFX950": ...}`). The `sglang` target is single-node serving;
-`sglang-di` adds the router, the launcher's runtime dependencies and MoRI, which release 7.2's
-`sglang-di` image lists. What goes in comes from `compat/rocm.yaml` (release 7.2, framework
-`sglang`, image `sglang-di`); how it works is in [images.md](images.md). The Dockerfile's default
-is release 10.0 (the single-node image), so a build by hand passes `ROCM=7.2`, `IMAGE=sglang-di`
-and the base: release 7.2 ships one SGLang image per GPU, passed as `BASE_DOCKER_GFX942` and
+The Dockerfile is [`docker/sglang_disagg.ubuntu.amd.Dockerfile`](../docker/sglang_disagg.ubuntu.amd.Dockerfile).
+Every card builds it (`"dockerfile": "../../docker/sglang_disagg"`,
+`"dockercontext": "."`, `docker_build_arg` `{"ROCM": "7.2", "IMAGE": "sglang-di",
+"BASE_DOCKER_GFX942": ..., "BASE_DOCKER_GFX950": ...}`). It is the SGLang image plus
+the router, the launcher's runtime dependencies and MoRI, which release 7.2's `sglang-di` image
+lists. What goes in comes from `compat/rocm.yaml` (release 7.2, framework
+`sglang_disagg`, image `sglang-di`); how it works is in [images.md](images.md). The Dockerfile's default
+is release 7.2; a build by hand passes `IMAGE=sglang-di` and the base: release 7.2 ships one SGLang image per GPU, passed as `BASE_DOCKER_GFX942` and
 `BASE_DOCKER_GFX950` (the cards pass both).
 
 `MAD_SYSTEM_GPU_ARCHITECTURE` is required (madengine passes it). It picks the base:
@@ -81,14 +80,14 @@ From the MAD root:
 
 ```bash
 # MI300X (gfx942): sglang 0.5.12, MoRI built at 158c7e83
-docker build -f docker/sglang.ubuntu.amd.Dockerfile -t sglang_disagg_pd_image \
-  --build-arg TARGET=sglang-di --build-arg ROCM=7.2 --build-arg IMAGE=sglang-di \
+docker build -f docker/sglang_disagg.ubuntu.amd.Dockerfile -t sglang_disagg_pd_image \
+  --build-arg ROCM=7.2 --build-arg IMAGE=sglang-di \
   --build-arg BASE_DOCKER_GFX942=<release 7.2's SGLang base for gfx942, from compat/rocm.yaml> \
   --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
 
 # MI355X (gfx950): sglang 0.5.20 with its own MoRI
-docker build -f docker/sglang.ubuntu.amd.Dockerfile -t sglang_disagg_pd_image \
-  --build-arg TARGET=sglang-di --build-arg ROCM=7.2 --build-arg IMAGE=sglang-di \
+docker build -f docker/sglang_disagg.ubuntu.amd.Dockerfile -t sglang_disagg_pd_image \
+  --build-arg ROCM=7.2 --build-arg IMAGE=sglang-di \
   --build-arg BASE_DOCKER_GFX950=<release 7.2's SGLang base for gfx950, from compat/rocm.yaml> \
   --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx950 .
 ```
@@ -98,11 +97,9 @@ docker build -f docker/sglang.ubuntu.amd.Dockerfile -t sglang_disagg_pd_image \
 | Arg | Default | Description |
 |---|---|---|
 | `MAD_SYSTEM_GPU_ARCHITECTURE` | none, required | Selects the base and the GPU (table above). |
-| `TARGET` | `sglang` | `sglang` (single node) or `sglang-di` (what the cards build). |
-| `ROCM` | `10.0` | `7.2` for these cards: the release whose SGLang bases and `sglang-di` image they use. |
+| `ROCM` | `7.2` | `7.2` for these cards: the release whose SGLang bases and `sglang-di` image they use. |
 | `IMAGE` | empty | `sglang-di`: the named image with the router, py-spy, flask, pyyaml and MoRI. |
-| `BASE_DOCKER_GFX942`, `BASE_DOCKER_GFX950` | `BASE_DOCKER` (release 10.0's SGLang image) | Release 7.2's SGLang base for each GPU; `MAD_SYSTEM_GPU_ARCHITECTURE` picks one. `rocm.py check` holds them to `compat/rocm.yaml`. |
-| `MODEL` | empty | A recipe in `scripts/sglang_disagg/models.yaml` whose `image:` block changes the image. |
+| `BASE_DOCKER_GFX942`, `BASE_DOCKER_GFX950` | release 7.2's SGLang base for each GPU | Release 7.2's SGLang base for each GPU; `MAD_SYSTEM_GPU_ARCHITECTURE` picks one. `rocm.py check` holds them to `compat/rocm.yaml`. |
 | `SGLANG_ROUTER`, `PY_SPY`, `FLASK`, `PYYAML`, `MORI` | the `sglang-di` image's | Override one component: a build key from `compat/rocm.yaml`, a wheel URL, `git+<repo>@<commit>`, a pip requirement, or `none`. |
 
 For example, `--build-arg MORI=none` skips MoRI (for Mooncake KV transfer only), and
@@ -465,8 +462,8 @@ caught at once, not after `ROUTER_READY_TIMEOUT_SECONDS`.
 ## Model cards
 
 [`models.json`](../scripts/sglang_disagg/models.json) has one card per backend, mode and model.
-Every card builds `docker/sglang.ubuntu.amd.Dockerfile` target `sglang-di`, release 7.2's
-`sglang-di` image (`"dockerfile": "../../docker/sglang"`, `ROCM=7.2`, `IMAGE=sglang-di`, and both
+Every card builds `docker/sglang_disagg.ubuntu.amd.Dockerfile`, release 7.2's
+`sglang-di` image (`"dockerfile": "../../docker/sglang_disagg"`, `ROCM=7.2`, `IMAGE=sglang-di`, and both
 per-GPU bases), launcher `run_xPyD_models.slurm`,
 `distributed.launcher: slurm_multi` with `nnodes: 2`, `slurm: {nodes: 2, gpus_per_node: 8, time: 24:00:00}`,
 `args: "-N 2 -n 2"`, and `env_vars` with `xP=1`, `yD=1`.

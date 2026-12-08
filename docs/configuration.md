@@ -57,9 +57,9 @@ Example, from [`scripts/vllm_dissag/models.json`](../scripts/vllm_dissag/models.
 ```json
 {
   "name": "pyt_vllm_disagg_mori_kimi-k3",
-  "dockerfile": "../../docker/vllm",
+  "dockerfile": "../../docker/vllm_disagg",
   "dockercontext": ".",
-  "docker_build_arg": { "TARGET": "vllm-di", "ROCM": "7.2", "IMAGE": "kimi-k3",
+  "docker_build_arg": { "ROCM": "7.2", "IMAGE": "kimi-k3",
                         "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70..." },
   "scripts": "run_xPyD_models.slurm",
   "multiple_results": "perf_Kimi-K3.csv",
@@ -93,7 +93,7 @@ Example, from [`scripts/vllm_dissag/models.json`](../scripts/vllm_dissag/models.
 | `distributed` | `launcher` (`slurm_multi` for every multinode card here) and `nnodes`. `slurm_multi` means the card's own script manages its per-node containers. | madengine |
 | `args` | Arguments. madengine passes them to the launcher script, not to `sbatch`. See the note below. | madengine; you |
 | `skip_gpu_arch` | GPU architectures the card must not run on. madengine enforces it before submission. | madengine |
-| `docker_build_arg` | Build arguments for this card's image: `TARGET` (`vllm-di`, `sglang-di`), `ROCM`, `IMAGE` (the named image the model's recipe names), and the base (`BASE_DOCKER`, or `BASE_DOCKER_GFX942` / `BASE_DOCKER_GFX950` for SGLang); `MODEL` only when the model's recipe carries an `image:` block of its own. The additional context overrides the card for the same key. See [images.md](images.md). | madengine build |
+| `docker_build_arg` | Build arguments for this card's image: `ROCM`, `IMAGE` (the named image the model's recipe names), and the base (`BASE_DOCKER`, or `BASE_DOCKER_GFX942` / `BASE_DOCKER_GFX950` for SGLang). The additional context overrides the card for the same key. See [images.md](images.md). | madengine build |
 | `timeout` | madengine's per-model timeout in seconds. `0` or `-1` means no timeout. | madengine |
 | `multiple_results` | The CSV name the launcher publishes for madengine. | madengine |
 
@@ -683,8 +683,8 @@ Where each of these values comes from when you do not pass it is in the
 ## 8. `MAD_SYSTEM_GPU_ARCHITECTURE` for images built per GPU
 
 Some Dockerfiles compile for exactly one GPU and have no default. The framework Dockerfiles,
-[`docker/vllm.ubuntu.amd.Dockerfile`](../docker/vllm.ubuntu.amd.Dockerfile) and
-[`docker/sglang.ubuntu.amd.Dockerfile`](../docker/sglang.ubuntu.amd.Dockerfile), declare
+[`docker/vllm_disagg.ubuntu.amd.Dockerfile`](../docker/vllm_disagg.ubuntu.amd.Dockerfile) and
+[`docker/sglang_disagg.ubuntu.amd.Dockerfile`](../docker/sglang_disagg.ubuntu.amd.Dockerfile), declare
 `ARG MAD_SYSTEM_GPU_ARCHITECTURE` with no default, and the build stops without it. In the vLLM
 image MoRI's JIT target, the vLLM compile, rocSHMEM and DeepEP follow it; the SGLang image picks
 its base by it. An image built for the wrong arch fails at run time, so the build refuses to guess.
@@ -706,8 +706,8 @@ madengine build --tags pyt_vllm_disagg_mori_kimi-k3 --registry <your-registry> \
 - By hand:
 
 ```bash
-docker build -f docker/vllm.ubuntu.amd.Dockerfile -t <registry>/vllm-kimi-k3:gfx942 \
-  --build-arg TARGET=vllm-di --build-arg ROCM=7.2 --build-arg IMAGE=kimi-k3 \
+docker build -f docker/vllm_disagg.ubuntu.amd.Dockerfile -t <registry>/vllm-kimi-k3:gfx942 \
+  --build-arg ROCM=7.2 --build-arg IMAGE=kimi-k3 \
   --build-arg BASE_DOCKER=<release 7.2's vLLM base, from compat/rocm.yaml> \
   --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
 ```

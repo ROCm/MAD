@@ -1,10 +1,9 @@
 [
     {
         "name": "pyt_vllm_disagg_nixl_deepseek-v3",
-        "dockerfile": "../../docker/vllm",
+        "dockerfile": "../../docker/vllm_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "vllm-di",
             "ROCM": "7.2",
             "IMAGE": "wide-ep",
             "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
@@ -49,10 +48,9 @@
     },
     {
         "name": "pyt_vllm_disagg_nixl_deepseek-r1",
-        "dockerfile": "../../docker/vllm",
+        "dockerfile": "../../docker/vllm_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "vllm-di",
             "ROCM": "7.2",
             "IMAGE": "wide-ep",
             "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
@@ -97,10 +95,9 @@
     },
     {
         "name": "pyt_vllm_disagg_nixl_deepseek-v3-5layer",
-        "dockerfile": "../../docker/vllm",
+        "dockerfile": "../../docker/vllm_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "vllm-di",
             "ROCM": "7.2",
             "IMAGE": "wide-ep",
             "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
@@ -145,10 +142,9 @@
     },
     {
         "name": "pyt_vllm_disagg_nixl_llama-3.1-405b-fp8",
-        "dockerfile": "../../docker/vllm",
+        "dockerfile": "../../docker/vllm_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "vllm-di",
             "ROCM": "7.2",
             "IMAGE": "wide-ep",
             "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
@@ -191,10 +187,9 @@
     },
     {
         "name": "pyt_vllm_disagg_nixl_llama-3.3-70b-fp8",
-        "dockerfile": "../../docker/vllm",
+        "dockerfile": "../../docker/vllm_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "vllm-di",
             "ROCM": "7.2",
             "IMAGE": "wide-ep",
             "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
@@ -237,10 +232,9 @@
     },
     {
         "name": "pyt_vllm_disagg_nixl_gpt-oss-120b",
-        "dockerfile": "../../docker/vllm",
+        "dockerfile": "../../docker/vllm_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "vllm-di",
             "ROCM": "7.2",
             "IMAGE": "wide-ep",
             "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
@@ -283,10 +277,9 @@
     },
     {
         "name": "pyt_vllm_disagg_mori_deepseek-v3",
-        "dockerfile": "../../docker/vllm",
+        "dockerfile": "../../docker/vllm_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "vllm-di",
             "ROCM": "7.2",
             "IMAGE": "wide-ep",
             "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
@@ -330,10 +323,9 @@
     },
     {
         "name": "pyt_vllm_disagg_mori_tp_deepseek-v3",
-        "dockerfile": "../../docker/vllm",
+        "dockerfile": "../../docker/vllm_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "vllm-di",
             "ROCM": "7.2",
             "IMAGE": "wide-ep",
             "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
@@ -377,10 +369,9 @@
     },
     {
         "name": "pyt_vllm_disagg_mori_deepseek-r1",
-        "dockerfile": "../../docker/vllm",
+        "dockerfile": "../../docker/vllm_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "vllm-di",
             "ROCM": "7.2",
             "IMAGE": "wide-ep",
             "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
@@ -424,10 +415,9 @@
     },
     {
         "name": "pyt_vllm_disagg_mori_deepseek-v3-5layer",
-        "dockerfile": "../../docker/vllm",
+        "dockerfile": "../../docker/vllm_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "vllm-di",
             "ROCM": "7.2",
             "IMAGE": "wide-ep",
             "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
@@ -471,10 +461,9 @@
     },
     {
         "name": "pyt_vllm_disagg_mori_glm-5.1-fp8",
-        "dockerfile": "../../docker/vllm",
+        "dockerfile": "../../docker/vllm_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "vllm-di",
             "ROCM": "7.2",
             "IMAGE": "glm-5.1",
             "BASE_DOCKER": "rocm/vllm-dev:ci_base-dedbf6be8b1afa17a6220473b9c8c98242ac1c03@sha256:c513ec5e374842bc85b6757dac120385303cad7cbf1882907eb26f2d33b66d56"
@@ -519,10 +508,9 @@
     },
     {
         "name": "pyt_vllm_disagg_mori_glm-5.1-fp8_niah",
-        "dockerfile": "../../docker/vllm",
+        "dockerfile": "../../docker/vllm_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "vllm-di",
             "ROCM": "7.2",
             "IMAGE": "glm-5.1",
             "BASE_DOCKER": "rocm/vllm-dev:ci_base-dedbf6be8b1afa17a6220473b9c8c98242ac1c03@sha256:c513ec5e374842bc85b6757dac120385303cad7cbf1882907eb26f2d33b66d56"
@@ -568,10 +556,9 @@
     },
     {
         "name": "pyt_vllm_disagg_deepep_deepseek-v3",
-        "dockerfile": "../../docker/vllm",
+        "dockerfile": "../../docker/vllm_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "vllm-di",
             "ROCM": "7.2",
             "IMAGE": "wide-ep",
             "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
@@ -615,10 +602,9 @@
     },
     {
         "name": "pyt_vllm_disagg_deepep_deepseek-r1",
-        "dockerfile": "../../docker/vllm",
+        "dockerfile": "../../docker/vllm_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "vllm-di",
             "ROCM": "7.2",
             "IMAGE": "wide-ep",
             "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
@@ -662,10 +648,9 @@
     },
     {
         "name": "pyt_vllm_disagg_deepep_deepseek-v3-5layer",
-        "dockerfile": "../../docker/vllm",
+        "dockerfile": "../../docker/vllm_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "vllm-di",
             "ROCM": "7.2",
             "IMAGE": "wide-ep",
             "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
@@ -709,10 +694,9 @@
     },
     {
         "name": "pyt_vllm_disagg_mori_agentic_deepseek-v3",
-        "dockerfile": "../../docker/vllm",
+        "dockerfile": "../../docker/vllm_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "vllm-di",
             "ROCM": "7.2",
             "IMAGE": "wide-ep",
             "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
@@ -758,10 +742,9 @@
     },
     {
         "name": "pyt_vllm_disagg_mori_agentic_deepseek-v3-5layer",
-        "dockerfile": "../../docker/vllm",
+        "dockerfile": "../../docker/vllm_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "vllm-di",
             "ROCM": "7.2",
             "IMAGE": "wide-ep",
             "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
@@ -808,10 +791,9 @@
     {
         "name": "pyt_vllm_disagg_mori_kimi-k3",
         "url": "",
-        "dockerfile": "../../docker/vllm",
+        "dockerfile": "../../docker/vllm_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "vllm-di",
             "ROCM": "7.2",
             "IMAGE": "kimi-k3",
             "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
@@ -857,10 +839,9 @@
     {
         "name": "pyt_vllm_disagg_mori_kimi-k3-mxfp4",
         "url": "",
-        "dockerfile": "../../docker/vllm",
+        "dockerfile": "../../docker/vllm_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "vllm-di",
             "ROCM": "7.2",
             "IMAGE": "kimi-k3",
             "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
@@ -906,10 +887,9 @@
     {
         "name": "pyt_vllm_disagg_mori_kimi-k3-mxfp4_mi355x",
         "url": "",
-        "dockerfile": "../../docker/vllm",
+        "dockerfile": "../../docker/vllm_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "vllm-di",
             "ROCM": "7.2",
             "IMAGE": "kimi-k3",
             "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
