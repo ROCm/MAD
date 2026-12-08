@@ -63,7 +63,7 @@ RUN if command -v "python${PYTHON_VERSION}" >/dev/null 2>&1; then echo "Python $
     apt-get update -y; \
     apt-get install -y "python${PYTHON_VERSION}" "python${PYTHON_VERSION}-dev" "python${PYTHON_VERSION}-venv" python-is-python3; \
     update-alternatives --install /usr/bin/python3 python3 "/usr/bin/python${PYTHON_VERSION}" 1; \
-    curl -sS https://bootstrap.pypa.io/get-pip.py | "python${PYTHON_VERSION}"
+    curl -sS https://bootstrap.pypa.io/get-pip.py | PIP_CONSTRAINT= "python${PYTHON_VERSION}"
 
 # Where the ROCm SDK wheels put ROCm, when the base sets none (a base with its own ROCm keeps its own).
 ENV ROCM_PATH=${ROCM_PATH:-/usr/local/lib/python3.12/dist-packages/_rocm_sdk_devel} \
@@ -76,7 +76,7 @@ ENV ROCM_PATH=${ROCM_PATH:-/usr/local/lib/python3.12/dist-packages/_rocm_sdk_dev
 # (compat/rocm.yaml `verified`). The selected wheels' versions also constrain every later install.
 COPY compat/rocm.yaml /opt/mad/compat/rocm.yaml
 COPY scripts/common/rocm/rocm.py /opt/mad/rocm.py
-RUN python3 -c 'import yaml' 2>/dev/null || pip install -q --no-cache-dir --target /tmp/pyyaml pyyaml; \
+RUN python3 -c 'import yaml' 2>/dev/null || PIP_CONSTRAINT= pip install -q --no-cache-dir --target /tmp/pyyaml pyyaml; \
     PYTHONPATH=/tmp/pyyaml python3 /opt/mad/rocm.py resolve --framework vllm \
       --matrix /opt/mad/compat/rocm.yaml --out /opt/mad \
       --rocm "$ROCM" --gfx "$MAD_SYSTEM_GPU_ARCHITECTURE" --image "$IMAGE" --base "$BASE_DOCKER" \
