@@ -1,0 +1,99 @@
+# Compatibility: per ROCm release, what MAD's framework images are built from.
+#
+# MAD's framework Dockerfiles (docker/vllm.ubuntu.amd.Dockerfile, docker/sglang.ubuntu.amd.Dockerfile;
+# docs/images.md) spell out how each component installs and take what to install from here: a
+# release says, per framework, the base image and the build of each component it uses by default; a
+# model's recipe (models.yaml, `image:`) overrides what it needs; a build argument overrides anything.
+# A build is values only: a source (repo and commit), a url (a wheel), or a requirement (pip); its
+# commands are in the Dockerfile.
+#
+# A component build is keyed "<version or commit>@<origin>". A build from a fork says in its note why,
+# the upstream PR, and what retires it. MAD holds no patch files.
+#
+# The format, every key scripts/common/rocm/rocm.py reads (the examples are of the kind the
+# disaggregated-serving images use):
+#
+#   releases:
+#     "<rocm>":
+#       frameworks:
+#         <framework>:                          # vllm, sglang: a framework Dockerfile
+#           base: <image>@sha256:<digest>       # one base (a different base is a different image)
+#           components:                         # the build of each component; a component left out
+#             mori: e31d426a@di                 #   keeps what the base ships
+#             amd-aiter: 0.1.16.post3@aiter-release
+#           pip_constraints: ["triton==3.7.0+amd.rocm7.2.0.git89002410"]   # pins for every pip install
+#           build_env: {NVCC_THREADS: "8"}      # environment of the build steps
+#           checks: ["python3 -c 'import mori'"]                            # the finished image must pass
+#           gfx950:                             # what this release builds differently on one GPU:
+#             components: {vllm: 862bfd8c@k3}   #   components, pip_constraints, build_env, checks
+#
+#   components:
+#     <component>:
+#       <version or commit>@<origin>:
+#         source: {repo: https://github.com/ROCm/mori.git, commit: <full sha>}   # built by its step
+#         url: https://.../amd_aiter-0.1.16.post3...whl                         # or a wheel (or archive)
+#         requirement: flydsl==0.2.4                                            # or a pip requirement
+#         env: {RUST_TOOLCHAIN: "1.95"}       # values its step reads besides those (ROUTER_RUST_TOOLCHAIN)
+#         gpu_arch: [gfx942]                  # only on these GPUs; elsewhere the base's stays
+#         note: "why; the upstream PR; what retires it"
+#
+#   verified:                                 # one entry per combination a run proved, with its evidence
+#     - {rocm: "<rocm>", framework: <framework>, target: <target>, gfx: <gpu, or leave out for any>,
+#        model: <recipe, when its image: block is used>, base: <the base it ran on; a new base is
+#        not verified until a run on it passes>, evidence: "<the run>"}
+#
+# A model's recipe (scripts/<dir>/models.yaml) overrides what it needs with the same keys:
+#
+#   <Model>:
+#     image:
+#       base: <image>@sha256:<digest>         # its own base (the card passes it as BASE_DOCKER too)
+#       components: {vllm: 862bfd8c@k3, ucx: null}    # another build; null leaves one out
+#       pip_constraints: [...]                # these three add to the release's
+#       build_env: {...}
+#       checks: [...]
+
+releases:
+  "10.0":
+    # What MAD's framework Dockerfiles build on this release by default: the base image (pinned by
+    # digest), and the build of each component. A model's recipe
+    # (models.yaml `image:`) overrides what it needs; a component missing here stays as the base ships it.
+    frameworks:
+      vllm:
+        # The vLLM release image, as it ships (the pyt_vllm cards).
+        base: vllm/vllm-openai-rocm:v0.33.0@sha256:4fcd39b758b660c4e9c345c021e2ea8f0ccdb31e3c32507d676cc3005ae83fba
+      sglang:
+        # The SGLang release image (the pyt_sglang cards), with what the benchmark scripts need.
+        base: lmsysorg/sglang:v0.5.22-rocm10-mi35x@sha256:1438dd8b9000adaefb5828edb1cc5713992815d4296f4ad1a1e98dee4e9c7e5f
+        components:
+          typer: min-0.17.0@pypi
+          pytorch-fid: latest@pypi
+          pillow: latest@pypi
+
+components:
+  typer:
+    min-0.17.0@pypi:
+      requirement: typer>=0.17.0
+      note: the SGLang CLI needs typer 0.17 or newer
+  pytorch-fid:
+    latest@pypi:
+      requirement: pytorch-fid
+      note: image-generation benchmarks (FID); unpinned, as the pyt_sglang image installs it
+  pillow:
+    latest@pypi:
+      requirement: pillow
+      note: image-generation benchmarks; unpinned, as the pyt_sglang image installs it
+
+# Verified: the combinations a run has shown to work, with the evidence. A build of anything else
+# prints that it is not verified, and builds. Add an entry when a run passes; never edit one. An
+# entry without `gfx` covers every GPU the cards run on; its `base` is the image the run used, so a
+# new base (the weekly vLLM bump) builds NOT VERIFIED until a run on it is added.
+verified:
+  - {rocm: "10.0", framework: vllm, target: vllm,
+     base: "vllm/vllm-openai-rocm:v0.33.0@sha256:4fcd39b758b660c4e9c345c021e2ea8f0ccdb31e3c32507d676cc3005ae83fba",
+     evidence: "the pyt_vllm cards' image (docker/pyt_vllm, vllm/vllm-openai-rocm:v0.33.0)"}
+  - {rocm: "10.0", framework: sglang, target: sglang,
+     base: "lmsysorg/sglang:v0.5.22-rocm10-mi35x@sha256:1438dd8b9000adaefb5828edb1cc5713992815d4296f4ad1a1e98dee4e9c7e5f",
+     evidence: "the pyt_sglang cards' image (docker/pyt_sglang, lmsysorg/sglang:v0.5.22-rocm10-mi35x)"}
+  - {rocm: "10.0", framework: sglang, target: sglang, model: Muse-Spark-Open-816B-A42B, gfx: gfx950,
+     base: "lmsysorg/sglang-rocm:muse-spark-open@sha256:72065dfc0b87818ab415f96c0fc08848233d25f22b002ac8f28c33fad6ec82a4",
+     evidence: "the pyt_sglang_muse-spark card's image (docker/pyt_sglang_muse-spark)"}
