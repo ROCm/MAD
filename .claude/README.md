@@ -134,8 +134,9 @@ ask how to run the model before the first job.
 `.claude/skills/` holds the real files; `.agents/skills/*` are symlinks back
 to them, so there's a single source of truth: edit the files under
 `.claude/skills/` and every tool picks up the change. The Numeric Doctor skills
-are the one exception: their real files are in `tools/numeric-doctor/skills/`,
-and `.claude/skills/` links to them. Don't add
+are the one exception: their real files are in `tools/numeric-doctor/skills/`
+(folders `debug-numeric` and `validate-examples`), and `.claude/skills/` links to them
+under the `mad-` names. Don't add
 `.cursor/skills/` — Cursor already reads `.claude/skills/`.
 
 When writing or editing a skill, keep it tool-neutral:

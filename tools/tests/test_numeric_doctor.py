@@ -763,6 +763,15 @@ class DocsTest(unittest.TestCase):
                 self.assertNotRegex(text, rf"(?<![\w/.-])[/$]{old}\b", f"{doc.relative_to(REPO)}: /{old}")
         self.assertIn("`/mad-debug-numeric <script>`", (REPO / ".claude" / "README.md").read_text())
         self.assertIn("`/mad-debug-numeric <script>`", (ND / "README.md").read_text())
+        self.assertIn("`/mad-debug-numeric <script>`", (REPO / "AGENTS.md").read_text())
+
+    def test_docs_say_why_the_folders_and_the_skill_names_differ(self) -> None:
+        # a later upstream sync must keep the two `name:` lines and the folder names apart
+        dev = (ND / "README.md").read_text().split("## Development", 1)[1]
+        for needle in ("mad-debug-numeric", "mad-validate-examples", "`name:`", "PACKAGE_SKILLS"):
+            self.assertIn(needle, dev, needle)
+        for doc in (REPO / "AGENTS.md", REPO / ".claude" / "README.md"):
+            self.assertIn("skills/debug-numeric", doc.read_text(), doc.name)
 
     def test_agents_md_lists_the_skills(self) -> None:
         text = (REPO / "AGENTS.md").read_text()

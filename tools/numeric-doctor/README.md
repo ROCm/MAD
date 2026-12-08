@@ -173,6 +173,14 @@ answers on the expected cards. Tests that need PyTorch, and for some a GPU, run 
 image on one GPU, for example `python3 tests/scaled_mm_bound/test_bound.py` from this directory
 (each test's header says what it needs).
 
+The two skills carry different names in two places. The folders `skills/debug-numeric` and
+`skills/validate-examples` keep the names the standalone package uses, so a sync from it stays a plain
+copy. A MAD checkout exposes them as `mad-debug-numeric` and `mad-validate-examples`: the links in
+`.claude/skills/` and `.agents/skills/`, and the `name:` line of each `SKILL.md`, which
+`skill_validator.py` requires to equal the link name. After a sync, put those two `name:` lines
+(and the `/mad-debug-numeric` mention in the debug skill) back. In the tests, `PACKAGE_SKILLS` holds
+the folder names and `SKILLS` the exposed ones.
+
 Keep this directory public-clean: no personal paths, cluster or partition names, job ids or
 internal links. `tools/tests/test_numeric_doctor.py` checks for them; set
 `NUMERIC_DOCTOR_DENYLIST` to a file of extra terms (one per line) to check terms that cannot be
