@@ -21,8 +21,13 @@ import tempfile
 
 import recipes
 
-VLLM_DIR = os.path.join("scripts", "vllm")
-RECIPE_RUNNER = "run_vllm.py"
+# Registries whose runner has a --recipe mode: the directory it lives in and the runner's name.
+RECIPE_RUNNERS = {
+    "vllm": (os.path.join("scripts", "vllm"), "run_vllm.py"),
+    "atom_vllm": (os.path.join("scripts", "atom_vllm"), "run_vllm.py"),
+    "atom": (os.path.join("scripts", "atom"), "run_atom.py"),
+    "sglang": (os.path.join("scripts", "sglang"), "run_sglang.py"),
+}
 # madengine's console script, run through the interpreter that is running the dashboard.
 MADENGINE_ENTRY = "from madengine.cli.app import cli_main; cli_main()"
 TIMEOUT_SECONDS = 600
@@ -70,23 +75,25 @@ def single_node(row):
     return row["run"]["launcher"] != "slurm_multi" and row["deployment"]["scheduler"] != "slurm"
 
 
-def _has_recipe_mode(repo_root):
+def _has_recipe_mode(repo_root, registry="vllm"):
     """Whether the MAD tree's run_vllm.py has --recipe; older trees do not, and the site may
     describe one of them."""
     try:
-        with open(os.path.join(repo_root, VLLM_DIR, RECIPE_RUNNER)) as f:
+        directory, runner = RECIPE_RUNNERS[registry]
+        with open(os.path.join(repo_root, directory, runner)) as f:
             return "--recipe" in f.read()
     except OSError:
         return False
 
 
 def serving_mode(row, repo_root):
-    """Cards whose server and benchmark commands recipe mode can write (vLLM only so far)."""
+    """Cards whose server and benchmark commands recipe mode can write (vLLM, ATOM-vLLM, ATOM, SGLang)."""
     card = parse_card_args(row["run"]["args"])
+    registry = row["registry"]
     return (
-        row["registry"] == "vllm"
-        and row["run"]["scripts"] == "scripts/vllm/run.sh"
-        and _has_recipe_mode(repo_root)
+        registry in RECIPE_RUNNERS
+        and row["run"]["scripts"] == f"scripts/{registry}/run.sh"
+        and _has_recipe_mode(repo_root, registry)
         and "model_repo" in card
         and "config" in card
         and infer_benchmark(row["name"]) is not None
@@ -137,6 +144,9 @@ def format_command(command):
     """One option group per line, like the vLLM docs: 'vllm serve m \\\n  --dtype auto \\\n  -tp 1'."""
     tokens = shlex.split(command)
     first = next((i for i, t in enumerate(tokens) if OPTION.match(t)), len(tokens))
+    # `python -m pkg.module` is the command, not an option of `python`.
+    if first >= 1 and tokens[first - 1].startswith("python") and tokens[first:first + 1] == ["-m"] and len(tokens) > first + 1:
+        first += 2
     head = " ".join(shlex.quote(t) for t in tokens[:first])
     return _lines(head, option_groups(tokens[first:]))
 
@@ -225,19 +235,20 @@ def _failure(result):
 
 
 def _serving_commands(row, isa, repo_root, warnings, run):
-    """`vllm serve` and the `vllm bench serve` commands that run against that one server."""
+    """The server command and the benchmark commands that run against that one server."""
     card = parse_card_args(row["run"]["args"])
+    directory, runner = RECIPE_RUNNERS[row["registry"]]
     argv = [
-        sys.executable, RECIPE_RUNNER,
+        sys.executable, runner,
         "--config", card["config"], "--model", card["model_repo"],
         "--benchmark", infer_benchmark(row["name"]),
     ]
     env = {**os.environ, "MAD_SYSTEM_GPU_ARCHITECTURE": isa}
     with tempfile.TemporaryDirectory() as tmp:
         out = os.path.join(tmp, "recipe.json")
-        result = run(argv + ["--recipe", out], cwd=os.path.join(repo_root, VLLM_DIR), env=env)
+        result = run(argv + ["--recipe", out], cwd=os.path.join(repo_root, directory), env=env)
         if result.returncode != 0:
-            warnings.append(f"{row['name']}: {RECIPE_RUNNER} --recipe failed for {isa}: {_failure(result)}")
+            warnings.append(f"{row['name']}: {runner} --recipe failed for {isa}: {_failure(result)}")
             return None
         with open(out) as f:
             entries = [e for e in json.load(f) if e.get("supported")]

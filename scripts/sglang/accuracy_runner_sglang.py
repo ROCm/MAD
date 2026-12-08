@@ -51,7 +51,10 @@ import shutil
 import subprocess
 import signal
 import time
-import psutil
+try:
+    import psutil
+except ImportError:  # only a real run needs it; run_sglang.py --recipe must work without it
+    psutil = None
 from typing import Dict, List, Any
 
 CLIP_SCORE_THRESHOLD = 0.25

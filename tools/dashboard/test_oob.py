@@ -236,8 +236,32 @@ class TestServingMode:
     def test_a_vllm_card_with_a_recipe_mode(self, mad_tree):
         assert oob.serving_mode(make_row(), str(mad_tree))
 
+    def atom_vllm_row(self, tree):
+        (tree / "scripts" / "atom_vllm").mkdir()
+        (tree / "scripts" / "atom_vllm" / "run_vllm.py").write_text("# --recipe\n")
+        row = make_row(name="atom_vllm/pyt_atom_vllm_x", registry="atom_vllm")
+        row["run"]["scripts"] = "scripts/atom_vllm/run.sh"
+        return row
+
+    def test_an_atom_vllm_card_with_a_recipe_mode(self, mad_tree):
+        assert oob.serving_mode(self.atom_vllm_row(mad_tree), str(mad_tree))
+
+    def test_an_atom_vllm_card_needs_its_own_recipe_mode(self, mad_tree):
+        row = self.atom_vllm_row(mad_tree)
+        (mad_tree / "scripts" / "atom_vllm" / "run_vllm.py").write_text("print('old')\n")
+        assert not oob.serving_mode(row, str(mad_tree))
+
+    def test_a_sglang_card_runs_its_own_runner(self, mad_tree):
+        (mad_tree / "scripts" / "sglang").mkdir()
+        (mad_tree / "scripts" / "sglang" / "run_sglang.py").write_text("# --recipe\n")
+        row = make_row(name="sglang/pyt_sglang_x", registry="sglang")
+        row["run"]["scripts"] = "scripts/sglang/run.sh"
+        assert oob.serving_mode(row, str(mad_tree))
+        row["run"]["scripts"] = "scripts/sglang/run_kimi_k3.sh"  # a card with its own script has no recipe mode
+        assert not oob.serving_mode(row, str(mad_tree))
+
     def test_other_registries_have_no_serving_mode(self, mad_tree):
-        assert not oob.serving_mode(make_row(registry="sglang"), str(mad_tree))
+        assert not oob.serving_mode(make_row(registry="sglang_disagg"), str(mad_tree))
 
     def test_a_tree_without_recipe_mode_has_none(self, tmp_path):
         assert not oob.serving_mode(make_row(), str(tmp_path))
@@ -529,3 +553,12 @@ class TestForProduct:
     def test_options_without_a_gpu_name_come_back_as_they_were(self):
         options = ["--network host", "--env MAD_GUEST_OS=UBUNTU"]
         assert oob.for_product(options, "MI355X") == options
+
+
+class TestFormatCommand:
+    def test_a_python_module_stays_on_the_first_line(self):
+        out = oob.format_command("A=1 python -m atom.entrypoints.openai_server --model m -tp 8")
+        assert out == "A=1 python -m atom.entrypoints.openai_server \\\n  --model m \\\n  -tp 8"
+
+    def test_a_plain_command_is_unchanged(self):
+        assert oob.format_command("vllm serve m --dtype auto") == "vllm serve m \\\n  --dtype auto"

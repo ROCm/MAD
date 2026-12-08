@@ -304,3 +304,21 @@ class TestGpuNameInTheContainer:
         row["oob"]["gfx950"]["run_options"].append(f"--env {self.NAME}=MI350X")
         recipes.oob_steps(row, "MI355X", "main", "ROCm/MAD")
         assert f"--env {self.NAME}=MI350X" in row["oob"]["gfx950"]["run_options"]
+
+
+class TestServerReadyHint:
+    def note(self, registry):
+        row = vllm_row()
+        row["registry"] = registry
+        steps = recipes.oob_steps(row, "MI300X", "main", "ROCm/MAD")
+        return {s["title"]: s for s in steps}["Start the model server"]["note"]
+
+    def test_sglang_is_ready_when_health_answers(self):
+        assert "http://localhost:8000/health" in self.note("sglang")
+
+    def test_atom_is_ready_when_the_models_endpoint_answers(self):
+        assert "http://localhost:8000/v1/models" in self.note("atom")
+        assert "http://localhost:8000/v1/models" in self.note("atom_vllm")
+
+    def test_vllm_keeps_its_log_line(self):
+        assert "Application startup complete" in self.note("vllm")
