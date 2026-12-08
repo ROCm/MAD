@@ -49,7 +49,9 @@
 #             a name is looked up in $ND_PROFILE_DIR (default ~/.config/numeric-doctor/profiles),
 #             then in scripts/env/profiles;
 #             use it as ND_ENV for every later command of the investigation
-#   nd info                the resolved layers, image and paths
+#   nd info                the resolved layers, image and paths; GPU_IDS (profile or env: the GPUs this run may use,
+#                          as runtime indexes or PCI addresses such as 0000:05:00.0) and a table of this node's
+#                          runtime index -> PCI address. The runtime's order is not rocm-smi / amd-smi's.
 set -uo pipefail
 ND_SELF=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck disable=SC1091
@@ -94,7 +96,18 @@ case $sub in
       podman) echo "PODMAN_ARGS=${PODMAN_ARGS:-}" ;;
     esac
     echo "EXTRA_ENV=${EXTRA_ENV:-} EXTRA_MOUNTS=${EXTRA_MOUNTS:-}"
-    [ -n "${GPU_IDS:-}" ] && echo "GPU_IDS=$GPU_IDS ($(nd_gpu_ids_count) devices)"
+    rocr=
+    if [ -n "${GPU_IDS:-}" ]; then
+      rocr=$(nd_gpu_ids_resolved) || exit 2
+      echo "GPU_IDS=$GPU_IDS ($(nd_gpu_ids_count) devices)$([ "$rocr" != "$GPU_IDS" ] && echo " -> ROCR_VISIBLE_DEVICES=$rocr")"
+    fi
+    gpumap=$(nd_gpu_map)
+    if [ -n "$gpumap" ]; then
+      echo "GPUs of this node: ROCR/HIP index (what GPU_IDS and torch count) and PCI address -- amd-smi and rocm-smi number by PCI address, so their GPU <n> can be another index:"
+      while read -r i a; do
+        printf '  %s  %s%s\n' "$i" "$a" "$([[ ",$rocr," == *",$i,"* ]] && echo "  *")"
+      done <<<"$gpumap"
+    fi
     echo "repo: host=$ND_REPO_HOST runtime=$(rt_path "$ND_REPO_HOST")"
     [ -n "${ND_ART_HOST:-}" ] && echo "art:  host=$ND_ART_HOST runtime=$(rt_path "$ND_ART_HOST")"
     ;;

@@ -128,6 +128,88 @@ class GpuSubsetTest(unittest.TestCase):
         self.assertIn("HIP_VISIBLE_DEVICES=0", out.stdout, out.stderr)
 
 
+class GpuMapTest(unittest.TestCase):
+    """GPU_IDS counts in the runtime's (ROCR/HIP) order, which is not the PCI order rocm-smi and
+    amd-smi number by (2026-12-08, MI350X host: ROCR 0 is the card amd-smi calls GPU 3). nd info
+    prints the two side by side, and GPU_IDS also takes PCI addresses, so the card to leave out
+    is named the way amd-smi shows it. A fake KFD topology stands in for /sys/class/kfd."""
+
+    BUSES = (0x75, 0x05, 0xe5, 0x15)        # KFD node order = ROCR index 0..3
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        nodes = Path(tmp.name, "nodes")
+        nodes.mkdir()
+        (nodes / "0").mkdir()
+        (nodes / "0" / "properties").write_text("simd_count 0\ngfx_target_version 0\ndomain 0\nlocation_id 0\n")
+        for i, bus in enumerate(self.BUSES, start=1):
+            (nodes / str(i)).mkdir()
+            (nodes / str(i) / "properties").write_text(
+                f"simd_count 304\ngfx_target_version 90500\ndomain 0\nlocation_id {bus << 8}\n")
+        self.env = {**os.environ, "ND_KFD_NODES": str(nodes), "NGPUS": ""}
+        self.lib = ND / "scripts" / "env" / "lib.sh"
+        art = tempfile.mkdtemp()
+        subprocess.run(["bash", str(ND / "scripts" / "nd"), "profile", "local-docker", "--art", art],
+                       capture_output=True, text=True, check=True)
+        self.profile = f"{art}/env.sh"
+
+    def info(self, ids: str = "") -> subprocess.CompletedProcess:
+        with open(self.profile, "a") as f:
+            f.write("IMAGE=unused-by-these-tests\n")
+        env = {**self.env, "ND_ENV": self.profile, **({"GPU_IDS": ids} if ids else {})}
+        return subprocess.run(["bash", str(ND / "scripts" / "nd"), "info"], capture_output=True,
+                              text=True, env=env, check=False)
+
+    def run_env(self, ids: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["bash", "-c", f'source "{self.lib}"; GPU_IDS={ids}; nd_build_env t 0 >/dev/null; '
+                              'printf "%s\\n" "${ND_RUN_ENV[@]}"'], capture_output=True, text=True, env=self.env)
+
+    def test_info_lists_each_rocr_index_with_its_pci_address(self) -> None:
+        r = self.info()
+        flat = re.sub(r"[ \t]+", " ", r.stdout)
+        for idx, bus in enumerate(self.BUSES):
+            self.assertIn(f"\n {idx} 0000:{bus:02x}:00.0", flat, r.stdout + r.stderr)
+        self.assertIn("amd-smi", r.stdout, "the table must say its numbering is not amd-smi's")
+
+    def test_info_marks_the_selected_cards(self) -> None:
+        flat = re.sub(r"[ \t]+", " ", self.info("1,3").stdout)
+        self.assertRegex(flat, r"\n 1 0000:05:00\.0 \*")
+        self.assertRegex(flat, r"\n 0 0000:75:00\.0\n")
+
+    def test_a_pci_address_selects_that_card(self) -> None:
+        out = self.run_env("0000:05:00.0,0000:15:00.0")
+        self.assertIn("ROCR_VISIBLE_DEVICES=1,3", out.stdout, out.stderr)
+
+    def test_the_short_and_upper_case_spellings_work_and_mix_with_indexes(self) -> None:
+        out = self.run_env("75:00.0,2,0000:15:00.0")
+        self.assertIn("ROCR_VISIBLE_DEVICES=0,2,3", out.stdout, out.stderr)
+        out = self.run_env("0000:E5:00.0")
+        self.assertIn("ROCR_VISIBLE_DEVICES=2", out.stdout, out.stderr)
+
+    def test_info_shows_what_a_pci_selection_resolved_to(self) -> None:
+        r = self.info("0000:05:00.0,0000:15:00.0")
+        self.assertIn("GPU_IDS=0000:05:00.0,0000:15:00.0 (2 devices) -> ROCR_VISIBLE_DEVICES=1,3", r.stdout, r.stderr)
+
+    def test_an_address_that_is_not_a_gpu_of_this_node_is_refused(self) -> None:
+        out = self.run_env("0000:ff:00.0")
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("not a GPU of this node", out.stderr)
+
+    def test_the_numbering_caveat_is_documented_where_a_user_and_the_agent_look(self) -> None:
+        readme = (ND / "README.md").read_text()
+        env_md = (ND / "skills" / "debug-numeric" / "reference" / "env.md").read_text()
+        usage = subprocess.run(["bash", str(ND / "scripts" / "nd"), "help"], capture_output=True, text=True).stdout
+        for name, text in (("README.md", readme), ("env.md", env_md), ("nd help", usage)):
+            self.assertIn("GPU_IDS", text, name)
+            self.assertIn("amd-smi", text, name)
+        self.assertIn("PCI address", readme)
+
+    def test_plain_indexes_pass_through_untouched(self) -> None:
+        out = self.run_env("1,2,3")
+        self.assertIn("ROCR_VISIBLE_DEVICES=1,2,3", out.stdout, out.stderr)
+
+
 class NdWaitTest(unittest.TestCase):
     """nd submit --wait SEC and nd wait A B: the first wait rides the submit call, and several jobs share
     one wait call, so an agent does not re-read its whole context once per poll. Real jobs on the local

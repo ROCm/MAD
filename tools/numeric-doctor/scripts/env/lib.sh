@@ -151,7 +151,7 @@ nd_subst() {
 # of VAR=VALUE) from the defaults, the profile's EXTRA_ENV and the caller's --env list.
 #   nd_build_env <name> <gpus> [VAR=VALUE ...]
 nd_build_env() {
-  local name=$1 gpus=$2 kv pyp="" d extra_pp=""; shift 2
+  local name=$1 gpus=$2 kv pyp="" d extra_pp="" rocr; shift 2
   ND_REPO_RT=$(rt_path "$ND_REPO_HOST")
   ND_ART_RT=""; [ -n "${ND_ART_HOST:-}" ] && ND_ART_RT=$(rt_path "$ND_ART_HOST")
   for d in $ND_PYDIRS; do pyp=${pyp:+$pyp:}$ND_REPO_RT/$d; done
@@ -166,7 +166,10 @@ nd_build_env() {
   # that see SLURM_NTASKS & co. switch to Slurm-driven distributed init)
   [ -n "${SLURM_JOB_ID:-}" ] && ND_RUN_ENV+=("ND_JOB_ID=$SLURM_JOB_ID")
   [ "$gpus" != all ] && ND_RUN_ENV+=("HIP_VISIBLE_DEVICES=$gpus")
-  [ -n "${GPU_IDS:-}" ] && ND_RUN_ENV+=("ROCR_VISIBLE_DEVICES=$GPU_IDS")
+  if [ -n "${GPU_IDS:-}" ]; then
+    rocr=$(nd_gpu_ids_resolved) || exit 2          # the message came from the subshell
+    ND_RUN_ENV+=("ROCR_VISIBLE_DEVICES=$rocr")
+  fi
   # A multi-node run (nd_multinode: one `nd run` per node under srun): the node count, this
   # node's rank and the rendezvous host, for the command's torchrun --nnodes / --node_rank /
   # --master_addr.  The rank is this host's place in the launch's own host list (ND_NODE_HOSTS):
@@ -352,6 +355,34 @@ rt_hostpath() { printf '%s\n' "$1"; }
 # GPU_IDS (profile or env): the host's physical GPUs this run may use, e.g. 1,2,3,4,5,6,7 when
 # GPU 0 belongs to someone else. The runtime sees only those (ROCR_VISIBLE_DEVICES), so logical
 # ids 0..n-1 mean the listed devices in order, everywhere ("GPU 0" in a log is the first one).
+# The ids count in the runtime's (ROCR / HIP) order, which is the order of the GPU nodes in
+# /sys/class/kfd -- not the PCI order rocm-smi and amd-smi number by: on an MI350X host ROCR 0 was
+# the card amd-smi calls GPU 3 (2026-12-08).  So an entry may also be a PCI address, as
+# amd-smi list shows it (0000:05:00.0, or 05:00.0): it is replaced by its ROCR index.  `nd info`
+# prints the index -> address table.  ND_KFD_NODES points at another topology (the tests).
+nd_gpu_map() {      # one line per GPU node, in ROCR order: "<index> <domain:bus:dev.fn>"
+  local d=${ND_KFD_NODES:-/sys/class/kfd/kfd/topology/nodes} n=0 e p dom loc
+  for e in $(ls "$d" 2>/dev/null | sort -n); do
+    p=$d/$e/properties
+    grep -qE '^gfx_target_version [1-9]' "$p" 2>/dev/null || continue
+    dom=$(awk '$1 == "domain" {print $2}' "$p"); loc=$(awk '$1 == "location_id" {print $2}' "$p")
+    printf '%d %04x:%02x:%02x.%d\n' "$n" "${dom:-0}" $(( (${loc:-0} >> 8) & 255 )) $(( (${loc:-0} >> 3) & 31 )) $(( ${loc:-0} & 7 ))
+    n=$((n + 1))
+  done
+}
+nd_gpu_ids_resolved() {     # GPU_IDS with every PCI address replaced by its ROCR index
+  local t i out="" map; map=$(nd_gpu_map)
+  for t in $(echo "$GPU_IDS" | tr ',' ' '); do
+    if [[ $t == *:* ]]; then
+      t=${t,,}; [[ $t == ??:??.? ]] && t=0000:$t
+      i=$(awk -v a="$t" '$2 == a {print $1}' <<<"$map")
+      [ -n "$i" ] || nd_die "GPU_IDS: $t is not a GPU of this node (nd info lists them)"
+      t=$i
+    fi
+    out=${out:+$out,}$t
+  done
+  echo "$out"
+}
 nd_gpu_ids_count() { echo "$GPU_IDS" | tr ',' '\n' | grep -c .; }
 # GPUs on this node: GPU_IDS, else NGPUS, else Slurm's count, else /sys/class/kfd GPU nodes, else 8.
 nd_ngpus() {

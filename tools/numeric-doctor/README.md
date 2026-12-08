@@ -52,6 +52,22 @@ to run the model, and takes a default for everything else: root cause and fix on
 earlier investigations of the script used as priors, and an allocation it confirms only above 8
 node-hours or for a multi-node job. Say *ask me the options* to choose them.
 
+**Part of a shared host.** When some GPUs of the machine are in use by someone else, give the run
+only the others: set `GPU_IDS` in the profile (or `GPU_IDS=... nd profile ...`). The runtime then
+sees just those cards, and device 0 in every log is the first one listed. An entry is a runtime
+index or a PCI address as `amd-smi list` shows it:
+
+```
+GPU_IDS=0000:05:00.0,0000:15:00.0     # or 05:00.0,15:00.0, or runtime indexes such as 1,3
+```
+
+The runtime counts devices in its own (ROCR / HIP) order, which is **not** the numbering
+`rocm-smi` and `amd-smi` print: on one MI350X host, runtime device 0 was `amd-smi` GPU 3. So do
+not turn an `amd-smi` GPU number into an index; name the card by its PCI address, or read the
+index from the table that `tools/numeric-doctor/scripts/nd info` prints (runtime index and PCI
+address for every GPU of the node, the selected ones starred). An address that is not a GPU of
+the node is refused.
+
 ### 1.1 Validate with the provided examples
 
 To check the install, run the examples against their expected outcomes. At the agent prompt:
@@ -71,6 +87,11 @@ skipped. On one machine without a scheduler (`local-*` profiles) the examples ru
 -- each uses all 8 GPUs -- and the check on other nodes is skipped. Budget 10 minutes to 2 hours per
 example: in two rounds on one 8 x MI350X host, the 20 sessions took 9 to 118 minutes (23 to 35 minutes
 on average per round) and $1.51 to $7.37 of agent spend each.
+
+After a run, `bash tools/numeric-doctor/scripts/check_run.sh <artifact dir | tag> [example]` makes
+the four post-run checks in one call: the result card, the report, the comparison with the
+example's expected card, and the timing table. It ends with `CHECK_RUN=PASS` or `FAIL` (an example
+without an expected card is `NO_CARD`, which is not a validation pass).
 
 **Unattended runs** (CI, a script, `claude -p`): start `claude` interactively in the MAD root once and
 trust the folder, or Claude Code ignores `.claude/settings.json`; allow the skill tool explicitly,
@@ -134,12 +155,23 @@ blocks. Approve those commands outside the sandbox, or start Codex with
 
 ## Development
 
-GPU-free checks, from the MAD root:
+GPU-free checks, from the MAD root (CI runs the first, third and fourth):
 
 ```bash
 python3 -m unittest discover -s tools/tests -p 'test_numeric_doctor.py'
+NAN_DOCTOR_UPSTREAM=<standalone package>/mad-numeric-doctor \
+  python3 -m unittest discover -s tools/tests -p 'test_numeric_doctor.py'   # adds the parity tests
 python3 tools/validation/skill_validator.py
+python3 tools/numeric-doctor/tests/diff/test_unit.py
 ```
+
+This directory is kept in step with the standalone `mad-numeric-doctor` package it came from.
+With `NAN_DOCTOR_UPSTREAM` set to that package, `UpstreamParityTest` checks that both ship the same
+scripts (this one adds only `check_run.sh`; see `MAD_ONLY_SCRIPTS` in the test), the same reference
+files and the same tests, and that `result_card.py escalate` and `compare_results.py` give the same
+answers on the expected cards. Tests that need PyTorch, and for some a GPU, run in a ROCm PyTorch
+image on one GPU, for example `python3 tests/scaled_mm_bound/test_bound.py` from this directory
+(each test's header says what it needs).
 
 Keep this directory public-clean: no personal paths, cluster or partition names, job ids or
 internal links. `tools/tests/test_numeric_doctor.py` checks for them; set
