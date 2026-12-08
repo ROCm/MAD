@@ -544,3 +544,12 @@ class TestForProduct:
     def test_options_without_a_gpu_name_come_back_as_they_were(self):
         options = ["--network host", "--env MAD_GUEST_OS=UBUNTU"]
         assert oob.for_product(options, "MI355X") == options
+
+
+class TestFormatCommand:
+    def test_a_python_module_stays_on_the_first_line(self):
+        out = oob.format_command("A=1 python -m atom.entrypoints.openai_server --model m -tp 8")
+        assert out == "A=1 python -m atom.entrypoints.openai_server \\\n  --model m \\\n  -tp 8"
+
+    def test_a_plain_command_is_unchanged(self):
+        assert oob.format_command("vllm serve m --dtype auto") == "vllm serve m \\\n  --dtype auto"
