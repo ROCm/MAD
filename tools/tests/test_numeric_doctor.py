@@ -963,13 +963,16 @@ class UpstreamParityTest(unittest.TestCase):
 
 
 class DefectFixTest(unittest.TestCase):
-    """Defects the 2026-12-08 validation runs reported (the outcome report, items 1-8). Each test failed
-    before its fix. Two are source checks, not behaviour checks: their messages need a GPU run to print."""
+    """The 2026-12-08 validation findings that are defects. A review against upstream kept the idle-clock,
+    wrong-value README, timing-output and signal-split fixes, narrowed the NOT_REPRODUCED advice, and put
+    back two behaviours the skill states on purpose: the draft verdict, and image-node pinning on one host.
+    The replay advice and the pinning line are source checks: printing them needs a GPU run."""
 
     def test_split_top_keeps_a_group_whole(self) -> None:
         pf = load_script("capture_preflight")
         for pattern, want in (
             ("(Loss|NaN)", ["Loss", "NaN"]),
+            ("^(nan|inf)$", ["nan", "inf"]),
             ("Loss is not finite|grad_norm: +([1-9][0-9]{2,}|nan|inf)",
              ["Loss is not finite", "grad_norm: +([1-9][0-9]{2,}|nan|inf)"]),
         ):
@@ -994,14 +997,15 @@ class DefectFixTest(unittest.TestCase):
                            capture_output=True, text=True, timeout=120)
         self.assertIn(sig, r.stdout)
 
-    def test_a_single_op_proposal_is_not_copied_into_the_verdict(self) -> None:
+    def test_a_single_op_proposal_stays_the_draft_verdict(self) -> None:
+        # step 9 says to correct bug.verdict and then confirm it, so the draft keeps the proposal
         rc = load_script("result_card")
         with tempfile.TemporaryDirectory() as d:
             Path(d, "ledger.md").write_text(
                 "2026-12-08 01:00:00  capture_to_repro  CAPTURE_TO_REPRO_RESULT=REPRODUCED G1 proposed=KERNEL_BUG_UNVERIFIED\n")
             bug = rc.facts(d)["bug"]
-        self.assertIsNone(bug["verdict"])
-        self.assertEqual(bug["proposed_verdict"], "KERNEL_BUG_UNVERIFIED")
+        self.assertEqual(bug["verdict"], "KERNEL_BUG_UNVERIFIED")
+        self.assertNotIn("proposed_verdict", bug)
 
     def test_the_wrong_value_readme_sentence_claims_no_missing_reference(self) -> None:
         mr = load_script("make_repro_readme")
@@ -1009,10 +1013,13 @@ class DefectFixTest(unittest.TestCase):
         self.assertNotIn("first APPEARS", mr.UNV_WRONG)
         self.assertNotIn("NaN", mr.UNV_WRONG)
 
-    def test_the_not_reproduced_advice_does_not_fix_an_order(self) -> None:
+    def test_the_not_reproduced_advice_depends_on_what_the_capture_saw(self) -> None:
+        # a contention-gated fault needs --contend-auto first; a capture that saw one process has no second
+        # process to add, so --iters is the lever there
         src = (ND / "scripts" / "replay_nan_op.py").read_text()
-        self.assertNotIn("Try --contend-auto FIRST", src)
-        self.assertIn("One launch proves little", src)
+        self.assertIn("Try --contend-auto FIRST", src)
+        self.assertIn("_np is not None and _np <= 1", src)
+        self.assertIn("saw no second process", src)
 
     def test_the_timing_output_of_each_arm_is_printed_whole(self) -> None:
         with tempfile.TemporaryDirectory() as d:
@@ -1033,10 +1040,11 @@ class DefectFixTest(unittest.TestCase):
                                capture_output=True, text=True, timeout=120)
         self.assertIn("SCAN", r.stderr)
 
-    def test_a_local_site_has_no_image_node_search(self) -> None:
-        # one host: nothing to pin to, so the slurm-only "no idle node known to hold the image" line is wrong here
+    def test_image_node_pinning_is_not_limited_to_slurm(self) -> None:
+        # sched_local.sh pins this host when it is idle and already holds the image
         src = (ND / "scripts" / "nd").read_text()
-        self.assertIn('[ "$SCHED" = slurm ] && [ -z "$ND_NODELIST" ]', src)
+        self.assertNotIn('[ "$SCHED" = slurm ] && [ -z "$ND_NODELIST" ]', src)
+        self.assertIn('[ -z "$ND_NODELIST" ] && [ "$nodes" = 1 ]', src)
 
 
 class ClockSkewTest(unittest.TestCase):

@@ -217,13 +217,7 @@ def facts(A):
         # every kernel ran on the investigation's GPU: the preflight / gpu_check line's ARCH= (only the
         # ladder's kernel.*.txt set it -- an Inductor / Triton / kernel-capsule card left it null, 2026-11-23)
         kern["arch"] = last(r"\bARCH=(gfx\w+)", led)
-    verdict = native or proposed or repro.get("collective_verdict")
-    # a single-op capsule's proposal is UNVERIFIED: kept as the proposal, not copied in as the verdict
-    # (2026-12-08: the draft carried KERNEL_BUG_UNVERIFIED into the card, and the run had to correct it by hand)
-    proposed_verdict = None
-    if verdict and verdict.endswith("_UNVERIFIED") and not native:
-        proposed_verdict, verdict = verdict, None
-    f["bug"] = {"verdict": verdict, "proposed_verdict": proposed_verdict, "op": primary and primary["op"],
+    f["bug"] = {"verdict": native or proposed or repro.get("collective_verdict"), "op": primary and primary["op"],
                 "geometry": primary and primary["geometry"], "kernel": kern, "reproduced_by": by}
     f["context"] = {
         "nan_kind": last(r"\bNAN_KIND=([\w-]+)", led),

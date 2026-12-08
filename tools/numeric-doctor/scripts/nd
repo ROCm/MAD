@@ -200,7 +200,7 @@ case $sub in
     # No node asked for, or the --prefer-node one busy: pin an idle node that already holds the image
     # (lib.sh nd_pick_image_node) -- a missed --prefer-node went fully unpinned and paid a 2-min pull
     # (2026-12-07); ND_IMAGE_NODES=0 turns it off.  One-node jobs only -- a multi-node job takes what Slurm gives.
-    if [ "$SCHED" = slurm ] && [ -z "$ND_NODELIST" ] && [ "$nodes" = 1 ] && [ "${ND_IMAGE_NODES:-1}" = 1 ] &&
+    if [ -z "$ND_NODELIST" ] && [ "$nodes" = 1 ] && [ "${ND_IMAGE_NODES:-1}" = 1 ] &&
        { [ "$RUNTIME" = docker ] || [ "$RUNTIME" = podman ]; } && [ -n "${ND_ART_HOST:-}" ]; then
       if inode=$(nd_pick_image_node); then
         ND_NODELIST=$inode; pinned=$inode; echo "IMAGE_NODE $inode: idle, the image is already there -- pinned (ND_IMAGE_NODES=0: off)"

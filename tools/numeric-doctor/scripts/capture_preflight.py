@@ -221,11 +221,17 @@ def _wrapped(p):
 
 def split_top(pattern):
     """The alternatives of a regex: split on the | that is outside every group and class.
-    `(Loss|NaN)` is two; `grad_norm: +([1-9]|nan|inf)` is one (2026-12-08: a split inside the
-    group cut the signal into fragments that matched nothing)."""
+    Anchors, and one pair of parentheses around the whole pattern, do not hold the alternatives
+    together: `^(nan|inf)$` and `(Loss|NaN)` are two. A group that is only part of the pattern
+    stays whole: `grad_norm: +([1-9]|nan|inf)` is one (2026-12-08: a split inside that group cut
+    the signal into fragments that matched nothing)."""
     p = pattern.strip()
+    if p.startswith("^"):
+        p = p[1:].lstrip()
+    if p.endswith("$") and not p.endswith("\\$"):
+        p = p[:-1].rstrip()
     while p.startswith("(") and _wrapped(p):
-        p = p[1:-1]
+        p = p[1:-1].strip()
     out, cur, depth, in_cls, i = [], "", 0, False, 0
     while i < len(p):
         c = p[i]
