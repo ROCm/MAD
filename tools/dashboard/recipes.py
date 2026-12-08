@@ -25,6 +25,8 @@ import re
 import shlex
 from pathlib import Path
 
+import yaml
+
 DEFAULT_REPO = "ROCm/MAD"
 ISA_OF = {"MI300X": "gfx942", "MI325X": "gfx942", "MI350X": "gfx950", "MI355X": "gfx950",
           "MI455X": "gfx1250"}
@@ -46,6 +48,11 @@ HF_TOKEN_NOTE = "# Hugging Face token; required for gated models"
 # madengine recipe of a single-node model; 0 leaves the madengine recipe as it was.
 
 CONFIG_ENABLE_UNIDOCKER_DISPLAY_CMDS = 1
+
+# CONFIG_ENABLE_DYN_CMD_IMAGE_SPEC = 1 adds the BUILD CONFIGURATION drop-down list and its text boxes
+# below Method on the recipe page of every model; 0 leaves the recipe page as it was.
+
+CONFIG_ENABLE_DYN_CMD_IMAGE_SPEC = 1
 
 # docker_build_arg values the uni-docker command shows when no jsonlib file matches the model.
 
@@ -204,6 +211,45 @@ def customize_uni_docker_cmd(row, uni_docker_context, uni_docker_context_source,
     customized_context = dict(uni_docker_context, docker_build_arg=docker_build_arguments)
     return (customized_context,
             f"{uni_docker_context_source}, with {COMPONENT_RELEASE_URL_BUILD_ARG} formed from {image_spec_relative_path}")
+
+
+def gather_build_configs(repo_root=None):
+    """
+    Gather the build configurations of the BUILD CONFIGURATION drop-down list of a model recipe page.
+
+    A build configuration is one {} entry under the top-level `verified:` key of compat/rocm.yaml,
+    as merged from branch pr-341.
+
+    Input:
+        repo_root: MAD checkout that holds compat/rocm.yaml; the checkout of this module when not
+            given, str
+    Output:
+        build_configs: field names, then one build configuration per `verified:` entry; empty when
+            compat/rocm.yaml is missing or has no `verified:` entry, list of list of str
+            build_configs[0]: field names found inside the {} of the entries, in first-seen order
+                (rocm, framework, target, base, evidence, model, gfx)
+            build_configs[1:]: values of one `verified:` entry each, in the field order of
+                build_configs[0]; "" where the entry does not have the field
+    """
+    import collect  # collect imports this module through oob, so it cannot be imported at the top
+
+    compatibility_matrix_path = os.path.join(repo_root or collect.REPO_ROOT, collect.COMPATIBILITY_MATRIX_RELATIVE_PATH)
+    if not os.path.isfile(compatibility_matrix_path):
+        return []
+    with open(compatibility_matrix_path) as compatibility_matrix_file:
+        verified_entries = (yaml.safe_load(compatibility_matrix_file) or {}).get("verified") or []
+    if not verified_entries:
+        return []
+
+    # The entries do not all carry the same fields (only some name `model` and `gfx`), so the field
+    # names are gathered across every entry first and each entry is then laid out in that one order:
+    # the recipe page shows one text box per field name, whichever build configuration is selected.
+
+    field_names = []
+    for verified_entry in verified_entries:
+        field_names += [field_name for field_name in verified_entry if field_name not in field_names]
+    return [field_names] + [[str(verified_entry.get(field_name, "")) for field_name in field_names]
+                            for verified_entry in verified_entries]
 
 
 def get_mad(row, ref=None, repo=DEFAULT_REPO):

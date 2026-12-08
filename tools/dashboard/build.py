@@ -377,12 +377,17 @@ def render_site(env, out_dir, tree, trees, prev):
     for template, rel, active in SECTION_PAGES:
         page(template, rel, active, diff=collect.diff_snapshots(prev, snapshot), fw_slugs=tree["cat"]["fw_slugs"], **common)
     ref = snapshot["commit"] if frozen else None
+
+    # Every recipe page of this tree shows the same build configurations: compat/rocm.yaml `verified:`
+    # is one list for all models, so it is gathered once here and not once per recipe page.
+
+    build_configs = recipes.gather_build_configs() if recipes.CONFIG_ENABLE_DYN_CMD_IMAGE_SPEC else []
     for family in tree["pages"]:
         repo = snapshot.get("source_repo", recipes.DEFAULT_REPO)
         cards = [{sku: recipes.recipe(row, sku, ref, repo) for sku, row in v["by_sku"].items()} for v in family["variants"]]
         page("recipe.html.j2", f"models/{family['page']}/index.html", "models", f=family, frameworks=tree["frameworks"],
              recipes=cards, clusters=recipes.CLUSTERS, isa_of=recipes.ISA_OF, default_sku=default_sku(family),
-             gh_ref=ref or "develop")
+             gh_ref=ref or "develop", build_configs=build_configs)
 
 
 def release_rows(trees):
