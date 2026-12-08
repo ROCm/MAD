@@ -268,7 +268,7 @@ class TheCheck(TempDir):
 
     def test_what_an_image_holds_agrees_with_what_it_lists(self):
         m = copy.deepcopy(M)
-        m["verified"][1]["contents"]["amd-aiter"] = "0.1.99"
+        next(v for v in m["verified"] if v.get("image") == "vllm-0.34")["contents"]["amd-aiter"] = "0.1.99"
         self.assertTrue(any("contents amd-aiter 0.1.99, but the image lists 0.1.28.post1" in x for x in R.check(m)))
 
     def test_one_image_per_base(self):
