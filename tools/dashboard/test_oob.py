@@ -236,6 +236,21 @@ class TestServingMode:
     def test_a_vllm_card_with_a_recipe_mode(self, mad_tree):
         assert oob.serving_mode(make_row(), str(mad_tree))
 
+    def atom_vllm_row(self, tree):
+        (tree / "scripts" / "atom_vllm").mkdir()
+        (tree / "scripts" / "atom_vllm" / "run_vllm.py").write_text("# --recipe\n")
+        row = make_row(name="atom_vllm/pyt_atom_vllm_x", registry="atom_vllm")
+        row["run"]["scripts"] = "scripts/atom_vllm/run.sh"
+        return row
+
+    def test_an_atom_vllm_card_with_a_recipe_mode(self, mad_tree):
+        assert oob.serving_mode(self.atom_vllm_row(mad_tree), str(mad_tree))
+
+    def test_an_atom_vllm_card_needs_its_own_recipe_mode(self, mad_tree):
+        row = self.atom_vllm_row(mad_tree)
+        (mad_tree / "scripts" / "atom_vllm" / "run_vllm.py").write_text("print('old')\n")
+        assert not oob.serving_mode(row, str(mad_tree))
+
     def test_other_registries_have_no_serving_mode(self, mad_tree):
         assert not oob.serving_mode(make_row(registry="sglang"), str(mad_tree))
 

@@ -31,7 +31,6 @@ import glob
 import json
 import time
 import yaml
-import psutil
 import shutil
 import signal
 import argparse
@@ -266,7 +265,18 @@ def parse_args():
                             action='store_true',
                             help='Profile workload',
                         )
+    parser.add_argument('--recipe',
+                            type=str,
+                            metavar='PATH',
+                            help='Write the commands this run would execute to PATH as JSON, '
+                                 'then exit. Nothing is downloaded, started or benchmarked, and '
+                                 'no perf_config.yaml or CSV is written.',
+                            required=False,
+                            default=None,
+                        )
     args = parser.parse_args()
+    if args.recipe and args.profile:
+        parser.error("--recipe cannot be combined with --profile")
     return args
 
 def expand_configs(args, configs: List[Dict]):
@@ -401,6 +411,7 @@ def run_throughput(model, config):
 
 def _kill_server(server):
     """Kill a vllm serve subprocess and all its children."""
+    import psutil  # only a real run needs it; --recipe must work without it
     try:
         parent = psutil.Process(server.pid)
         for child in parent.children(recursive=True):
@@ -482,17 +493,43 @@ def _build_bench_serve_cmd(model, config, bench_args=None, extra_flags=""):
     return cmd.strip()
 
 
-def run_serving(model, config):
+def plan_serving(model, config):
+    """Return the commands `run_serving` executes for one config, running nothing.
+
+    Shared by `run_serving` and `--recipe`, so a recipe cannot drift from a real
+    run. `config` is not modified.
+
+    Returns a dict with `num_prompts`, `output_json`, `server_cmd` and `bench_cmd`.
+    """
     # by default use num_prompts = 10 * max_concurrency if not specified
-    if not config.get("num_prompts"):
-        config["num_prompts"] = str(10 * int(config["max_concurrency"]))
+    num_prompts = config.get("num_prompts") or str(10 * int(config["max_concurrency"]))
     output_json = (
-        f"{config['model']}_serving_{config['tp']}_{config['inp']}_{config['out']}_{config['num_prompts']}_{config['max_concurrency']}.json"
+        f"{config['model']}_serving_{config['tp']}_{config['inp']}_{config['out']}_{num_prompts}_{config['max_concurrency']}.json"
     )
+    planned = {**config, "num_prompts": num_prompts}
+    server_cmd = _build_server_cmd(
+        model, planned, config.get('env', ""), config.get('extra_args', "")
+    )
+    bench_cmd = _build_bench_serve_cmd(
+        model, planned, config.get('bench_args', {}),
+        extra_flags=f"--save-result --result-filename {output_json}",
+    )
+    return {
+        "num_prompts": num_prompts,
+        "output_json": output_json,
+        "server_cmd": server_cmd,
+        "bench_cmd": bench_cmd,
+    }
+
+
+def run_serving(model, config):
+    plan = plan_serving(model, config)
+    config["num_prompts"] = plan["num_prompts"]
+    output_json = plan["output_json"]
     # pop env and extra args from config
-    env = config.pop('env', "")
-    extra_args = config.pop('extra_args', "")
-    server_cmd = _build_server_cmd(model, config, env, extra_args)
+    config.pop('env', "")
+    config.pop('extra_args', "")
+    server_cmd = plan["server_cmd"]
     config["cmd"] = server_cmd
 
     # start server
@@ -512,12 +549,9 @@ def run_serving(model, config):
             print(f"Server at {server.pid} contacted successfully", flush=True)
 
         # run benchmark
-        bench_args = config.pop('bench_args', {})
-        bench_cmd = _build_bench_serve_cmd(
-            model, config, bench_args,
-            extra_flags=f"--save-result --result-filename {output_json}",
-        )
-        
+        config.pop('bench_args', None)  # bench-only; keep it out of the CSV row
+        bench_cmd = plan["bench_cmd"]
+
         config["cmd"] = f"{server_cmd};{bench_cmd}"
         print(bench_cmd)
         subprocess.run(bench_cmd, shell=True, check=True)
@@ -663,6 +697,50 @@ def run_serving_profile(model, config):
     return [result]
 
 
+RECIPE_UNSUPPORTED = "recipe mode covers the serving benchmark only"
+
+
+def build_recipe(args, configs):
+    """Return one recipe entry per expanded config, running nothing.
+
+    A serving entry carries the `vllm serve` and `vllm bench serve` commands from
+    `plan_serving`, the same ones a real run executes. The model is the repo id:
+    no download, MAD_DATAHOME substitution or token is involved. Any other
+    benchmark gets an entry with `supported` false.
+    """
+    recipes = []
+    for config in configs:
+        repo = config['model']
+        entry = {
+            "model": repo,
+            "benchmark": config["benchmark"],
+        }
+        if config["benchmark"] != "serving":
+            recipes.append({**entry, "supported": False, "reason": RECIPE_UNSUPPORTED})
+            continue
+
+        env_vars = config.get("env", {}) or {}
+        extra_args = config.get("extra_args", {}) or {}
+        planned = {
+            **config,
+            "model": os.path.basename(repo),
+            "env": " ".join(f"{k}={v}" for k, v in env_vars.items()),
+            "extra_args": "".join(_format_cli_arg(k, v) for k, v in extra_args.items()),
+        }
+        plan = plan_serving(repo, planned)
+        recipes.append({
+            **entry,
+            "supported": True,
+            **{k: planned[k] for k in ("tp", "inp", "out", "dtype", "max_concurrency")},
+            "num_prompts": plan["num_prompts"],
+            "env": env_vars,
+            "server_cmd": plan["server_cmd"],
+            "bench_cmd": plan["bench_cmd"],
+            "result_filename": plan["output_json"],
+        })
+    return recipes
+
+
 def run_accuracy(model, config):
     output_json = (
         f"{config['model']}_accuracy_{config['tp']}.json"
@@ -796,12 +874,13 @@ def main():
                         f"    env added:          {s['env_added']}\n"
                         f"    env skipped:        {s['env_skipped']} (already set in base)"
                     )
-                with open(perf_output, 'w') as f:
-                    yaml.safe_dump(configs, f, sort_keys=False, default_flow_style=False)
-                print(
-                    f"Wrote merged config to {perf_output} "
-                    f"(original {args.config} left untouched)"
-                )
+                if not args.recipe:
+                    with open(perf_output, 'w') as f:
+                        yaml.safe_dump(configs, f, sort_keys=False, default_flow_style=False)
+                    print(
+                        f"Wrote merged config to {perf_output} "
+                        f"(original {args.config} left untouched)"
+                    )
             else:
                 print(
                     f"No perf entries matched any model in {args.config}; "
@@ -813,6 +892,13 @@ def main():
     # Expand and filter configs
     configs = expand_configs(args, configs)
     print(f"Running configs: ", *configs, sep='\n')
+
+    if args.recipe:
+        recipes = build_recipe(args, configs)
+        with open(args.recipe, 'w') as f:
+            json.dump(recipes, f, indent=2)
+        print(f"Wrote {len(recipes)} recipe(s) to {args.recipe}; nothing was run")
+        return
 
     # Iterate over configs
     for config in configs:

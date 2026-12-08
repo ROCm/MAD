@@ -21,7 +21,8 @@ import tempfile
 
 import recipes
 
-VLLM_DIR = os.path.join("scripts", "vllm")
+# Registries whose run_vllm.py has a --recipe mode, and the directory it lives in.
+RECIPE_DIRS = {"vllm": os.path.join("scripts", "vllm"), "atom_vllm": os.path.join("scripts", "atom_vllm")}
 RECIPE_RUNNER = "run_vllm.py"
 # madengine's console script, run through the interpreter that is running the dashboard.
 MADENGINE_ENTRY = "from madengine.cli.app import cli_main; cli_main()"
@@ -70,23 +71,24 @@ def single_node(row):
     return row["run"]["launcher"] != "slurm_multi" and row["deployment"]["scheduler"] != "slurm"
 
 
-def _has_recipe_mode(repo_root):
+def _has_recipe_mode(repo_root, registry="vllm"):
     """Whether the MAD tree's run_vllm.py has --recipe; older trees do not, and the site may
     describe one of them."""
     try:
-        with open(os.path.join(repo_root, VLLM_DIR, RECIPE_RUNNER)) as f:
+        with open(os.path.join(repo_root, RECIPE_DIRS[registry], RECIPE_RUNNER)) as f:
             return "--recipe" in f.read()
     except OSError:
         return False
 
 
 def serving_mode(row, repo_root):
-    """Cards whose server and benchmark commands recipe mode can write (vLLM only so far)."""
+    """Cards whose server and benchmark commands recipe mode can write (vLLM and ATOM-vLLM)."""
     card = parse_card_args(row["run"]["args"])
+    registry = row["registry"]
     return (
-        row["registry"] == "vllm"
-        and row["run"]["scripts"] == "scripts/vllm/run.sh"
-        and _has_recipe_mode(repo_root)
+        registry in RECIPE_DIRS
+        and row["run"]["scripts"] == f"scripts/{registry}/run.sh"
+        and _has_recipe_mode(repo_root, registry)
         and "model_repo" in card
         and "config" in card
         and infer_benchmark(row["name"]) is not None
@@ -235,7 +237,7 @@ def _serving_commands(row, isa, repo_root, warnings, run):
     env = {**os.environ, "MAD_SYSTEM_GPU_ARCHITECTURE": isa}
     with tempfile.TemporaryDirectory() as tmp:
         out = os.path.join(tmp, "recipe.json")
-        result = run(argv + ["--recipe", out], cwd=os.path.join(repo_root, VLLM_DIR), env=env)
+        result = run(argv + ["--recipe", out], cwd=os.path.join(repo_root, RECIPE_DIRS[row["registry"]]), env=env)
         if result.returncode != 0:
             warnings.append(f"{row['name']}: {RECIPE_RUNNER} --recipe failed for {isa}: {_failure(result)}")
             return None
