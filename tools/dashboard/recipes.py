@@ -45,9 +45,33 @@ DOCKER_RUN_OPTS = [
 HF_TOKEN_NOTE = "# Hugging Face token; required for gated models"
 
 # CONFIG_ENABLE_UNIDOCKER_DISPLAY_CMDS = 1 adds the uni-docker `madengine run` steps to the
-# madengine recipe of a single-node model; 0 leaves the madengine recipe as it was.
+# madengine recipe of a single-node model whose model card builds from docker/global_univ2.*
+# (unidocker_display_eligibility); 0 leaves the madengine recipe as it was.
 
 CONFIG_ENABLE_UNIDOCKER_DISPLAY_CMDS = 1
+
+
+def unidocker_display_eligibility(row):
+    """
+    Decide whether the madengine recipe of one model displays the uni-docker `madengine run` steps.
+
+    A model is eligible when the `dockerfile` field of its entry in scripts/<registry>/models.json
+    names the uni-docker Dockerfile, docker/global_univ2.*; any other model gets 0, which turns
+    CONFIG_ENABLE_UNIDOCKER_DISPLAY_CMDS off for the recipe of that model only.
+
+    Input:
+        row: snapshot row of the model, dict
+            dockerfile: `dockerfile` field of the model card, as a path from the MAD checkout
+                without the .ubuntu.amd.Dockerfile ending (docker/global_univ2), str
+            ...
+    Output:
+        unidocker_display_enabled: CONFIG_ENABLE_UNIDOCKER_DISPLAY_CMDS for a model on
+            docker/global_univ2.*; 0 for any other model, int
+    """
+    if not re.fullmatch(r"docker/global_univ2(\..*)?", row["dockerfile"]):
+        return 0
+    return CONFIG_ENABLE_UNIDOCKER_DISPLAY_CMDS
+
 
 # CONFIG_ENABLE_DYN_CMD_IMAGE_SPEC = 1 adds the BUILD CONFIGURATION drop-down list and its text boxes
 # below Method on the recipe page of a model that a compat/rocm.yaml `verified:` entry selects by
@@ -402,7 +426,7 @@ def madengine_steps(row, sku, ref=None, repo=DEFAULT_REPO, build_configs=None):
                      for field_name, docker_build_argument in MAP_BUILD_CONFIG_FIELD_TO_DOCKER_BUILD_RUN.items()]
                     + [shlex.quote(row["run"]["context"])]),
             })
-        if CONFIG_ENABLE_UNIDOCKER_DISPLAY_CMDS:
+        if unidocker_display_eligibility(row):
 
             # A frozen release shows the context saved in its snapshot row, so its command stays
             # the one the release was frozen with; a live build resolves the context from jsonlib.
