@@ -4,9 +4,9 @@
 #
 #   scripts/check_run.sh <artifact dir | tag> [example]
 #
-#   <artifact dir | tag>  a path, or a tag under artifacts/ (e.g. 2026-11-27-dit_fp8_train_nan-2)
+#   <artifact dir | tag>  a path, or a tag under artifacts/ (e.g. 2026-11-27-qwen3_moe_gradient_nan_nohint-2)
 #   [example]             the expected card's name under validation/expected/ (default: the example
-#                         named in the run's result.json, e.g. dit_fp8_train_nan)
+#                         named in the run's result.json, e.g. qwen3_moe_gradient_nan_nohint)
 #
 # Prints one line per check and ends with CHECK_RUN=PASS or CHECK_RUN=FAIL. Exit status: 0 pass,
 # 1 a check failed, 2 usage or no such run. A run whose example has no expected card is reported

@@ -2,4 +2,4 @@ This directory contains the training examples of using Numeric Doctor.
 
 | Example | What it is |
 | --- | --- |
-| [`dit_fp8_train_nan/`](dit_fp8_train_nan/) | a small DiT trained in FP8 (torchao float8) with PyTorch TunableOp on, one trainer per GPU on 8 gfx950 GPUs: `Gradient norm is not finite` at step 0 on every GPU; self-contained, one command, public `rocm/primus` image |
+| [`qwen3_moe_gradient_nan_nohint/`](qwen3_moe_gradient_nan_nohint/) | Qwen3 MoE FSDP+TP+EP training (torchtitan) on 8 gfx950 GPUs: grad_norm jumps to the thousands and beyond on some steps, then `Loss is not finite`; one command on a Slurm + Apptainer cluster |

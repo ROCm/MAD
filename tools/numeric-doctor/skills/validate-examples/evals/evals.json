@@ -21,7 +21,7 @@
     {
       "id": "numeric-doctor-validate-one",
       "skill_should_trigger": true,
-      "prompt": "validate dit_fp8_train_nan"
+      "prompt": "validate qwen3_moe_gradient_nan_nohint"
     },
     {
       "id": "numeric-doctor-validate-not-models-json",

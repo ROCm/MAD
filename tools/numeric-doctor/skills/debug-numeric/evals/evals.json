@@ -21,7 +21,7 @@
     {
       "id": "numeric-doctor-explicit-example",
       "skill_should_trigger": true,
-      "prompt": "debug tools/numeric-doctor/examples/training/dit_fp8_train_nan with numeric doctor"
+      "prompt": "debug tools/numeric-doctor/examples/training/qwen3_moe_gradient_nan_nohint with numeric doctor"
     },
     {
       "id": "numeric-doctor-loss-explodes",
