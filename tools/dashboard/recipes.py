@@ -243,7 +243,7 @@ def gather_build_configs(repo_root=None):
 
     # The entries do not all carry the same fields (only some name `model` and `gfx`), so the field
     # names are gathered across every entry first and each entry is then laid out in that one order:
-    # the recipe page shows one text box per field name, whichever build configuration is selected.
+    # the recipe page finds a field at the same position, whichever build configuration is selected.
 
     field_names = []
     for verified_entry in verified_entries:
