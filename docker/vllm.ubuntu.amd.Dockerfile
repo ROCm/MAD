@@ -49,6 +49,7 @@ ARG IMAGE=
 ARG ROCM_SDK= TORCH= TORCHVISION= TORCHAUDIO= TRITON= FLASH_ATTN= AITER= VLLM=
 # Settings for the build steps only (an ARG is in the steps' environment, not the image's).
 ARG PIP_BREAK_SYSTEM_PACKAGES=1 PIP_CONSTRAINT=/etc/pip-constraints.txt VLLM_TARGET_DEVICE=rocm MAX_JOBS=32
+ARG DEBIAN_FRONTEND=noninteractive
 ARG PYTHON_VERSION=3.12
 SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
 USER root
