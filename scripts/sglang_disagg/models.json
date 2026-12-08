@@ -1,10 +1,9 @@
 [
     {
         "name": "pyt_sglang_disagg_mori_io_llama-3.1-8b",
-        "dockerfile": "../../docker/sglang",
+        "dockerfile": "../../docker/sglang_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di",
             "ROCM": "7.2",
             "IMAGE": "sglang-di",
             "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
@@ -48,10 +47,9 @@
     },
     {
         "name": "pyt_sglang_disagg_mori_io_qwen3-32b",
-        "dockerfile": "../../docker/sglang",
+        "dockerfile": "../../docker/sglang_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di",
             "ROCM": "7.2",
             "IMAGE": "sglang-di",
             "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
@@ -95,10 +93,9 @@
     },
     {
         "name": "pyt_sglang_disagg_mori_io_llama-3.3-70b-fp8",
-        "dockerfile": "../../docker/sglang",
+        "dockerfile": "../../docker/sglang_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di",
             "ROCM": "7.2",
             "IMAGE": "sglang-di",
             "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
@@ -142,10 +139,9 @@
     },
     {
         "name": "pyt_sglang_disagg_mori_io_llama-3.1-405b-fp8",
-        "dockerfile": "../../docker/sglang",
+        "dockerfile": "../../docker/sglang_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di",
             "ROCM": "7.2",
             "IMAGE": "sglang-di",
             "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
@@ -189,10 +185,9 @@
     },
     {
         "name": "pyt_sglang_disagg_mori_io_mixtral-8x7b",
-        "dockerfile": "../../docker/sglang",
+        "dockerfile": "../../docker/sglang_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di",
             "ROCM": "7.2",
             "IMAGE": "sglang-di",
             "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
@@ -236,10 +231,9 @@
     },
     {
         "name": "pyt_sglang_disagg_mori_io_deepseek-v3",
-        "dockerfile": "../../docker/sglang",
+        "dockerfile": "../../docker/sglang_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di",
             "ROCM": "7.2",
             "IMAGE": "sglang-di",
             "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
@@ -283,10 +277,9 @@
     },
     {
         "name": "pyt_sglang_disagg_mori_io_deepseek-r1",
-        "dockerfile": "../../docker/sglang",
+        "dockerfile": "../../docker/sglang_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di",
             "ROCM": "7.2",
             "IMAGE": "sglang-di",
             "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
@@ -330,10 +323,9 @@
     },
     {
         "name": "pyt_sglang_disagg_mori_dp_deepseek-v3",
-        "dockerfile": "../../docker/sglang",
+        "dockerfile": "../../docker/sglang_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di",
             "ROCM": "7.2",
             "IMAGE": "sglang-di",
             "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
@@ -377,10 +369,9 @@
     },
     {
         "name": "pyt_sglang_disagg_mori_dp_deepseek-r1",
-        "dockerfile": "../../docker/sglang",
+        "dockerfile": "../../docker/sglang_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di",
             "ROCM": "7.2",
             "IMAGE": "sglang-di",
             "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
@@ -424,10 +415,9 @@
     },
     {
         "name": "pyt_sglang_disagg_mooncake_llama-3.1-8b",
-        "dockerfile": "../../docker/sglang",
+        "dockerfile": "../../docker/sglang_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di",
             "ROCM": "7.2",
             "IMAGE": "sglang-di",
             "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
@@ -471,10 +461,9 @@
     },
     {
         "name": "pyt_sglang_disagg_mooncake_qwen3-32b",
-        "dockerfile": "../../docker/sglang",
+        "dockerfile": "../../docker/sglang_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di",
             "ROCM": "7.2",
             "IMAGE": "sglang-di",
             "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
@@ -518,10 +507,9 @@
     },
     {
         "name": "pyt_sglang_disagg_mooncake_llama-3.3-70b-fp8",
-        "dockerfile": "../../docker/sglang",
+        "dockerfile": "../../docker/sglang_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di",
             "ROCM": "7.2",
             "IMAGE": "sglang-di",
             "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
@@ -565,10 +553,9 @@
     },
     {
         "name": "pyt_sglang_disagg_mooncake_llama-3.1-405b-fp8",
-        "dockerfile": "../../docker/sglang",
+        "dockerfile": "../../docker/sglang_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di",
             "ROCM": "7.2",
             "IMAGE": "sglang-di",
             "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
@@ -612,10 +599,9 @@
     },
     {
         "name": "pyt_sglang_disagg_mooncake_mixtral-8x7b",
-        "dockerfile": "../../docker/sglang",
+        "dockerfile": "../../docker/sglang_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di",
             "ROCM": "7.2",
             "IMAGE": "sglang-di",
             "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
@@ -659,10 +645,9 @@
     },
     {
         "name": "pyt_sglang_disagg_mooncake_deepseek-v3",
-        "dockerfile": "../../docker/sglang",
+        "dockerfile": "../../docker/sglang_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di",
             "ROCM": "7.2",
             "IMAGE": "sglang-di",
             "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
@@ -706,10 +691,9 @@
     },
     {
         "name": "pyt_sglang_disagg_mooncake_deepseek-r1",
-        "dockerfile": "../../docker/sglang",
+        "dockerfile": "../../docker/sglang_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di",
             "ROCM": "7.2",
             "IMAGE": "sglang-di",
             "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
@@ -753,10 +737,9 @@
     },
     {
         "name": "pyt_sglang_disagg_mori_io_agentic_qwen3-32b",
-        "dockerfile": "../../docker/sglang",
+        "dockerfile": "../../docker/sglang_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di",
             "ROCM": "7.2",
             "IMAGE": "sglang-di",
             "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
@@ -802,10 +785,9 @@
     },
     {
         "name": "pyt_sglang_disagg_mori_dp_agentic_deepseek-v3",
-        "dockerfile": "../../docker/sglang",
+        "dockerfile": "../../docker/sglang_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di",
             "ROCM": "7.2",
             "IMAGE": "sglang-di",
             "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
@@ -852,10 +834,9 @@
     {
         "name": "pyt_e2e_deepseek-r1_sglang",
         "url": "",
-        "dockerfile": "../../docker/sglang",
+        "dockerfile": "../../docker/sglang_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di",
             "ROCM": "7.2",
             "IMAGE": "sglang-di",
             "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
@@ -891,10 +872,9 @@
     {
         "name": "pyt_e2e_qwen3-32b_sglang",
         "url": "",
-        "dockerfile": "../../docker/sglang",
+        "dockerfile": "../../docker/sglang_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di",
             "ROCM": "7.2",
             "IMAGE": "sglang-di",
             "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",

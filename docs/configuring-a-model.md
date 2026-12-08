@@ -20,8 +20,8 @@ This is unchanged:
 
 ```json
 {"name": "pyt_vllm_disagg_mori_deepseek-v3", "scripts": "run_xPyD_models.slurm",
- "dockerfile": "../../docker/vllm", "dockercontext": ".",
- "docker_build_arg": {"TARGET": "vllm-di"},
+ "dockerfile": "../../docker/vllm_disagg", "dockercontext": ".",
+ "docker_build_arg": {"IMAGE": "wide-ep"},
  "env_vars": {"MODEL_NAME": "DeepSeek-V3", "xP": "1", "yD": "1"}, ...}
 ```
 
@@ -111,14 +111,14 @@ model:
 an existing card runs, the ones marked *demo* show a mechanism.
 
 **An image described, not written.** A distributed-inference card does not get a Dockerfile of
-its own: it builds its framework's one Dockerfile (`docker/vllm`, `docker/sglang`), which installs the
+its own: it builds its framework's disaggregated-serving Dockerfile (`docker/vllm_disagg`, `docker/sglang_disagg`), which installs the
 builds of a named image of the release in `compat/rocm.yaml`, the dependency state of what works
 together. A model that needs other builds gets a named image that extends the closest one and lists
 only what differs; its recipe names it (`image: glm-5.1`), and its card passes it as the `IMAGE`
 build argument ([images.md](images.md)):
 
 ```yaml
-# compat/rocm.yaml, releases."7.2".frameworks.vllm.images
+# compat/rocm.yaml, releases."7.2".frameworks.vllm_disagg.images
 glm-5.1:
   extends: wide-ep
   base: rocm/vllm-dev:ci_base-dedbf6be...@sha256:...

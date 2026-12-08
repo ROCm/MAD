@@ -2,10 +2,9 @@
     {
         "name": "pyt_vllm_kimi-k3_mi300x_pp2xtp8",
         "url": "",
-        "dockerfile": "../../docker/vllm",
+        "dockerfile": "../../docker/vllm_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "vllm-di",
             "ROCM": "7.2",
             "IMAGE": "kimi-k3",
             "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
@@ -51,10 +50,9 @@
     {
         "name": "pyt_vllm_kimi-k3_mi300x_pp2xtp8_way4",
         "url": "",
-        "dockerfile": "../../docker/vllm",
+        "dockerfile": "../../docker/vllm_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "vllm-di",
             "ROCM": "7.2",
             "IMAGE": "kimi-k3",
             "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
@@ -94,10 +92,9 @@
     {
         "name": "pyt_vllm_kimi-k3_mi300x_wideep_allgather",
         "url": "",
-        "dockerfile": "../../docker/vllm",
+        "dockerfile": "../../docker/vllm_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "vllm-di",
             "ROCM": "7.2",
             "IMAGE": "kimi-k3",
             "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
@@ -144,10 +141,9 @@
     {
         "name": "pyt_vllm_kimi-k3_mi300x_wideep_moriep",
         "url": "",
-        "dockerfile": "../../docker/vllm",
+        "dockerfile": "../../docker/vllm_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "vllm-di",
             "ROCM": "7.2",
             "IMAGE": "kimi-k3",
             "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
@@ -195,10 +191,9 @@
     {
         "name": "pyt_vllm_kimi-k3_pp2xtp8",
         "url": "",
-        "dockerfile": "../../docker/vllm",
+        "dockerfile": "../../docker/vllm_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "vllm-di",
             "ROCM": "7.2",
             "IMAGE": "kimi-k3",
             "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
@@ -241,10 +236,9 @@
     {
         "name": "pyt_vllm_kimi-k3_wideep_allgather",
         "url": "",
-        "dockerfile": "../../docker/vllm",
+        "dockerfile": "../../docker/vllm_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "vllm-di",
             "ROCM": "7.2",
             "IMAGE": "kimi-k3",
             "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
@@ -288,10 +282,9 @@
     {
         "name": "pyt_vllm_kimi-k3_wideep_moriep",
         "url": "",
-        "dockerfile": "../../docker/vllm",
+        "dockerfile": "../../docker/vllm_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "vllm-di",
             "ROCM": "7.2",
             "IMAGE": "kimi-k3",
             "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
@@ -336,10 +329,9 @@
     {
         "name": "pyt_e2e_qwen3-32b_replicas_lora",
         "url": "",
-        "dockerfile": "../../docker/vllm",
+        "dockerfile": "../../docker/vllm_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "vllm-di",
             "ROCM": "7.2",
             "IMAGE": "wide-ep",
             "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
@@ -374,10 +366,9 @@
     {
         "name": "pyt_e2e_qwen3-embedding_replicas",
         "url": "",
-        "dockerfile": "../../docker/vllm",
+        "dockerfile": "../../docker/vllm_disagg",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "vllm-di",
             "ROCM": "7.2",
             "IMAGE": "wide-ep",
             "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"

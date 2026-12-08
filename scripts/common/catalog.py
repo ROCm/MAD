@@ -105,37 +105,39 @@ def _image_module():
 GPUS = ("gfx942", "gfx950")
 
 
-# The DI image a recipe without an image of its own runs on (its cards build it).
-DEFAULT_IMAGE = {"vllm": "wide-ep", "sglang": "sglang-di"}
+# The Dockerfile a multi-node run of an engine builds (docker/<name>.ubuntu.amd.Dockerfile), and the
+# image a recipe without an image of its own runs on (its cards build it).
+DI_DOCKERFILE = {"vllm": "vllm_disagg", "sglang": "sglang_disagg"}
+DEFAULT_IMAGE = {"vllm_disagg": "wide-ep", "sglang_disagg": "sglang-di"}
 
 
 def _recipes(I, framework, root):
-    return I.load_recipes([os.path.join(root, p) for p in I.RECIPES.get(framework, [])])
+    """{model: recipe} of a framework's recipe files (rocm.py RECIPES)."""
+    import yaml
+    out = {}
+    for rel in I.RECIPES.get(framework, []):
+        path = os.path.join(root, rel)
+        if os.path.isfile(path):
+            with open(path) as f:
+                out.update(yaml.safe_load(f) or {})
+    return out
 
 
 def _stacks(base, catalog):
     """MAD's framework images, in the named-image shape: each release's named images (e.g. wide-ep,
-    kimi-k3), each recipe's own image block (named by the recipe), and each release's image as it ships
-    (<framework>-<rocm>, e.g. vllm-10.0), as {base, components on its first GPU, variants: {gpu: {components}}}.
-    The builds are what the framework Dockerfile installs (scripts/common/rocm/rocm.py selects them)."""
+    kimi-k3, vllm-0.34) and each release's image as it ships (<framework>-<rocm>, e.g. vllm-10.0), as
+    {base, components on its first GPU, variants: {gpu: {components}}}. The builds are what the
+    framework Dockerfile installs (scripts/common/rocm/rocm.py selects them)."""
     I = _image_module()
-    root = os.path.dirname(os.path.abspath(base))
     out = {}
     for rocm, rel in (catalog.get("releases") or {}).items():
         for fw, fwd in (rel.get("frameworks") or {}).items():
-            recipes = _recipes(I, fw, root)
-            names = [(f"{fw}-{rocm}", None, None)] + [(n, n, None) for n in (fwd.get("images") or {})]
-            seen = []
-            for model, r in recipes.items():
-                img = (r or {}).get("image") if isinstance(r, dict) else None
-                if isinstance(img, dict) and img and not model.startswith("_") and img not in seen:
-                    seen.append(img)
-                    names.append((model, None, model))
-            for name, image, model in names:
+            names = [(f"{fw}-{rocm}", None)] + [(n, n) for n in (fwd.get("images") or {})]
+            for name, image in names:
                 sel, bases = {}, {}
                 for gfx in GPUS:
                     try:
-                        s = I.select(catalog, recipes, fw, rocm, gfx, model=model, image=image)
+                        s = I.select(catalog, fw, rocm, gfx, image=image)
                     except I.RocmError:
                         continue
                     sel[gfx] = {c: lab for c, (lab, e) in s["components"].items() if e is not None}
@@ -149,10 +151,11 @@ def _stacks(base, catalog):
 
 
 def image_of_model(framework, model, rocm="7.2", root=None):
-    """The image a run of `model` uses on a framework Dockerfile, from its recipe alone (a plain sbatch
-    run knows only MODEL_NAME): the image its recipe names (following `alias`), the recipe that owns its
-    own image block (the first recipe with the same block), else the image its framework's DI cards
-    build (wide-ep, sglang-di)."""
+    """The image a run of `model` uses on a framework Dockerfile (an engine, vllm or sglang, means its
+    disaggregated-serving Dockerfile), from its recipe alone (a plain sbatch run knows only MODEL_NAME):
+    the image its recipe names (following `alias`), else the image its framework's DI cards build
+    (wide-ep, sglang-di)."""
+    framework = DI_DOCKERFILE.get(framework, framework)
     I = _image_module()
     recipes = _recipes(I, framework, root or os.path.dirname(COMPAT))
     seen = set()
@@ -162,9 +165,7 @@ def image_of_model(framework, model, rocm="7.2", root=None):
     img = (recipes.get(model) or {}).get("image") if isinstance(recipes.get(model), dict) else None
     if isinstance(img, str):
         return img
-    if not img:
-        return DEFAULT_IMAGE.get(framework, f"{framework}-{rocm}")
-    return next(m for m, r in recipes.items() if isinstance(r, dict) and not m.startswith("_") and r.get("image") == img)
+    return DEFAULT_IMAGE.get(framework, f"{framework}-{rocm}")
 
 
 def spec_components(spec, arch=None):
@@ -189,13 +190,14 @@ def selections(spec):
 
 
 def image_of_card(card, catalog=None):
-    """The image a card builds: on a framework Dockerfile, its IMAGE (a named image), its MODEL's own
-    image block, else the release's image as it ships (<framework>-<rocm>); else the named spec it names
-    ("image_spec": "${images.<name>}"), or None."""
+    """The image a card builds: on a framework Dockerfile, its IMAGE (a named image), else the release's
+    image as it ships (<framework>-<rocm>); else the named spec it names ("image_spec":
+    "${images.<name>}"), or None."""
     args = card.get("docker_build_arg") or {}
     fw = os.path.basename(card.get("dockerfile") or "")
-    if fw in ("vllm", "sglang"):
-        return args.get("IMAGE") or args.get("MODEL") or f"{fw}-{args.get('ROCM', '10.0')}"
+    if fw in _image_module().DOCKERFILES:
+        rocm = args.get("ROCM") or ("10.0" if fw == "vllm" else "7.2")
+        return args.get("IMAGE") or f"{fw}-{rocm}"
     value = card.get("image_spec")
     if isinstance(value, dict):
         value = value.get("extends")

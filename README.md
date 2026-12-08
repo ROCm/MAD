@@ -248,14 +248,13 @@ directories.
 | `multiple_results` | ❌ | CSV file for multiple results |
 | `image_spec` | ❌ | Declarative image instead of `dockerfile` (see below) |
 | `dockercontext` | ❌ | Build context; `"."` (the MAD root) for the framework Dockerfiles |
-| `docker_build_arg` | ❌ | Build arguments, e.g. `{"TARGET": "vllm"}` for the framework Dockerfiles |
+| `docker_build_arg` | ❌ | Build arguments, e.g. `{"IMAGE": "vllm-0.34", "BASE_DOCKER": "..."}` for another vLLM version |
 
 #### Step 3: Docker Setup
 
-A vLLM or SGLang model uses its framework's Dockerfile (`"dockerfile": "../../docker/vllm"` or
-`"../../docker/sglang"`, `"dockercontext": "."`, `"docker_build_arg": {"TARGET": "vllm"}`); what that
-image holds comes from `compat/rocm.yaml`, and a model that needs something else says so in its
-recipe ([docs/images.md](docs/images.md)). Otherwise create `docker/<name>.ubuntu.amd.Dockerfile`
+A single-node vLLM model uses the framework Dockerfile (`"dockerfile": "../../docker/vllm"`,
+`"dockercontext": "."`, and `docker_build_arg` `IMAGE` with its `BASE_DOCKER` for a vLLM version other
+than the default); what that image holds comes from `compat/rocm.yaml` ([docs/images.md](docs/images.md)). Otherwise create `docker/<name>.ubuntu.amd.Dockerfile`
 (reuse an existing Dockerfile of the same stack when you can). The `# CONTEXT` header must be the
 first line:
 
@@ -336,10 +335,10 @@ for yet are listed as candidates for new `compat/rocm.yaml` entries.
 #### vLLM and SGLang distributed-inference images
 
 The distributed-inference cards build one Dockerfile per framework,
-`docker/vllm.ubuntu.amd.Dockerfile` (targets `vllm`, `vllm-di`) and
-`docker/sglang.ubuntu.amd.Dockerfile` (targets `sglang`, `sglang-di`), from the builds
-`compat/rocm.yaml` lists per release. A model that needs other builds says so in its recipe's
-`image:` block and its card's `MODEL` build argument; there is no Dockerfile per model. See
+`docker/vllm_disagg.ubuntu.amd.Dockerfile` and
+`docker/sglang_disagg.ubuntu.amd.Dockerfile`, from the builds
+`compat/rocm.yaml` lists per release. A model that needs other builds runs on a named image of its
+own: its recipe names it (`image: <name>`) and its card builds it (`IMAGE`); there is no Dockerfile per model. See
 [docs/images.md](docs/images.md).
 
 #### Step 4: Script Implementation

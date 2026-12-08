@@ -82,13 +82,13 @@ launcher applies no recipe `env:` block (SGLang recipes have none); its containe
 ## How an image is built
 
 Each distributed-inference card builds one Dockerfile per framework, from the MAD root
-(`"dockercontext": "."`). The target, the ROCm release, the named image and its base are build
+(`"dockercontext": "."`). The ROCm release, the named image and its base are build
 arguments in the card's `docker_build_arg`:
 
 | Dockerfile | Card fields | Used by |
 |---|---|---|
-| `docker/vllm.ubuntu.amd.Dockerfile` | `"dockerfile": "../../docker/vllm"`, `TARGET=vllm-di`, `ROCM=7.2`, `IMAGE` (`wide-ep`, `kimi-k3`, `glm-5.1` or `dsv4`), `BASE_DOCKER` | The vLLM disaggregated cards and the Kimi-K3 vLLM multinode cards |
-| `docker/sglang.ubuntu.amd.Dockerfile` | `"dockerfile": "../../docker/sglang"`, `TARGET=sglang-di`, `ROCM=7.2`, `IMAGE=sglang-di`, `BASE_DOCKER_GFX942`, `BASE_DOCKER_GFX950` | The SGLang disaggregated cards |
+| `docker/vllm_disagg.ubuntu.amd.Dockerfile` | `"dockerfile": "../../docker/vllm_disagg"`, `ROCM=7.2`, `IMAGE` (`wide-ep`, `kimi-k3`, `glm-5.1` or `dsv4`), `BASE_DOCKER` | The vLLM disaggregated cards and the Kimi-K3 vLLM multinode cards |
+| `docker/sglang_disagg.ubuntu.amd.Dockerfile` | `"dockerfile": "../../docker/sglang_disagg"`, `ROCM=7.2`, `IMAGE=sglang-di`, `BASE_DOCKER_GFX942`, `BASE_DOCKER_GFX950` | The SGLang disaggregated cards |
 
 What goes in comes from `compat/rocm.yaml` (the release's defaults per framework, then the named
 image the model's recipe in `models.yaml` names: `image: wide-ep`, `kimi-k3` or `glm-5.1`, which
@@ -99,8 +99,8 @@ build argument. The GPU is the build argument
 ```bash
 madengine build --tags <card> --additional-context '{"docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"}}'
 
-docker build -f docker/vllm.ubuntu.amd.Dockerfile -t <tag> \
-  --build-arg TARGET=vllm-di --build-arg ROCM=7.2 --build-arg IMAGE=wide-ep \
+docker build -f docker/vllm_disagg.ubuntu.amd.Dockerfile -t <tag> \
+  --build-arg ROCM=7.2 --build-arg IMAGE=wide-ep \
   --build-arg BASE_DOCKER=<release 7.2's vLLM base, from compat/rocm.yaml> \
   --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
 ```
@@ -151,7 +151,7 @@ The capability catalog is `compat/` (read as one by `scripts/common/catalog.py`)
 | `compat/rocm.yaml` | the compatibility matrix: ROCm releases, indexes, component builds and each release's framework images (`releases.<rocm>.frameworks`: the base, and its named images under `images:`, one set of builds each, per GPU where they differ; a fork build says so in its `note`) -- an engine build with the `capabilities` it has per GPU (the weight, activation and KV-cache formats it runs, the conversions it makes, where weights may live); `kernels` for engines an image's base provides; `engines` (the arguments and variables that select a format) |
 | `compat/hardware.yaml` | `formats`; `accelerators` (what each GPU's matrix cores compute on, memory, wave size, scale-up domain); fabrics; scale-up fabrics; platforms |
 | `compat/sites/*.yaml` | example site profiles (`MAD_CLUSTER`) |
-| `models.yaml` `image:` | the named image a model runs on (`image: kimi-k3`), or a block of what a one-off model builds differently ([images.md](images.md)); the recipe check names an image's engine build `<engine>@<image>`: `vllm@wide-ep`, `vllm@kimi-k3`, `sglang@sglang-di` for named images; a release's image as it ships is named `<framework>-<rocm>` (`vllm-10.0`) |
+| `models.yaml` `image:` | the named image a model runs on (`image: kimi-k3`) ([images.md](images.md)); the recipe check names an image's engine build `<engine>@<image>`: `vllm@wide-ep`, `vllm@kimi-k3`, `sglang@sglang-di` for named images; a release's image as it ships is named `<framework>-<rocm>` (`vllm-10.0`) |
 
 Nothing absent from the catalog is assumed.
 

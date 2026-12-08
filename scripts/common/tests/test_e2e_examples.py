@@ -209,12 +209,13 @@ class DeepSeekV4BothPaths(unittest.TestCase):
                     self.assertEqual({k: v for k, v in ea.items() if k in eb and eb[k] != v}, {})
 
     def test_the_model_image_is_the_dockerfile(self):
-        """What the DeepSeek-V4 Dockerfile pins, the recipe's image: block selects: the same base (its tag,
-        pinned here by digest), router and fixes, and nothing else built over the base."""
+        """What the DeepSeek-V4 Dockerfile pins, the image its recipe names (dsv4) selects: the same base
+        (its tag, pinned here by digest), router and fixes, and nothing else built over the base."""
         dockerfile = (SCRIPTS.parent / "docker" / "vllm_disagg_gfx942_inference.dsv4.ubuntu.amd.Dockerfile").read_text()
         R = rocm_module()
         matrix, recipes = R._yaml(R.MATRIX), R._yaml(str(SCRIPTS / "vllm_dissag" / "models.yaml"))
-        sel = R.select(matrix, recipes, "vllm", "7.2", "gfx942", model="DeepSeek-V4-Flash-FP8", target="vllm-di")
+        self.assertEqual(recipes["DeepSeek-V4-Flash-FP8"]["image"], "dsv4")
+        sel = R.select(matrix, "vllm_disagg", "7.2", "gfx942", image="dsv4")
         self.assertIn(f"ARG BASE_IMAGE={sel['base'].split('@sha256:')[0]}\n", dockerfile)
         v = dict(R.variables(sel))
         self.assertEqual(sorted(k for k in v if k.endswith("_COMMIT")), ["ROUTER_COMMIT", "VLLM_FIXES_COMMIT"])
@@ -253,7 +254,7 @@ class FromACardToItsExample(unittest.TestCase):
         self.assertEqual(["../../../common/workloads/base.yaml"] + got["defaults"], example["defaults"])
         self.assertEqual(dict(got["model"]["env"], MAD_BEST_REGISTRY=example["model"]["env"]["MAD_BEST_REGISTRY"]),
                          example["model"]["env"])
-        self.assertEqual(got["image"]["dockerfile"], "../../docker/vllm")
+        self.assertEqual(got["image"]["dockerfile"], "../../docker/vllm_disagg")
         self.assertEqual(got["image"]["docker_build_arg"], card("vllm_dissag", "pyt_vllm_disagg_mori_kimi-k3-mxfp4")["docker_build_arg"])
         self.assertEqual(got["image"]["docker_build_arg"]["IMAGE"], "kimi-k3")
 
@@ -262,8 +263,8 @@ class PerGpuImage(unittest.TestCase):
     """compat/rocm.yaml, release 7.2's wide-ep image and its gfx950 block: on each GPU it builds what was
     validated there (gfx942: wide-ep's builds; gfx950: Kimi-K3's)."""
 
-    WIDE_EP = {"dockerfile": "../../docker/vllm", "docker_build_arg": {"TARGET": "vllm-di", "ROCM": "7.2", "IMAGE": "wide-ep"}}
-    KIMI = {"dockerfile": "../../docker/vllm", "docker_build_arg": {"TARGET": "vllm-di", "ROCM": "7.2", "IMAGE": "kimi-k3"}}
+    WIDE_EP = {"dockerfile": "../../docker/vllm_disagg", "docker_build_arg": {"ROCM": "7.2", "IMAGE": "wide-ep"}}
+    KIMI = {"dockerfile": "../../docker/vllm_disagg", "docker_build_arg": {"ROCM": "7.2", "IMAGE": "kimi-k3"}}
 
     def test_each_gpu_gets_the_builds_validated_there(self):
         sys.path.insert(0, str(SCRIPTS / "common"))
@@ -281,9 +282,8 @@ class PerGpuImage(unittest.TestCase):
     def test_built_on_gfx950_it_is_kimi_k3s_build(self):
         """The same values for every step, build env and pip constraints (Kimi-K3 adds only its own checks)."""
         R = rocm_module()
-        matrix, recipes = R._yaml(R.MATRIX), R._yaml(str(SCRIPTS / "vllm_dissag" / "models.yaml"))
-        wide, kimi = (R.select(matrix, recipes, "vllm", "7.2", "gfx950", image=i, target="vllm-di")
-                      for i in ("wide-ep", "kimi-k3"))
+        matrix = R._yaml(R.MATRIX)
+        wide, kimi = (R.select(matrix, "vllm_disagg", "7.2", "gfx950", image=i) for i in ("wide-ep", "kimi-k3"))
         self.assertTrue(R.variables(wide))
         self.assertEqual(R.variables(wide), R.variables(kimi))
         self.assertEqual(wide["extras"]["pip_constraints"], kimi["extras"]["pip_constraints"])

@@ -67,7 +67,7 @@ PY'; then
         if docker run --rm --entrypoint bash "$IMG" -lc              'python3 -c "import nixl" 2>/dev/null'; then
             ok "NIXL (rixl) transfer backend importable (import nixl)"
         else
-            fail "'import nixl' failed in image. Build the vllm-di target with its rixl transport stack (docs/images.md) or use a MoRIIO image with CONNECTOR=moriio."
+            fail "'import nixl' failed in image. Build docker/vllm_disagg.ubuntu.amd.Dockerfile with its rixl transport stack (docs/images.md) or use a MoRIIO image with CONNECTOR=moriio."
         fi
     fi
 

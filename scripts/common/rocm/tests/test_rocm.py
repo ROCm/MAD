@@ -1,5 +1,5 @@
 """Offline checks for scripts/common/rocm/rocm.py and the framework Dockerfiles: the values a build
-installs are the release's defaults, overlaid by the model's recipe, overlaid by build arguments; every
+installs are the release's defaults, overlaid by the named image, overlaid by build arguments; every
 Dockerfile, card, recipe and release agree; and the Dockerfiles spell out their commands, read every
 value rocm.py writes, and name no model. No docker, no network.
 
@@ -20,9 +20,9 @@ import rocm as R  # noqa: E402
 
 M = R._yaml(R.MATRIX)
 REL = "10.0"
-VLLM = R.load_recipes([os.path.join(R.MAD, p) for p in R.RECIPES["vllm"]])
-SGLANG = R.load_recipes([os.path.join(R.MAD, p) for p in R.RECIPES["sglang"]])
-MUSE = "Muse-Spark-Open-816B-A42B"
+V33 = "vllm/vllm-openai-rocm:v0.33.0@sha256:4fcd39b758b660c4e9c345c021e2ea8f0ccdb31e3c32507d676cc3005ae83fba"
+V34 = "vllm/vllm-openai-rocm:v0.34.0@sha256:3cb773d23f063afa86291ef75773cdd486154ddea94c213300f4ed7cc42b7af1"
+WHEELS = ["amd-aiter", "flash-attn", "rocm-sdk", "torch", "torchaudio", "torchvision", "triton", "vllm"]
 
 
 def builds(sel):
@@ -46,105 +46,125 @@ class TempDir(unittest.TestCase):
 
 
 class Selection(unittest.TestCase):
-    def test_the_release_images_as_they_ship(self):
-        sel = R.select(M, VLLM, "vllm", REL, "", target="vllm")
-        self.assertEqual(builds(sel), {})                                        # nothing built
-        self.assertTrue(sel["base"].startswith("vllm/vllm-openai-rocm:v0.33.0@sha256:"))
+    def test_the_release_image_as_it_ships(self):
+        sel = R.select(M, "vllm", REL, "")
+        self.assertEqual(builds(sel), {})                                        # nothing installed
+        self.assertEqual(sel["base"], V33)
         self.assertTrue(sel["verified"])
-        sel = R.select(M, SGLANG, "sglang", REL, "", target="sglang")
-        self.assertEqual(sorted(builds(sel)), ["pillow", "pytorch-fid", "typer"])
-        self.assertTrue(sel["verified"])
+
+    def test_each_named_image_is_its_release_image_and_its_wheels(self):
+        for image, base, aiter, vllm in (("vllm-0.33", V33, "0.1.26", "0.33.0"),
+                                         ("vllm-0.34", V34, "0.1.28.post1", "0.34.0")):
+            sel = R.select(M, "vllm", REL, "", image=image)
+            self.assertEqual(sel["base"], base)
+            self.assertEqual(sorted(builds(sel)), WHEELS)
+            v = values(sel)
+            self.assertEqual((v["AITER_VERSION"], v["VLLM_VERSION"]), (aiter, vllm + "+rocm100"))
+            self.assertEqual(v["VLLM_INDEX"], f"https://wheels.vllm.ai/rocm/{vllm}/rocm100/")
+            self.assertEqual(sel["verified"]["contents"]["vllm"], vllm + "+rocm100")          # what the image holds
+            self.assertEqual(sel["verified"]["contents"]["amd-aiter"], aiter)
+
+    def test_the_same_wheels_on_a_plain_base_are_not_verified(self):
+        sel = R.select(M, "vllm", REL, "gfx942", image="vllm-0.34", base="ubuntu:22.04")
+        self.assertEqual(sorted(builds(sel)), WHEELS)
+        self.assertIsNone(sel["verified"])
+        self.assertIn("NOT VERIFIED", R.env_text(sel))
+
+    def test_one_wheel_overridden_on_a_named_image(self):
+        sel = R.select(M, "vllm", REL, "", image="vllm-0.34",
+                       overrides={"AITER": "amd-aiter==0.1.29"})
+        v = values(sel)
+        self.assertEqual((v["AITER_PACKAGE"], v["AITER_VERSION"]), ("amd-aiter", "0.1.29"))
+        self.assertNotIn("AITER_INDEX", v)                                       # PyPI, unless the key names one
+        self.assertEqual(v["VLLM_VERSION"], "0.34.0+rocm100")                            # the rest is the image's
+        self.assertIsNone(sel["verified"])
+        self.assertIn(("amd-aiter", "0.1.29"), R._pins(sel))
 
     def test_verified_on_any_gpu_unless_the_entry_names_one(self):
         for gfx in ("", "gfx942", "gfx950"):
-            self.assertTrue(R.select(M, VLLM, "vllm", REL, gfx, target="vllm")["verified"], gfx)
-        self.assertTrue(R.select(M, SGLANG, "sglang", REL, "gfx950", model=MUSE, target="sglang",
-                                 base=SGLANG[MUSE]["image"]["base"])["verified"])
-        self.assertIsNone(R.select(M, SGLANG, "sglang", REL, "gfx942", model=MUSE, target="sglang",
-                                   base=SGLANG[MUSE]["image"]["base"])["verified"])
+            self.assertTrue(R.select(M, "vllm", REL, gfx)["verified"], gfx)
+        m = copy.deepcopy(M)
+        m["verified"].append({"rocm": REL, "framework": "vllm", "image": "vllm-0.34", "gfx": "gfx950",
+                              "base": "ubuntu:22.04", "evidence": "a wheels build on gfx950"})
+        self.assertTrue(R.select(m, "vllm", REL, "gfx950", image="vllm-0.34", base="ubuntu:22.04")["verified"])
+        self.assertIsNone(R.select(m, "vllm", REL, "gfx942", image="vllm-0.34", base="ubuntu:22.04")["verified"])
 
-    def test_a_model_brings_its_own_base(self):
-        sel = R.select(M, SGLANG, "sglang", REL, "gfx950", model=MUSE, target="sglang")
-        self.assertTrue(sel["base"].startswith("lmsysorg/sglang-rocm:muse-spark-open@sha256:"))
-        self.assertEqual(sorted(builds(sel)), ["pillow", "pytorch-fid", "typer"])   # the rest is the release's
+    def test_a_component_left_out(self):
+        m = copy.deepcopy(M)
+        m["releases"][REL]["frameworks"]["vllm"]["images"]["no-aiter"] = {"extends": "vllm-0.34",
+                                                                         "components": {"amd-aiter": None}}
+        sel = R.select(m, "vllm", REL, "", image="no-aiter")
+        self.assertEqual(sel["base"], V34)                                       # the image it extends
+        self.assertEqual(sorted(builds(sel)), sorted(set(WHEELS) - {"amd-aiter"}))   # null leaves one out
+        self.assertEqual(sel["components"]["amd-aiter"], ("none", None))
 
     def test_build_arguments_override(self):
-        sel = R.select(M, VLLM, "vllm", REL, "gfx942", target="vllm", overrides={
+        sel = R.select(M, "vllm", REL, "gfx942", overrides={
             "VLLM": "https://example.com/vllm-1.0-cp312-linux_x86_64.whl",       # a wheel
             "AITER": "git+https://github.com/ROCm/aiter.git@abc1234",            # a commit, built for the GPU
-            "FLYDSL": "flydsl==0.3.1",                                           # a pip requirement
-            "MORI": ""})                                                         # empty: no override
+            "TRITON": "triton==3.9.0",                                           # a pip requirement
+            "TORCH": ""})                                                        # empty: no override
         v = values(sel)
         self.assertEqual(v["VLLM_URL"], "https://example.com/vllm-1.0-cp312-linux_x86_64.whl")
         self.assertEqual((v["AITER_REPO"], v["AITER_COMMIT"]), ("https://github.com/ROCm/aiter.git", "abc1234"))
-        self.assertEqual(v["FLYDSL_REQUIREMENT"], "flydsl==0.3.1")
-        self.assertNotIn("MORI_BUILD", v)
+        self.assertEqual(v["TRITON_REQUIREMENT"], "triton==3.9.0")
+        self.assertNotIn("TORCH_BUILD", v)
         self.assertIsNone(sel["verified"])                                       # overridden: not verified
         self.assertEqual(len(sel["overridden"]), 3)
-        v = values(R.select(M, SGLANG, "sglang", REL, "", target="sglang", overrides={"PILLOW": "none"}))
-        self.assertEqual(v["PILLOW_BUILD"], "none")
-        self.assertNotIn("PILLOW_REQUIREMENT", v)
+        v = values(R.select(M, "vllm", REL, "", image="vllm-0.33", overrides={"TRITON": "none"}))
+        self.assertEqual(v["TRITON_BUILD"], "none")
+        self.assertNotIn("TRITON_REQUIREMENT", v)
 
     def test_the_gpu_is_needed_only_for_what_is_built_for_one(self):
-        R.select(M, VLLM, "vllm", REL, "", target="vllm", overrides={"VLLM": "https://example.com/v.whl"})
+        R.select(M, "vllm", REL, "", overrides={"VLLM": "https://example.com/v.whl"})
         with self.assertRaisesRegex(R.RocmError, "amd-aiter build from source"):
-            R.select(M, VLLM, "vllm", REL, "", target="vllm", overrides={"AITER": "git+https://x/aiter.git@abc"})
+            R.select(M, "vllm", REL, "", overrides={"AITER": "git+https://x/aiter.git@abc"})
         m = copy.deepcopy(M)
-        m["releases"][REL]["frameworks"]["sglang"]["base"] = {"gfx942": "a@sha256:1", "gfx950": "b@sha256:2"}
+        m["releases"][REL]["frameworks"]["vllm"]["base"] = {"gfx942": "a@sha256:1", "gfx950": "b@sha256:2"}
         with self.assertRaisesRegex(R.RocmError, "differs per GPU"):
-            R.select(m, SGLANG, "sglang", REL, "", target="sglang")
-        self.assertEqual(R.select(m, SGLANG, "sglang", REL, "gfx950", target="sglang")["base"], "b@sha256:2")
+            R.select(m, "vllm", REL, "")
+        self.assertEqual(R.select(m, "vllm", REL, "gfx950")["base"], "b@sha256:2")
 
-    def test_a_verified_entry_covers_the_base_its_run_used(self):
-        """The weekly vLLM bump moves the release's base; the new image is not verified until a run is."""
+    def test_a_verified_entry_covers_the_base_it_names(self):
+        """A new vLLM release is a new image; it is not verified until an entry for it is added."""
         m = copy.deepcopy(M)
-        m["releases"][REL]["frameworks"]["vllm"]["base"] = "vllm/vllm-openai-rocm:v0.99.0@sha256:0"
-        self.assertIsNone(R.select(m, VLLM, "vllm", REL, "", target="vllm")["verified"])
-        m["verified"].append({"rocm": REL, "framework": "vllm", "target": "vllm",
-                              "base": "vllm/vllm-openai-rocm:v0.99.0@sha256:0", "evidence": "a run"})
-        self.assertEqual(R.select(m, VLLM, "vllm", REL, "", target="vllm")["verified"]["evidence"], "a run")
+        m["releases"][REL]["frameworks"]["vllm"]["images"]["vllm-0.99"] = {
+            "extends": "vllm-0.34", "base": "vllm/vllm-openai-rocm:v0.99.0@sha256:0"}
+        self.assertIsNone(R.select(m, "vllm", REL, "", image="vllm-0.99")["verified"])
+        m["verified"].append({"rocm": REL, "framework": "vllm", "image": "vllm-0.99",
+                              "base": "vllm/vllm-openai-rocm:v0.99.0@sha256:0", "evidence": "the image"})
+        self.assertEqual(R.select(m, "vllm", REL, "", image="vllm-0.99")["verified"]["evidence"],
+                         "the image")
 
     def test_another_base_is_not_verified(self):
-        other = R.select(M, VLLM, "vllm", REL, "", target="vllm", base="some/other-base")
+        other = R.select(M, "vllm", REL, "", base="some/other-base")
         self.assertIsNone(other["verified"])
         self.assertIn("NOT VERIFIED", R.env_text(other))
 
     def test_refusals(self):
         refused = [
-            dict(fw="vllm", rocm="9.9"),                                         # no such release
-            dict(fw="vllm", model="No-Such-Model"),
-            dict(fw="vllm", overrides={"NOPE": "x"}),                            # not a build argument
-            dict(fw="vllm", gfx="gfx942", overrides={"MORI": "https://example.com/mori.whl"}),  # MoRI builds source only
-            dict(fw="sglang", overrides={"TYPER": "git+https://x/typer.git@abc"}),              # pip only
+            dict(rocm="9.9"),                                                    # no such release
+            dict(image="vllm-0.1"),                                              # no such image
+            dict(overrides={"NOPE": "x"}),                                       # not a build argument
+            dict(overrides={"MORI": "x"}),                                       # no MoRI step (multi-node)
+            dict(gfx="gfx942", overrides={"TORCH": "git+https://x/pytorch.git@abc"}),      # torch installs wheels only
         ]
         for kw in refused:
             kw = dict(kw)
-            fw, rocm, gfx = kw.pop("fw"), kw.pop("rocm", REL), kw.pop("gfx", "")
-            with self.subTest(**{k: str(v) for k, v in kw.items()}, fw=fw), self.assertRaises(R.RocmError):
-                R.select(M, VLLM if fw == "vllm" else SGLANG, fw, rocm, gfx, **kw)
-        recipes = copy.deepcopy(SGLANG)
-        recipes[MUSE]["image"]["components"] = {"lmcache": "x@y"}                # no step for it
-        with self.assertRaises(R.RocmError):
-            R.select(M, recipes, "sglang", REL, "gfx950", model=MUSE)
-
-    def test_a_model_in_two_recipe_files_is_refused(self):
-        d = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, d)
-        for name in ("a.yaml", "b.yaml"):
-            with open(os.path.join(d, name), "w") as f:
-                f.write("Same-Model: {}\n")
-        with self.assertRaises(R.RocmError):
-            R.load_recipes([os.path.join(d, "a.yaml"), os.path.join(d, "b.yaml")])
+            rocm, gfx = kw.pop("rocm", REL), kw.pop("gfx", "")
+            with self.subTest(**{k: str(v) for k, v in kw.items()}), self.assertRaises(R.RocmError):
+                R.select(M, "vllm", rocm, gfx, **kw)
+        m = copy.deepcopy(M)
+        m["releases"][REL]["frameworks"]["vllm"]["images"]["vllm-0.34"]["components"]["lmcache"] = "x@y"
+        with self.assertRaises(R.RocmError):                                     # no step for it
+            R.select(m, "vllm", REL, "", image="vllm-0.34")
 
 
-V72 = R.load_recipes([os.path.join(R.MAD, p) for p in R.RECIPES["vllm"]])
-
-
-class NamedImages(unittest.TestCase):
-    """compat/rocm.yaml releases.<rocm>.frameworks.<fw>.images: one set of builds each, verified as a whole."""
+class Disaggregated(unittest.TestCase):
+    """The disaggregated-serving Dockerfiles' images: release 7.2's vllm_disagg and sglang_disagg."""
 
     def sel(self, image, gfx="gfx942", m=None, **kw):
-        return R.select(m or M, VLLM, "vllm", "7.2", gfx, target="vllm-di", image=image, **kw)
+        return R.select(m or M, "vllm_disagg", "7.2", gfx, image=image, **kw)
 
     def test_a_named_image(self):
         sel = self.sel("wide-ep")
@@ -164,39 +184,35 @@ class NamedImages(unittest.TestCase):
 
     def test_deleting_an_override_returns_to_the_parent(self):
         m = copy.deepcopy(M)
-        del m["releases"]["7.2"]["frameworks"]["vllm"]["images"]["kimi-k3"]["components"]["vllm"]
+        del m["releases"]["7.2"]["frameworks"]["vllm_disagg"]["images"]["kimi-k3"]["components"]["vllm"]
         self.assertEqual(builds(self.sel("kimi-k3", m=m))["vllm"], "1ba8a2a9@wide-ep")
 
     def test_pins_and_checks_add_up_from_release_to_image(self):
         x = self.sel("kimi-k3")["extras"]
-        rel = M["releases"]["7.2"]["frameworks"]["vllm"]
+        rel = M["releases"]["7.2"]["frameworks"]["vllm_disagg"]
         self.assertEqual(x["pip_constraints"], rel["pip_constraints"] + ["setuptools<80"])
         self.assertEqual(x["checks"][:len(rel["checks"])], rel["checks"])
         self.assertEqual(x["build_env"], {"NVCC_THREADS": "8"})
 
     def test_verified_is_keyed_by_the_image(self):
         self.assertTrue(self.sel("glm-5.1")["verified"])
-        self.assertIsNone(self.sel("glm-5.1", gfx="gfx950")["verified"])         # no run on gfx950
+        self.assertIsNone(self.sel("glm-5.1", gfx="gfx950")["verified"])         # none on gfx950
         self.assertIsNone(self.sel("wide-ep", overrides={"VLLM": "https://x/v.whl"})["verified"])
 
-    def test_a_recipe_names_its_image(self):
-        sel = R.select(M, VLLM, "vllm", "7.2", "gfx942", model="Kimi-K3-MXFP4", target="vllm-di")
-        self.assertEqual(sel["image"], "kimi-k3")
-        with self.assertRaises(R.RocmError):
-            R.select(M, VLLM, "vllm", "7.2", "gfx942", model="Kimi-K3", target="vllm-di", image="wide-ep")
-
-    def test_sglang_di_is_built_on_each_gpus_release_image(self):
-        s942 = R.select(M, SGLANG, "sglang", "7.2", "gfx942", target="sglang-di", image="sglang-di")
-        s950 = R.select(M, SGLANG, "sglang", "7.2", "gfx950", target="sglang-di", image="sglang-di")
+    def test_sglang_is_built_on_each_gpus_release_image(self):
+        s942 = R.select(M, "sglang_disagg", "7.2", "gfx942", image="sglang-di")
+        s950 = R.select(M, "sglang_disagg", "7.2", "gfx950", image="sglang-di")
         self.assertIn("mi30x", s942["base"]); self.assertIn("mi35x", s950["base"])
         self.assertIn("mori", builds(s942)); self.assertNotIn("mori", builds(s950))   # gfx950's base ships MoRI
+        self.assertTrue(s942["verified"] and s950["verified"])
 
     def test_refusals(self):
-        with self.assertRaisesRegex(R.RocmError, "not one of release 7.2's vllm images"):
+        with self.assertRaisesRegex(R.RocmError, "not one of release 7.2's vllm_disagg images"):
             self.sel("no-such-image")
+        with self.assertRaises(R.RocmError):                                     # single node has no DI images
+            R.select(M, "vllm", "7.2", "gfx942", image="wide-ep")
         m = copy.deepcopy(M)
-        imgs = m["releases"]["7.2"]["frameworks"]["vllm"]["images"]
-        imgs["wide-ep"]["extends"] = "kimi-k3"
+        m["releases"]["7.2"]["frameworks"]["vllm_disagg"]["images"]["wide-ep"]["extends"] = "kimi-k3"
         with self.assertRaisesRegex(R.RocmError, "loops"):
             self.sel("kimi-k3", m=m)
 
@@ -204,15 +220,61 @@ class NamedImages(unittest.TestCase):
 class TheValues(TempDir):
     def test_plain_shell_variables_the_steps_read(self):
         out = self.tmp()
-        sel = R.select(M, SGLANG, "sglang", REL, "", target="sglang")
+        sel = R.select(M, "vllm", REL, "", image="vllm-0.34")
         R.write(sel, out)
         env = os.path.join(out, "rocm.env")
-        r = subprocess.run(["bash", "-c", f'. {env}; echo "$TYPER_REQUIREMENT|$PILLOW_REQUIREMENT"'],
+        r = subprocess.run(["bash", "-c", f'. {env}; echo "$TORCH_REQUIREMENT|$TORCH_INDEX|$VLLM_PACKAGE|$VLLM_VERSION"'],
                            capture_output=True, text=True, check=True)
-        self.assertEqual(r.stdout.strip(), "typer>=0.17.0|pillow")
+        self.assertEqual(r.stdout.strip(), "torch==2.13.0+rocm10.0.0|https://wheels.vllm.ai/rocm/0.34.0/rocm100/|vllm|0.34.0+rocm100")
         self.assertIn("VERIFIED", read(env))
-        self.assertEqual(read(os.path.join(out, "pip-constraints.txt")), "")
+        # Every pinned wheel constrains every later install, so no dependency swaps one.
+        constraints = read(os.path.join(out, "pip-constraints.txt")).split()
+        self.assertIn("torch==2.13.0+rocm10.0.0", constraints)
+        self.assertIn("triton==3.8.0+git669b31ac", constraints)
+        self.assertEqual(len(constraints), len(WHEELS))
         self.assertEqual(subprocess.run(["bash", "-n", os.path.join(out, "checks.sh")]).returncode, 0)
+
+    def test_the_release_image_installs_nothing_and_pins_nothing(self):
+        out = self.tmp()
+        R.write(R.select(M, "vllm", REL, ""), out)
+        self.assertEqual(read(os.path.join(out, "pip-constraints.txt")), "")
+
+
+class ANewRelease(unittest.TestCase):
+    META = ("Name: vllm\nVersion: 0.35.0+rocm100\nRequires-Dist: amd-aiter==0.1.30\nRequires-Dist: flash_attn==2.8.3\n"
+            "Requires-Dist: torch==2.13.0+rocm10.0.0\nRequires-Dist: torchaudio==2.11.0+rocm10.0.0\n"
+            "Requires-Dist: torchvision==0.28.0+rocm10.0.0\nRequires-Dist: triton==3.8.0+git669b31ac\n"
+            "Requires-Dist: torch[device-gfx942]\nRequires-Dist: numpy>=2\nRequires-Dist: pyyaml; extra == \"x\"\n")
+
+    def test_the_versions_its_wheel_pins(self):
+        pins = R.wheel_pins(self.META)
+        self.assertEqual(pins["vllm"], "0.35.0+rocm100")
+        self.assertEqual(pins["flash-attn"], "2.8.3")
+        self.assertNotIn("numpy", pins)                                          # a range is no pin
+
+    def test_added_as_an_image_that_is_not_verified(self):
+        base = "vllm/vllm-openai-rocm:v0.35.0@sha256:0"
+        text = R.add_image(read(R.MATRIX), REL, "vllm-0.35", base, "vllm-0.35.0-rocm100",
+                           "https://wheels.vllm.ai/rocm/0.35.0/rocm100/", self.META)
+        m = __import__("yaml").safe_load(text)
+        sel = R.select(m, "vllm", REL, "", image="vllm-0.35")
+        self.assertEqual(sel["base"], base)
+        self.assertIsNone(sel["verified"])
+        v = values(sel)
+        self.assertEqual((v["AITER_VERSION"], v["VLLM_VERSION"], v["ROCM_SDK_VERSION"]), ("0.1.30", "0.35.0+rocm100", "10.0.0"))
+        self.assertEqual(v["VLLM_INDEX"], "https://wheels.vllm.ai/rocm/0.35.0/rocm100/")
+        self.assertEqual(R.check(m), [])
+        for name, image in M["releases"][REL]["frameworks"]["vllm"]["images"].items():   # the others unchanged
+            self.assertEqual(m["releases"][REL]["frameworks"]["vllm"]["images"][name], image)
+        with self.assertRaises(R.RocmError):
+            R.add_image(text, REL, "vllm-0.35", base, "x", "y", self.META)
+
+    def test_its_contents_as_a_verified_entry(self):
+        entry = R.verified_entry(REL, "vllm", "vllm-0.35", "b@sha256:0", "the image",
+                                 {"python": "3.12", "torch": "2.13.0+rocm10.0.0", "vllm": "0.35.0+rocm100"})
+        v = __import__("yaml").safe_load(entry)[0]
+        self.assertEqual(v["contents"], {"python": "3.12", "torch": "2.13.0+rocm10.0.0", "vllm": "0.35.0+rocm100"})
+        self.assertEqual((v["image"], v["base"], v["rocm"]), ("vllm-0.35", "b@sha256:0", "10.0"))
 
 
 class TheCheck(TempDir):
@@ -221,12 +283,14 @@ class TheCheck(TempDir):
 
     def root(self, cards=None, dockerfile_edit=None):
         root = self.tmp()
-        for d in ("scripts/vllm", "scripts/sglang", "scripts/vllm_dissag", "scripts/sglang_disagg", "docker"):
+        dirs = sorted(d for d in os.listdir(os.path.join(R.MAD, "scripts"))
+                      if os.path.isfile(os.path.join(R.MAD, "scripts", d, "models.json")))
+        for d in [f"scripts/{d}" for d in dirs] + ["docker"]:
             shutil.copytree(os.path.join(R.MAD, d), os.path.join(root, d))
         if cards is not None:
-            for d in ("scripts/vllm", "scripts/sglang", "scripts/vllm_dissag", "scripts/sglang_disagg"):
-                with open(os.path.join(root, d, "models.json"), "w") as f:
-                    json.dump(cards if d == "scripts/sglang" else [], f)
+            for d in dirs:
+                with open(os.path.join(root, "scripts", d, "models.json"), "w") as f:
+                    json.dump(cards if d == "vllm" else [], f)
         if dockerfile_edit:
             path = os.path.join(root, R.DOCKERFILES["vllm"])
             with open(path, "w") as f:
@@ -234,43 +298,56 @@ class TheCheck(TempDir):
         return root
 
     def problems(self, **card):
-        base = {"name": "c", "dockerfile": "../../docker/sglang", "dockercontext": ".",
-                "docker_build_arg": {"TARGET": "sglang"}}
+        base = {"name": "c", "dockerfile": "../../docker/vllm", "dockercontext": ".",
+                "docker_build_arg": {}}
         base.update(card)
         return R.check(M, root=self.root([base]))
 
     def test_a_good_card(self):
         self.assertEqual(self.problems(), [])
 
-    def test_a_model_with_its_own_base_must_pass_it(self):
-        p = self.problems(docker_build_arg={"TARGET": "sglang", "MODEL": MUSE}, skip_gpu_arch="gfx942")
-        self.assertTrue(any("set docker_build_arg BASE_DOCKER_GFX950=lmsysorg/sglang-rocm:muse-spark-open" in x for x in p), p)
-        ok = dict(TARGET="sglang", MODEL=MUSE, BASE_DOCKER=SGLANG[MUSE]["image"]["base"])
-        self.assertEqual(self.problems(docker_build_arg=ok, skip_gpu_arch="gfx942"), [])   # BASE_DOCKER sets both GPUs
+    def test_a_named_image_card_must_pass_its_base(self):
+        p = self.problems(docker_build_arg={"IMAGE": "vllm-0.34"})
+        self.assertTrue(any("set docker_build_arg BASE_DOCKER=" + V34 in x for x in p), p)
+        self.assertEqual(self.problems(docker_build_arg={"IMAGE": "vllm-0.34", "BASE_DOCKER": V34}), [])
+
+    def test_a_wheel_without_its_index_is_reported(self):
+        m = copy.deepcopy(M)
+        m["components"]["vllm"]["0.34.0+rocm100@vllm-0.34.0-rocm100"]["index"] = "nowhere"
+        self.assertTrue(any("index nowhere is not in compat/rocm.yaml indexes" in x for x in R.check(m)))
 
     def test_a_card_builds_the_image_its_model_runs_on(self):
         root = self.root([])
-        base = M["releases"]["7.2"]["frameworks"]["vllm"]["base"]
-        card = {"name": "k", "dockerfile": "../../docker/vllm", "dockercontext": ".",
-                "env_vars": {"MODEL_NAME": "Kimi-K3"},
-                "docker_build_arg": {"TARGET": "vllm-di", "ROCM": "7.2", "BASE_DOCKER": base}}
-        with open(os.path.join(root, "scripts", "vllm_dissag", "models.json"), "w") as f:
-            json.dump([card], f)
-        p = R.check(M, root=root)
-        self.assertTrue(any("set docker_build_arg IMAGE=kimi-k3" in x for x in p), p)
-        card["docker_build_arg"]["IMAGE"] = "kimi-k3"
-        with open(os.path.join(root, "scripts", "vllm_dissag", "models.json"), "w") as f:
-            json.dump([card], f)
-        self.assertEqual(R.check(M, root=root), [])
+        base = M["releases"]["7.2"]["frameworks"]["vllm_disagg"]["base"]
+        card = {"name": "k", "dockerfile": "../../docker/vllm_disagg", "dockercontext": ".",
+                "env_vars": {"MODEL_NAME": "Kimi-K3"}, "docker_build_arg": {"BASE_DOCKER": base}}
+        for image, ok in ((None, False), ("wide-ep", False), ("kimi-k3", True)):
+            if image:
+                card["docker_build_arg"]["IMAGE"] = image
+            with open(os.path.join(root, "scripts", "vllm_dissag", "models.json"), "w") as f:
+                json.dump([card], f)
+            p = R.check(M, root=root)
+            self.assertEqual(p == [], ok, (image, p))
+            if not ok:
+                self.assertTrue(any("set docker_build_arg IMAGE=kimi-k3" in x for x in p), p)
 
-    def test_target_and_context(self):
-        p = self.problems(dockercontext="", docker_build_arg={"TARGET": "nope"})
-        self.assertTrue(any("dockercontext" in x for x in p) and any("TARGET" in x for x in p), p)
+    def test_a_recipe_names_an_image_of_its_framework(self):
+        root = self.root()
+        path = os.path.join(root, "scripts", "vllm_dissag", "models.yaml")
+        shutil.copy(os.path.join(R.MAD, "scripts", "vllm_dissag", "models.yaml"), path)
+        with open(path, "a") as f:
+            f.write("\nNo-Image-Model:\n  image: vllm-0.34\n")                # a single-node image
+        self.assertTrue(any("No-Image-Model: image 'vllm-0.34' is not a vllm_disagg image" in x
+                            for x in R.check(M, root=root)))
+
+    def test_context(self):
+        p = self.problems(dockercontext="")
+        self.assertTrue(any("dockercontext" in x for x in p), p)
 
     def test_a_missing_build_and_a_build_no_step_installs(self):
         m = copy.deepcopy(M)
-        m["releases"][REL]["frameworks"]["vllm"]["components"] = {"vllm": "0.0.0@nowhere", "mori": "x@run"}
-        m["components"]["mori"] = {"x@run": {"run": ["true"]}}
+        m["releases"][REL]["frameworks"]["vllm"]["components"] = {"vllm": "0.0.0@nowhere", "amd-aiter": "x@run"}
+        m["components"]["amd-aiter"] = {"x@run": {"run": ["true"]}}
         p = R.check(m)
         self.assertTrue(any("0.0.0@nowhere" in x for x in p), p)
         self.assertTrue(any("x@run is a run build" in x for x in p), p)
@@ -319,6 +396,8 @@ class TheDockerfiles(unittest.TestCase):
 
     def test_each_value_rocm_py_writes_is_read_by_a_step(self):
         names = {"source": ("REPO", "COMMIT"), "url": ("URL",), "requirement": ("REQUIREMENT",)}
+        indexed = {c for builds in M["components"].values() for b in builds.values() if b.get("index")
+                   for c in [next(k for k, v in M["components"].items() if b in v.values())]}
         for fw, table in R.COMPONENTS.items():
             code = self.code(fw)
             for comp, (prefix, forms) in table.items():
@@ -326,39 +405,46 @@ class TheDockerfiles(unittest.TestCase):
                 for form in forms:
                     for n in names[form]:
                         self.assertRegex(code, rf"\$\{{?{prefix}_{n}\b", (fw, comp, form))
+                if fw == "vllm" and comp in indexed:                                              # a wheel from an index: its
+                    for n in ("INDEX", "VERSION"):                               # index, and the version a
+                        self.assertRegex(code, rf"\$\{{?{prefix}_{n}\b", (fw, comp, n))   # skip compares
 
-    def single_node(self, fw):
-        code = self.code(fw)
-        return code[:code.index(f"AS {fw}-di")]
-
-    def test_the_single_node_image_is_set_up_as_the_cards_expect(self):
-        for fw in R.DOCKERFILES:
-            code = self.single_node(fw)
-            self.assertIn("USER root", code)
-            self.assertIn("ARG BASE_DOCKER=", code)                             # the base argument develop's Dockerfiles use
-            self.assertIn("WORKDIR $WORKSPACE_DIR", code)                       # /workspace, as before
-            self.assertNotRegex(code, r"(?m)^ENV (PIP_|VLLM_TARGET|PYTORCH_ROCM_ARCH|MAX_JOBS)")   # build settings stay out
-
-    def test_di_is_a_layer_on_the_single_node_image(self):
+    def test_the_image_is_set_up_as_the_cards_expect(self):
         for fw in R.DOCKERFILES:
             code = self.code(fw)
-            self.assertIn(f"FROM {fw} AS {fw}-di", code)
-            self.assertLess(code.index(f"AS {fw}\n"), code.index(f"AS {fw}-di"))
-        di = self.code("vllm")[self.code("vllm").index("AS vllm-di"):]
-        order = [di.index(f"{p}_") for p in ("ROUTER", "UCX", "GOOGLETEST", "RIXL", "ROCSHMEM", "DEEPEP")]
-        self.assertEqual(order, sorted(order))                                   # build order
-        self.assertIn("WORKDIR /app", di)                                        # as the DI images were validated
-        self.assertIn("ENTRYPOINT []", di)
+            self.assertIn("USER root", code)
+            self.assertNotRegex(code, r"\bTARGET\b")                            # one image per Dockerfile
+        code = self.code("vllm")
+        self.assertIn("FROM ${BASE_DOCKER}", code)                              # the base argument develop's Dockerfiles use
+        self.assertIn("WORKDIR $WORKSPACE_DIR", code)                           # /workspace, as before
+        self.assertNotRegex(code, r"(?m)^ENV (PIP_|VLLM_TARGET|PYTORCH_ROCM_ARCH|MAX_JOBS)")   # build settings stay out
 
-    def test_the_sglang_base_can_differ_per_gpu(self):
-        code = self.code("sglang")
+    def test_the_disaggregated_images_are_set_up_as_they_were_validated(self):
+        di = self.code("vllm_disagg")
+        order = [di.index(f"{p}_COMMIT") for p in ("MORI", "AITER", "VLLM", "ROUTER", "UCX", "RIXL", "ROCSHMEM", "DEEPEP")]
+        self.assertEqual(order, sorted(order))                                   # build order
+        self.assertIn("ENV WORKSPACE_DIR=/workspace", di)
+        self.assertIn("WORKDIR /app", di)
+        self.assertIn("ENTRYPOINT []", di)
+        self.assertIn("/opt/vllm_cache", di)
+        sg = self.code("sglang_disagg")
+        self.assertIn("WORKDIR /sgl-workspace", sg)
         for gfx in R.GPUS:
-            self.assertIn(f"ARG BASE_DOCKER_{gfx.upper()}=${{BASE_DOCKER}}", code)  # BASE_DOCKER still sets both
+            self.assertIn(f"ARG BASE_DOCKER_{gfx.upper()}=", sg)                 # one SGLang image per GPU
 
     def test_the_release_builds_have_steps(self):
-        for fw in R.DOCKERFILES:
-            release = M["releases"][REL]["frameworks"][fw].get("components") or {}
-            self.assertEqual(set(release) - set(R.COMPONENTS[fw]), set(), fw)
+        for rocm, rel in M["releases"].items():
+            for fw, d in (rel.get("frameworks") or {}).items():
+                for layer in [d] + list((d.get("images") or {}).values()):
+                    self.assertEqual(set(layer.get("components") or {}) - set(R.COMPONENTS[fw]), set(), (rocm, fw))
+
+    def test_a_step_skips_what_the_base_has(self):
+        """Each wheel step compares the installed version first, so a named image on its own base
+        installs nothing."""
+        code = self.code("vllm")
+        for comp, (prefix, forms) in R.COMPONENTS["vllm"].items():
+            if "requirement" in forms:
+                self.assertRegex(code, rf'pip show [^|]*\| sed -n [^)]*\)" = "\$\{{{prefix}_VERSION', comp)
 
 
 if __name__ == "__main__":

@@ -479,19 +479,19 @@ explicit `MODEL_PATH` skips the probe.
 
 Every multinode Kimi-K3 vLLM card, colocated and disaggregated, MI300X and MI355X, builds the vLLM
 framework Dockerfile,
-[`docker/vllm.ubuntu.amd.Dockerfile`](../docker/vllm.ubuntu.amd.Dockerfile), target `vllm-di`, with
+[`docker/vllm_disagg.ubuntu.amd.Dockerfile`](../docker/vllm_disagg.ubuntu.amd.Dockerfile), with
 release 7.2's `kimi-k3` image and its base:
 
 ```json
-"dockerfile": "../../docker/vllm",
+"dockerfile": "../../docker/vllm_disagg",
 "dockercontext": ".",
-"docker_build_arg": {"TARGET": "vllm-di", "ROCM": "7.2", "IMAGE": "kimi-k3",
+"docker_build_arg": {"ROCM": "7.2", "IMAGE": "kimi-k3",
                      "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70..."}
 ```
 
 The disaggregated MXFP4 cards name `Kimi-K3-MXFP4` and `Kimi-K3-MXFP4-MI355X`; all three recipes
 in `scripts/vllm_dissag/models.yaml` name the same image (`image: kimi-k3`), and `rocm.py check`
-holds each card's `IMAGE` to it. The image is `releases."7.2".frameworks.vllm.images.kimi-k3` in
+holds each card's `IMAGE` to it. The image is `releases."7.2".frameworks.vllm_disagg.images.kimi-k3` in
 `compat/rocm.yaml`, which extends `wide-ep`. How the image is built is in [images.md](images.md). The older `docker/vllm_kimi_k3.ubuntu.amd.Dockerfile` is kept
 for building by hand; the cards build the framework Dockerfile.
 
@@ -505,8 +505,8 @@ are recipe settings in `models.yaml`, not build steps.
 Build by hand, from the repository root:
 
 ```bash
-docker build -f docker/vllm.ubuntu.amd.Dockerfile -t <registry>/vllm-kimi-k3:gfx942 \
-  --build-arg TARGET=vllm-di --build-arg ROCM=7.2 --build-arg IMAGE=kimi-k3 \
+docker build -f docker/vllm_disagg.ubuntu.amd.Dockerfile -t <registry>/vllm-kimi-k3:gfx942 \
+  --build-arg ROCM=7.2 --build-arg IMAGE=kimi-k3 \
   --build-arg BASE_DOCKER=<release 7.2's vLLM base, from compat/rocm.yaml> \
   --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
 ```
@@ -518,7 +518,7 @@ themselves and pass `DOCKER_IMAGE_NAME` to the slurm script. The build prints wh
 What it builds, every source pinned to an immutable commit SHA on the open ROCm vLLM CI base
 (`rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491`). MoRI, AITER, FlyDSL and vLLM
 are what the `kimi-k3` image changes; the rest are those of the `wide-ep` image it extends, in
-`compat/rocm.yaml` (`releases."7.2".frameworks.vllm.images`):
+`compat/rocm.yaml` (`releases."7.2".frameworks.vllm_disagg.images`):
 
 | Component | Pin | Notes |
 |---|---|---|
@@ -560,10 +560,9 @@ Build arguments (the full list and their values are in [images.md](images.md)):
 | Arg | Default | Meaning |
 |---|---|---|
 | `MAD_SYSTEM_GPU_ARCHITECTURE` | none (required) | `gfx942` or `gfx950` |
-| `TARGET` | `vllm` | `vllm-di` for these cards |
-| `ROCM` | `10.0` | `7.2` for these cards |
+| `ROCM` | `7.2` | `7.2` for these cards |
 | `IMAGE` | empty | `kimi-k3`: the named image every Kimi-K3 recipe names |
-| `BASE_DOCKER` | release 10.0's vLLM image | Release 7.2's vLLM base, `rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491` (pinned by digest in `compat/rocm.yaml`), the open ROCm vLLM CI base |
+| `BASE_DOCKER` | release 7.2's vLLM base | Release 7.2's vLLM base, `rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491` (pinned by digest in `compat/rocm.yaml`), the open ROCm vLLM CI base |
 | `MORI`, `AITER`, `FLYDSL`, `VLLM`, `ROUTER`, `UCX`, `GOOGLETEST`, `RIXL`, `ROCSHMEM`, `DEEPEP` | the selection above | Override one component: a build key from `compat/rocm.yaml`, a wheel URL, `git+<repo>@<commit>`, a pip requirement, or `none`. The build then says `NOT VERIFIED`. |
 
 **Status.** gfx942 (MI300X) is the stack the Kimi-K3 cards run today; single-needle NIAH passed
@@ -653,7 +652,7 @@ three Kimi models are wideEP only and moriio only; the slurm gate rejects any ot
 | `Kimi-K3-MXFP4` | MI300X gfx942 | 2P/2D, TP2 x DP8 (`EP_TP_SIZE=2`) | `pyt_vllm_disagg_mori_kimi-k3-mxfp4` | Recipe from the out-of-tree standalone launcher (PR #241) |
 | `Kimi-K3-MXFP4-MI355X` | MI355X gfx950 | 2P/2D, TP1 x DP16 (`EP_TP_SIZE=1`) | `pyt_vllm_disagg_mori_kimi-k3-mxfp4_mi355x` | Bring-up, not yet run |
 
-All three cards: `dockerfile ../../docker/vllm` with `TARGET=vllm-di`, `ROCM=7.2`, `IMAGE=kimi-k3`
+All three cards: `dockerfile ../../docker/vllm_disagg` with `ROCM=7.2`, `IMAGE=kimi-k3`
 and release 7.2's vLLM base as `BASE_DOCKER`, launcher `run_xPyD_models.slurm`,
 `slurm_multi` with 4 nodes, `slurm.time 24:00:00`, and `env_vars` `xP=2`, `yD=2`, `RUN_MORI=1`,
 `WIDE_EP=1`, `BENCHMARK_SCRIPT=niah`, `NIAH_WORDS=10000,50000,100000,200000`,
