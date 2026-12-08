@@ -134,8 +134,8 @@ The reproducer is bound to the GPU architecture it was captured on (hipBLASLt so
 code objects are built per architecture): a clean replay on another architecture says nothing about
 the bug.
 
-To call a skill by name instead: `/debug-numeric <script>` in Claude Code, `$debug-numeric <script>`
-in Codex CLI; in Cursor, name the skill in your request. Validation is `validate-examples`.
+To call a skill by name instead: `/mad-debug-numeric <script>` in Claude Code, `$mad-debug-numeric <script>`
+in Codex CLI; in Cursor, name the skill in your request. Validation is `mad-validate-examples`.
 
 **Codex CLI:** the jobs need the Docker socket and network access, which Codex's default sandbox
 blocks. Approve those commands outside the sandbox, or start Codex with
@@ -145,8 +145,8 @@ blocks. Approve those commands outside the sandbox, or start Codex with
 
 | Path | What it holds |
 |---|---|
-| `skills/debug-numeric/` | the debugging skill: `SKILL.md` and one reference file per step |
-| `skills/validate-examples/` | the validation skill |
+| `skills/debug-numeric/` | the debugging skill (`mad-debug-numeric` in a MAD checkout): `SKILL.md` and one reference file per step |
+| `skills/validate-examples/` | the validation skill (`mad-validate-examples` in a MAD checkout) |
 | `scripts/` | capture, replay, packaging, root-cause and fix tools; `scripts/nd` runs every job |
 | `scripts/env/` | the execution environment: runtimes, schedulers and site profiles |
 | `examples/` | training and inference models that fail, with their run scripts |

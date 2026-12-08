@@ -1,5 +1,5 @@
 ---
-name: debug-numeric
+name: mad-debug-numeric
 description: Finds why a PyTorch model on an AMD Instinct GPU (MI300X or newer) produces NaN, Inf, a loss or gradient blow-up, or wrong finite values. It captures the first operation that went bad from the live model, replays it without the model as a small reproducer, then finds the root cause and tests a fix. Also called Numeric Doctor (mad-numeric-doctor). Use for "my training run NaNs", "debug this NaN", "the loss explodes", "the model outputs garbage / wrong values", "is this a kernel or library bug", "root cause the NaN", "debug <script or example> with numeric doctor". Not for JAX or TensorFlow models (refused with a warning), non-AMD GPUs, or throughput tuning (use mad-tune).
 allowed-tools: Read Grep Glob Agent Edit(**/artifacts/**) Write(**/artifacts/**) Bash
 ---
@@ -16,7 +16,7 @@ root-cause and fix it, using defaults throughout (say *show the steps* or *ask m
 options* at any time). How do I run the model?
 ```
 
-**This holds whenever the skill is loaded or invoked**, even with no failure or run script given (e.g. "load the skill", `/debug-numeric` alone): run step 0 silently and **end that turn with those lines, with no tool call after them** (text before a tool call can collapse under its output). Once per investigation (not after a compaction or resume). Delegated / non-interactive (step-1 answers given up front): take them and go on without ending the turn.
+**This holds whenever the skill is loaded or invoked**, even with no failure or run script given (e.g. "load the skill", `/mad-debug-numeric` alone): run step 0 silently and **end that turn with those lines, with no tool call after them** (text before a tool call can collapse under its output). Once per investigation (not after a compaction or resume). Delegated / non-interactive (step-1 answers given up front): take them and go on without ending the turn.
 
 **Scope notice and overview table: only on request** -- the user asks for the steps, the scope, what the skill does or supports ("show the steps", "what will you do?"): read `reference/overview.md` and print its block verbatim, notice first. A gate warning (`step0-gates.md`) is not this block: it prints whenever its gate fires.
 

@@ -42,15 +42,16 @@ delegate to them. Codex gets generated copies in `.codex/agents/` (see
 `.claude/skills/mad-common/mad-run.sh`, which detaches each run and holds a
 host-wide GPU lock.
 
-### Numeric Doctor: debug-numeric and validate-examples
+### Numeric Doctor: mad-debug-numeric and mad-validate-examples
 Numeric Doctor debugs NaN, Inf and wrong values in PyTorch models: it captures
 the op that first produced the bad value, packages a reproducer, then
 root-causes and fixes it. It is a self-contained tool in `tools/numeric-doctor/`
-(no madengine, no `models.json` entry); `.claude/skills/debug-numeric` and
-`.claude/skills/validate-examples` are symlinks into it.
+(no madengine, no `models.json` entry); `.claude/skills/mad-debug-numeric` and
+`.claude/skills/mad-validate-examples` are symlinks into it (to the package folders
+`skills/debug-numeric` and `skills/validate-examples`, which keep the names upstream uses).
 
 **Usage:** `debug <script> with numeric doctor`, `validate numeric doctor`, or
-`/debug-numeric <script>` (Codex: `$debug-numeric`). See
+`/mad-debug-numeric <script>` (Codex: `$mad-debug-numeric`). See
 [`tools/numeric-doctor/README.md`](../tools/numeric-doctor/README.md).
 
 ### Claude Code-only workflows
@@ -92,7 +93,7 @@ and run only with `--execute`; `CLAUDE.md` describes the first two,
 │   │   ├── scripts/render_dockerfile.py  # Template renderer
 │   │   └── framework_templates/        # Jinja2 templates
 │   ├── mad-benchmark/, mad-profile/, mad-tune/, mad-report/, primus-projection/
-│   ├── debug-numeric, validate-examples  # Symlinks to tools/numeric-doctor/skills/*
+│   ├── mad-debug-numeric, mad-validate-examples  # Symlinks to tools/numeric-doctor/skills/*
 │   └── mad-common/                     # preflight.sh, mad-run.sh, geak-run.sh, kernel-tools.py, kernel-analysis.md (shared helpers)
 └── prompts/
     └── model_addition_guide.md         # Detailed guide

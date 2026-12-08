@@ -28,8 +28,8 @@ has a skill in `.claude/skills/`, linked into `.agents/skills/` for Codex
 | `mad-generate-dockerfile` | explicit only | Render a Dockerfile from a framework template |
 | `mad-report` | automatic | Summarize or compare benchmark results (read-only) |
 | `mad-validate-model` | automatic | GPU-free lint of every registry, its files, and the output contract |
-| `debug-numeric` | automatic | Numeric Doctor: capture the op behind a NaN, Inf or wrong value, package a reproducer, root-cause and fix it |
-| `validate-examples` | automatic | Numeric Doctor: run its examples and compare each result with the expected card |
+| `mad-debug-numeric` | automatic | Numeric Doctor: capture the op behind a NaN, Inf or wrong value, package a reproducer, root-cause and fix it |
+| `mad-validate-examples` | automatic | Numeric Doctor: run its examples and compare each result with the expected card |
 
 Explicit-only skills build, run, or write files, so agents never pick them on
 their own: invoke them as `/<name>` (Claude Code, Cursor) or `$<name>` (Codex).

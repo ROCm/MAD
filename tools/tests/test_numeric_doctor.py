@@ -17,7 +17,9 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 ND = REPO / "tools" / "numeric-doctor"
-SKILLS = ("debug-numeric", "validate-examples")
+PACKAGE_SKILLS = ("debug-numeric", "validate-examples")        # folders under tools/numeric-doctor/skills (upstream's)
+SKILLS = ("mad-debug-numeric", "mad-validate-examples")        # the names MAD exposes: links, frontmatter, AGENTS.md
+PACKAGE_DIR = dict(zip(SKILLS, PACKAGE_SKILLS))
 MANUAL_EXAMPLE = ND / "examples" / "training" / "qwen3_moe_gradient_nan_nohint"
 
 PUBLIC_PATTERNS = {
@@ -53,7 +55,7 @@ class PackageLayoutTest(unittest.TestCase):
                     "scripts/compare_results.py", "scripts/gpu_check.py",
                     "scripts/env/profiles/local-docker.env", ".gitignore", "README.md"):
             self.assertTrue((ND / rel).is_file(), rel)
-        for skill in SKILLS:
+        for skill in PACKAGE_SKILLS:
             self.assertTrue((ND / "skills" / skill / "SKILL.md").is_file(), skill)
 
     def test_manual_example_and_expected_cards_are_present(self) -> None:
@@ -584,7 +586,7 @@ class SkillDiscoveryTest(unittest.TestCase):
         for skill in SKILLS:
             link = REPO / ".claude" / "skills" / skill
             self.assertTrue(link.is_symlink(), link)
-            self.assertEqual(link.resolve(), (ND / "skills" / skill).resolve())
+            self.assertEqual(link.resolve(), (ND / "skills" / PACKAGE_DIR[skill]).resolve())
 
     def test_codex_links_point_back_to_claude_skills(self) -> None:
         for skill in SKILLS:
@@ -592,9 +594,14 @@ class SkillDiscoveryTest(unittest.TestCase):
             self.assertTrue(link.is_symlink(), link)
             self.assertEqual(os.readlink(link), f"../../.claude/skills/{skill}")
 
+    def test_the_unprefixed_names_are_not_left_as_entry_points(self) -> None:
+        for old in PACKAGE_SKILLS:
+            for tree in (".claude", ".agents"):
+                self.assertFalse(os.path.lexists(REPO / tree / "skills" / old), f"{tree}/skills/{old}")
+
     def test_skill_descriptions_answer_to_numeric_doctor(self) -> None:
         for skill in SKILLS:
-            fm = frontmatter(ND / "skills" / skill / "SKILL.md")
+            fm = frontmatter(ND / "skills" / PACKAGE_DIR[skill] / "SKILL.md")
             self.assertRegex(fm, rf"(?m)^name: {skill}$")
             self.assertIn("numeric doctor", fm.lower(), skill)
 
@@ -602,7 +609,7 @@ class SkillDiscoveryTest(unittest.TestCase):
         text = (ND / "skills" / "debug-numeric" / "SKILL.md").read_text()
         block = re.search(r"```bash\n(S=<SKILL_DIR>.*?\ndone\n)", text, re.S)
         self.assertIsNotNone(block, "step 0 root-resolution block")
-        script = block.group(1).replace("<SKILL_DIR>", ".claude/skills/debug-numeric") + 'echo "$R"\n'
+        script = block.group(1).replace("<SKILL_DIR>", ".claude/skills/mad-debug-numeric") + 'echo "$R"\n'
         env = {k: v for k, v in os.environ.items() if k != "NUMERIC_DOCTOR_ROOT"}
         out = subprocess.run(["bash", "-c", script], cwd=REPO, env=env, capture_output=True,
                              text=True, check=True)
@@ -640,7 +647,7 @@ class SkillDiscoveryTest(unittest.TestCase):
                              "override variable")
 
     def test_validate_skill_finds_the_package_root_through_the_symlink(self) -> None:
-        out = subprocess.run(["bash", "-c", "cd -P .claude/skills/validate-examples/../.. && pwd -P"],
+        out = subprocess.run(["bash", "-c", "cd -P .claude/skills/mad-validate-examples/../.. && pwd -P"],
                              cwd=REPO, capture_output=True, text=True, check=True)
         self.assertEqual(out.stdout.strip(), str(ND.resolve()))
 
@@ -684,7 +691,7 @@ class CatalogReadinessTest(unittest.TestCase):
 
     def test_skill_md_limits(self) -> None:
         for skill in SKILLS:
-            path = ND / "skills" / skill / "SKILL.md"
+            path = ND / "skills" / PACKAGE_DIR[skill] / "SKILL.md"
             fm = frontmatter(path)
             desc = re.search(r"^description: (.*)$", fm, re.M)
             self.assertTrue(desc and desc.group(1).strip(), skill)
@@ -694,7 +701,7 @@ class CatalogReadinessTest(unittest.TestCase):
 
     def test_skill_card_has_three_filled_sections(self) -> None:
         for skill in SKILLS:
-            card = (ND / "skills" / skill / "skill-card.md").read_text()
+            card = (ND / "skills" / PACKAGE_DIR[skill] / "skill-card.md").read_text()
             for section in ("Description", "Owner", "License"):
                 body = re.search(rf"^## {section}\n\n(.+?)(?=\n## |\Z)", card, re.S | re.M)
                 self.assertTrue(body and body.group(1).strip(), f"{skill}: {section}")
@@ -704,7 +711,7 @@ class CatalogReadinessTest(unittest.TestCase):
 
         seen = set()
         for skill in SKILLS:
-            evals = json.loads((ND / "skills" / skill / "evals" / "evals.json").read_text())["evaluations"]
+            evals = json.loads((ND / "skills" / PACKAGE_DIR[skill] / "evals" / "evals.json").read_text())["evaluations"]
             yes = [e for e in evals if e["skill_should_trigger"] is True]
             no = [e for e in evals if e["skill_should_trigger"] is False]
             self.assertGreaterEqual(len(yes), 3, skill)
@@ -721,7 +728,7 @@ class CatalogReadinessTest(unittest.TestCase):
         # allowlist blocks the skill's own shell gate (variables, $(...)), while the
         # unscoped tool runs it without a prompt. Write and Edit are limited to artifacts.
         for skill in SKILLS:
-            tools = re.search(r"^allowed-tools: (.*)$", frontmatter(ND / "skills" / skill / "SKILL.md"), re.M)
+            tools = re.search(r"^allowed-tools: (.*)$", frontmatter(ND / "skills" / PACKAGE_DIR[skill] / "SKILL.md"), re.M)
             self.assertTrue(tools, skill)
             entries = tools.group(1).split()
             self.assertIn("Bash", entries, skill)
@@ -748,6 +755,14 @@ class DocsTest(unittest.TestCase):
                       "with numeric doctor", text)
         self.assertIn("validate mad-numeric-doctor", text)
         self.assertIn("cd mad/tools/numeric-doctor", text)
+
+    def test_slash_commands_use_the_mad_prefixed_names(self) -> None:
+        for doc in (REPO / ".claude" / "README.md", ND / "README.md", ND / "skills" / "debug-numeric" / "SKILL.md"):
+            text = doc.read_text()
+            for old in PACKAGE_SKILLS:
+                self.assertNotRegex(text, rf"(?<![\w/.-])[/$]{old}\b", f"{doc.relative_to(REPO)}: /{old}")
+        self.assertIn("`/mad-debug-numeric <script>`", (REPO / ".claude" / "README.md").read_text())
+        self.assertIn("`/mad-debug-numeric <script>`", (ND / "README.md").read_text())
 
     def test_agents_md_lists_the_skills(self) -> None:
         text = (REPO / "AGENTS.md").read_text()
@@ -904,7 +919,7 @@ class UpstreamParityTest(unittest.TestCase):
                          sorted((theirs - profiles) - self.UP_ONLY_SCRIPTS))
 
     def test_the_skill_reference_files_are_the_same_set(self) -> None:
-        for skill in SKILLS:
+        for skill in PACKAGE_SKILLS:
             self.assertEqual(sorted(self.tree(ND, f"skills/{skill}/reference")),
                              sorted(self.tree(self.UP, f"skills/{skill}/reference")), skill)
 
