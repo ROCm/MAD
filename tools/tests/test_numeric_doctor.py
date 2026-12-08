@@ -18,7 +18,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 ND = REPO / "tools" / "numeric-doctor"
 SKILLS = ("debug-numeric", "validate-examples")
-MANUAL_EXAMPLE = ND / "examples" / "training" / "dit_fp8_train_nan"
+MANUAL_EXAMPLE = ND / "examples" / "training" / "qwen3_moe_gradient_nan_nohint"
 
 PUBLIC_PATTERNS = {
     "evidence tag": re.compile(r"\[E\d+\]"),
@@ -126,6 +126,55 @@ class GpuSubsetTest(unittest.TestCase):
                              capture_output=True, text=True, env={**os.environ, "NGPUS": ""})
         self.assertIn("ROCR_VISIBLE_DEVICES=1,2,3", out.stdout, out.stderr)
         self.assertIn("HIP_VISIBLE_DEVICES=0", out.stdout, out.stderr)
+
+
+class NdWaitTest(unittest.TestCase):
+    """nd submit --wait SEC and nd wait A B: the first wait rides the submit call, and several jobs share
+    one wait call, so an agent does not re-read its whole context once per poll. Real jobs on the local
+    scheduler and the native runtime (a stand-in venv): no GPU and no container."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        art, venv = Path(tmp.name, "art"), Path(tmp.name, "venv")
+        (venv / "bin").mkdir(parents=True)
+        (venv / "bin" / "activate").write_text("")
+        subprocess.run(["bash", str(ND / "scripts" / "nd"), "profile", "local-venv", "--art", str(art)],
+                       capture_output=True, text=True, check=True)
+        with open(art / "env.sh", "a") as f:
+            f.write(f"VENV={venv}\n")
+        self.env = {**os.environ, "ND_ENV": f"{art}/env.sh", "ND_WAIT_POLL": "1", "ND_CALL_BUDGET": "0",
+                    "NGPUS": ""}
+
+    def nd(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["bash", str(ND / "scripts" / "nd"), *args], capture_output=True, text=True,
+                              env=self.env, check=False, timeout=90)
+
+    def submit(self, name: str, *extra: str) -> subprocess.CompletedProcess:
+        return self.nd("submit", "--name", name, "--gpus", "0", *extra, "--",
+                       str(ND / "scripts" / "jobs" / "exec.sh"), "--gpus", "0", "--", f"echo MARK_{name}")
+
+    def test_submit_wait_returns_the_finished_job_in_one_call(self) -> None:
+        r = self.submit("one", "--wait", "30")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertRegex(r.stdout, r"ND_JOB=local:\d+ LOG=")
+        self.assertRegex(r.stdout, r"STATE=DONE")
+        self.assertIn("MARK_one", r.stdout)
+
+    def test_one_wait_covers_every_named_job(self) -> None:
+        for name in ("a", "b"):
+            self.assertEqual(self.submit(name).returncode, 0)
+        r = self.nd("wait", "a", "b", "--max", "60")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("WAIT_ALL ended=2/2", r.stdout)
+        for name in ("a", "b"):
+            self.assertIn(f"== {name}", r.stdout)
+            self.assertIn(f"MARK_{name}", r.stdout)
+
+    def test_wait_without_a_name_says_it_takes_several(self) -> None:
+        r = self.nd("wait")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("[NAME|ID ...]", r.stderr)
 
 
 class PublicContentTest(unittest.TestCase):
@@ -284,6 +333,16 @@ class CompareSpellingTest(unittest.TestCase):
         self.assertEqual(self.cr.cmp_kernel("lib fusedreduce TwoShotReduce",
                                             "lib custom_ar cross_device_reduce_1stage"), "DIFFERENT")
 
+    def test_a_leading_underscore_on_a_function_name_is_spelling(self) -> None:
+        verdict, _ = self.cr.cmp_set(["KernelWriter.py:KernelWriter._makeSubIterSchedule"],
+                                     ["KernelWriter.py:KernelWriter.makeSubIterSchedule"])
+        self.assertEqual(verdict, "SAME")
+
+    def test_another_function_of_the_same_file_is_still_different(self) -> None:
+        verdict, _ = self.cr.cmp_set(["KernelWriter.py:KernelWriter._makeSubIterSchedule"],
+                                     ["KernelWriter.py:KernelWriter.makeSchedule"])
+        self.assertEqual(verdict, "DIFFERENT")
+
 
 class LedgerTest(unittest.TestCase):
     """scripts/ledger.py: the status line, the time table and the skill version on a single-host run."""
@@ -333,6 +392,31 @@ class LedgerTest(unittest.TestCase):
             self.run_ledger(path, "start", "step1")
             self.assertEqual(Path(path).read_text().count("SKILL_COMMIT="), 1)
 
+    def status_json(self, d: str, body: str) -> dict:
+        import json
+
+        self.run_ledger(self.ledger(d, body), "status")
+        return json.loads(Path(d, "status.json").read_text())
+
+    def test_a_note_that_starts_with_skipped_does_not_close_the_step(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            st = self.status_json(d, "2026-11-28 01:00:00  step4  start\n"
+                                     "2026-11-28 01:01:00  step4  skipped the sweep: no spare node\n")
+        self.assertEqual(st["steps"], [])
+
+    def test_a_skip_line_still_closes_the_step_with_its_reason(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            st = self.status_json(d, "2026-11-28 01:00:00  step2  skipped  folded into step 4\n")
+        self.assertEqual(st["steps"], [{"step": "step2", "skipped": "folded into step 4"}])
+
+    def test_starting_a_later_step_of_a_group_ends_the_earlier_open_one(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            path = self.ledger(d, "2026-11-28 01:00:00  step5b[G1]  start\n")
+            r = self.run_ledger(path, "start", "step6[G1]")
+            text = Path(path).read_text()
+        self.assertIn("step5b[G1] was still open -- ended by the start of step6[G1]", r.stderr)
+        self.assertRegex(text, r"(?m)^\S+ \S+  step5b\[G1\]  end ")
+
 
 class ResultCardTest(unittest.TestCase):
     rc = load_script("result_card")
@@ -342,6 +426,73 @@ class ResultCardTest(unittest.TestCase):
             Path(d, "ledger.md").write_text(
                 "2026-11-28 01:00:00  step1  NAN_SIGNAL=Loss is not finite; PRIORS=none (given)\n")
             self.assertEqual(self.rc.facts(d)["nan_signal"], "Loss is not finite")
+
+    def test_the_capture_jobs_own_signal_beats_the_ledger_line(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "ledger.md").write_text("2026-12-05 01:00:00  step4  NAN_SIGNAL=Gradient (shortened)\n")
+            Path(d, "capture.submit").write_text(
+                "NAN_SIGNAL=Gradient\\ norm\\ is\\ not\\ finite\\|Loss\\ is\\ not\\ finite\n")
+            self.assertEqual(self.rc.facts(d)["nan_signal"], "Gradient norm is not finite|Loss is not finite")
+
+    def test_without_a_capture_submit_the_ledger_line_still_gives_the_signal(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "ledger.md").write_text(
+                "2026-12-05 01:00:00  step4  NAN_SIGNAL=Gradient norm is not finite|Loss is not finite (given)\n")
+            self.assertEqual(self.rc.facts(d)["nan_signal"], "Gradient norm is not finite|Loss is not finite")
+
+
+class EscalateTest(unittest.TestCase):
+    """result_card.py escalate: did root-causing and fixing stop short? Exit 1 = re-run steps 7-8 at a
+    higher effort; the checks need no knowledge of the answer."""
+
+    def run_card(self, mutate=None, ledger: str = "VALIDATE_RESULT=PASS as shipped") -> subprocess.CompletedProcess:
+        """`ledger` is the step-8 line's text; None writes no ledger.md at all."""
+        import json
+
+        card = json.loads((ND / "validation" / "expected" / "deepseek_mla_decode_wrong.json").read_text())
+        if mutate:
+            mutate(card)
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "result.json").write_text(json.dumps(card))
+            if ledger is not None:
+                Path(d, "ledger.md").write_text(f"2026-12-07 01:00:00  step8[G1]  {ledger}\n")
+            return subprocess.run([sys.executable, str(ND / "scripts" / "result_card.py"), "escalate", d],
+                                  capture_output=True, text=True)
+
+    def test_a_complete_validated_card_needs_no_escalation(self) -> None:
+        r = self.run_card()
+        self.assertEqual((r.returncode, r.stdout.count("ESCALATE=no")), (0, 1), r.stdout + r.stderr)
+
+    def test_a_root_cause_without_a_mechanism_escalates(self) -> None:
+        r = self.run_card(lambda c: c["root_cause"].update(mechanism=""))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("ESCALATE: root cause FOUND without a mechanism", r.stdout)
+        self.assertIn("ESCALATE=yes", r.stdout)
+
+    def test_no_fix_for_a_found_root_cause_escalates(self) -> None:
+        r = self.run_card(lambda c: c["fix"].update(status="NO_FIX"))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("fix.status=NO_FIX with a root cause found", r.stdout)
+
+    def test_a_shipped_fix_whose_validation_failed_escalates(self) -> None:
+        r = self.run_card(ledger="VALIDATE_RESULT=FAIL as shipped")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("last VALIDATE_RESULT=FAIL (not PASS)", r.stdout)
+
+    def test_a_shipped_fix_never_run_as_shipped_escalates(self) -> None:
+        r = self.run_card(ledger="note nothing was validated")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("no VALIDATE_RESULT in the ledger", r.stdout)
+
+    def test_a_missing_ledger_is_a_check_not_an_escalation(self) -> None:
+        r = self.run_card(ledger=None)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("CHECK: no ledger.md", r.stdout)
+
+    def test_turning_root_causing_off_is_a_check_not_an_escalation(self) -> None:
+        r = self.run_card(lambda c: c["root_cause"].update(status="SKIPPED"))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("CHECK: root-causing was turned off", r.stdout)
 
 
 class SkillDiscoveryTest(unittest.TestCase):
@@ -509,7 +660,7 @@ class DocsTest(unittest.TestCase):
     def test_readme_gives_the_manual_prompts(self) -> None:
         text = (ND / "README.md").read_text().lower()
         self.assertIn("validate numeric doctor", text)
-        self.assertIn("debug tools/numeric-doctor/examples/training/dit_fp8_train_nan "
+        self.assertIn("debug tools/numeric-doctor/examples/training/qwen3_moe_gradient_nan_nohint "
                       "with numeric doctor", text)
         self.assertIn("validate mad-numeric-doctor", text)
         self.assertIn("cd mad/tools/numeric-doctor", text)
@@ -522,6 +673,128 @@ class DocsTest(unittest.TestCase):
     def test_codeowners_names_an_owner_for_the_tool(self) -> None:
         text = (REPO / ".github" / "CODEOWNERS").read_text()
         self.assertRegex(text, r"(?m)^/tools/numeric-doctor/\s+@\S+")
+
+
+class ExampleSetTest(unittest.TestCase):
+    """The examples Numeric Doctor ships are the ones upstream ships, each with its expected card."""
+
+    @staticmethod
+    def examples() -> list:
+        return sorted(p.parent.relative_to(ND / "examples").as_posix() for p in (ND / "examples").glob("*/*/run.sh"))
+
+    def test_the_public_examples_are_the_upstream_pair(self) -> None:
+        self.assertEqual(self.examples(), ["inference/deepseek_mla_decode_wrong",
+                                           "training/qwen3_moe_gradient_nan_nohint"])
+
+    def test_every_example_has_one_expected_card_and_a_row_in_its_index(self) -> None:
+        names = {e.split("/")[1]: e.split("/")[0] for e in self.examples()}
+        cards = {p.stem for p in (ND / "validation" / "expected").glob("*.json")}
+        self.assertEqual(cards, set(names), "an expected card per example, and no card without one")
+        for name, category in names.items():
+            index = (ND / "examples" / category / "README.md").read_text()
+            self.assertIn(f"[`{name}/`]({name}/)", index, f"{category}/README.md has no row for {name}")
+
+    def test_docs_name_only_examples_that_exist(self) -> None:
+        known = {e.split("/")[1] for e in self.examples()}
+        texts = [p for p in shipped_files() if p.is_file() and not p.is_symlink()
+                 and p.suffix in {".md", ".json", ".py", ".sh", ".spec", ".env", ".txt"}]
+        texts += [REPO / "AGENTS.md", REPO / ".claude" / "README.md"]
+        stale = {}
+        for path in texts:
+            for name in re.findall(r"examples/(?:training|inference)/([a-z][a-z0-9_]+)", path.read_text(errors="ignore")):
+                if name not in known:
+                    stale.setdefault(name, path.relative_to(REPO).as_posix())
+        self.assertEqual(stale, {}, "paths to examples the package does not ship")
+
+
+class SkillReferenceTest(unittest.TestCase):
+    """debug-numeric reads one reference file per step and per case: the skill text may not name a file that
+    is not shipped, and no shipped file may be one nothing names."""
+
+    skill = ND / "skills" / "debug-numeric"
+    ref = skill / "reference"
+    MENTION = re.compile(r"\b((?:step\d[\w-]*|env[\w-]*|overview|contention-replay)\.md)\b")
+
+    def skill_text(self) -> dict:
+        return {p: p.read_text(errors="ignore") for p in [self.skill / "SKILL.md", *self.ref.glob("*.md")]}
+
+    def test_every_reference_the_skill_text_names_exists(self) -> None:
+        missing = sorted({n for text in self.skill_text().values() for n in self.MENTION.findall(text)
+                          if not (self.ref / n).is_file()})
+        self.assertEqual(missing, [], "named by the skill but not shipped")
+
+    def test_no_reference_file_is_orphaned(self) -> None:
+        text = self.skill_text()
+        scripts = "".join(p.read_text(errors="ignore") for p in (ND / "scripts").rglob("*")
+                          if p.is_file() and p.suffix in {".py", ".sh", ""})
+        orphans = sorted(p.name for p in self.ref.glob("*.md")
+                         if not any(p.name in t for q, t in text.items() if q != p) and p.name not in scripts)
+        self.assertEqual(orphans, [], "shipped but never named")
+
+    def test_the_case_files_that_split_steps_7_and_8_are_shipped(self) -> None:
+        for name in ("step7-case-model.md", "step7-case-gemm.md", "step8-binary.md", "step8-compiled.md",
+                     "step1-serve.md", "step6-native.md"):
+            self.assertTrue((self.ref / name).is_file(), name)
+
+
+UPSTREAM = os.environ.get("NAN_DOCTOR_UPSTREAM", "")
+
+
+@unittest.skipUnless(UPSTREAM and (Path(UPSTREAM) / "scripts" / "nd").is_file(),
+                     "set NAN_DOCTOR_UPSTREAM to <nan-doctor>/mad-numeric-doctor to compare with upstream")
+class UpstreamParityTest(unittest.TestCase):
+    """The package does what upstream does: the same tools, the same files, the same answers on the same inputs.
+    MAD_ONLY / UPSTREAM_ONLY are the differences a person chose; a new difference fails here."""
+
+    UP = Path(UPSTREAM)
+    MAD_ONLY_SCRIPTS = {"check_run.sh"}                       # the post-run checks of a MAD checkout
+    UP_ONLY_SCRIPTS: set = set()
+
+    @staticmethod
+    def tree(root: Path, sub: str) -> set:
+        base = root / sub
+        return {p.relative_to(base).as_posix() for p in base.rglob("*")
+                if p.is_file() and "__pycache__" not in p.parts}
+
+    def test_the_scripts_are_the_same_set(self) -> None:
+        mine, theirs = self.tree(ND, "scripts"), self.tree(self.UP, "scripts")
+        profiles = {x for x in mine | theirs if x.startswith("env/profiles/")}       # sites differ by design
+        self.assertEqual(sorted((mine - profiles) - self.MAD_ONLY_SCRIPTS),
+                         sorted((theirs - profiles) - self.UP_ONLY_SCRIPTS))
+
+    def test_the_skill_reference_files_are_the_same_set(self) -> None:
+        for skill in SKILLS:
+            self.assertEqual(sorted(self.tree(ND, f"skills/{skill}/reference")),
+                             sorted(self.tree(self.UP, f"skills/{skill}/reference")), skill)
+
+    def test_the_package_tests_are_the_same_set(self) -> None:
+        self.assertEqual(sorted(self.tree(ND, "tests")), sorted(self.tree(self.UP, "tests")))
+
+    def run_both(self, script: str, *args: str) -> tuple:
+        out = []
+        for root in (ND, self.UP):
+            r = subprocess.run([sys.executable, str(root / "scripts" / script), *args], capture_output=True, text=True)
+            out.append((r.returncode, re.sub(r"\S*/tmp\w+", "<tmp>", r.stdout)))
+        return tuple(out)
+
+    def test_escalate_gives_the_same_answer_on_every_expected_card(self) -> None:
+        import json
+
+        for card in sorted((ND / "validation" / "expected").glob("*.json")):
+            with tempfile.TemporaryDirectory() as d:
+                Path(d, "result.json").write_text(card.read_text())
+                Path(d, "ledger.md").write_text("2026-12-07 01:00:00  step8[G1]  VALIDATE_RESULT=PASS\n")
+                mine, theirs = self.run_both("result_card.py", "escalate", d)
+            self.assertEqual(mine, theirs, card.name)
+            json.loads(card.read_text())
+
+    def test_comparing_a_card_with_itself_is_the_same_everywhere(self) -> None:
+        for card in sorted((ND / "validation" / "expected").glob("*.json")):
+            with tempfile.TemporaryDirectory() as d:
+                Path(d, "result.json").write_text(card.read_text())
+                mine, theirs = self.run_both("compare_results.py", str(card), d)
+            self.assertEqual(mine, theirs, card.name)
+            self.assertIn("RESULT_COMPARE=SAME", mine[1])
 
 
 if __name__ == "__main__":
