@@ -134,18 +134,16 @@ jobs:
           fi
           NEW_BASE="vllm/vllm-openai-rocm:${NEW_TAG}@${DIGEST}"
 
-          # The release's base (unquoted) and the Dockerfile's default, together. The `verified`
-          # entries keep the base their runs used (quoted), so the new image builds NOT VERIFIED
-          # until a run on it passes.
-          sed -i -E "s|^(\s+base: )vllm/vllm-openai-rocm:${OLD_TAG}@sha256:[0-9a-f]+\s*$|\1${NEW_BASE}|" compat/rocm.yaml
+          # The default stack is the Dockerfile's default base: it moves to the new release image (whose
+          # entry is added below). The entries of the releases before it stay as they are.
           sed -i -E "s|^ARG BASE_DOCKER=vllm/vllm-openai-rocm:${OLD_TAG}@sha256:[0-9a-f]+$|ARG BASE_DOCKER=${NEW_BASE}|" \
             docker/vllm.ubuntu.amd.Dockerfile
           # The template the skills render from.
           sed -i "s|vllm/vllm-openai-rocm:${OLD_TAG}|vllm/vllm-openai-rocm:${NEW_TAG}|" \
             docker/pyt_vllm.ubuntu.amd.Dockerfile
 
-          # The new release as a named image (vllm-X.Y): its components are the versions its vLLM
-          # wheel pins, from the index vLLM publishes for it; the images before it stay as they are.
+          # The new release as an entry of compat/rocm.yaml (vllm-X.Y): its image, its index, and the
+          # versions its vLLM wheel pins.
           pip install -q pyyaml
           VER="${NEW_TAG#v}"
           NAME="vllm-${VER%.0}"
@@ -179,11 +177,11 @@ jobs:
 
           ### What this changes
 
-          Adds the new release to compat/rocm.yaml as the named image \`${NAME}\` (IMAGE=${NAME}):
-          its base, and the wheels it is made of (the versions its vLLM wheel pins, from
-          ${INDEX_URL}). The images before it stay as they are. It also moves release 10.0's default
-          vLLM base and the default BASE_DOCKER of docker/vllm.ubuntu.amd.Dockerfile (what the vLLM
-          cards build), and the template docker/pyt_vllm.ubuntu.amd.Dockerfile, to the new image.
+          Adds the new release to compat/rocm.yaml as \`${NAME}\`: its image, and the wheels it is
+          made of (the versions its vLLM wheel pins, from ${INDEX_URL}). The entries before it stay as
+          they are. It also moves the default BASE_DOCKER of docker/vllm.ubuntu.amd.Dockerfile (the
+          default stack, what the vLLM cards build) and the template docker/pyt_vllm.ubuntu.amd.Dockerfile
+          to the new image.
 
           Until its contents are recorded in compat/rocm.yaml \`verified\`, the image builds NOT
           VERIFIED. If the new image is on another ROCm release, move it to that release instead.
@@ -199,9 +197,9 @@ jobs:
 
           - [ ] Run serving benchmarks against this image on key models
           - [ ] Verify no regressions in throughput or latency
-          - [ ] Build IMAGE=${NAME} on its base and add its verified entry: in the image,
+          - [ ] Build it (the default now) and add its verified entry: in the image,
                 \`python3 /opt/mad/rocm.py contents --rocm 10.0 --image ${NAME} --base ${NEW_BASE}\`
-                prints it (and one for the default, without \`image\`, if the cards' image moved)
+                prints it
           - [ ] Update perf.yaml model-specific overrides if appropriate
           PREOF
 

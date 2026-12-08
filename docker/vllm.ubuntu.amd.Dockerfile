@@ -26,16 +26,17 @@
 #################################################################################
 # vLLM on one node, as MAD builds it. docs/images.md explains it all.
 #
-# Every command is below. What they install comes from compat/rocm.yaml: per ROCm release, the base
-# image and named images (IMAGE), each a set of wheels that work together; a build argument overrides
-# anything. A step skips a component the base already has at that version, so a release image built
-# with its own named image is that image, unchanged. From the MAD root:
+# Every command is below. What they install comes from compat/rocm.yaml: one entry per vLLM release
+# (vllm-0.33, vllm-0.34, ...), its docker image and the wheels it is made of. The base picks the stack:
+# a vLLM release image is its own stack, and each step skips what the base already has, so nothing
+# installs; on a plain OS (with IMAGE naming the stack) the wheels install. A build argument overrides
+# one component. From the MAD root:
 #
-#   docker build -f docker/vllm.ubuntu.amd.Dockerfile -t mad/vllm .                       # the default
-#   ... --build-arg IMAGE=vllm-0.34 --build-arg BASE_DOCKER=<its base>                     # vLLM 0.34
-#   ... --build-arg AITER=amd-aiter==<version>                                             # another AITER on it
-#   ... --build-arg IMAGE=vllm-0.34 --build-arg BASE_DOCKER=ubuntu:22.04 \
-#       --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942                                     # the same stack, from its wheels
+#   docker build -f docker/vllm.ubuntu.amd.Dockerfile -t mad/vllm .                      # the default stack
+#   ... --build-arg BASE_DOCKER=vllm/vllm-openai-rocm:v0.34.0                             # vLLM 0.34
+#   ... --build-arg BASE_DOCKER=ubuntu:22.04 --build-arg IMAGE=vllm-0.34 \
+#       --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942                                    # the same stack, from its wheels
+#   ... --build-arg AITER=amd-aiter==<version>                                            # another AITER on either
 
 ARG BASE_DOCKER=vllm/vllm-openai-rocm:v0.33.0@sha256:4fcd39b758b660c4e9c345c021e2ea8f0ccdb31e3c32507d676cc3005ae83fba
 
@@ -55,13 +56,15 @@ SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
 USER root
 
 # Python, when the base has none (a plain OS base: the stack then comes from the wheels below), as the
-# vLLM release images install it.
+# vLLM release images install it, and the system packages the stack needs at run time there: a C compiler
+# (torch's compiler builds Triton's kernel launchers; it brings libgomp) and libnuma.
 RUN if command -v "python${PYTHON_VERSION}" >/dev/null 2>&1; then echo "Python ${PYTHON_VERSION}: the base's"; exit 0; fi; \
     apt-get update -y; \
     apt-get install -y software-properties-common curl git; \
     add-apt-repository -y ppa:deadsnakes/ppa; \
     apt-get update -y; \
-    apt-get install -y "python${PYTHON_VERSION}" "python${PYTHON_VERSION}-dev" "python${PYTHON_VERSION}-venv" python-is-python3; \
+    apt-get install -y "python${PYTHON_VERSION}" "python${PYTHON_VERSION}-dev" "python${PYTHON_VERSION}-venv" python-is-python3 \
+      build-essential libnuma1; \
     update-alternatives --install /usr/bin/python3 python3 "/usr/bin/python${PYTHON_VERSION}" 1; \
     curl -sS https://bootstrap.pypa.io/get-pip.py | PIP_CONSTRAINT= "python${PYTHON_VERSION}"
 
@@ -176,9 +179,10 @@ RUN . /opt/mad/rocm.env; \
       cd / && rm -rf /tmp/vllm; \
     else echo "vLLM: the base's"; fi
 
-# The image's checks (compat/rocm.yaml `checks`). /opt/mad/rocm.env stays in the image: what it was
-# built with, and whether that was verified.
-RUN cat /opt/mad/checks.sh; bash /opt/mad/checks.sh; pip3 list
+# The image's checks (compat/rocm.yaml `checks`), and whether it holds what was verified (the verdict
+# also goes into /opt/mad/rocm.env, which stays in the image: what it was built with).
+RUN cat /opt/mad/checks.sh; bash /opt/mad/checks.sh; pip3 list; \
+    python3 /opt/mad/rocm.py verify --out /opt/mad
 ENV WORKSPACE_DIR=/workspace
 RUN mkdir -p $WORKSPACE_DIR
 WORKDIR $WORKSPACE_DIR
