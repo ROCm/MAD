@@ -105,6 +105,10 @@ VALID_MODELS=( \
     "Kimi-K3-MXFP4-MI355X" \
     "DeepSeek-V4-Flash-FP8" \
     "DeepSeek-V4-Pro-FP8" \
+    "GLM-5.3-Flash-FP8-gfx942" \
+    "GLM-5.3-Flash-MXFP4-gfx942" \
+    "Kimi-K3.1-Pro-gfx942" \
+    "Kimi-K3.1-Pro-gfx942-dspark" \
 )
 
 # Models allowed for CONNECTOR=moriio WIDE_EP=1 (MoRI-EP; legacy RUN_MORI=1)
@@ -118,6 +122,8 @@ MORI_EP_VALID_MODELS=( \
     "Kimi-K3-MXFP4-MI355X" \
     "DeepSeek-V4-Flash-FP8" \
     "DeepSeek-V4-Pro-FP8" \
+    "GLM-5.3-Flash-FP8-gfx942" \
+    "GLM-5.3-Flash-MXFP4-gfx942" \
 )
 
 # Models allowed for CONNECTOR=rixl WIDE_EP=1 EP_BACKEND=deepep (legacy RUN_DEEPEP=1)
@@ -204,7 +210,8 @@ WIDE_EP="${WIDE_EP:-0}"
 # +quant_fp8 op. Reject early.
 # GLM-5.1-FP8 (MLA+DSA) is validated only under MoRI-EP wideEP; moriio+TP is untested.
 # Kimi-K3 and Kimi-K3-MXFP4 are wideEP-only as well (see their models.yaml blocks).
-WIDE_EP_ONLY_MODELS=( "DeepSeek-V3" "DeepSeek-V3-5layer" "DeepSeek-R1" "GLM-5.1-FP8" "Kimi-K3" "Kimi-K3-MXFP4" "Kimi-K3-MXFP4-MI355X" "DeepSeek-V4-Flash-FP8" "DeepSeek-V4-Pro-FP8" )
+# GLM-5.3-Flash (MLA+DSA+KDA) is wideEP-only too.
+WIDE_EP_ONLY_MODELS=( "DeepSeek-V3" "DeepSeek-V3-5layer" "DeepSeek-R1" "GLM-5.1-FP8" "Kimi-K3" "Kimi-K3-MXFP4" "Kimi-K3-MXFP4-MI355X" "DeepSeek-V4-Flash-FP8" "DeepSeek-V4-Pro-FP8" "GLM-5.3-Flash-FP8-gfx942" "GLM-5.3-Flash-MXFP4-gfx942" )
 # The exception: the DeepSeek family also runs TP on the moriio connector, from the tp:
 # blocks in models.yaml (the TP baseline next to wideEP). Their TP flags are written for
 # that connector, which emits the one --compilation-config with +quant_fp8 itself; rixl
@@ -219,6 +226,14 @@ model_is_wide_ep_only() {
   return 1
 }
 
+# TP models that run only on CONNECTOR=moriio (the Kimi-K3.1 cards need MoRIIO READ mode).
+MORIIO_TP_ONLY_MODELS=( "Kimi-K3.1-Pro-gfx942" "Kimi-K3.1-Pro-gfx942-dspark" )
+model_is_moriio_tp_only() {
+  local m="$1"
+  for x in "${MORIIO_TP_ONLY_MODELS[@]}"; do [[ "$m" == "$x" ]] && return 0; done
+  return 1
+}
+
 # Model allowlist gate (kept, sglang-style). wideEP modes use the per-backend
 # allowlists; TP uses the global VALID_MODELS (already validated above) minus the
 # wideEP-only models.
@@ -226,6 +241,10 @@ if [[ "$WIDE_EP" == "0" ]]; then
   if model_is_wide_ep_only "$MODEL_NAME"; then
     echo "Error: MODEL_NAME '$MODEL_NAME' is wideEP-only (set WIDE_EP=1). TP mode is not supported for it." >&2
     printf "wideEP-only models:\n"; for m in "${WIDE_EP_ONLY_MODELS[@]}"; do printf "  - %s\n" "$m"; done
+    exit 1
+  fi
+  if model_is_moriio_tp_only "$MODEL_NAME" && [[ "${CONNECTOR}" != "moriio" ]]; then
+    echo "Error: MODEL_NAME '$MODEL_NAME' runs only with CONNECTOR=moriio (got CONNECTOR=${CONNECTOR})." >&2
     exit 1
   fi
 elif [[ "$WIDE_EP" == "1" && "${CONNECTOR}" == "moriio" ]]; then
@@ -330,7 +349,7 @@ fi
 # ------------------------
 # Model path validation and selection across all nodes
 # ------------------------
-echo "Looking for model: $MODEL_NAME"
+echo "Looking for model: $MODEL_NAME (weights dir: $MODEL_WEIGHTS_NAME)"
 echo "Checking model availability across all allocated nodes..."
 
 # Get all allocated nodes
@@ -816,6 +835,8 @@ docker run --rm \
     ${ROUTER_INTRA_NODE_DP:+-e ROUTER_INTRA_NODE_DP=$ROUTER_INTRA_NODE_DP} \
     ${PREFILL_EXTRA_FLAGS:+-e PREFILL_EXTRA_FLAGS="$PREFILL_EXTRA_FLAGS"} \
     ${DECODE_EXTRA_FLAGS:+-e DECODE_EXTRA_FLAGS="$DECODE_EXTRA_FLAGS"} \
+    ${PREFILL_EXTRA_ENV+-e PREFILL_EXTRA_ENV="$PREFILL_EXTRA_ENV"} \
+    ${DECODE_EXTRA_ENV+-e DECODE_EXTRA_ENV="$DECODE_EXTRA_ENV"} \
     ${RUN_MORI:+-e RUN_MORI=$RUN_MORI} \
     ${RUN_DEEPEP:+-e RUN_DEEPEP=$RUN_DEEPEP} \
     ${VLLM_ALL2ALL_BACKEND:+-e VLLM_ALL2ALL_BACKEND=$VLLM_ALL2ALL_BACKEND} \
@@ -873,6 +894,7 @@ docker run --rm \
     ${STEP_SEC_PER_TOK:+-e STEP_SEC_PER_TOK=$STEP_SEC_PER_TOK} \
     ${SHAPE_WARMUP:+-e SHAPE_WARMUP=$SHAPE_WARMUP} \
     ${USE_INDUCTOR_GRAPH_PARTITION:+-e USE_INDUCTOR_GRAPH_PARTITION=$USE_INDUCTOR_GRAPH_PARTITION} \
+    ${MORIIO_READ_MODE:+-e MORIIO_READ_MODE=$MORIIO_READ_MODE} \
     ${PREFILL_CUDAGRAPH_MODE:+-e PREFILL_CUDAGRAPH_MODE=$PREFILL_CUDAGRAPH_MODE} \
     ${DECODE_CUDAGRAPH_MODE:+-e DECODE_CUDAGRAPH_MODE=$DECODE_CUDAGRAPH_MODE} \
     ${CUDAGRAPH_CAPTURE_SIZES:+-e CUDAGRAPH_CAPTURE_SIZES="$CUDAGRAPH_CAPTURE_SIZES"} \
