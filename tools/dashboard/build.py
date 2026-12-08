@@ -379,14 +379,16 @@ def render_site(env, out_dir, tree, trees, prev):
     ref = snapshot["commit"] if frozen else None
     for family in tree["pages"]:
         repo = snapshot.get("source_repo", recipes.DEFAULT_REPO)
-        cards = [{sku: recipes.recipe(row, sku, ref, repo) for sku, row in v["by_sku"].items()} for v in family["variants"]]
 
         # A recipe page shows only the build configurations whose `scope` and `tag` in compat/rocm.yaml
         # `verified:` select one of its model cards, so they are gathered per page from the rows of the page.
+        # The recipes of the page take them as well: their madengine steps follow the build configuration.
 
         model_rows = [model_row for variant in family["variants"] for model_row in variant["rows"]]
         build_configs = (recipes.gather_build_configs(model_rows=model_rows)
                          if recipes.CONFIG_ENABLE_DYN_CMD_IMAGE_SPEC else [])
+        cards = [{sku: recipes.recipe(row, sku, ref, repo, build_configs) for sku, row in v["by_sku"].items()}
+                 for v in family["variants"]]
         page("recipe.html.j2", f"models/{family['page']}/index.html", "models", f=family, frameworks=tree["frameworks"],
              recipes=cards, clusters=recipes.CLUSTERS, isa_of=recipes.ISA_OF, default_sku=default_sku(family),
              gh_ref=ref or "develop", build_configs=build_configs)

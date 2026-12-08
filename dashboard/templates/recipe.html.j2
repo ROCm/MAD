@@ -122,7 +122,7 @@
       {% for step in steps %}
       <div class="step">
         <span class="label">{{ loop.index }}. {{ step.title }}</span>
-        <pre>{{ step.code }}</pre>
+        <pre{% if step.build_config_code is defined %} data-build-config-code="{{ step.build_config_code }}"{% endif %}>{{ step.code }}</pre>
         {% if step.note is defined %}<p class="note">{{ step.note }}</p>{% endif %}
       </div>
       {% endfor %}
@@ -401,6 +401,18 @@
     document.getElementById("build-config").addEventListener("change", function (ev) {
       document.querySelectorAll("[data-build-config-field]").forEach(function (box) {
         box.value = BUILD_CONFIGS[ev.target.value][box.dataset.buildConfigField];
+      });
+
+      // A command that follows the build configuration keeps, in data-build-config-code, its text with
+      // one <build-config:FIELD> token per filled value (BUILD_CONFIG_TOKEN in tools/dashboard/recipes.py);
+      // the command is rewritten from that text with the values of the row picked in the drop-down list.
+
+      document.querySelectorAll("[data-build-config-code]").forEach(function (commandBox) {
+        var command = commandBox.dataset.buildConfigCode;
+        BUILD_CONFIGS[0].forEach(function (fieldName, fieldIndex) {
+          command = command.split("<build-config:" + fieldName + ">").join(BUILD_CONFIGS[ev.target.value][fieldIndex]);
+        });
+        commandBox.textContent = command;
       });
     });
     {% endif %}
