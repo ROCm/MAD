@@ -46,48 +46,50 @@ class TempDir(unittest.TestCase):
 
 
 class Selection(unittest.TestCase):
-    def test_the_release_image_as_it_ships(self):
-        sel = R.select(M, "vllm", REL, "")
-        self.assertEqual(builds(sel), {})                                        # nothing installed
-        self.assertEqual(sel["base"], V33)
-        self.assertTrue(sel["verified"])
+    def test_the_base_picks_the_stack(self):
+        """A vLLM release image is its own stack: the base alone selects it, by digest or by tag."""
+        for base, image in ((V33, "vllm-0.33"), (V34, "vllm-0.34"), (V34.split("@")[0], "vllm-0.34")):
+            sel = R.select(M, "vllm", REL, "", base=base)
+            self.assertEqual(sel["image"], image, base)
+            self.assertEqual(sorted(builds(sel)), WHEELS)                        # each step skips what the base has
+            self.assertEqual(sel["verified"]["image"], image)                    # confirmed at the end of the build
+            self.assertIn("checked at the end", R.status(sel))
 
-    def test_each_named_image_is_its_release_image_and_its_wheels(self):
-        for image, base, aiter, vllm in (("vllm-0.33", V33, "0.1.26", "0.33.0"),
-                                         ("vllm-0.34", V34, "0.1.28.post1", "0.34.0")):
-            sel = R.select(M, "vllm", REL, "", image=image)
-            self.assertEqual(sel["base"], base)
-            self.assertEqual(sorted(builds(sel)), WHEELS)
-            v = values(sel)
-            self.assertEqual((v["AITER_VERSION"], v["VLLM_VERSION"]), (aiter, vllm + "+rocm100"))
+    def test_each_image_is_its_wheels_from_its_index(self):
+        for image, aiter, vllm in (("vllm-0.33", "0.1.26", "0.33.0"), ("vllm-0.34", "0.1.28.post1", "0.34.0")):
+            v = values(R.select(M, "vllm", REL, "", image=image))
+            self.assertEqual((v["AITER_REQUIREMENT"], v["VLLM_VERSION"]), (f"amd-aiter=={aiter}", vllm + "+rocm100"))
             self.assertEqual(v["VLLM_INDEX"], f"https://wheels.vllm.ai/rocm/{vllm}/rocm100/")
-            self.assertEqual(sel["verified"]["contents"]["vllm"], vllm + "+rocm100")          # what the image holds
-            self.assertEqual(sel["verified"]["contents"]["amd-aiter"], aiter)
+            self.assertEqual(v["ROCM_SDK_REQUIREMENT"], "rocm==10.0.0")          # the ROCm SDK's own index
+            self.assertEqual(v["ROCM_SDK_INDEX"], "https://stable.repo.amd.com/rocm/whl-next/")
 
-    def test_the_same_wheels_on_a_plain_base_are_not_verified(self):
+    def test_the_wheels_on_a_plain_os(self):
         sel = R.select(M, "vllm", REL, "gfx942", image="vllm-0.34", base="ubuntu:22.04")
         self.assertEqual(sorted(builds(sel)), WHEELS)
-        self.assertIsNone(sel["verified"])
-        self.assertIn("NOT VERIFIED", R.env_text(sel))
+        self.assertIsNone(sel["verified"])                                       # until an entry names that base
+        m = copy.deepcopy(M)
+        m["verified"].append({"rocm": REL, "framework": "vllm", "image": "vllm-0.34", "gfx": "gfx942",
+                              "base": "ubuntu:22.04", "evidence": "built from its wheels", "contents": {"vllm": "0.34.0+rocm100"}})
+        self.assertTrue(R.select(m, "vllm", REL, "gfx942", image="vllm-0.34", base="ubuntu:22.04")["verified"])
+        self.assertIsNone(R.select(m, "vllm", REL, "gfx950", image="vllm-0.34", base="ubuntu:22.04")["verified"])
 
-    def test_one_wheel_overridden_on_a_named_image(self):
-        sel = R.select(M, "vllm", REL, "", image="vllm-0.34",
-                       overrides={"AITER": "amd-aiter==0.1.29"})
+    def test_another_stacks_image_is_refused(self):
+        """IMAGE=vllm-0.34 on the default (0.33) base would install 0.34's wheels into 0.33's image."""
+        with self.assertRaisesRegex(R.RocmError, "another stack's image.*BASE_DOCKER=" + V34.replace("+", "\\+")):
+            R.select(M, "vllm", REL, "", image="vllm-0.34", base=V33)
+
+    def test_a_plain_base_needs_the_stack_named(self):
+        with self.assertRaisesRegex(R.RocmError, "IMAGE=<vllm-0.33|vllm-0.34>"):
+            R.select(M, "vllm", REL, "gfx942", base="ubuntu:22.04")
+
+    def test_one_wheel_overridden(self):
+        sel = R.select(M, "vllm", REL, "", base=V34, overrides={"AITER": "amd-aiter==0.1.29"})
         v = values(sel)
         self.assertEqual((v["AITER_PACKAGE"], v["AITER_VERSION"]), ("amd-aiter", "0.1.29"))
         self.assertNotIn("AITER_INDEX", v)                                       # PyPI, unless the key names one
-        self.assertEqual(v["VLLM_VERSION"], "0.34.0+rocm100")                            # the rest is the image's
+        self.assertEqual(v["VLLM_VERSION"], "0.34.0+rocm100")                    # the rest is the image's
         self.assertIsNone(sel["verified"])
         self.assertIn(("amd-aiter", "0.1.29"), R._pins(sel))
-
-    def test_verified_on_any_gpu_unless_the_entry_names_one(self):
-        for gfx in ("", "gfx942", "gfx950"):
-            self.assertTrue(R.select(M, "vllm", REL, gfx)["verified"], gfx)
-        m = copy.deepcopy(M)
-        m["verified"].append({"rocm": REL, "framework": "vllm", "image": "vllm-0.34", "gfx": "gfx950",
-                              "base": "ubuntu:22.04", "evidence": "a wheels build on gfx950"})
-        self.assertTrue(R.select(m, "vllm", REL, "gfx950", image="vllm-0.34", base="ubuntu:22.04")["verified"])
-        self.assertIsNone(R.select(m, "vllm", REL, "gfx942", image="vllm-0.34", base="ubuntu:22.04")["verified"])
 
     def test_a_component_left_out(self):
         m = copy.deepcopy(M)
@@ -99,7 +101,7 @@ class Selection(unittest.TestCase):
         self.assertEqual(sel["components"]["amd-aiter"], ("none", None))
 
     def test_build_arguments_override(self):
-        sel = R.select(M, "vllm", REL, "gfx942", overrides={
+        sel = R.select(M, "vllm", REL, "gfx942", base=V33, overrides={
             "VLLM": "https://example.com/vllm-1.0-cp312-linux_x86_64.whl",       # a wheel
             "AITER": "git+https://github.com/ROCm/aiter.git@abc1234",            # a commit, built for the GPU
             "TRITON": "triton==3.9.0",                                           # a pip requirement
@@ -108,38 +110,33 @@ class Selection(unittest.TestCase):
         self.assertEqual(v["VLLM_URL"], "https://example.com/vllm-1.0-cp312-linux_x86_64.whl")
         self.assertEqual((v["AITER_REPO"], v["AITER_COMMIT"]), ("https://github.com/ROCm/aiter.git", "abc1234"))
         self.assertEqual(v["TRITON_REQUIREMENT"], "triton==3.9.0")
-        self.assertNotIn("TORCH_BUILD", v)
+        self.assertEqual(v["TORCH_VERSION"], "2.13.0+rocm10.0.0")                # empty: the image's
         self.assertIsNone(sel["verified"])                                       # overridden: not verified
         self.assertEqual(len(sel["overridden"]), 3)
-        v = values(R.select(M, "vllm", REL, "", image="vllm-0.33", overrides={"TRITON": "none"}))
+        v = values(R.select(M, "vllm", REL, "", base=V33, overrides={"TRITON": "none"}))
         self.assertEqual(v["TRITON_BUILD"], "none")
         self.assertNotIn("TRITON_REQUIREMENT", v)
 
     def test_the_gpu_is_needed_only_for_what_is_built_for_one(self):
-        R.select(M, "vllm", REL, "", overrides={"VLLM": "https://example.com/v.whl"})
+        R.select(M, "vllm", REL, "", base=V33, overrides={"VLLM": "https://example.com/v.whl"})
         with self.assertRaisesRegex(R.RocmError, "amd-aiter build from source"):
-            R.select(M, "vllm", REL, "", overrides={"AITER": "git+https://x/aiter.git@abc"})
+            R.select(M, "vllm", REL, "", base=V33, overrides={"AITER": "git+https://x/aiter.git@abc"})
         m = copy.deepcopy(M)
-        m["releases"][REL]["frameworks"]["vllm"]["base"] = {"gfx942": "a@sha256:1", "gfx950": "b@sha256:2"}
+        m["releases"][REL]["frameworks"]["vllm"]["images"]["vllm-0.34"]["base"] = {"gfx942": "a@sha256:1", "gfx950": "b@sha256:2"}
         with self.assertRaisesRegex(R.RocmError, "differs per GPU"):
-            R.select(m, "vllm", REL, "")
-        self.assertEqual(R.select(m, "vllm", REL, "gfx950")["base"], "b@sha256:2")
+            R.select(m, "vllm", REL, "", image="vllm-0.34")
+        self.assertEqual(R.select(m, "vllm", REL, "gfx950", image="vllm-0.34")["base"], "b@sha256:2")
 
-    def test_a_verified_entry_covers_the_base_it_names(self):
-        """A new vLLM release is a new image; it is not verified until an entry for it is added."""
+    def test_a_new_release_is_not_verified_until_added(self):
         m = copy.deepcopy(M)
         m["releases"][REL]["frameworks"]["vllm"]["images"]["vllm-0.99"] = {
             "extends": "vllm-0.34", "base": "vllm/vllm-openai-rocm:v0.99.0@sha256:0"}
-        self.assertIsNone(R.select(m, "vllm", REL, "", image="vllm-0.99")["verified"])
+        self.assertIsNone(R.select(m, "vllm", REL, "", base="vllm/vllm-openai-rocm:v0.99.0")["verified"])
         m["verified"].append({"rocm": REL, "framework": "vllm", "image": "vllm-0.99",
-                              "base": "vllm/vllm-openai-rocm:v0.99.0@sha256:0", "evidence": "the image"})
-        self.assertEqual(R.select(m, "vllm", REL, "", image="vllm-0.99")["verified"]["evidence"],
+                              "base": "vllm/vllm-openai-rocm:v0.99.0@sha256:0", "evidence": "the image",
+                              "contents": {"vllm": "0.34.0+rocm100"}})
+        self.assertEqual(R.select(m, "vllm", REL, "", base="vllm/vllm-openai-rocm:v0.99.0")["verified"]["evidence"],
                          "the image")
-
-    def test_another_base_is_not_verified(self):
-        other = R.select(M, "vllm", REL, "", base="some/other-base")
-        self.assertIsNone(other["verified"])
-        self.assertIn("NOT VERIFIED", R.env_text(other))
 
     def test_refusals(self):
         refused = [
@@ -153,9 +150,9 @@ class Selection(unittest.TestCase):
             kw = dict(kw)
             rocm, gfx = kw.pop("rocm", REL), kw.pop("gfx", "")
             with self.subTest(**{k: str(v) for k, v in kw.items()}), self.assertRaises(R.RocmError):
-                R.select(M, "vllm", rocm, gfx, **kw)
+                R.select(M, "vllm", rocm, gfx, base=V33, **kw)
         m = copy.deepcopy(M)
-        m["releases"][REL]["frameworks"]["vllm"]["images"]["vllm-0.34"]["components"]["lmcache"] = "x@y"
+        m["releases"][REL]["frameworks"]["vllm"]["images"]["vllm-0.34"]["wheels"]["lmcache"] = "1.0"
         with self.assertRaises(R.RocmError):                                     # no step for it
             R.select(m, "vllm", REL, "", image="vllm-0.34")
 
@@ -169,7 +166,6 @@ class TheValues(TempDir):
         r = subprocess.run(["bash", "-c", f'. {env}; echo "$TORCH_REQUIREMENT|$TORCH_INDEX|$VLLM_PACKAGE|$VLLM_VERSION"'],
                            capture_output=True, text=True, check=True)
         self.assertEqual(r.stdout.strip(), "torch==2.13.0+rocm10.0.0|https://wheels.vllm.ai/rocm/0.34.0/rocm100/|vllm|0.34.0+rocm100")
-        self.assertIn("VERIFIED", read(env))
         # Every pinned wheel constrains every later install, so no dependency swaps one.
         constraints = read(os.path.join(out, "pip-constraints.txt")).split()
         self.assertIn("torch==2.13.0+rocm10.0.0", constraints)
@@ -177,10 +173,20 @@ class TheValues(TempDir):
         self.assertEqual(len(constraints), len(WHEELS))
         self.assertEqual(subprocess.run(["bash", "-n", os.path.join(out, "checks.sh")]).returncode, 0)
 
-    def test_the_release_image_installs_nothing_and_pins_nothing(self):
+    def test_verified_at_the_end_by_what_the_image_holds(self):
         out = self.tmp()
-        R.write(R.select(M, "vllm", REL, ""), out)
-        self.assertEqual(read(os.path.join(out, "pip-constraints.txt")), "")
+        sel = R.select(M, "vllm", REL, "", base=V34.split("@")[0])               # by tag
+        R.write(sel, out)
+        held = dict(sel["verified"]["contents"])
+        real = R.contents
+        self.addCleanup(setattr, R, "contents", real)
+        R.contents = lambda: held
+        self.assertTrue(R.verify(out).startswith("VERIFIED: the vLLM 0.34.0 release image"))
+        self.assertIn("# VERIFIED: the vLLM 0.34.0", read(os.path.join(out, "rocm.env")))
+        held["amd-aiter"] = "0.1.30"                                             # the tag now holds another AITER
+        line = R.verify(out)
+        self.assertTrue(line.startswith("NOT VERIFIED") and "amd-aiter 0.1.30 (verified: 0.1.28.post1)" in line, line)
+        self.assertIn("# NOT VERIFIED", read(os.path.join(out, "rocm.env")))
 
 
 class ANewRelease(unittest.TestCase):
@@ -250,14 +256,26 @@ class TheCheck(TempDir):
         self.assertEqual(self.problems(), [])
 
     def test_a_named_image_card_must_pass_its_base(self):
-        p = self.problems(docker_build_arg={"IMAGE": "vllm-0.34"})
-        self.assertTrue(any("set docker_build_arg BASE_DOCKER=" + V34 in x for x in p), p)
+        p = self.problems(docker_build_arg={"IMAGE": "vllm-0.34"})                # on the default (0.33) base
+        self.assertTrue(any("another stack's image" in x for x in p), p)
+        self.assertEqual(self.problems(docker_build_arg={"BASE_DOCKER": V34}), [])
         self.assertEqual(self.problems(docker_build_arg={"IMAGE": "vllm-0.34", "BASE_DOCKER": V34}), [])
 
     def test_a_wheel_without_its_index_is_reported(self):
         m = copy.deepcopy(M)
-        m["components"]["vllm"]["0.34.0+rocm100@vllm-0.34.0-rocm100"]["index"] = "nowhere"
+        m["releases"][REL]["frameworks"]["vllm"]["images"]["vllm-0.34"]["index"] = "nowhere"
         self.assertTrue(any("index nowhere is not in compat/rocm.yaml indexes" in x for x in R.check(m)))
+
+    def test_what_an_image_holds_agrees_with_what_it_lists(self):
+        m = copy.deepcopy(M)
+        m["verified"][1]["contents"]["amd-aiter"] = "0.1.99"
+        self.assertTrue(any("contents amd-aiter 0.1.99, but the image lists 0.1.28.post1" in x for x in R.check(m)))
+
+    def test_one_image_per_base(self):
+        m = copy.deepcopy(M)
+        imgs = m["releases"][REL]["frameworks"]["vllm"]["images"]
+        imgs["copy"] = dict(imgs["vllm-0.34"])
+        self.assertTrue(any("share the base" in x for x in R.check(m)))
 
     def test_context(self):
         p = self.problems(dockercontext="")
@@ -265,8 +283,8 @@ class TheCheck(TempDir):
 
     def test_a_missing_build_and_a_build_no_step_installs(self):
         m = copy.deepcopy(M)
-        m["releases"][REL]["frameworks"]["vllm"]["components"] = {"vllm": "0.0.0@nowhere", "amd-aiter": "x@run"}
-        m["components"]["amd-aiter"] = {"x@run": {"run": ["true"]}}
+        m["releases"][REL]["frameworks"]["vllm"]["images"]["vllm-0.34"]["components"] = {"vllm": "0.0.0@nowhere", "amd-aiter": "x@run"}
+        m["components"] = {"amd-aiter": {"x@run": {"run": ["true"]}}}
         p = R.check(m)
         self.assertTrue(any("0.0.0@nowhere" in x for x in p), p)
         self.assertTrue(any("x@run is a run build" in x for x in p), p)
@@ -277,9 +295,10 @@ class TheCheck(TempDir):
 
     def test_every_base_is_pinned_by_digest_and_one_per_image(self):
         m = copy.deepcopy(M)
-        m["releases"][REL]["frameworks"]["vllm"]["base"] = "vllm/vllm-openai-rocm:latest"
+        img = m["releases"][REL]["frameworks"]["vllm"]["images"]["vllm-0.34"]
+        img["base"] = "vllm/vllm-openai-rocm:latest"
         self.assertTrue(any("not pinned by digest" in x for x in R.check(m)))
-        m["releases"][REL]["frameworks"]["vllm"]["base"] = {"gfx942": "a@sha256:1", "gfx950": "b@sha256:2"}
+        img["base"] = {"gfx942": "a@sha256:1", "gfx950": "b@sha256:2"}
         self.assertTrue(any("one BASE_DOCKER" in x for x in R.check(m)))
 
 
@@ -315,8 +334,8 @@ class TheDockerfiles(unittest.TestCase):
 
     def test_each_value_rocm_py_writes_is_read_by_a_step(self):
         names = {"source": ("REPO", "COMMIT"), "url": ("URL",), "requirement": ("REQUIREMENT",)}
-        indexed = {c for builds in M["components"].values() for b in builds.values() if b.get("index")
-                   for c in [next(k for k, v in M["components"].items() if b in v.values())]}
+        indexed = {c for rel in M["releases"].values() for d in (rel.get("frameworks") or {}).values()
+                   for img in (d.get("images") or {}).values() for c in (img.get("wheels") or {})}
         for fw, table in R.COMPONENTS.items():
             code = self.code(fw)
             for comp, (prefix, forms) in table.items():

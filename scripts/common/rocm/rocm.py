@@ -11,12 +11,21 @@ pins one version, so a step can skip a version the base already has), and <PREFI
 none of them, and its step keeps what the base ships. Nobody runs this to build or launch anything
 (docs/images.md).
 
+The stack is a named image (compat/rocm.yaml releases.<rocm>.frameworks.<fw>.images.<name>): the one
+IMAGE names, else the one whose own base BASE_DOCKER is (a vLLM release image names its stack). Another
+stack's image as the base is refused (it would mix two stacks); any other base (a plain OS) gets the
+stack from its wheels.
+
 Which build of each component, highest first:
   1. a build argument (TORCH=, AITER=, VLLM=, ...): a build key from compat/rocm.yaml components,
      a pip requirement, a URL (a wheel), git+<repo>@<commit>, or `none`;
-  2. the named image (compat/rocm.yaml releases.<rocm>.frameworks.<fw>.images.<name>), when IMAGE
-     names one, after the images it extends;
+  2. the named image, after the images it extends: its `wheels` (versions from its `index`) and
+     `components` (build keys);
   3. the release's block for this GPU, then its defaults (compat/rocm.yaml releases.<rocm>.frameworks).
+
+Whether the build is verified: an entry of compat/rocm.yaml `verified` for its image, GPU and base;
+one that records `contents` is confirmed at the end of the build (rocm.py verify) against what the
+image holds, so a base given by tag is verified when it holds the same.
 
   rocm.py resolve --framework F --rocm R [--gfx G] [--image NAME] [--base IMAGE] [--set PREFIX=VALUE ...] --out DIR
                                   (in the build) write DIR/rocm.env, DIR/pip-constraints.txt, DIR/checks.sh
@@ -24,6 +33,7 @@ Which build of each component, highest first:
   rocm.py add-image --rocm R --name vllm-X.Y --base IMAGE@sha256:... --index-name N --index-url URL
                     --metadata METADATA       a new vLLM release as a named image: its components are the
                                               versions its wheel pins (METADATA), from its index; not verified
+  rocm.py verify --out DIR         (at the end of the build) whether the image holds what was verified
   rocm.py contents --rocm R --image NAME --base IMAGE@sha256:... [--evidence TEXT]
                                   (in a built image) its verified entry, with the versions it holds
 """
@@ -58,8 +68,34 @@ COMPONENTS = {
 }
 
 
+# The pip package of a component whose name is not its package's.
+PACKAGES = {"rocm-sdk": "rocm"}
+
+
 class RocmError(ValueError):
     pass
+
+
+def _name(ref):
+    """An image reference without its digest (repo:tag)."""
+    return str(ref).split("@", 1)[0]
+
+
+def _names(base):
+    return {_name(b) for b in (base.values() if isinstance(base, dict) else [base]) if b}
+
+
+def wheel_builds(layer):
+    """{component: (label, entry)} of an image's `wheels:` (component: version, or {version, index}),
+    each a pinned requirement from the image's `index` unless it names its own."""
+    out = {}
+    for comp, w in (layer.get("wheels") or {}).items():
+        version, index = (w.get("version"), w.get("index")) if isinstance(w, dict) else (w, None)
+        index = index or layer.get("index")
+        if version is None or not index:
+            raise RocmError(f"wheel {comp}: needs a version and an index (the image's `index`, or its own)")
+        out[comp] = (f"{version}@{index}", {"requirement": f"{PACKAGES.get(comp, comp)}=={version}", "index": index})
+    return out
 
 
 def _yaml(path):
@@ -133,6 +169,18 @@ def select(matrix, framework, rocm, gfx, base=None, overrides=None, image=None):
     """{component: (label, entry or None)}, the extras, and whether a run verified this selection."""
     table = COMPONENTS[framework]
     fw = defaults(matrix, framework, rocm)
+    images = fw.get("images") or {}
+    own = {n: (l or {})["base"] for n, l in images.items() if (l or {}).get("base")}
+    # The stack is the image IMAGE names, else the image whose own base this is (a vLLM release image
+    # names its stack), else the release's defaults when it has a base of its own.
+    if not image and base:
+        mine = [n for n, b in own.items() if _name(base) in _names(b)]
+        if len(mine) == 1:
+            image = mine[0]
+    if not image and not fw.get("base"):
+        names = ", ".join(images) or "none"
+        raise RocmError((f"BASE_DOCKER {base} is no image of release {rocm}'s {framework}; " if base else "")
+                        + f"name the stack with IMAGE=<{'|'.join(images) or 'an image'}> (images: {names})")
     # The layers, lowest first: the release, its GPU block, the named image (after the images it
     # extends, each with its GPU block).
     layers = [fw, fw.get(gfx) or {}]
@@ -143,7 +191,14 @@ def select(matrix, framework, rocm, gfx, base=None, overrides=None, image=None):
     merged = {}
     for layer in layers:
         merged.update(layer.get("components") or {})
+        for comp, built in wheel_builds(layer).items():
+            merged[comp] = built
     for comp, key in merged.items():
+        if isinstance(key, tuple):                 # a wheel of the image (`wheels:`)
+            if comp not in table:
+                raise RocmError(f"{comp}: the {framework} Dockerfile has no step for it")
+            chosen[comp] = key
+            continue
         if comp not in table:
             raise RocmError(f"{comp}: the {framework} Dockerfile has no step for it")
         if key is None:
@@ -184,17 +239,28 @@ def select(matrix, framework, rocm, gfx, base=None, overrides=None, image=None):
                            if needs else "the base image differs per GPU")
                         + ", and an image built for the wrong one fails at run time")
     want = base_for(base_spec, gfx)
-    if base and base != want:
+    if base and _name(base) != _name(want):
+        # Another stack's image as the base would mix two stacks: refused. Any other base (a plain OS,
+        # where the stack installs from its wheels; an image of one's own) builds, not verified until
+        # an entry names it.
+        known = _names(fw.get("base")) if fw.get("base") else set()
+        for b in own.values():
+            known |= _names(b)
+        if _name(base) in known:
+            raise RocmError(f"IMAGE={image} is {want}, but BASE_DOCKER is {base} (another stack's image): pass "
+                            f"BASE_DOCKER={want}, or a plain OS (e.g. ubuntu:22.04) to build it from its wheels")
         notes.append(f"base {base} (the image's base: {want})")
-    # A build argument for a component makes another stack: not verified. Another base is verified
-    # when an entry names that base (a wheels build on a plain OS, once its contents are recorded).
+    # A build argument for a component makes another stack: not verified. Otherwise the entry for this
+    # image, GPU and base (by name; one that records `contents` is confirmed at the end of the build
+    # against what the image holds, one without needs the base's digest too).
     verified = None
     if not any(n.endswith("(build argument)") for n in notes):
         for v in matrix.get("verified") or []:
-            # An entry without `gfx` covers the combination on any GPU; one with `base` covers it on
-            # that base only.
-            if (str(v.get("rocm")), v.get("framework"), v.get("image")) == (str(rocm), framework, image or None) \
-                    and v.get("gfx") in (None, gfx) and v.get("base") in (None, base or want):
+            if (str(v.get("rocm")), v.get("framework"), v.get("image")) != (str(rocm), framework, image or None) \
+                    or v.get("gfx") not in (None, gfx):
+                continue
+            used = base or want
+            if v.get("base") is None or (_name(v["base"]) == _name(used) if v.get("contents") else v["base"] == used):
                 verified = v
                 break
     # pip constraints, build env and checks add up, in the layers' order.
@@ -243,6 +309,8 @@ def _pins(sel):
 
 
 def status(sel):
+    if sel["verified"] and sel["verified"].get("contents"):
+        return f"VERIFIED if the image holds what was verified (checked at the end): {sel['verified'].get('evidence')}"
     if sel["verified"]:
         return f"VERIFIED: {sel['verified'].get('evidence')}"
     return ("NOT VERIFIED: no run in compat/rocm.yaml `verified` covers this selection"
@@ -262,7 +330,9 @@ def write(sel, out):
     # The pinned wheels constrain every later install too, so no dependency swaps them for other builds.
     pins = [f"{p}=={v}" for p, v in _pins(sel)]
     constraints = x["pip_constraints"] + [c for c in pins if c not in x["pip_constraints"]]
+    import json
     files = {"rocm.env": env_text(sel),
+             "verified.json": json.dumps({"entry": sel["verified"], "status": status(sel)}, indent=1) + "\n",
              "pip-constraints.txt": "".join(f"{c}\n" for c in constraints),
              "checks.sh": "set -eo pipefail\n" + "".join(f"{c}\n" for c in x["checks"])}
     for name, text in files.items():
@@ -323,8 +393,21 @@ def check(matrix, root=MAD):
             if b and "@sha256:" not in str(b):
                 problems.append(f"{where}: base {b} is not pinned by digest (@sha256:...)")
 
+    def wheels_ok(where, fw, layer):
+        try:
+            for comp, (label, entry) in wheel_builds(layer or {}).items():
+                if comp not in COMPONENTS[fw]:
+                    problems.append(f"{where}: wheel {comp}: the {fw} Dockerfile has no step for it")
+                elif "requirement" not in COMPONENTS[fw][comp][1]:
+                    problems.append(f"{where}: wheel {comp}: the {fw} Dockerfile's step installs no wheels")
+                if entry["index"] not in (matrix.get("indexes") or {}):
+                    problems.append(f"{where}: wheel {comp}: index {entry['index']} is not in compat/rocm.yaml indexes")
+        except RocmError as e:
+            problems.append(f"{where}: {e}")
+
     def layer_ok(where, fw, layer):
         builds_ok(where, fw, (layer or {}).get("components"))
+        wheels_ok(where, fw, layer)
         pinned(where, fw, (layer or {}).get("base"))
         for gfx, per in (layer or {}).items():
             if gfx.startswith("gfx"):
@@ -344,8 +427,15 @@ def check(matrix, root=MAD):
             if fw not in DOCKERFILES:
                 problems.append(f"release {rocm}: unknown framework {fw}")
                 continue
-            if not d.get("base"):
-                problems.append(f"release {rocm} {fw}: no base")
+            own = {n: (l or {}).get("base") for n, l in (d.get("images") or {}).items() if (l or {}).get("base")}
+            if not d.get("base") and not own:
+                problems.append(f"release {rocm} {fw}: no base (its own, or its images')")
+            seen = {}
+            for n, b in own.items():
+                for name in _names(b):
+                    if name in seen:
+                        problems.append(f"release {rocm} {fw}: images {seen[name]} and {n} share the base {name}")
+                    seen[name] = n
             layer_ok(f"release {rocm} {fw}", fw, d)
             for name, layer in (d.get("images") or {}).items():
                 images[fw].add(name)
@@ -364,14 +454,19 @@ def check(matrix, root=MAD):
         except RocmError as e:
             problems.append(f"{path}: {e}")
             continue
+        # The default base: the release's own, else one of its images' (the default stack).
+        bases = [rel["base"]] if rel.get("base") else [(l or {}).get("base") for l in (rel.get("images") or {}).values()]
         for gfx in GPUS:
-            try:
-                want = base_for(rel["base"], gfx)
-            except RocmError:
-                continue
-            if dockerfile_base(args, gfx) != want:
-                problems.append(f"{path}: default base for {gfx} is {dockerfile_base(args, gfx)}; "
-                                f"compat/rocm.yaml release {rocm} says {want}")
+            got = dockerfile_base(args, gfx)
+            wants = set()
+            for b in bases:
+                try:
+                    wants.add(base_for(b, gfx))
+                except RocmError:
+                    continue
+            if wants and got not in wants:
+                problems.append(f"{path}: default base for {gfx} is {got}; compat/rocm.yaml release {rocm} has "
+                                + ("its base " if rel.get("base") else "no image with that base: ") + ", ".join(sorted(wants)))
         for comp, (prefix, _) in COMPONENTS[fw].items():
             if prefix not in args:
                 problems.append(f"{path}: no build argument {prefix} (for {comp})")
@@ -382,9 +477,20 @@ def check(matrix, root=MAD):
             continue
         if v.get("image"):
             try:
-                named_image(defaults(matrix, fw, v.get("rocm")), v["image"], v.get("rocm"), fw)
+                rel = defaults(matrix, fw, v.get("rocm"))
+                named_image(rel, v["image"], v.get("rocm"), fw)
             except RocmError as e:
                 problems.append(f"verified {v}: {e}")
+                continue
+            # What it holds agrees with what the image lists, for every package both name.
+            listed = {}
+            for _, layer in named_image(rel, v["image"], v.get("rocm"), fw):
+                for comp, w in (layer.get("wheels") or {}).items():
+                    listed[comp] = str(w.get("version") if isinstance(w, dict) else w)
+            for comp, version in (v.get("contents") or {}).items():
+                if comp in listed and str(version) != listed[comp]:
+                    problems.append(f"verified {v['image']} on {v.get('base')}: contents {comp} {version}, but the "
+                                    f"image lists {listed[comp]}")
     for path, card in cards(root):
         fw = os.path.basename(card.get("dockerfile") or "")
         if fw not in DOCKERFILES:
@@ -399,17 +505,15 @@ def check(matrix, root=MAD):
         for gfx in GPUS:
             if gfx in skips:
                 continue
+            given = (args.get(f"BASE_DOCKER_{gfx.upper()}") or args.get("BASE_DOCKER")
+                     or dockerfile_base(df_args[fw], gfx))
             try:
-                want = select(matrix, fw, rocm, gfx, image=args.get("IMAGE"))["base"]
+                sel = select(matrix, fw, rocm, gfx, base=given, image=args.get("IMAGE"))
             except RocmError as e:
                 problems.append(f"{where} ({gfx}): {e}")
                 continue
-            given = args.get(f"BASE_DOCKER_{gfx.upper()}") or args.get("BASE_DOCKER")
-            if given and given != want:
-                problems.append(f"{where}: base for {gfx} is {given}; its image's base is {want}")
-            if not given and want != dockerfile_base(df_args[fw], gfx):
-                problems.append(f"{where}: its image's base for {gfx} is not the Dockerfile's default; set "
-                                f"docker_build_arg {'BASE_DOCKER_' + gfx.upper() if per_gpu_base[fw] else 'BASE_DOCKER'}={want}")
+            if sel["overridden"]:
+                problems.append(f"{where} ({gfx}): builds another stack than its image: " + "; ".join(sel["overridden"]))
     return problems
 
 
@@ -464,7 +568,8 @@ def _find(lines, path):
 
 
 def add_image(text, rocm, name, base, index_name, index_url, metadata, framework="vllm"):
-    """compat/rocm.yaml's text with a new named image of `framework`: the versions its wheel pins."""
+    """compat/rocm.yaml's text with a new named image of `framework`: its base, its index, and the
+    versions its wheel pins (the ROCm SDK as the image before it has it)."""
     import yaml
     matrix = yaml.safe_load(text)
     fw = defaults(matrix, framework, rocm)
@@ -473,46 +578,55 @@ def add_image(text, rocm, name, base, index_name, index_url, metadata, framework
         raise RocmError(f"release {rocm} already has {framework} image {name}")
     if not images:
         raise RocmError(f"release {rocm} has no {framework} image to take the ROCm SDK from")
-    before = images[list(images)[-1]].get("components") or {}
+    before = (images[list(images)[-1]] or {}).get("wheels") or {}
     pins = wheel_pins(metadata)
-    comps = {"rocm-sdk": before["rocm-sdk"]} if "rocm-sdk" in before else {}
-    new = {}
-    for comp in COMPONENTS[framework]:
-        version = pins.get(_norm(PINNED.get(comp, comp)))
-        if version and comp in PINNED or comp == framework:
-            key = f"{version}@{index_name}"
-            comps[comp] = key
-            new[comp] = {"requirement": f"{PINNED.get(comp, comp)}=={version}", "index": index_name}
     lines = text.splitlines()
     out = list(lines)
-    # the image, after the release's last
     i = _find(out, ["releases", f'"{rocm}"', "frameworks", framework, "images"])
     at = _block_end(out, i)
     pad = " " * (len(out[i]) - len(out[i].lstrip()) + 2)
-    out[at:at] = ([f"{pad}{name}:", f"{pad}  base: {base}", f"{pad}  components:"]
-                  + [f"{pad}    {c}: {k}" for c, k in comps.items()])
-    # its index
-    i = _find(out, ["indexes"])
-    at = _block_end(out, i)
+    block = [f"{pad}{name}:", f"{pad}  base: {base}", f"{pad}  index: {index_name}", f"{pad}  wheels:"]
+    if "rocm-sdk" in before:
+        w = before["rocm-sdk"]
+        block.append(f"{pad}    rocm-sdk: " + (f"{{version: {w['version']}, index: {w['index']}}}" if isinstance(w, dict) else str(w)))
+    for comp in COMPONENTS[framework]:
+        version = pins.get(_norm(PINNED.get(comp, comp)))
+        if version and (comp in PINNED or comp == framework):
+            block.append(f"{pad}    {comp}: {version}")
+    out[at:at] = block
     if index_name not in (matrix.get("indexes") or {}):
+        i = _find(out, ["indexes"])
+        at = _block_end(out, i)
         out[at:at] = [f"  {index_name}: {index_url}"]
-    # its builds
-    for comp, entry in new.items():
-        key = comps[comp]
-        if key in ((matrix.get("components") or {}).get(comp) or {}):
-            continue
-        body = [f"    {key}:", f"      requirement: {entry['requirement']}", f"      index: {entry['index']}"]
-        try:
-            i = _find(out, ["components", comp])
-            at = _block_end(out, i)
-            out[at:at] = body
-        except StopIteration:
-            i = _find(out, ["components"])
-            at = _block_end(out, i)
-            out[at:at] = [f"  {comp}:"] + body
     text = "\n".join(out) + "\n"
     yaml.safe_load(text)
     return text
+
+
+def verify(out):
+    """At the end of the build: whether the image holds what its verified entry records. The verdict
+    replaces the status line of out/rocm.env (the image keeps it) and is printed."""
+    import json
+    with open(os.path.join(out, "verified.json")) as f:
+        v = json.load(f)
+    entry = v.get("entry")
+    if not entry:
+        line = v["status"]
+    elif not entry.get("contents"):
+        line = f"VERIFIED: {entry.get('evidence')}"
+    else:
+        held = contents()
+        diff = [f"{k} {held.get(k, 'missing')} (verified: {want})" for k, want in entry["contents"].items()
+                if str(held.get(k)) != str(want)]
+        line = (f"VERIFIED: {entry.get('evidence')}" if not diff else
+                "NOT VERIFIED: the image differs from the verified one: " + "; ".join(diff))
+    env = os.path.join(out, "rocm.env")
+    with open(env) as f:
+        lines = f.read().splitlines()
+    lines = [f"# {line}" if l.startswith(("# VERIFIED", "# NOT VERIFIED")) else l for l in lines]
+    with open(env, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    return line
 
 
 def contents():
@@ -563,6 +677,8 @@ def main(argv=None):
     s.add_argument("--framework", default="vllm", choices=sorted(COMPONENTS))
     for k in ("rocm", "name", "base", "index-name", "index-url", "metadata"):
         s.add_argument(f"--{k}", required=True)
+    s = sub.add_parser("verify", help="(at the end of a build) whether the image holds what was verified")
+    s.add_argument("--out", required=True)
     s = sub.add_parser("contents")
     s.add_argument("--framework", default="vllm", choices=sorted(COMPONENTS))
     for k in ("rocm", "image", "base"):
@@ -593,6 +709,8 @@ def main(argv=None):
             with open(a.matrix, "w") as f:
                 f.write(text)
             print(f"rocm.py add-image: {a.name} on release {a.rocm} (not verified until its contents are recorded)")
+        elif a.cmd == "verify":
+            print(verify(a.out))
         elif a.cmd == "contents":
             print(verified_entry(a.rocm, a.framework, a.image, a.base,
                                  a.evidence or f"the {a.image} image ({a.base.split('@')[0]})", contents()), end="")
