@@ -25,7 +25,6 @@
 #################################################################################
 
 import os
-import re
 import sys
 import csv
 import glob
@@ -39,6 +38,12 @@ import itertools
 import subprocess
 import time
 from typing import List, Dict
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'common'))
+from arch_utils import (
+    current_arch, apply_arch_overrides, _overlay,
+    _ARCH_FAMILY, ARCH_OVERRIDES_KEY, resolve_perf_path,
+)
 
 # Import atom-specific accuracy runner
 from accuracy_runner_atom import run_accuracy_atom
@@ -344,44 +349,15 @@ def dict_to_env(env_dict: Dict) -> str:
     """Convert environment dictionary to env var string"""
     return " ".join(f"{k}={v}" for k, v in env_dict.items())
 
-_ARCH_FAMILY = {'sm_103': 'sm_100', 'sm_107': 'sm_100'}
-_CANONICAL_ARCH_RE = re.compile(r'^(gfx[0-9a-f]+|sm_\d+)$')
-
-def _current_arch():
-    env_arch = os.environ.get('MAD_SYSTEM_GPU_ARCHITECTURE', '')
-    if env_arch and _CANONICAL_ARCH_RE.match(env_arch):
-        return env_arch
-    try:
-        out = subprocess.run(['rocm_agent_enumerator'], capture_output=True,
-                             text=True, timeout=10)
-        targets = [t for t in out.stdout.split() if t.startswith('gfx') and t != 'gfx000']
-        if targets:
-            return targets[0]
-    except (OSError, subprocess.SubprocessError):
-        pass
-    try:
-        out = subprocess.run(['nvidia-smi', '--query-gpu=compute_cap', '--format=csv,noheader'],
-                             capture_output=True, text=True, timeout=10)
-        caps = [c.strip() for c in out.stdout.split('\n') if c.strip()]
-        if caps:
-            major, minor = caps[0].split('.')
-            return f"sm_{major}{minor}"
-    except (OSError, subprocess.SubprocessError, ValueError):
-        pass
-    return 'unknown'
-
 def expand_configs(args, configs: List[Dict]):
     # Apply architecture specific overrides to config
+    ARCH_MERGE_SECTIONS = ('env', 'extra_args', 'bench_args', 'bench_serving')
     cfgs = []
-    arch = _current_arch()
+    arch = current_arch()
     for config in configs:
-        cfg = config.copy()
-        # pop all architecture specific overrides from config
-        arch_overrides = cfg.pop('arch_overrides', {})
-        arch_override = arch_overrides.get(arch) or arch_overrides.get(_ARCH_FAMILY.get(arch, '')) or {}
-        if arch_override:
-            print(f"Detected {arch} architecture, applying override {arch_override} to config {cfg}")
-            cfg.update(arch_override)
+        cfg, applied = apply_arch_overrides(config, arch, merge_sections=ARCH_MERGE_SECTIONS)
+        if applied:
+            print(f"Detected {arch} architecture, applying override {applied} to config {cfg}")
         cfgs.append(cfg)
 
     # Expand combinations from SUPPORTED_LIST_ARGS
@@ -843,7 +819,7 @@ def main():
     # is never modified; the in-memory merged configs are what actually run.
     if not args.no_perf_merge:
         config_dir = os.path.dirname(os.path.abspath(args.config))
-        perf_path = args.perf or os.path.join(config_dir, 'perf.yaml')
+        perf_path = resolve_perf_path(config_dir, args.perf)
         perf_output = args.perf_output or os.path.join(config_dir, 'perf_config.yaml')
 
         if os.path.abspath(perf_output) == os.path.abspath(args.config):

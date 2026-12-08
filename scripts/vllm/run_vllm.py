@@ -25,7 +25,6 @@
 #################################################################################
 
 import os
-import re
 import sys
 import csv
 import copy
@@ -43,6 +42,12 @@ import subprocess
 import shlex
 import tempfile
 from typing import List, Dict
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'common'))
+from arch_utils import (
+    current_arch, apply_arch_overrides, _overlay,
+    _ARCH_FAMILY, ARCH_OVERRIDES_KEY, resolve_perf_path,
+)
 
 # Import vllm-specific accuracy runner
 from accuracy_runner_vllm import run_accuracy_vllm
@@ -857,47 +862,6 @@ def _cli_flag_value(extra_args, flag):
         if token.startswith(flag + "="):
             return token.split("=", 1)[1]
     return None
-
-
-_ARCH_FAMILY = {'sm_103': 'sm_100', 'sm_107': 'sm_100'}
-_CANONICAL_ARCH_RE = re.compile(r'^(gfx[0-9a-f]+|sm_\d+)$')
-
-
-@functools.lru_cache(maxsize=1)
-def _detect_arch():
-    """Ask ROCm or NVIDIA for the local architecture; '' when it cannot be determined."""
-    try:
-        out = subprocess.run(['rocm_agent_enumerator'], capture_output=True,
-                             text=True, timeout=10)
-        targets = [t for t in out.stdout.split() if t.startswith('gfx') and t != 'gfx000']
-        if targets:
-            return targets[0]
-    except (OSError, subprocess.SubprocessError):
-        pass
-
-    try:
-        out = subprocess.run(['nvidia-smi', '--query-gpu=compute_cap', '--format=csv,noheader'],
-                             capture_output=True, text=True, timeout=10)
-        caps = [c.strip() for c in out.stdout.split('\n') if c.strip()]
-        if caps:
-            major, minor = caps[0].split('.')
-            return f"sm_{major}{minor}"
-    except (OSError, subprocess.SubprocessError, ValueError):
-        pass
-
-    return ''
-
-
-def current_arch():
-    """GPU architecture for this host, e.g. 'gfx950' or 'sm_90'; 'unknown' if undetermined.
-
-    The env var may contain a product name (e.g. 'NVIDIA B200') rather than a
-    canonical architecture id — only trust gfx*/sm_* values.
-    """
-    env_arch = os.environ.get('MAD_SYSTEM_GPU_ARCHITECTURE', '')
-    if env_arch and _CANONICAL_ARCH_RE.match(env_arch):
-        return env_arch
-    return _detect_arch() or 'unknown'
 
 
 def _agentic_precision(config, extra_args):
