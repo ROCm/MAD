@@ -63,7 +63,7 @@ for model in $MODELS; do
         echo "SKIP $model: not in models.yaml" >&2
         continue
     fi
-    model_path=$(find "$MODEL_ROOT" -mindepth 1 -maxdepth 2 -type d -name "$model" -print -quit)
+    model_path=$(find "$MODEL_ROOT" -mindepth 1 -maxdepth 2 -type d -name "$model" -print -quit || true)
     if [ -z "$model_path" ] || [ ! -f "$model_path/config.json" ]; then
         echo "SKIP $model: no folder named $model with a config.json under $MODEL_ROOT" >&2
         continue
