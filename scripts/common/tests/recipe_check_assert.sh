@@ -36,21 +36,21 @@ _has "$(gate DeepSeek-V3 "")" "rc=0" "a recipe without variants: warns, runs as 
 
 echo ""
 echo "=== resolves ==="
-out="$(gate Kimi-K3-MXFP4 "" MAD_GPU_ARCH=gfx942 MAD_ENGINE_BUILD=vllm@Kimi-K3)"
+out="$(gate Kimi-K3-MXFP4 "" MAD_GPU_ARCH=gfx942 MAD_ENGINE_BUILD=vllm@kimi-k3)"
 _has "$out" "rc=0" "the MI300X recipe on gfx942 with its build"
 _has "$out" "mxfp4 weights are converted to int4_g32" "the conversion is reported"
-_has "$out" $'note=recipe-check\tresolves on gfx942 with vllm@Kimi-K3: prefill weights=int4_g32' "and recorded for config.resolved.json"
+_has "$out" $'note=recipe-check\tresolves on gfx942 with vllm@kimi-k3: prefill weights=int4_g32' "and recorded for config.resolved.json"
 out="$(gate Kimi-K3 "" MAD_GPU_ARCH=gfx942)"
-_has "$out" "resolves on gfx942 with vllm@Kimi-K3" "no build named: MAD's image for the model (its recipe's image: block) names it"
+_has "$out" "resolves on gfx942 with vllm@kimi-k3" "no build named: MAD's image for the model (its recipe's image: block) names it"
 out="$(gate Kimi-K3 server MAD_GPU_ARCH=gfx942)"
 _has "$out" "server weights=int4_g32" "the colocated launcher's server role"
 
 KIMI_IMAGE="mori=fe12a11a@di,amd-aiter=68e42f5f@di,flydsl=0.2.4@di,vllm=862bfd8c@k3,vllm-router=82dc9811@di,ucx=da3fac2a@di,googletest=1.14.0@di,rixl=f33a5599@di,rocshmem=9c43b232@di,deepep=0f63d3e9@di-cx7"   # the Kimi-K3 image's builds
 out="$(gate Kimi-K3-MXFP4 "" MAD_GPU_ARCH=gfx942 MAD_IMAGE_COMPONENTS="$KIMI_IMAGE")"
-_has "$out" "resolves on gfx942 with vllm@Kimi-K3" "the image's builds name its engine build"
+_has "$out" "resolves on gfx942 with vllm@kimi-k3" "the image's builds name its engine build"
 out="$(gate Kimi-K3-MXFP4-MI355X "" MAD_GPU_ARCH=gfx950)"
 # On gfx950 the release's default image holds the same builds as Kimi-K3's: one image, named first.
-_has "$out" "resolves on gfx950 with vllm@vllm-7.2" "an alias: the image of the recipe it names (on gfx950, the same builds as the release's)"
+_has "$out" "resolves on gfx950 with vllm@wide-ep" "an alias: the image of the recipe it names (on gfx950, the same builds as the release's)"
 # An image holding a build no MAD image uses: its vLLM build states its capabilities in the matrix (a
 # fixture catalog: the real one, plus such a build).
 mkdir -p "$TMP/cat"
@@ -61,7 +61,7 @@ import catalog
 c = catalog.load(catalog.COMPAT)
 images = c.pop(catalog.IMAGES_KEY)
 c["components"].setdefault("vllm", {})["1.0+k3@x"] = {"source": {"repo": "r", "commit": "c"},
-                                                     "capabilities": copy.deepcopy(c["components"]["vllm"][images["Kimi-K3"]["components"]["vllm"]]["capabilities"])}
+                                                     "capabilities": copy.deepcopy(c["components"]["vllm"][images["kimi-k3"]["components"]["vllm"]]["capabilities"])}
 yaml.safe_dump(c, open(sys.argv[2] + "/catalog.yaml", "w"))
 PY
 out="$(gate Kimi-K3-MXFP4 "" MAD_GPU_ARCH=gfx942 MAD_CATALOG="$TMP/cat/catalog.yaml" MAD_IMAGE_COMPONENTS=mori=x,vllm=1.0+k3@x)"
@@ -72,23 +72,23 @@ echo "=== refuses ==="
 out="$(gate Kimi-K3-MXFP4 "" MAD_GPU_ARCH=gfx942 MAD_IMAGE_COMPONENTS=vllm=0.0.0@nowhere)"
 _has "$out" "rc=1" "an image whose engine build states no capabilities: what it can run is unknown"
 _has "$out" "states no capabilities" "...saying so"
-out="$(gate Kimi-K3-MXFP4-MI355X "" MAD_GPU_ARCH=gfx942 MAD_ENGINE_BUILD=vllm@Kimi-K3)"
+out="$(gate Kimi-K3-MXFP4-MI355X "" MAD_GPU_ARCH=gfx942 MAD_ENGINE_BUILD=vllm@kimi-k3)"
 _has "$out" "rc=1" "a recipe pinned to gfx950 (alias), on gfx942"
 _has "$out" "written for gfx950 (GPU_ARCHS), not gfx942" "naming its declared accelerators"
 _has "$out" "note=<none>" "nothing recorded"
-out="$(gate Kimi-K3-MXFP4 "" MAD_GPU_ARCH=gfx950 MAD_ENGINE_BUILD=vllm@Kimi-K3)"
+out="$(gate Kimi-K3-MXFP4 "" MAD_GPU_ARCH=gfx950 MAD_ENGINE_BUILD=vllm@kimi-k3)"
 _has "$out" "resolves on gfx950" "a recipe with a gfx950 variant runs it there"
 _has "$out" "weights=mxfp4" "...natively (no int4 conversion)"
-out="$(gate Kimi-K3-MXFP4-MI355X "" MAD_GPU_ARCH=gfx942 MAD_ENGINE_BUILD=vllm@Kimi-K3)"
+out="$(gate Kimi-K3-MXFP4-MI355X "" MAD_GPU_ARCH=gfx942 MAD_ENGINE_BUILD=vllm@kimi-k3)"
 _has "$out" "rc=1" "the MI355X recipe on gfx942"
-out="$(gate Kimi-K3-MXFP4-MI355X "" MAD_GPU_ARCH=gfx950 MAD_ENGINE_BUILD=vllm@GLM-5.1-FP8)"
+out="$(gate Kimi-K3-MXFP4-MI355X "" MAD_GPU_ARCH=gfx950 MAD_ENGINE_BUILD=vllm@glm-5.1)"
 _has "$out" "rc=1" "an engine build the catalog does not list for the GPU"
 
 INT4="--max-num-seqs 8 --quantization-config '{\"moe\":{\"weight\":\"int4_per_group_32\"}}'"
 _has "$(gate Kimi-K3 server MAD_GPU_ARCH=gfx950 GATE_FLAGS="$INT4")" "rc=1" "colocated: the card's flags are compared (int4 conversion on gfx950)"
 _has "$(gate Kimi-K3 server MAD_GPU_ARCH=gfx942 GATE_FLAGS="$INT4")" "rc=0" "...and agree on gfx942"
 SG="$DIR/sglang_disagg/models.yaml"
-_has "$(GATE_YAML="$SG" gate DeepSeek-V3 "" MAD_GPU_ARCH=gfx950 GATE_ENGINE=sglang)" "resolves on gfx950 with sglang@sglang-7.2" "the launcher's engine picks the catalog build"
+_has "$(GATE_YAML="$SG" gate DeepSeek-V3 "" MAD_GPU_ARCH=gfx950 GATE_ENGINE=sglang)" "resolves on gfx950 with sglang@sglang-di" "the launcher's engine picks the catalog build"
 _has "$(GATE_YAML="$SG" gate DeepSeek-V3 "" MAD_GPU_ARCH=gfx942 GATE_ENGINE=sglang MAD_IMAGE_COMPONENTS="$KIMI_IMAGE")" "is not a sglang build" "an image of another engine is refused"
 
 echo ""

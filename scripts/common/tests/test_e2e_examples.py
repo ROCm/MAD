@@ -182,7 +182,7 @@ def container_env(rank):
 
 class DeepSeekV4BothPaths(unittest.TestCase):
     """DeepSeek-V4 two ways: develop's submit script and its Dockerfile, and the migrated cards
-    (workload files on the shared layers, the vLLM framework image with MODEL=DeepSeek-V4-Flash-FP8). Every node runs the same
+    (workload files on the shared layers, the vLLM framework image IMAGE=dsv4). Every node runs the same
     container and the same engine command either way (docs/context_as_code_developer_guide.md,
     "One workload, two paths: DeepSeek-V4")."""
 
@@ -254,15 +254,16 @@ class FromACardToItsExample(unittest.TestCase):
         self.assertEqual(dict(got["model"]["env"], MAD_BEST_REGISTRY=example["model"]["env"]["MAD_BEST_REGISTRY"]),
                          example["model"]["env"])
         self.assertEqual(got["image"]["dockerfile"], "../../docker/vllm")
-        self.assertEqual(got["image"]["docker_build_arg"], {"TARGET": "vllm-di", "MODEL": "Kimi-K3"})
+        self.assertEqual(got["image"]["docker_build_arg"], card("vllm_dissag", "pyt_vllm_disagg_mori_kimi-k3-mxfp4")["docker_build_arg"])
+        self.assertEqual(got["image"]["docker_build_arg"]["IMAGE"], "kimi-k3")
 
 
-class PerGpuRelease(unittest.TestCase):
-    """compat/rocm.yaml release 7.2's vLLM gfx950 block: the release's default image builds, on each GPU,
-    what was validated there (gfx942: the release defaults; gfx950: Kimi-K3's builds)."""
+class PerGpuImage(unittest.TestCase):
+    """compat/rocm.yaml, release 7.2's wide-ep image and its gfx950 block: on each GPU it builds what was
+    validated there (gfx942: wide-ep's builds; gfx950: Kimi-K3's)."""
 
-    RELEASE = {"dockerfile": "../../docker/vllm", "docker_build_arg": {"TARGET": "vllm-di"}}
-    KIMI = {"dockerfile": "../../docker/vllm", "docker_build_arg": {"TARGET": "vllm-di", "MODEL": "Kimi-K3"}}
+    WIDE_EP = {"dockerfile": "../../docker/vllm", "docker_build_arg": {"TARGET": "vllm-di", "ROCM": "7.2", "IMAGE": "wide-ep"}}
+    KIMI = {"dockerfile": "../../docker/vllm", "docker_build_arg": {"TARGET": "vllm-di", "ROCM": "7.2", "IMAGE": "kimi-k3"}}
 
     def test_each_gpu_gets_the_builds_validated_there(self):
         sys.path.insert(0, str(SCRIPTS / "common"))
@@ -270,21 +271,22 @@ class PerGpuRelease(unittest.TestCase):
         import catalog
         import recipe
         c = catalog.load()
-        self.assertEqual(catalog.components_of_card(self.RELEASE, "gfx950", c),
+        self.assertEqual(catalog.components_of_card(self.WIDE_EP, "gfx950", c),
                          catalog.components_of_card(self.KIMI, "gfx950", c))
-        self.assertNotEqual(catalog.components_of_card(self.RELEASE, "gfx942", c),
+        self.assertNotEqual(catalog.components_of_card(self.WIDE_EP, "gfx942", c),
                             catalog.components_of_card(self.KIMI, "gfx942", c))
-        caps = recipe.engine_builds(c)["vllm@vllm-7.2"]
+        caps = recipe.engine_builds(c)["vllm@wide-ep"]
         self.assertEqual(sorted(caps), ["gfx942", "gfx950"])
 
     def test_built_on_gfx950_it_is_kimi_k3s_build(self):
         """The same values for every step, build env and pip constraints (Kimi-K3 adds only its own checks)."""
         R = rocm_module()
         matrix, recipes = R._yaml(R.MATRIX), R._yaml(str(SCRIPTS / "vllm_dissag" / "models.yaml"))
-        release, kimi = (R.select(matrix, recipes, "vllm", "7.2", "gfx950", model=m, target="vllm-di")
-                         for m in (None, "Kimi-K3"))
-        self.assertEqual(R.variables(release), R.variables(kimi))
-        self.assertEqual(release["extras"]["pip_constraints"], kimi["extras"]["pip_constraints"])
+        wide, kimi = (R.select(matrix, recipes, "vllm", "7.2", "gfx950", image=i, target="vllm-di")
+                      for i in ("wide-ep", "kimi-k3"))
+        self.assertTrue(R.variables(wide))
+        self.assertEqual(R.variables(wide), R.variables(kimi))
+        self.assertEqual(wide["extras"]["pip_constraints"], kimi["extras"]["pip_constraints"])
 
 
 class Examples(unittest.TestCase):

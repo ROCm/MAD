@@ -82,24 +82,27 @@ launcher applies no recipe `env:` block (SGLang recipes have none); its containe
 ## How an image is built
 
 Each distributed-inference card builds one Dockerfile per framework, from the MAD root
-(`"dockercontext": "."`). The target and, where needed, the model are build arguments in the card's
-`docker_build_arg`:
+(`"dockercontext": "."`). The target, the ROCm release, the named image and its base are build
+arguments in the card's `docker_build_arg`:
 
 | Dockerfile | Card fields | Used by |
 |---|---|---|
-| `docker/vllm.ubuntu.amd.Dockerfile` | `"dockerfile": "../../docker/vllm"`, `TARGET=vllm-di` | The vLLM disaggregated cards and the Kimi-K3 vLLM multinode cards |
-| `docker/sglang.ubuntu.amd.Dockerfile` | `"dockerfile": "../../docker/sglang"`, `TARGET=sglang-di` | The SGLang disaggregated cards |
+| `docker/vllm.ubuntu.amd.Dockerfile` | `"dockerfile": "../../docker/vllm"`, `TARGET=vllm-di`, `ROCM=7.2`, `IMAGE` (`wide-ep`, `kimi-k3`, `glm-5.1` or `dsv4`), `BASE_DOCKER` | The vLLM disaggregated cards and the Kimi-K3 vLLM multinode cards |
+| `docker/sglang.ubuntu.amd.Dockerfile` | `"dockerfile": "../../docker/sglang"`, `TARGET=sglang-di`, `ROCM=7.2`, `IMAGE=sglang-di`, `BASE_DOCKER_GFX942`, `BASE_DOCKER_GFX950` | The SGLang disaggregated cards |
 
-What goes in comes from `compat/rocm.yaml` (the release's defaults per framework), then the
-model's `image:` block in `models.yaml` (Kimi-K3 and GLM-5.1 cards set `MODEL`; GLM-5.1 also sets
-`BASE_IMAGE`), then any per-component build argument. The GPU is the build argument
+What goes in comes from `compat/rocm.yaml` (the release's defaults per framework, then the named
+image the model's recipe in `models.yaml` names: `image: wide-ep`, `kimi-k3` or `glm-5.1`, which
+has its own base; `rocm.py check` holds each card's `IMAGE` and base to it), then any per-component
+build argument. The GPU is the build argument
 `MAD_SYSTEM_GPU_ARCHITECTURE` (required). Build through madengine or by hand, from the MAD root:
 
 ```bash
 madengine build --tags <card> --additional-context '{"docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"}}'
 
 docker build -f docker/vllm.ubuntu.amd.Dockerfile -t <tag> \
-  --build-arg TARGET=vllm-di --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
+  --build-arg TARGET=vllm-di --build-arg ROCM=7.2 --build-arg IMAGE=wide-ep \
+  --build-arg BASE_DOCKER=<release 7.2's vLLM base, from compat/rocm.yaml> \
+  --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
 ```
 
 The image keeps the values it was built with, and whether that combination was verified, in
@@ -145,10 +148,10 @@ The capability catalog is `compat/` (read as one by `scripts/common/catalog.py`)
 
 | File | Holds |
 |---|---|
-| `compat/rocm.yaml` | the compatibility matrix: ROCm releases, indexes, component builds and each release's framework images (`releases.<rocm>.frameworks`: the base and default builds, per GPU where they differ; a fork build says so in its `note`) -- an engine build with the `capabilities` it has per GPU (the weight, activation and KV-cache formats it runs, the conversions it makes, where weights may live); `kernels` for engines an image's base provides; `engines` (the arguments and variables that select a format) |
+| `compat/rocm.yaml` | the compatibility matrix: ROCm releases, indexes, component builds and each release's framework images (`releases.<rocm>.frameworks`: the base, and its named images under `images:`, one set of builds each, per GPU where they differ; a fork build says so in its `note`) -- an engine build with the `capabilities` it has per GPU (the weight, activation and KV-cache formats it runs, the conversions it makes, where weights may live); `kernels` for engines an image's base provides; `engines` (the arguments and variables that select a format) |
 | `compat/hardware.yaml` | `formats`; `accelerators` (what each GPU's matrix cores compute on, memory, wave size, scale-up domain); fabrics; scale-up fabrics; platforms |
 | `compat/sites/*.yaml` | example site profiles (`MAD_CLUSTER`) |
-| `models.yaml` `image:` | what a model's image builds differently from the release ([images.md](images.md)); the recipe check names an image's engine build `<engine>@<image>`: `vllm@vllm-7.2` for a release's default image, `vllm@Kimi-K3` for a model's own |
+| `models.yaml` `image:` | the named image a model runs on (`image: kimi-k3`), or a block of what a one-off model builds differently ([images.md](images.md)); the recipe check names an image's engine build `<engine>@<image>`: `vllm@wide-ep`, `vllm@kimi-k3`, `sglang@sglang-di` for named images; a release's image as it ships is named `<framework>-<rocm>` (`vllm-10.0`) |
 
 Nothing absent from the catalog is assumed.
 
@@ -174,7 +177,7 @@ Both reach the container by name (`docker run -e NAME`, `node_role_env_args`), a
 
 ```
 python3 scripts/common/recipe/recipe.py check   --recipes scripts/vllm_dissag/models.yaml \
-        --model Kimi-K3-MXFP4 --arch gfx942 --build vllm@Kimi-K3
+        --model Kimi-K3-MXFP4 --arch gfx942 --build vllm@kimi-k3
 python3 scripts/common/recipe/recipe.py explain ...   # the same, every role as JSON
 python3 scripts/common/recipe/recipe.py validate      # the catalog's own references
 ```
@@ -190,11 +193,11 @@ also passes the card's `COLOCATED_EXTRA_ARGS`, where its engine flags live), aga
 detected GPU and the image's engine
 build: `MAD_ENGINE_BUILD=ENGINE@IMAGE` when set, else `MAD_IMAGE_COMPONENTS`, the builds an image
 holds, which madengine (every path) and the pipeline pass from the build plan.
-The engine build is the image's own (`vllm@Kimi-K3`: the vLLM build the Kimi-K3 image
+The engine build is the image's own (`vllm@kimi-k3`: the vLLM build the `kimi-k3` image
 selects, with the capabilities it states in the matrix); an image whose engine build states none,
 or an image of another engine, is refused for a recipe that declares roles. With neither (a plain
 `sbatch`), `MAD_IMAGE_COMPONENTS` is taken from MAD's framework image for the model on that GPU (its
-recipe's `image:` block, else the release's defaults: `catalog.image_of_model`); an image built some
+recipe's `image:`, else the framework's disaggregated-serving image, `wide-ep` or `sglang-di`: `catalog.image_of_model`); an image built some
 other way sets one of the two, or `RECIPE_CHECK=0`. The resolution is
 recorded in `config.resolved.json` as `MAD_RECIPE_ROLES`. `RECIPE_CHECK=0` skips the check;
 a recipe without `roles:` passes as before.
@@ -355,7 +358,7 @@ whose weights do not fit. It ignores overlap and kernels: it ranks, it does not 
 exist, `perf/calibration.yaml` (per platform: `efficiency`, measured / modelled) corrects it.
 
 `scripts/common/perf/registry.py` records measured runs (model, platform, launcher, the card's
-shape, image (its name, e.g. `vllm-7.2` or `Kimi-K3`), serving type, SLO, accuracy, throughput, what reproduces them, and `apply`: the
+shape, image (its name, e.g. `wide-ep` or `kimi-k3`), serving type, SLO, accuracy, throughput, what reproduces them, and `apply`: the
 recipe keys that made them). `best` returns the highest throughput meeting its SLO and an accuracy
 floor; `promote` copies it into `scripts/common/perf/best_known.jsonl`.
 

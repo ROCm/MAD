@@ -112,16 +112,17 @@ an existing card runs, the ones marked *demo* show a mechanism.
 
 **An image described, not written.** A distributed-inference card does not get a Dockerfile of
 its own: it builds its framework's one Dockerfile (`docker/vllm`, `docker/sglang`), which installs the
-release's default builds from `compat/rocm.yaml`, the dependency state of what works together. A model
-that needs other builds gets an `image:` block in its recipe listing only what differs, and its card
-names it with the `MODEL` build argument ([images.md](images.md)):
+builds of a named image of the release in `compat/rocm.yaml`, the dependency state of what works
+together. A model that needs other builds gets a named image that extends the closest one and lists
+only what differs; its recipe names it (`image: glm-5.1`), and its card passes it as the `IMAGE`
+build argument ([images.md](images.md)):
 
 ```yaml
-# scripts/vllm_dissag/models.yaml
-GLM-5.1-FP8:
-  image:
-    base: rocm/vllm-dev:ci_base-dedbf6be...@sha256:...
-    components: {mori: 624002c8@di, amd-aiter: 624e4358@glm51, flydsl: 0.3.1@di, vllm: 094820b5@glm51, ucx: null, ...}
+# compat/rocm.yaml, releases."7.2".frameworks.vllm.images
+glm-5.1:
+  extends: wide-ep
+  base: rocm/vllm-dev:ci_base-dedbf6be...@sha256:...
+  components: {mori: 624002c8@di, amd-aiter: 624e4358@glm51, flydsl: 0.3.1@di, vllm: 094820b5@glm51, ucx: null, ...}
 ```
 
 **The best-known configuration.** A recorded best configuration for the model, platform and

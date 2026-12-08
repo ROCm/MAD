@@ -672,14 +672,13 @@ sys.exit(0 if models.has_variants(yaml.safe_load(open(sys.argv[2])) or {}, sys.a
         return 0
     fi
     if [ -z "${MAD_ENGINE_BUILD:-}" ] && [ -z "${MAD_IMAGE_COMPONENTS:-}" ]; then
-        # Nothing names the image's builds: MAD's framework image for this model (its recipe's image:
-        # block, else the release's defaults) on this GPU. Another image: set MAD_IMAGE_COMPONENTS or
+        # Nothing names the image's builds: MAD's framework image for this model (the image its recipe
+        # names, or its own image: block, else its framework's DI image) on this GPU. Another image: set MAD_IMAGE_COMPONENTS or
         # MAD_ENGINE_BUILD, or RECIPE_CHECK=0.
         MAD_IMAGE_COMPONENTS="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import catalog
 fw, model, gfx, cat = sys.argv[2:6]
-img = catalog.image_of_model(fw, model)
-args = {} if img.startswith(fw + "-") else {"MODEL": img}
-print(catalog.components_of_card({"dockerfile": "../../docker/" + fw, "docker_build_arg": args}, gfx, catalog.load(cat)) or "")' \
+img = catalog.image_of_model(fw, model)   # the catalog lists every image by its name
+print(catalog.components_of_card({"dockerfile": "../../docker/" + fw, "docker_build_arg": {"IMAGE": img}}, gfx, catalog.load(cat)) or "")' \
             "$(dirname "$tool")/.." "$engine" "$model" "$MAD_GPU_ARCH" "$catalog" 2>/dev/null)" || MAD_IMAGE_COMPONENTS=""
     fi
     exports="$(mktemp)"

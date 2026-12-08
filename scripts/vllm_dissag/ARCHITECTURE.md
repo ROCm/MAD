@@ -297,16 +297,18 @@ Reference standalone launcher: the Kimi-K3 disagg recipe in PR#241 (out of tree;
 ### Docker image
 
 Every Kimi-K3 card (MI300X and MI355X, disagg and colocated) builds the vLLM framework
-Dockerfile `docker/vllm.ubuntu.amd.Dockerfile`, target `vllm-di`, with `MODEL` set to the card's
-model, built for `MAD_SYSTEM_GPU_ARCHITECTURE`. The recipes' `image:` block (`_kimi_k3_image` in
-`models.yaml`) overrides the release's builds in `compat/rocm.yaml`: vLLM fork `862bfd8c`
-(`kimi-k3-wideep-disagg-fullsource-v3`), MoRI v1.2.2 (`fe12a11a`), AITER 68e42f5f from source,
-FlyDSL 0.2.4; the DP-rank vllm-router is the release's. Operators building by hand
+Dockerfile `docker/vllm.ubuntu.amd.Dockerfile`, target `vllm-di`, `ROCM=7.2`, `IMAGE=kimi-k3` on
+release 7.2's vLLM base (`BASE_DOCKER`), built for `MAD_SYSTEM_GPU_ARCHITECTURE`. Every Kimi-K3
+recipe names `image: kimi-k3`; that image in `compat/rocm.yaml` extends `wide-ep` with vLLM fork
+`862bfd8c` (`kimi-k3-wideep-disagg-fullsource-v3`), MoRI v1.2.2 (`fe12a11a`), AITER 68e42f5f from
+source, FlyDSL 0.2.4; the DP-rank vllm-router is `wide-ep`'s. Operators building by hand
 tag it themselves and pass `DOCKER_IMAGE_NAME` to slurm:
 
 ```bash
 docker build -f docker/vllm.ubuntu.amd.Dockerfile -t <tag> \
-  --build-arg TARGET=vllm-di --build-arg MODEL=Kimi-K3 --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
+  --build-arg TARGET=vllm-di --build-arg ROCM=7.2 --build-arg IMAGE=kimi-k3 \
+  --build-arg BASE_DOCKER=<release 7.2's vLLM base, from compat/rocm.yaml> \
+  --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
 ```
 
 See [docs/images.md](../../docs/images.md).

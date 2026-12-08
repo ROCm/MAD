@@ -16,8 +16,9 @@ put files from `docker/` into the image (`copy`), and run checks after its compo
 
 No MAD image is a named spec today. MAD's distributed-inference images are **framework images**:
 one Dockerfile per framework (`docker/vllm.ubuntu.amd.Dockerfile`,
-`docker/sglang.ubuntu.amd.Dockerfile`), the release's builds from `compat/rocm.yaml` `releases`, and
-a model's `image:` block in its recipe, built with plain `docker build` or madengine
+`docker/sglang.ubuntu.amd.Dockerfile`), the builds of a release's named image from `compat/rocm.yaml`
+`releases` (the one a model's recipe names, e.g. `image: wide-ep`), or a recipe's own `image:` block,
+built with plain `docker build` or madengine
 ([docs/images.md](../../docs/images.md)).
 
 `madengine build --emit-config DIR` can generalize a hand-built image into this spec form; MAD does

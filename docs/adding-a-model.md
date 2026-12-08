@@ -148,7 +148,7 @@ fields.
 | Field | Description |
 |---|---|
 | `dockercontext` | Docker build context. The default is `./docker`, so a Dockerfile can only `COPY` files from `docker/`. madengine uses `.` (the repository root) when the `dockerfile` path contains `primus`. Set `dockercontext` to `.` when the Dockerfile copies from elsewhere in the repository. The JAX and Primus card generators set it, and so do the vLLM and SGLang distributed-inference cards. madengine does not rewrite it relative to the card's directory. |
-| `docker_build_arg` | A JSON object of Docker build arguments for this card only. The distributed-inference cards use it for the target and the model, for example `{"TARGET": "vllm-di", "MODEL": "Kimi-K3"}` (see [images.md](images.md)). `docker_build_arg` in `--additional-context` wins for the same key. |
+| `docker_build_arg` | A JSON object of Docker build arguments for this card only. The distributed-inference cards use it for the target, the ROCm release, the named image and its base, for example `{"TARGET": "vllm-di", "ROCM": "7.2", "IMAGE": "kimi-k3", "BASE_DOCKER": "<release 7.2's vLLM base>"}`; `rocm.py check` holds `IMAGE` to the image the model's recipe names (see [images.md](images.md)). `docker_build_arg` in `--additional-context` wins for the same key. |
 | `cred` | Name of a credential entry in `credential.json`. madengine uses it to clone a private `url` and passes its values as build arguments. No MAD card uses it. |
 
 ### Multinode fields
@@ -167,8 +167,9 @@ Only multinode cards use these. See [Adding a multinode card](#adding-a-multinod
 ## Step 3: write the Dockerfile
 
 A vLLM or SGLang distributed-inference model needs no Dockerfile: its card builds
-`docker/vllm` or `docker/sglang`, and its recipe's `image:` block holds what it needs differently
-(see [images.md](images.md)). For any other model, create the Dockerfile in `docker/`. The root
+`docker/vllm` or `docker/sglang`, and its recipe names the image it runs on (`image: wide-ep`; a
+named image in `compat/rocm.yaml` holds a set of builds, and a model that needs other builds gets
+one that extends the closest; see [images.md](images.md)). For any other model, create the Dockerfile in `docker/`. The root
 README's example:
 
 ```dockerfile
@@ -223,7 +224,7 @@ Conventions MAD's Dockerfiles follow:
 - **Pin sources to commits.** The vLLM and SGLang framework images take every source from a
   build in [`compat/rocm.yaml`](../compat/rocm.yaml), pinned to an immutable commit SHA or a wheel,
   so the image can be rebuilt to the same bits later ([images.md](images.md)). The Kimi-K3 image
-  also sets `PIP_CONSTRAINT` globally (`pip_constraints` in its recipe's `image:` block), because pip resolves build dependencies such as
+  also sets `PIP_CONSTRAINT` globally (`pip_constraints` of the `kimi-k3` image in `compat/rocm.yaml`), because pip resolves build dependencies such as
   setuptools from PyPI in an isolated environment, and a plain `pip install setuptools==X` does
   not reach that environment. A newer setuptools (80 and later) broke the MoRI wheel build that
   way while every pinned source was unchanged.
@@ -249,7 +250,7 @@ A file with an extra dotted part, such as `<prefix>.glmv5.1.ubuntu.amd.Dockerfil
 either (`glmv5.1.ubuntu.amd` is not `<os>.<vendor>`); a card selects it with its own prefix,
 `<prefix>.glmv5.1`. To give a card its own image, give the Dockerfile its own prefix and point the
 card at it. The vLLM and SGLang distributed-inference cards do not: they build one Dockerfile per
-framework, and a model that needs other builds says so in its recipe's `image:` block (see
+framework, and a model that needs other builds runs on a named image its recipe names in `image:` (see
 [images.md](images.md)).
 
 madengine then reads the `# CONTEXT` line from the first five lines of each file and keeps the
@@ -324,12 +325,14 @@ madengine build --tags pyt_vllm_kimi-k3_mi300x_pp2xtp8 --registry <registry> \
   --additional-context '{"docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"}}'
 ```
 
-or by hand, from the repository root (the card's other build arguments, `TARGET` and `MODEL`, go
-on the command line too):
+or by hand, from the repository root (the card's other build arguments, `TARGET`, `ROCM`, `IMAGE` and
+`BASE_DOCKER`, go on the command line too):
 
 ```bash
-docker build -f docker/vllm.ubuntu.amd.Dockerfile -t <registry>/vllm-di:kimi-k3-gfx942 \
-  --build-arg TARGET=vllm-di --build-arg MODEL=Kimi-K3 --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
+docker build -f docker/vllm.ubuntu.amd.Dockerfile -t <registry>/vllm-kimi-k3:gfx942 \
+  --build-arg TARGET=vllm-di --build-arg ROCM=7.2 --build-arg IMAGE=kimi-k3 \
+  --build-arg BASE_DOCKER=<release 7.2's vLLM base, from compat/rocm.yaml> \
+  --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
 ```
 
 How the image is built is in [images.md](images.md); the Kimi-K3 build is in
@@ -567,7 +570,8 @@ From [`scripts/vllm_dissag/models.json`](../scripts/vllm_dissag/models.json):
   "name": "pyt_vllm_disagg_nixl_deepseek-v3",
   "dockerfile": "../../docker/vllm",
   "dockercontext": ".",
-  "docker_build_arg": {"TARGET": "vllm-di"},
+  "docker_build_arg": {"TARGET": "vllm-di", "ROCM": "7.2", "IMAGE": "wide-ep",
+                       "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70..."},
   "scripts": "run_xPyD_models.slurm",
   "url": "",
   "data": "huggingface",

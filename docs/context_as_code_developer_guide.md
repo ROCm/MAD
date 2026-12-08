@@ -15,9 +15,9 @@ script), and a test holds them equal -- or a **demo**
 of a mechanism, with no invented setting presented as tuned. Their tests run each one through the
 real launchers on each GPU it targets. Every example builds its framework's one Dockerfile
 ([`docker/vllm.ubuntu.amd.Dockerfile`](../docker/vllm.ubuntu.amd.Dockerfile),
-[`docker/sglang.ubuntu.amd.Dockerfile`](../docker/sglang.ubuntu.amd.Dockerfile)): the release's builds
-in [`compat/rocm.yaml`](../compat/rocm.yaml), on each GPU those validated there, and what the model's
-recipe changes. The last sections follow the Kimi-K3 example from the existing card to the example,
+[`docker/sglang.ubuntu.amd.Dockerfile`](../docker/sglang.ubuntu.amd.Dockerfile)): the release's named
+image in [`compat/rocm.yaml`](../compat/rocm.yaml) that the model's recipe names, on each GPU the builds
+validated there. The last sections follow the Kimi-K3 example from the existing card to the example,
 and say where madengine's generalization of a hand-built image stands. How images are built:
 [images.md](images.md).
 
@@ -51,13 +51,13 @@ MAD root on a laptop -- no cluster, no GPU, no Docker or madengine needed.
 | what a workload file resolves to (its layers merged, interpolations resolved) | `python3 scripts/common/config/workload.py show scripts/vllm_dissag/workloads/e2e/kimi-k3-disagg-niah.yaml` |
 | the environment it gives | `python3 scripts/common/config/workload.py env <file> \| tr '\0' '\n'` |
 | a recipe as one GPU uses it (alias followed, variant applied) | `python3 scripts/common/recipe/models.py scripts/vllm_dissag/models.yaml Kimi-K3-MXFP4 --arch gfx950` |
-| whether a recipe runs on a GPU with an image, and why | `python3 scripts/common/recipe/recipe.py check --recipes scripts/vllm_dissag/models.yaml --model Kimi-K3-MXFP4 --arch gfx942 --image Kimi-K3` (`explain` for the detail) |
+| whether a recipe runs on a GPU with an image, and why | `python3 scripts/common/recipe/recipe.py check --recipes scripts/vllm_dissag/models.yaml --model Kimi-K3-MXFP4 --arch gfx942 --image kimi-k3` (`explain` for the detail) |
 | **what every node of a run does** -- the real launchers, with SLURM, Docker and the GPUs stood in for | `python3 scripts/common/tests/snapshot/snapshot.py --show --card pyt_e2e_kimi-k3_disagg_niah --env MAD_GPU_ARCH=gfx950` (`--env NAME=VALUE` as at submit, `--nodes N`, `--print-env NAME,...` for container env) |
 | the recorded paths through the launchers | [`scripts/common/tests/snapshot/cases/`](../scripts/common/tests/snapshot/cases/): one case per distinct path (connector, EP backend, DP mode, multi-node pool, ...), per node the container's env and the engine command; a card on a recorded path records nothing |
 | an existing card as a workload file on the shared layers | `python3 scripts/common/config/emit.py vllm_dissag pyt_vllm_disagg_mori_kimi-k3-mxfp4` |
 | the whole catalog (`compat/` as one document: matrix, releases, verified, hardware, sites) | `python3 scripts/common/catalog.py dump` |
-| what an image installs on one GPU: base, each build's values, and whether a run verified it -- the `/opt/mad/rocm.env` the build writes | `python3 scripts/common/rocm/rocm.py resolve --framework vllm --recipes scripts/vllm_dissag/models.yaml --rocm 7.2 --gfx gfx950 --model Kimi-K3 --target vllm-di --out /tmp/kimi-k3-image`, then `cat /tmp/kimi-k3-image/rocm.env` |
-| the plain `docker build` command for an image | the header of [`docker/vllm.ubuntu.amd.Dockerfile`](../docker/vllm.ubuntu.amd.Dockerfile), or [images.md](images.md#12-with-plain-docker) |
+| what an image installs on one GPU: base, each build's values, and whether a run verified it -- the `/opt/mad/rocm.env` the build writes | `python3 scripts/common/rocm/rocm.py resolve --framework vllm --recipes scripts/vllm_dissag/models.yaml --rocm 7.2 --gfx gfx950 --image kimi-k3 --target vllm-di --out /tmp/kimi-k3-image`, then `cat /tmp/kimi-k3-image/rocm.env` |
+| the plain `docker build` command for an image | the header of [`docker/vllm.ubuntu.amd.Dockerfile`](../docker/vllm.ubuntu.amd.Dockerfile), or [images.md](images.md#build-and-run) |
 | that the Dockerfiles, the cards, the recipes' `image:` blocks, the releases and the verified list agree | `python3 scripts/common/rocm/rocm.py check` (a fork build's `note` in `compat/rocm.yaml` says why, the upstream PR and what retires it) |
 
 ## How it fits together: Kimi-K3, end to end
@@ -67,7 +67,7 @@ described by these files. Each is owned by whoever knows that part, and each inh
 not change; nothing is copied, so a fix in any of them reaches every run built on it.
 
 **The card** registers the run: its name, launcher, node count, image and workload. The image is
-the vLLM Dockerfile with its target and the model whose image it builds as build arguments. Nothing
+the vLLM Dockerfile with its target, release and named image as build arguments. Nothing
 about the model's tuning or the site is here.
 
 ```json
@@ -75,7 +75,8 @@ about the model's tuning or the site is here.
   "name": "pyt_e2e_kimi-k3_disagg_niah",
   "dockerfile": "../../docker/vllm",
   "dockercontext": ".",
-  "docker_build_arg": {"TARGET": "vllm-di", "MODEL": "Kimi-K3"},
+  "docker_build_arg": {"TARGET": "vllm-di", "ROCM": "7.2", "IMAGE": "kimi-k3",
+                       "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99...@sha256:c08a4e70..."},
   "scripts": "run_xPyD_models.slurm",
   "distributed": {"launcher": "slurm_multi", "nnodes": 4},
   "env_vars": {"DOCKER_IMAGE_NAME": "<supply-your-image>",
@@ -83,9 +84,10 @@ about the model's tuning or the site is here.
 }
 ```
 
-`MODEL` names the recipe whose `image:` block the image applies; every Kimi-K3 recipe shares one
-block, so every Kimi-K3 card passes `Kimi-K3` (`rocm.py check` holds every card to its model's
-block, and to its base as `BASE_IMAGE` when the block names one). The image records what it was
+`IMAGE` names the image in [`compat/rocm.yaml`](../compat/rocm.yaml) (`releases."7.2".frameworks.vllm.images`)
+that the model's recipe names (`image: kimi-k3`); every Kimi-K3 recipe names the same one, so every
+Kimi-K3 card passes `kimi-k3` (`rocm.py check` holds every card to the image its model's recipe
+names, and `BASE_DOCKER` to that image's base). The image records what it was
 built with in `/opt/mad/rocm.env`; what a run needs at run time is in the recipe's `env`, and the
 role scripts read those settings, not model names.
 
@@ -115,14 +117,15 @@ HOW THE ENGINE RUNS ON EACH GPU (recipe, scripts/vllm_dissag/models.yaml: Kimi-K
   + the best-known record for this model, platform and shape (MAD_BEST_REGISTRY), laid over it
   + the connector env (connectors/moriio.env), under it
 
-WHAT IT RUNS IN (image; the card: TARGET=vllm-di, MODEL=Kimi-K3; the GPU: MAD_SYSTEM_GPU_ARCHITECTURE)
+WHAT IT RUNS IN (image; the card: TARGET=vllm-di, IMAGE=kimi-k3; the GPU: MAD_SYSTEM_GPU_ARCHITECTURE)
   the Dockerfile ............ build prerequisites, runtime env, cache locations, one step per component
   release 7.2 (compat/rocm.yaml releases."7.2".frameworks.vllm)
-    base .................... rocm/vllm-dev:ci_base-0fcd9b99..., by digest
-    components .............. the default build of each: mori, amd-aiter, flydsl, vllm, vllm-router,
+    base .................... rocm/vllm-dev:ci_base-0fcd9b99..., by digest; triton pins and check
+    images.wide-ep .......... the build of each: mori, amd-aiter, flydsl, vllm, vllm-router,
                               ucx, googletest, rixl, rocshmem, deepep
-  └─ the recipe's image: .... (models.yaml _kimi_k3_image) mori, amd-aiter, flydsl, vllm 862bfd8c@k3,
-                              pip constraints, build env, the checks the image must pass
+    └─ images.kimi-k3 ....... (extends: wide-ep; the recipe's image: kimi-k3) mori, amd-aiter,
+                              flydsl, vllm 862bfd8c@k3, pip constraints, build env, the checks the
+                              image must pass
           │ each names a build in
           ▼
 WHAT WORKS TOGETHER (matrix, compat/rocm.yaml)
@@ -152,8 +155,8 @@ Each of those files, linked:
 | **How the engine runs the model** | [`vllm_dissag/models.yaml`](../scripts/vllm_dissag/models.yaml) → `Kimi-K3-MXFP4` | `roles`: MXFP4 weights, FP8 activations and KV cache; `variants.gfx942`: `EP_TP_SIZE=2`, AITER MLA off, int4 conversion; `variants.gfx950`: `EP_TP_SIZE=1`, AITER MLA on, native MXFP4 |
 | ↳ best-known configuration | [`workloads/e2e/best_known.example.jsonl`](../scripts/vllm_dissag/workloads/e2e/best_known.example.jsonl) | a measured configuration for this model, platform and shape, laid over the recipe |
 | ↳ connector env | [`vllm_dissag/connectors/moriio.env`](../scripts/vllm_dissag/connectors/moriio.env) | how MoRI-IO moves the KV cache on this fabric |
-| **What it runs in** | [`vllm_dissag/models.yaml`](../scripts/vllm_dissag/models.yaml) → `_kimi_k3_image`, the Kimi-K3 recipes' `image:` block | what differs from the release: MoRI, AITER, FlyDSL, vLLM `862bfd8c@k3` (a fork commit with the Kimi-K3 changes), pip constraints, build env, the image's checks |
-| ↳ the release's vLLM image | [`compat/rocm.yaml`](../compat/rocm.yaml) → `releases."7.2".frameworks.vllm` | the base, and the default build of every other component: vllm-router, the transports |
+| **What it runs in** | [`compat/rocm.yaml`](../compat/rocm.yaml) → `releases."7.2".frameworks.vllm.images.kimi-k3`, the image the Kimi-K3 recipes name (`image: kimi-k3` in [`models.yaml`](../scripts/vllm_dissag/models.yaml)) | what differs from `wide-ep`: MoRI, AITER, FlyDSL, vLLM `862bfd8c@k3` (a fork commit with the Kimi-K3 changes), pip constraints, build env, the image's checks |
+| ↳ the image it extends | [`compat/rocm.yaml`](../compat/rocm.yaml) → `releases."7.2".frameworks.vllm.images.wide-ep` | the build of every other component: vllm-router, the transports; the base and triton pins are the release's (`releases."7.2".frameworks.vllm`) |
 | ↳ how it is built | [`docker/vllm.ubuntu.amd.Dockerfile`](../docker/vllm.ubuntu.amd.Dockerfile) | one readable Dockerfile, every command written out, a step per component; inside the build [`rocm.py`](../scripts/common/rocm/rocm.py) writes the values the steps read to `/opt/mad/rocm.env` ([images.md](images.md)) |
 | **What works together** | [`compat/rocm.yaml`](../compat/rocm.yaml) | `components:` each build once: its wheel or source (repo, commit), what it requires, a fork build's `note`; for vLLM, what it runs on each GPU (`capabilities`). `verified:` what runs have proven |
 | **Where it runs** | a site profile, e.g. [`compat/sites/example-slurm-mi355x-ainic.yaml`](../compat/sites/example-slurm-mi355x-ainic.yaml) | its platform and fabric, mounts, scheduler |
@@ -163,7 +166,7 @@ Each of those files, linked:
 
 The run's GPU picks the recipe variant and what the image is built for; everything else is the same file.
 Try it: `python3 scripts/common/tests/snapshot/snapshot.py --show --card pyt_e2e_kimi-k3_disagg_niah --env MAD_GPU_ARCH=gfx942`
-(then `gfx950`), and `python3 scripts/common/recipe/recipe.py check --recipes scripts/vllm_dissag/models.yaml --model Kimi-K3-MXFP4 --arch gfx942 --image Kimi-K3`.
+(then `gfx950`), and `python3 scripts/common/recipe/recipe.py check --recipes scripts/vllm_dissag/models.yaml --model Kimi-K3-MXFP4 --arch gfx942 --image kimi-k3`.
 
 <table>
 <tr><th></th><th>on gfx942 (MI300X)</th><th>on gfx950 (MI355X)</th></tr>
@@ -189,13 +192,14 @@ rocshmem 9c43b232@di · deepep 0f63d3e9@di-cx7</pre></td></tr>
 
 An engineer wants Kimi-K3 with AITER at a newer commit and a newer vLLM. The change is two builds.
 Each goes once under `components:` in [`compat/rocm.yaml`](../compat/rocm.yaml) (a wheel when one
-exists, else a source build at a pinned commit; a `note` if it is not upstream's), and the Kimi-K3
-recipes' `image:` block names them. The block lists only what differs from the release, so two
-lines change:
+exists, else a source build at a pinned commit; a `note` if it is not upstream's), and the image
+the Kimi-K3 recipes name, `kimi-k3`, names them. The image lists only what differs from the one it
+extends, so two lines change:
 
 <table>
-<tr><th><code>_kimi_k3_image</code> in <a href="../scripts/vllm_dissag/models.yaml"><code>models.yaml</code></a></th><th>the same block, changed</th></tr>
-<tr><td><pre>_kimi_k3_image: &amp;kimi_k3_image
+<tr><th><code>kimi-k3</code> in <a href="../compat/rocm.yaml"><code>compat/rocm.yaml</code></a> (<code>releases."7.2".frameworks.vllm.images</code>)</th><th>the same image, changed</th></tr>
+<tr><td><pre>kimi-k3:
+  extends: wide-ep
   components:
     mori: fe12a11a@di
     <b>amd-aiter: 68e42f5f@di</b>
@@ -204,7 +208,8 @@ lines change:
   pip_constraints: ["setuptools&lt;80"]
   build_env: {NVCC_THREADS: "8"}
   checks: [...]</pre></td>
-<td><pre>_kimi_k3_image: &amp;kimi_k3_image
+<td><pre>kimi-k3:
+  extends: wide-ep
   components:
     mori: fe12a11a@di
     <b>amd-aiter: &lt;new commit&gt;@di</b>
@@ -215,11 +220,11 @@ lines change:
   checks: [...]</pre></td></tr>
 </table>
 
-The base, the router and the transports stay the release's. The cards (`MODEL=Kimi-K3`), the
+The base, the router and the transports stay `wide-ep`'s. The cards (`IMAGE=kimi-k3`), the
 workload, the recipe's flags and the checks are untouched: the same run, on a different image.
 To try the builds first without editing anything, pass them as build arguments (`AITER=`, `VLLM=`);
-that build says `NOT VERIFIED`. Changing the release's defaults instead moves every model that does
-not override them. `python3 scripts/common/rocm/rocm.py check`, and `rocm.py resolve` for the
+that build says `NOT VERIFIED`. Changing `wide-ep` instead moves every image that extends it and
+every model that runs on it. `python3 scripts/common/rocm/rocm.py check`, and `rocm.py resolve` for the
 values a build would install, confirm the result before anything is built ([images.md](images.md)).
 
 ### How compat gets more accurate over time
@@ -239,10 +244,9 @@ What happens from submit to the engine command, and the file behind each step. T
 
 1. **Build.** `docker build` (or `madengine build`, which reads the same card fields) builds
    [`docker/vllm.ubuntu.amd.Dockerfile`](../docker/vllm.ubuntu.amd.Dockerfile) with the card's
-   `TARGET` and `MODEL` for the target GPU (`MAD_SYSTEM_GPU_ARCHITECTURE`). Inside the build,
-   [`rocm.py`](../scripts/common/rocm/rocm.py) `resolve` reads the release's defaults in
-   [`compat/rocm.yaml`](../compat/rocm.yaml) and the model's `image:` block in
-   [`models.yaml`](../scripts/vllm_dissag/models.yaml) and writes the values each step installs
+   `TARGET`, `ROCM`, `IMAGE` and `BASE_DOCKER` for the target GPU (`MAD_SYSTEM_GPU_ARCHITECTURE`).
+   Inside the build, [`rocm.py`](../scripts/common/rocm/rocm.py) `resolve` reads the release and the
+   named image (after the images it extends) in [`compat/rocm.yaml`](../compat/rocm.yaml) and writes the values each step installs
    (repository and commit, wheel URL, pip requirement) as plain shell variables to
    `/opt/mad/rocm.env`; the build prints it, headed `VERIFIED` or `NOT VERIFIED`, and it stays in the
    image as its record. Each component's commands are its own step in the Dockerfile. The
@@ -290,7 +294,7 @@ site (cluster.sh, the site profile)  <  connector .env  <  recipe  <  topology s
 
 A new model card is a few lines of config on top of what already works: a workload that inherits
 the shared layers, a recipe that inherits a validated one and changes only what the model needs, and
-an image that is the release's, or changes only what differs from it. The real example:
+an image the release already has, or one that extends it and changes only what differs. The real example:
 **DeepSeek-V3 with multi-token-prediction speculative decoding**, the card
 [`pyt_e2e_deepseek-v3_disagg_mtp`](../scripts/vllm_dissag/models.json). Every file below is in the
 repository; open them as you read.
@@ -361,11 +365,12 @@ A recipe can change anything a model needs this way, each in one place:
 | behaviour per GPU | `variants: {gfx942, gfx950}` | `Kimi-K3-MXFP4`: int4 conversion and `EP_TP_SIZE=2` on gfx942, native MXFP4 and `EP_TP_SIZE=1` on gfx950 |
 | the recipe it starts from | `alias` | every example recipe |
 
-### 4. The image comes from the release, on each GPU
+### 4. The image the recipe names, on each GPU
 
-DeepSeek-V3's recipe has no `image:` block, so the card names no `MODEL`: it builds the release's vLLM
-image, `vllm-7.2` ([`compat/rocm.yaml`](../compat/rocm.yaml) `releases."7.2".frameworks.vllm`). The
-release builds on each GPU what is validated there:
+DeepSeek-V3's recipe (which `DeepSeek-V3-MTP` follows by `alias`) names its image, `image: wide-ep`,
+so the card passes `IMAGE=wide-ep`: release 7.2's wide-EP vLLM image
+([`compat/rocm.yaml`](../compat/rocm.yaml) `releases."7.2".frameworks.vllm.images.wide-ep`). The
+image builds on each GPU what is validated there:
 
 ```yaml
 # compat/rocm.yaml
@@ -374,23 +379,26 @@ releases:
     frameworks:
       vllm:
         base: rocm/vllm-dev:ci_base-0fcd9b99...@sha256:c08a4e70...
-        components:
-          mori: e31d426a@di
-          amd-aiter: 0.1.16.post3@aiter-release
-          flydsl: 0.2.2@di
-          vllm: 1ba8a2a9@wide-ep
-          vllm-router: 82dc9811@di
-          ...                                    # the transports
-        # On gfx950 the release builds what its vLLM is validated with there (the Kimi-K3 builds)
-        gfx950:
-          components: {mori: fe12a11a@di, amd-aiter: 68e42f5f@di, flydsl: 0.2.4@di, vllm: 862bfd8c@k3}
-          pip_constraints: ["setuptools<80"]
-          build_env: {NVCC_THREADS: "8"}
+        ...                                      # the triton pins and their check
+        images:
+          wide-ep:
+            components:
+              mori: e31d426a@di
+              amd-aiter: 0.1.16.post3@aiter-release
+              flydsl: 0.2.2@di
+              vllm: 1ba8a2a9@wide-ep
+              vllm-router: 82dc9811@di
+              ...                                # the transports
+            # On gfx950 it builds what its vLLM is validated with there (the Kimi-K3 builds)
+            gfx950:
+              components: {mori: fe12a11a@di, amd-aiter: 68e42f5f@di, flydsl: 0.2.4@di, vllm: 862bfd8c@k3}
+              pip_constraints: ["setuptools<80"]
+              build_env: {NVCC_THREADS: "8"}
 ```
 
-On gfx942 the image holds the release's defaults (what the DeepSeek-V3 and Llama cards run); on
-gfx950 the `gfx950:` block replaces MoRI, AITER, FlyDSL and vLLM. Built for gfx950 it installs
-exactly what the Kimi-K3 image installs there (a test holds the install scripts equal). Every build
+On gfx942 the image holds `wide-ep`'s builds (what the DeepSeek-V3 and Llama cards run); on
+gfx950 its `gfx950:` block replaces MoRI, AITER, FlyDSL and vLLM. Built for gfx950 it installs
+exactly what the `kimi-k3` image installs there (a test holds the install scripts equal). Every build
 is recorded once in [`compat/rocm.yaml`](../compat/rocm.yaml): its wheel or source, how it installs,
 and, for vLLM, what it runs on each GPU.
 
@@ -398,20 +406,21 @@ Other real ways to change an image through config:
 
 | Change | Real example |
 |---|---|
-| a model with different builds | `GLM-5.1-FP8`'s `image:` block in [`models.yaml`](../scripts/vllm_dissag/models.yaml): AITER `624e4358@glm51` (the gqa64 fix GLM-5.1 needs), vLLM `094820b5@glm51`, its own base, the transports left out (`null`); its cards pass `MODEL=GLM-5.1-FP8` and the base as `BASE_IMAGE` |
-| a base per GPU | the release's SGLang image, `sglang-7.2`: `base: {gfx942: lmsysorg/sglang:..., gfx950: rocm/sgl-dev:...}` |
-| a build on one GPU only | the SGLang release's MoRI `158c7e83@sglang`, whose build entry says `gpu_arch: [gfx942]`, so it is skipped on gfx950 |
-| a model on its own base, adding only what the base lacks | `DeepSeek-V4-Flash-FP8`'s `image:` block (shared with `DeepSeek-V4-Pro-FP8`): the upstream vLLM ROCm nightly as base, every other component `null`, plus the router `37b37a43@dsv4` and the DeepSeek-V4 fixes (`vllm-fixes`) |
+| an image with different builds | `glm-5.1` (`extends: wide-ep`), the image `GLM-5.1-FP8`'s recipe names (`image: glm-5.1`): AITER `624e4358@glm51` (the gqa64 fix GLM-5.1 needs), vLLM `094820b5@glm51`, its own base, the transports left out (`null`); its cards pass `IMAGE=glm-5.1` and the base as `BASE_DOCKER` |
+| a base per GPU | release 7.2's SGLang image, `sglang-di`: the release's `base: {gfx942: lmsysorg/sglang:..., gfx950: rocm/sgl-dev:...}`; its cards pass `BASE_DOCKER_GFX942` and `BASE_DOCKER_GFX950` |
+| a build on one GPU only | `sglang-di`'s MoRI `158c7e83@sglang`, whose build entry says `gpu_arch: [gfx942]`, so it is skipped on gfx950 |
+| an image on its own base, adding only what the base lacks | `dsv4`, the image both DeepSeek-V4 recipes name (`image: dsv4`): the upstream vLLM ROCm nightly as base, nothing else built over it but the router `37b37a43@dsv4` and the DeepSeek-V4 fixes (`vllm-fixes`), and a check that the base brings MoRI, AITER and triton_kernels |
 
-A model's block can also give its base per GPU, and add `pip_constraints`, `build_env` and `checks`
-([images.md](images.md#23-read-a-models-overrides)).
+An image can also give its base per GPU, and add `pip_constraints`, `build_env` and `checks`; a
+recipe can carry an `image:` block of its own for a one-off
+([images.md](images.md#change-what-an-image-holds)).
 
 ### 5. What the run does
 
 | | on MI300X (gfx942) | on MI355X (gfx950) |
 |---|---|---|
-| the recipe check | `DeepSeek-V3-MTP resolves on gfx942 with vllm@vllm-7.2`: FP8 as `fp8_e4m3fnuz` | `… on gfx950 with vllm@vllm-7.2`: FP8 as `fp8_e4m3` |
-| the image | the release's defaults | the release's `gfx950:` block (the Kimi-K3 builds) |
+| the recipe check | `DeepSeek-V3-MTP resolves on gfx942 with vllm@wide-ep`: FP8 as `fp8_e4m3fnuz` | `… on gfx950 with vllm@wide-ep`: FP8 as `fp8_e4m3` |
+| the image | `wide-ep`'s builds | `wide-ep`'s `gfx950:` block (the Kimi-K3 builds) |
 | prefill | `--kv-cache-memory-bytes 19200000000` | `--kv-cache-memory-bytes 28800000000` |
 | decode | the same, plus `--speculative-config {"method":"deepseek_mtp","num_speculative_tokens":1}` | the same, plus MTP |
 | switch back to the base recipe (`MODEL_NAME=DeepSeek-V3` at submit) | no MTP, the fixed `--kv-cache-memory-bytes 20000000000` | the same |
@@ -428,7 +437,7 @@ python3 scripts/common/tests/snapshot/snapshot.py --show --card pyt_e2e_deepseek
 
 | Card | Inherits | Changes |
 |---|---|---|
-| [`pyt_e2e_deepseek-v3_dq`](../scripts/vllm_dissag/workloads/e2e/deepseek-v3-dq.yaml) | the DeepSeek-V3 workload layers; recipe `alias: DeepSeek-V3`; the release's vLLM image | each role its own checkpoint and formats (FP4 W4A4 prefill, W4A16 decode): runs on gfx950, refused on gfx942 naming the FP4 it cannot compute |
+| [`pyt_e2e_deepseek-v3_dq`](../scripts/vllm_dissag/workloads/e2e/deepseek-v3-dq.yaml) | the DeepSeek-V3 workload layers; recipe `alias: DeepSeek-V3`; its image, `wide-ep` | each role its own checkpoint and formats (FP4 W4A4 prefill, W4A16 decode): runs on gfx950, refused on gfx942 naming the FP4 it cannot compute |
 | [`pyt_e2e_qwen3-32b_replicas_lora`](../scripts/vllm_multinode/workloads/e2e/qwen3-32b-replicas-lora.yaml) | [`serve/replicas.yaml`](../scripts/common/workloads/serve/replicas.yaml), [`bench/lora.yaml`](../scripts/common/workloads/bench/lora.yaml); recipe `alias: Qwen3-32B` | two LoRA adapters beside the base model on every replica |
 | [`pyt_e2e_qwen3-embedding_replicas`](../scripts/vllm_multinode/workloads/e2e/qwen3-embedding-replicas.yaml) | the replicas layer, [`bench/embeddings.yaml`](../scripts/common/workloads/bench/embeddings.yaml) | a pooling server |
 | [`pyt_e2e_kimi-k3_helios`](../scripts/vllm_dissag/workloads/e2e/kimi-k3-helios.yaml) | the Kimi-K3 family and recipe | a topology in GPUs on the Helios platform (a 72-GPU pool per rack), refused until the platform is brought up |
@@ -448,7 +457,7 @@ on it, and nothing else:
 | **recipe**: `MODEL_NAME=Kimi-K3` (the other Kimi-K3 recipe in [`models.yaml`](../scripts/vllm_dissag/models.yaml)) | `--kv-cache-memory-bytes 8000000000 → 40000000000`, `--max-model-len 320000 → 1000000`; the same image, the same checks |
 | **recipe value**: `EP_TP_SIZE=2` on MI355X (the recipe's documented fallback) | `[config] EP_TP_SIZE=2 (submit) over the recipe's 1`; `--data-parallel-size 16 → 8` |
 | **best-known off**: `MAD_BEST_CONFIG=0` | the recipe as written, without the record laid over it |
-| **image**: the card's `MODEL` (and `BASE_IMAGE`), or one component's build argument, at build time | every build, per GPU -- [above](#4-the-image-comes-from-the-release-on-each-gpu) |
+| **image**: the card's `IMAGE` (and `BASE_DOCKER`), or one component's build argument, at build time | every build, per GPU -- [above](#4-the-image-the-recipe-names-on-each-gpu) |
 
 Try them:
 
@@ -467,7 +476,7 @@ python3 scripts/common/tests/snapshot/snapshot.py --show --card pyt_e2e_kimi-k3_
 | how a serving method or benchmark works for everyone | a shared layer ([`scripts/common/workloads/`](../scripts/common/workloads/)) | the layer's owner |
 | how the engine runs a model on each GPU | its recipe ([`models.yaml`](../scripts/vllm_dissag/models.yaml), or the file's `recipes:`) | the model's developer |
 | how a KV connector behaves | its env ([`connectors/`](../scripts/vllm_dissag/connectors/)) | the connector's owner |
-| what an image holds | the release's defaults ([`compat/rocm.yaml`](../compat/rocm.yaml) `releases`), or the model's `image:` block in its recipe ([images.md](images.md)) | the release's owner; the model's developer |
+| what an image holds | the release and its named images ([`compat/rocm.yaml`](../compat/rocm.yaml) `releases`), which the model's recipe names, or the recipe's own `image:` block ([images.md](images.md)) | the release's owner; the model's developer |
 | what works together | the matrix ([`compat/rocm.yaml`](../compat/rocm.yaml)), from builds that ran | everyone, through their runs' PRs |
 | where it runs | a site profile ([`compat/sites/`](../compat/sites/)), platforms and fabrics ([`compat/hardware.yaml`](../compat/hardware.yaml)) | the site's owner |
 
@@ -577,7 +586,7 @@ concurrency.
 
 **DeepSeek-V4, Flash and Pro.** A workload that was never a card: `develop` runs it through its own
 submit script and Dockerfile. The two cards run it on the shared layers and the model's own image
-(`MODEL=DeepSeek-V4-Flash-FP8`), and
+(`IMAGE=dsv4`), and
 every node runs the same container and engine command as the script's job. The comparison is
 below ([One workload, two paths](#one-workload-two-paths-deepseek-v4)).
 
@@ -611,22 +620,25 @@ madengine run --manifest-file build_manifest.json \
 
 Every example card builds its framework's one Dockerfile,
 [`docker/vllm.ubuntu.amd.Dockerfile`](../docker/vllm.ubuntu.amd.Dockerfile) or
-[`docker/sglang.ubuntu.amd.Dockerfile`](../docker/sglang.ubuntu.amd.Dockerfile), with its target and,
-when the model's recipe has an `image:` block, `MODEL` (and the block's base as `BASE_IMAGE`):
+[`docker/sglang.ubuntu.amd.Dockerfile`](../docker/sglang.ubuntu.amd.Dockerfile), with its target, the
+release (`ROCM=7.2`), the named image its model's recipe names (`IMAGE`) and that image's base
+(`BASE_DOCKER`; for SGLang `BASE_DOCKER_GFX942` and `BASE_DOCKER_GFX950`). The images are release
+7.2's, under `releases."7.2".frameworks.<framework>.images` in [`compat/rocm.yaml`](../compat/rocm.yaml):
 
 | Image | Examples | What it is |
 |---|---|---|
-| `Kimi-K3` (`MODEL=Kimi-K3`) | Kimi-K3, Kimi-K3 on Helios | the release's vLLM image with the Kimi-K3 recipes' `image:` block: MoRI, AITER + FlyDSL, vLLM `862bfd8c@k3` (the Kimi-K3 fork commit); the release's router and rixl transports |
-| `vllm-7.2` | Llama-3.1-405B, DeepSeek-V3 MTP and DQ, Qwen3 replicas | the release's vLLM image: on gfx942 the defaults the DeepSeek-V3 and Llama cards run (the AITER release wheel, vLLM `1ba8a2a9@wide-ep`, Wide-EP WRITE mode), on gfx950 its `gfx950:` block (the Kimi-K3 builds); the same router and transports |
-| `DeepSeek-V4-Flash-FP8` (`MODEL=DeepSeek-V4-Flash-FP8`, its `BASE_IMAGE`) | DeepSeek-V4 Flash and Pro | gfx942; the upstream vLLM ROCm 7.2 nightly as base (vLLM, AITER, MoRI from it), vllm-router `37b37a43@dsv4`, the four DeepSeek-V4 fixes baked into its vLLM (`vllm-fixes 64fe5a00@dsv4`, a fork build); every other component `null`: nothing is built from source but the router |
-| `sglang-7.2` | DeepSeek-R1, Qwen3-32B on SGLang | the release's SGLang image: a base per GPU, its pip packages, MoRI on gfx942 only (its build says `gpu_arch: [gfx942]`) |
+| `wide-ep` | Llama-3.1-405B, DeepSeek-V3 MTP and DQ, Qwen3 replicas | wide-EP disaggregated serving: on gfx942 the builds the DeepSeek-V3 and Llama cards run (MoRI, the AITER release wheel, vLLM `1ba8a2a9@wide-ep`, Wide-EP WRITE mode), on gfx950 its `gfx950:` block (the Kimi-K3 builds); the router and the transports (UCX, RIXL, rocSHMEM, DeepEP) |
+| `kimi-k3` (`extends: wide-ep`) | Kimi-K3, Kimi-K3 on Helios | `wide-ep` with MoRI, AITER + FlyDSL, vLLM `862bfd8c@k3` (the Kimi-K3 fork commit) and its checks; `wide-ep`'s router and transports |
+| `dsv4` | DeepSeek-V4 Flash and Pro | gfx942; its own base, the upstream vLLM ROCm 7.2 nightly (vLLM, AITER, MoRI from it), vllm-router `37b37a43@dsv4`, the four DeepSeek-V4 fixes baked into its vLLM (`vllm-fixes 64fe5a00@dsv4`, a fork build): nothing is built from source but the router |
+| `sglang-di` | DeepSeek-R1, Qwen3-32B on SGLang | SGLang disaggregated serving on the release's base per GPU: the router, its pip packages, MoRI on gfx942 only (its build says `gpu_arch: [gfx942]`) |
 
-The builds themselves are in [`compat/rocm.yaml`](../compat/rocm.yaml) once and shared -- the vLLM
-images use one vllm-router build and one set of transports. Every build that is not upstream's is a
-fork commit whose `note` says why; MAD holds no patch files. The release's `gfx950:` block shows how
-far sharing goes: built for gfx950, `vllm-7.2` installs exactly what `Kimi-K3` installs there (the
-same steps, build env and pip constraints; a test holds them equal), so the recipe check knows what
-each image runs by its builds, and names it `vllm@vllm-7.2` or `vllm@Kimi-K3`.
+The builds themselves are in [`compat/rocm.yaml`](../compat/rocm.yaml) once and shared -- the
+`wide-ep` family of images uses one vllm-router build and one set of transports. Every build that is
+not upstream's is a fork commit whose `note` says why; MAD holds no patch files. `wide-ep`'s
+`gfx950:` block shows how far sharing goes: built for gfx950, `wide-ep` installs exactly what
+`kimi-k3` installs there (the same steps, build env and pip constraints; a test holds them equal), so
+the recipe check knows what each image runs by its builds, and names it `vllm@wide-ep` or
+`vllm@kimi-k3`.
 
 ```bash
 python3 scripts/common/rocm/rocm.py check      # the Dockerfiles, cards, recipes' image: blocks, releases and verified agree
@@ -647,7 +659,7 @@ MAD until madengine writes framework-image build arguments (see the note in
 
 Until then a person does this step: add each new build under `components:` in
 [`compat/rocm.yaml`](../compat/rocm.yaml) (with a `note` if it is not upstream's), and name it in the
-model's `image:` block or the release's defaults
+named image (or the model's own `image:` block)
 ([A change, side by side](#a-change-side-by-side)). `rocm.py check` confirms the matrix, the
 recipes and the cards agree.
 
@@ -665,7 +677,7 @@ model:
 ```
 
 -- everything else the card set is given by the layers or by the recipe on the GPU the card runs on
-(`EP_TP_SIZE=2` is the gfx942 recipe's), and its image (the vLLM Dockerfile, `TARGET` and `MODEL`)
+(`EP_TP_SIZE=2` is the gfx942 recipe's), and its image (the vLLM Dockerfile, `TARGET` and `IMAGE`)
 stays on the card. The example adds the
 root layer (the recipe check, best-known configurations) and its best-known registry, and drops the
 card's `skip_gpu_arch`, so one card runs on both GPUs: the gfx950 recipe gives that GPU its own
@@ -711,32 +723,27 @@ cd scripts/vllm_dissag && MAD_CONFIG=workloads/e2e/deepseek-v4-flash-validate.ya
 | engine settings: KV dtype, AITER MLA, MoRI heap, CUDA-graph modes, HMA off | the recipe, and again with `-e` for four of them | the recipe only |
 | walltime | a table in the script, clamped to `ASSOC_MAX_WALL` | `slurm.time` on the card |
 | partition, account, nodes to use or avoid | env and flags of the script | the site context (`MAD_CLUSTER`, the pipeline's context) |
-| image | [`docker/vllm_disagg_gfx942_inference.dsv4.ubuntu.amd.Dockerfile`](../docker/vllm_disagg_gfx942_inference.dsv4.ubuntu.amd.Dockerfile), built by hand, its tag passed with `--image` | the model's image (`MODEL=DeepSeek-V4-Flash-FP8` and its `BASE_IMAGE` on the card), built with [`docker/vllm.ubuntu.amd.Dockerfile`](../docker/vllm.ubuntu.amd.Dockerfile); the image records itself in `/opt/mad/rocm.env` |
+| image | [`docker/vllm_disagg_gfx942_inference.dsv4.ubuntu.amd.Dockerfile`](../docker/vllm_disagg_gfx942_inference.dsv4.ubuntu.amd.Dockerfile), built by hand, its tag passed with `--image` | the model's image (`IMAGE=dsv4` and its base as `BASE_DOCKER` on the card), built with [`docker/vllm.ubuntu.amd.Dockerfile`](../docker/vllm.ubuntu.amd.Dockerfile); the image records itself in `/opt/mad/rocm.env` |
 
 The image, side by side. `develop`'s Dockerfile still exists. Both start from the same base and add
 the same two things:
 
-| Dockerfile | The model's `image:` block | Build in [`compat/rocm.yaml`](../compat/rocm.yaml) |
+| Dockerfile | The image `dsv4` | Build in [`compat/rocm.yaml`](../compat/rocm.yaml) |
 |---|---|---|
-| `ARG BASE_IMAGE=vllm/vllm-openai-rocm:nightly-rocm72-83c078d...` | `base:` (the same tag, pinned by digest; the cards pass it as `BASE_IMAGE`) | -- |
-| -- | `mori`, `amd-aiter`, `flydsl`, `vllm` and the transports: `null` (the base brings them; a check says so) | -- |
+| `ARG BASE_IMAGE=vllm/vllm-openai-rocm:nightly-rocm72-83c078d...` | `base:` (the same tag, pinned by digest; the cards pass it as `BASE_DOCKER`) | -- |
+| -- | MoRI, AITER, FlyDSL, vLLM and the transports: not built (the base brings them; a check says so) | -- |
 | router: clone, check out `37b37a43`, `cargo +1.95 build`, install | `vllm-router: 37b37a43@dsv4` | `vllm-router` `37b37a43@dsv4` with `env: {RUST_TOOLCHAIN: "1.95"}`; the Dockerfile's router step installs that toolchain and builds with it |
 | DeepSeek-V4 fixes: partial clone of the vLLM branch at `64fe5a00`, run `bake.sh` | `vllm-fixes: 64fe5a00@dsv4` | `vllm-fixes` `64fe5a00@dsv4`: the repository and commit, `env` `PATH` (the directory) and `DEST`; its `note` names the upstream PRs. The Dockerfile's vLLM-fixes step, right after vLLM, sparse-clones that directory, copies it to `DEST` and runs its `bake.sh` |
 | `ENV SKIP_RUNTIME_PATCH=1 HSA_ENABLE_IPC_MODE_LEGACY=0` and the cache directories | -- | -- (at run time: `SKIP_RUNTIME_PATCH` defaults to 1 in `connectors/moriio.sh`, `HSA_ENABLE_IPC_MODE_LEGACY=0` is in `connectors/moriio.env`; the cache directories are the vLLM Dockerfile's) |
 | writes `/app/versions.txt` | -- | the image keeps `/opt/mad/rocm.env`: the values it was built with, and whether a run verified them |
 
-The block, shared by the two DeepSeek-V4 recipes:
+The image, named by both DeepSeek-V4 recipes (`image: dsv4`):
 
 ```yaml
-# scripts/vllm_dissag/models.yaml
-_deepseek_v4_image: &deepseek_v4_image
+# compat/rocm.yaml, releases."7.2".frameworks.vllm.images
+dsv4:
   base: vllm/vllm-openai-rocm:nightly-rocm72-83c078d955cd6e0c63d3b12abe669c8de936a370@sha256:55968af1...
   components:
-    mori: null
-    amd-aiter: null
-    flydsl: null
-    vllm: null
-    ...                                 # ucx, googletest, rixl, rocshmem, deepep: null
     vllm-router: 37b37a43@dsv4
     vllm-fixes: 64fe5a00@dsv4           # the DeepSeek-V4 fixes, baked into the base's vLLM
   checks:
@@ -744,8 +751,9 @@ _deepseek_v4_image: &deepseek_v4_image
     - ...
 ```
 
-The build is the one for any vLLM image, with `--build-arg MODEL=DeepSeek-V4-Flash-FP8 --build-arg
-BASE_IMAGE=<its base>` ([images.md](images.md#12-with-plain-docker)). When another model needs the
+It does not extend `wide-ep`, so nothing else is built over the base. The build is the one for any
+vLLM image, with `--build-arg TARGET=vllm-di --build-arg ROCM=7.2 --build-arg IMAGE=dsv4
+--build-arg BASE_DOCKER=<its base>` ([images.md](images.md#build-and-run)). When another model needs the
 same router, it names the same build.
 
 **What each node runs.** `DeepSeekV4BothPaths` in
@@ -781,8 +789,9 @@ go into a site profile, so one card runs on every site.
 - A new GPU needs no workload change: the recipe gains a variant, the catalog an entry, the release
   a base for it (or a block for that GPU, when it builds differently there); the GPU is a build
   argument of the same Dockerfile.
-- A model's own image is a few lines too: an `image:` block in its recipe listing only what differs
-  from the release; a build that is new to the matrix is added under `components:` in
+- A model's own image is a few lines too: a named image in `compat/rocm.yaml` that `extends` the
+  closest one and lists only what differs, named by the recipe (`image: <name>`), or for a one-off an
+  `image:` block in the recipe itself; a build that is new to the matrix is added under `components:` in
   `compat/rocm.yaml`, with a `note` if it is not upstream's.
 - A run-level change is config, not a file edit: submit-time env, a site profile, `--config` groups.
 
@@ -799,9 +808,10 @@ refusal and per-role checkpoints, the Helios topology and refusal, the replicas 
 pooling flags, the SGLang DP flags. The snapshot suite runs every one of them and records a case for
 each that takes a new path through the launchers, and the pipeline's
 path-equivalence check runs every example card in STANDALONE and through madengine and requires
-the same environment, directory and allocation. `PerGpuRelease` holds the release's vLLM image,
-built for gfx950, equal to the Kimi-K3 image there, and different on gfx942. `DeepSeekV4BothPaths` runs
+the same environment, directory and allocation. `PerGpuImage` holds the `wide-ep` image,
+built for gfx950, equal to the `kimi-k3` image there, and different on gfx942. `DeepSeekV4BothPaths` runs
 `run_wideep.sh` and the DeepSeek-V4 cards side by side and holds them to the same containers and
 engine commands on every node, and holds the DeepSeek-V4 image equal to `develop`'s Dockerfile.
-`rocm.py check` holds the releases, the recipes' `image:` blocks, the verified list and the cards'
-`MODEL` and `BASE_IMAGE` consistent, and the Dockerfiles' default bases equal to the release's.
+`rocm.py check` holds the releases and their named images, the recipes' `image:` names and blocks,
+the verified list and the cards' `IMAGE`, `MODEL` and `BASE_DOCKER` consistent, and the Dockerfiles'
+default bases equal to the release's.
