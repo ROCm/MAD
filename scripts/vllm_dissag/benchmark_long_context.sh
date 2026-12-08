@@ -62,7 +62,7 @@ for combo in "${COMBINATIONS[@]}"; do
         _scaled_timeout=$(( _base_timeout * _total_tok / 2048 ))
         [ "$_scaled_timeout" -lt "$_base_timeout" ] && _scaled_timeout=$_base_timeout
 
-        echo "[RUNNING] isl=$isl osl=$osl con=$con warmups=$WARMUPS prompts=$n_prompts (timeout ${_scaled_timeout}s)" \
+        echo "[RUNNING] prompts ${n_prompts} isl ${isl} osl ${osl} con ${con} (warmups=${WARMUPS}, timeout ${_scaled_timeout}s)" \
             | tee -a "${LOG}_CONCURRENCY.log" >/dev/null
         timeout "$_scaled_timeout" vllm bench serve \
             --model "$MODEL_PATH" \

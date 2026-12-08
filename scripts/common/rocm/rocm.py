@@ -12,11 +12,13 @@ none of them, and its step keeps what the base ships. Nobody runs this to build 
 Which build of each component, highest first:
   1. a build argument (MORI=, AITER=, VLLM=, ...): a build key from compat/rocm.yaml components,
      git+<repo>@<commit>, a URL (a wheel), a pip requirement, or `none`;
-  2. the model's recipe (models.yaml `image:`), when MODEL names one;
-  3. the release's block for this GPU, then its defaults (compat/rocm.yaml releases.<rocm>.frameworks).
+  2. the model's recipe (models.yaml `image:` block), when MODEL names one;
+  3. the named image (compat/rocm.yaml releases.<rocm>.frameworks.<fw>.images.<name>), when IMAGE
+     names one (or the model's recipe does: `image: <name>`), after the images it extends;
+  4. the release's block for this GPU, then its defaults (compat/rocm.yaml releases.<rocm>.frameworks).
 
-  rocm.py resolve --framework F --rocm R --gfx G [--model M] [--target T] [--base IMAGE]
-                  [--set PREFIX=VALUE ...] --recipes MODELS_YAML --out DIR
+  rocm.py resolve --framework F --rocm R [--gfx G] [--image NAME] [--model M] [--target T] [--base IMAGE]
+                  [--set PREFIX=VALUE ...] [--recipes MODELS_YAML ...] --out DIR
                                   (in the build) write DIR/rocm.env, DIR/pip-constraints.txt, DIR/checks.sh
   rocm.py check                   (offline) the Dockerfiles, cards, recipes, releases and verified list agree
 """
@@ -28,7 +30,9 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAD = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 MATRIX = os.path.join(MAD, "compat", "rocm.yaml")
-RECIPES = {"vllm": "scripts/vllm_dissag/models.yaml", "sglang": "scripts/sglang_disagg/models.yaml"}
+# The recipes a framework's models are in (their `image:` blocks): one file or several.
+RECIPES = {"vllm": ["scripts/vllm_dissag/models.yaml"],
+           "sglang": ["scripts/sglang/models.yaml", "scripts/sglang_disagg/models.yaml"]}
 DOCKERFILES = {"vllm": "docker/vllm.ubuntu.amd.Dockerfile", "sglang": "docker/sglang.ubuntu.amd.Dockerfile"}
 TARGETS = {"vllm": ("vllm", "vllm-di"), "sglang": ("sglang", "sglang-di")}
 GPUS = ("gfx942", "gfx950")
@@ -42,6 +46,7 @@ COMPONENTS = {
         "amd-aiter": ("AITER", ("source", "url")),
         "flydsl": ("FLYDSL", ("requirement", "url")),
         "vllm": ("VLLM", ("source", "url")),
+        # the vllm-di target
         "vllm-router": ("ROUTER", ("source",)),
         "ucx": ("UCX", ("source",)),
         "googletest": ("GOOGLETEST", ("url",)),
@@ -50,6 +55,10 @@ COMPONENTS = {
         "deepep": ("DEEPEP", ("source",)),
     },
     "sglang": {
+        "typer": ("TYPER", ("requirement", "url")),
+        "pytorch-fid": ("PYTORCH_FID", ("requirement", "url")),
+        "pillow": ("PILLOW", ("requirement", "url")),
+        # the sglang-di target
         "sglang-router": ("SGLANG_ROUTER", ("requirement", "url")),
         "py-spy": ("PY_SPY", ("requirement", "url")),
         "flask": ("FLASK", ("requirement", "url")),
@@ -99,12 +108,40 @@ def defaults(matrix, framework, rocm):
     return fw
 
 
+def load_recipes(paths):
+    """The recipes of several files as one dict; a model in two files is an error."""
+    out = {}
+    for path in paths:
+        for name, r in (_yaml(path) if os.path.isfile(path) else {}).items():
+            if name in out and not name.startswith("_"):
+                raise RocmError(f"model {name!r} is in two recipe files ({path})")
+            out[name] = r
+    return out
+
+
 def model_image(recipes, model):
+    """A model's recipe `image:`: a block of its own ({...}), the name of an image (str), or {}."""
     if not model:
         return {}
     if model not in recipes:
         raise RocmError(f"model {model!r} is not in the recipes (models.yaml)")
     return (recipes[model] or {}).get("image") or {}
+
+
+def named_image(fw, name, rocm, framework):
+    """The layers of a named image, parent first: [(name, layer)] following `extends`."""
+    images = fw.get("images") or {}
+    chain, seen = [], []
+    while name:
+        if name in seen:
+            raise RocmError(f"image {name}: `extends` loops ({' -> '.join(seen + [name])})")
+        if name not in images:
+            raise RocmError(f"image {name!r} is not one of release {rocm}'s {framework} images "
+                            f"({', '.join(images) or 'none'})")
+        seen.append(name)
+        chain.insert(0, (name, images[name] or {}))
+        name = (images[name] or {}).get("extends")
+    return chain
 
 
 def _override(builds, value):
@@ -122,19 +159,28 @@ def _override(builds, value):
     return {"requirement": value}, value
 
 
-def select(matrix, recipes, framework, rocm, gfx, model=None, target=None, base=None, overrides=None):
+def select(matrix, recipes, framework, rocm, gfx, model=None, target=None, base=None, overrides=None,
+           image=None):
     """{component: (label, entry or None)}, the extras, and whether a run verified this selection."""
-    if not gfx:
-        raise RocmError("set MAD_SYSTEM_GPU_ARCHITECTURE (--build-arg): an image is built for one GPU, "
-                        "and an image built for the wrong one fails at run time")
     table = COMPONENTS[framework]
     fw = defaults(matrix, framework, rocm)
-    per_gpu = fw.get(gfx) or {}      # what the release builds differently on this GPU (optional)
     img = model_image(recipes, model)
+    if isinstance(img, str):         # the model's recipe names its image
+        if image and image != img:
+            raise RocmError(f"IMAGE={image}, but {model}'s recipe runs on image {img}")
+        image, img = img, {}
+    # The layers, lowest first: the release, its GPU block, the named image (after the images it
+    # extends, each with its GPU block), the model's own block.
+    layers = [fw, fw.get(gfx) or {}]
+    for _, layer in (named_image(fw, image, rocm, framework) if image else []):
+        layers += [layer, layer.get(gfx) or {}]
+    layers.append(img)
     comps = matrix.get("components") or {}
     chosen, notes = {}, []
-    for comp, key in {**(fw.get("components") or {}), **(per_gpu.get("components") or {}),
-                      **(img.get("components") or {})}.items():
+    merged = {}
+    for layer in layers:
+        merged.update(layer.get("components") or {})
+    for comp, key in merged.items():
         if comp not in table:
             raise RocmError(f"{comp}: the {framework} Dockerfile has no step for it")
         if key is None:
@@ -165,23 +211,36 @@ def select(matrix, recipes, framework, rocm, gfx, model=None, target=None, base=
             raise RocmError(f"{comp} {label}: MAD holds no patch files; build from the commit that carries the change")
         if entry.get("gpu_arch") and gfx not in entry["gpu_arch"]:
             chosen[comp] = (f"{label} (not on {gfx})", None)
-    want = base_for(img.get("base") or per_gpu.get("base") or fw["base"], gfx)
+    # The GPU is needed when the image is built for one: a source build compiles for it, and a base
+    # given per GPU is chosen by it. Otherwise (a release image, and wheels) it may be left out.
+    base_spec = next((l["base"] for l in reversed(layers) if l.get("base")), None)
+    needs = sorted(c for c, (_, e) in chosen.items() if e is not None and e.get("source"))
+    if not gfx and (needs or isinstance(base_spec, dict)):
+        raise RocmError("set MAD_SYSTEM_GPU_ARCHITECTURE (--build-arg): "
+                        + (f"{', '.join(needs)} build{'s' if len(needs) > 1 else ''} from source for one GPU"
+                           if needs else "the base image differs per GPU")
+                        + ", and an image built for the wrong one fails at run time")
+    want = base_for(base_spec, gfx)
     if base and base != want:
         notes.append(f"base {base} (release/model base: {want})")
     verified = None
     if not notes:
         for v in matrix.get("verified") or []:
-            if (str(v.get("rocm")), v.get("framework"), v.get("target"), v.get("gfx"), v.get("model")) == \
-                    (str(rocm), framework, target, gfx, model or None):
+            # An entry without `gfx` covers the combination on any GPU; one with `base` covers it on
+            # that base only (a new base is not verified until a run on it passes).
+            if (str(v.get("rocm")), v.get("framework"), v.get("target"), v.get("image"), v.get("model")) == \
+                    (str(rocm), framework, target, image or None, (model or None) if img else None) \
+                    and v.get("gfx") in (None, gfx) and v.get("base") in (None, base or want):
                 verified = v
                 break
-    # pip constraints, build env and checks add up: the release's, its GPU's, then the model's.
+    # pip constraints, build env and checks add up, in the layers' order.
     extras = {"pip_constraints": [], "build_env": {}, "checks": []}
-    for layer in (fw, per_gpu, img):
+    for layer in layers:
         extras["pip_constraints"] += [c for c in layer.get("pip_constraints") or [] if c not in extras["pip_constraints"]]
         extras["build_env"].update(layer.get("build_env") or {})
         extras["checks"] += list(layer.get("checks") or [])
     return {"framework": framework, "rocm": str(rocm), "gfx": gfx, "model": model or None, "target": target,
+            "image": image or None,
             "base": base or want, "components": chosen, "extras": extras, "overridden": notes,
             "verified": verified}
 
@@ -215,8 +274,8 @@ def status(sel):
 
 
 def env_text(sel):
-    head = [f"# {sel['framework']} {sel['target'] or ''} on ROCm {sel['rocm']} for {sel['gfx']}"
-            + (f", MODEL={sel['model']}" if sel["model"] else ""),
+    head = [f"# {sel['framework']} {sel['target'] or ''} on ROCm {sel['rocm']} for {sel['gfx'] or 'any GPU'}"
+            + (f", IMAGE={sel['image']}" if sel["image"] else "") + (f", MODEL={sel['model']}" if sel["model"] else ""),
             f"# base {sel['base']}", f"# {status(sel)}"]
     return "\n".join(head + [f"export {k}={shlex.quote(v)}" for k, v in variables(sel)]) + "\n"
 
@@ -255,10 +314,19 @@ def dockerfile_args(path):
     return out
 
 
+def dockerfile_base(args, gfx):
+    """The base a Dockerfile builds on for gfx when nobody passes one: BASE_DOCKER_<GFX>, whose default
+    may be ${BASE_DOCKER}, else BASE_DOCKER."""
+    v = args.get(f"BASE_DOCKER_{gfx.upper()}")
+    return args.get("BASE_DOCKER") if v in (None, "", "${BASE_DOCKER}", "$BASE_DOCKER") else v
+
+
 def check(matrix, root=MAD):
     problems = []
     comps = matrix.get("components") or {}
-    recipes = {fw: _yaml(os.path.join(root, p)) for fw, p in RECIPES.items()}
+    recipes = {fw: load_recipes([os.path.join(root, p) for p in ps]) for fw, ps in RECIPES.items()}
+    df_args = {fw: dockerfile_args(os.path.join(root, path)) for fw, path in DOCKERFILES.items()}
+    per_gpu_base = {fw: all(f"BASE_DOCKER_{g.upper()}" in a for g in GPUS) for fw, a in df_args.items()}
 
     def builds_ok(where, fw, mapping):
         for comp, key in (mapping or {}).items():
@@ -270,15 +338,26 @@ def check(matrix, root=MAD):
                 problems.append(f"{where}: {comp} {key} is a {kind(comps[comp][key])} build; the {fw} "
                                 f"Dockerfile's step installs {' or '.join(COMPONENTS[fw][comp][1])}")
 
-    def pinned(where, base):
+    def pinned(where, fw, base):
+        if isinstance(base, dict) and not per_gpu_base[fw]:
+            problems.append(f"{where}: a base per GPU, but the {fw} Dockerfile takes one BASE_DOCKER")
         for b in (base.values() if isinstance(base, dict) else [base]):
             if b and "@sha256:" not in str(b):
                 problems.append(f"{where}: base {b} is not pinned by digest (@sha256:...)")
+
+    def layer_ok(where, fw, layer):
+        builds_ok(where, fw, (layer or {}).get("components"))
+        pinned(where, fw, (layer or {}).get("base"))
+        for gfx, per in (layer or {}).items():
+            if gfx.startswith("gfx"):
+                builds_ok(f"{where} {gfx}", fw, (per or {}).get("components"))
+                pinned(f"{where} {gfx}", fw, (per or {}).get("base"))
 
     for comp, builds in comps.items():
         for key, entry in builds.items():
             if (entry.get("source") or {}).get("patches"):
                 problems.append(f"{comp} {key}: has patches; MAD holds no patch files (build from the commit)")
+    images = {fw: set() for fw in RECIPES}
     for rocm, rel in (matrix.get("releases") or {}).items():
         for fw, d in (rel.get("frameworks") or {}).items():
             if fw not in RECIPES:
@@ -286,22 +365,26 @@ def check(matrix, root=MAD):
                 continue
             if not d.get("base"):
                 problems.append(f"release {rocm} {fw}: no base")
-            pinned(f"release {rocm} {fw}", d.get("base"))
-            builds_ok(f"release {rocm} {fw}", fw, d.get("components"))
-            for gfx, per in d.items():
-                if gfx.startswith("gfx"):
-                    builds_ok(f"release {rocm} {fw} {gfx}", fw, (per or {}).get("components"))
-                    pinned(f"release {rocm} {fw} {gfx}", (per or {}).get("base"))
+            layer_ok(f"release {rocm} {fw}", fw, d)
+            for name, layer in (d.get("images") or {}).items():
+                images[fw].add(name)
+                layer_ok(f"release {rocm} {fw} image {name}", fw, layer)
+                try:
+                    named_image(d, name, rocm, fw)
+                except RocmError as e:
+                    problems.append(str(e))
     for fw, rec in recipes.items():
         for model, r in rec.items():
-            if isinstance(r, dict) and r.get("image") and not model.startswith("_"):
-                builds_ok(f"{RECIPES[fw]} {model}", fw, r["image"].get("components"))
-                pinned(f"{RECIPES[fw]} {model}", r["image"].get("base"))
+            img = r.get("image") if isinstance(r, dict) and not model.startswith("_") else None
+            if isinstance(img, str) and img not in images[fw]:
+                problems.append(f"{fw} recipe {model}: image {img} is not a {fw} image in compat/rocm.yaml")
+            elif isinstance(img, dict):
+                layer_ok(f"{fw} recipe {model}", fw, img)
     # The Dockerfiles' default bases are their release's (the build uses them when no card or user
     # passes one), and each declares a build argument per component.
     for fw, path in DOCKERFILES.items():
-        args = dockerfile_args(os.path.join(root, path))
-        rocm = args.get("ROCM") or "7.2"
+        args = df_args[fw]
+        rocm = args.get("ROCM") or "10.0"
         try:
             rel = defaults(matrix, fw, rocm)
         except RocmError as e:
@@ -312,10 +395,9 @@ def check(matrix, root=MAD):
                 want = base_for(rel["base"], gfx)
             except RocmError:
                 continue
-            given = args.get(f"BASE_IMAGE_{gfx.upper()}") or args.get("BASE_IMAGE")
-            if given != want:
-                problems.append(f"{path}: default base for {gfx} is {given}; compat/rocm.yaml release "
-                                f"{rocm} says {want}")
+            if dockerfile_base(args, gfx) != want:
+                problems.append(f"{path}: default base for {gfx} is {dockerfile_base(args, gfx)}; "
+                                f"compat/rocm.yaml release {rocm} says {want}")
         for comp, (prefix, _) in COMPONENTS[fw].items():
             if prefix not in args:
                 problems.append(f"{path}: no build argument {prefix} (for {comp})")
@@ -323,8 +405,14 @@ def check(matrix, root=MAD):
         fw = v.get("framework")
         if fw not in TARGETS or v.get("target") not in TARGETS[fw]:
             problems.append(f"verified {v}: unknown framework or target")
-        elif v.get("model") and v["model"] not in recipes[fw]:
-            problems.append(f"verified {v}: model {v['model']} is not in {RECIPES[fw]}")
+            continue
+        if v.get("model") and v["model"] not in recipes[fw]:
+            problems.append(f"verified {v}: model {v['model']} is not in {', '.join(RECIPES[fw])}")
+        if v.get("image"):
+            try:
+                named_image(defaults(matrix, fw, v.get("rocm")), v["image"], v.get("rocm"), fw)
+            except RocmError as e:
+                problems.append(f"verified {v}: {e}")
     for path, card in cards(root):
         fw = os.path.basename(card.get("dockerfile") or "")
         if fw not in TARGETS:
@@ -335,38 +423,36 @@ def check(matrix, root=MAD):
             problems.append(f"{where}: needs \"dockercontext\": \".\" (the build reads compat/ and the recipes)")
         if args.get("TARGET") not in TARGETS[fw]:
             problems.append(f"{where}: docker_build_arg TARGET must be one of {', '.join(TARGETS[fw])}")
-        # MODEL names the recipe whose `image:` block the card's image uses: its own, or one with the
-        # same block (the Kimi-K3 recipes share one image, so their cards share one MODEL and one image).
+        # The image a card builds is the one its model's recipe names (IMAGE), or the recipe's own
+        # image: block (MODEL names the recipe that holds it, or one with the same block).
         name = (card.get("env_vars") or {}).get("MODEL_NAME")
         own = model_image(recipes[fw], name) if name in recipes[fw] else {}
         model = args.get("MODEL")
-        if own and (model not in recipes[fw] or model_image(recipes[fw], model) != own):
+        if isinstance(own, str) and args.get("IMAGE") != own:
+            problems.append(f"{where}: {name} runs on image {own}; set docker_build_arg IMAGE={own}")
+        elif isinstance(own, dict) and own and (model not in recipes[fw] or model_image(recipes[fw], model) != own):
             same = sorted(m for m, r in recipes[fw].items() if not m.startswith("_") and isinstance(r, dict)
                           and r.get("image") == own)
             problems.append(f"{where}: {name}'s recipe overrides the image; set docker_build_arg MODEL to "
                             f"{same[0]} (the recipe with that image block)")
-        try:
-            img = model_image(recipes[fw], model)
-            fwd = defaults(matrix, fw, args.get("ROCM", "7.2"))
-        except RocmError as e:
-            problems.append(f"{where}: {e}")
-            continue
-        base = img.get("base") or fwd["base"]
+        rocm = args.get("ROCM") or df_args[fw].get("ROCM") or "10.0"
         skips = card.get("skip_gpu_arch") or []
         skips = {s.strip() for s in (skips.split(",") if isinstance(skips, str) else skips)}
         for gfx in GPUS:
             if gfx in skips:
                 continue
             try:
-                want = base_for(base, gfx)
-            except RocmError:
-                problems.append(f"{where}: no base for {gfx}; the card must skip it (skip_gpu_arch)")
+                want = select(matrix, recipes[fw], fw, rocm, gfx, model=model, target=args.get("TARGET"),
+                              image=args.get("IMAGE"))["base"]
+            except RocmError as e:
+                problems.append(f"{where} ({gfx}): {e}")
                 continue
-            given = args.get(f"BASE_IMAGE_{gfx.upper()}") or args.get("BASE_IMAGE")
+            given = args.get(f"BASE_DOCKER_{gfx.upper()}") or args.get("BASE_DOCKER")
             if given and given != want:
-                problems.append(f"{where}: base for {gfx} is {given}; the release/model base is {want}")
-            if not given and want != base_for(fwd["base"], gfx):
-                problems.append(f"{where}: the model's base differs from the release's; set docker_build_arg BASE_IMAGE={want}")
+                problems.append(f"{where}: base for {gfx} is {given}; its image's base is {want}")
+            if not given and want != dockerfile_base(df_args[fw], gfx):
+                problems.append(f"{where}: its image's base for {gfx} is not the Dockerfile's default; set "
+                                f"docker_build_arg {'BASE_DOCKER_' + gfx.upper() if per_gpu_base[fw] else 'BASE_DOCKER'}={want}")
     return problems
 
 
@@ -376,11 +462,12 @@ def main(argv=None):
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("resolve")
     s.add_argument("--matrix", default=MATRIX)
-    s.add_argument("--recipes", required=True)
+    s.add_argument("--recipes", action="append", default=[], help="a recipe file (models.yaml); repeat for several")
     s.add_argument("--framework", required=True, choices=sorted(COMPONENTS))
     s.add_argument("--rocm", required=True)
     s.add_argument("--gfx", default="")
     s.add_argument("--model", default="")
+    s.add_argument("--image", default="", help="a named image of the release (compat/rocm.yaml)")
     s.add_argument("--target", default="")
     s.add_argument("--base", default="")
     s.add_argument("--set", action="append", default=[], metavar="PREFIX=VALUE")
@@ -391,8 +478,8 @@ def main(argv=None):
     try:
         if a.cmd == "resolve":
             overrides = dict(x.split("=", 1) for x in a.set)
-            sel = select(_yaml(a.matrix), _yaml(a.recipes), a.framework, a.rocm, a.gfx, a.model or None,
-                         a.target or None, a.base or None, overrides)
+            sel = select(_yaml(a.matrix), load_recipes(a.recipes), a.framework, a.rocm, a.gfx, a.model or None,
+                         a.target or None, a.base or None, overrides, a.image or None)
             write(sel, a.out)
             print(env_text(sel), end="")
         elif a.cmd == "check":

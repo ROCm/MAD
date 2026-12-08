@@ -59,7 +59,8 @@ Example, from [`scripts/vllm_dissag/models.json`](../scripts/vllm_dissag/models.
   "name": "pyt_vllm_disagg_mori_kimi-k3",
   "dockerfile": "../../docker/vllm",
   "dockercontext": ".",
-  "docker_build_arg": { "TARGET": "vllm-di", "MODEL": "Kimi-K3" },
+  "docker_build_arg": { "TARGET": "vllm-di", "ROCM": "7.2", "IMAGE": "kimi-k3",
+                        "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70..." },
   "scripts": "run_xPyD_models.slurm",
   "multiple_results": "perf_Kimi-K3.csv",
   "tags": ["pyt", "vllm", "vllm_disagg", "mori_ep", "inference"],
@@ -92,7 +93,7 @@ Example, from [`scripts/vllm_dissag/models.json`](../scripts/vllm_dissag/models.
 | `distributed` | `launcher` (`slurm_multi` for every multinode card here) and `nnodes`. `slurm_multi` means the card's own script manages its per-node containers. | madengine |
 | `args` | Arguments. madengine passes them to the launcher script, not to `sbatch`. See the note below. | madengine; you |
 | `skip_gpu_arch` | GPU architectures the card must not run on. madengine enforces it before submission. | madengine |
-| `docker_build_arg` | Build arguments for this card's image: `TARGET` (`vllm-di`, `sglang-di`), and `MODEL` when the model's recipe has an `image:` block. The additional context overrides the card for the same key. See [images.md](images.md). | madengine build |
+| `docker_build_arg` | Build arguments for this card's image: `TARGET` (`vllm-di`, `sglang-di`), `ROCM`, `IMAGE` (the named image the model's recipe names), and the base (`BASE_DOCKER`, or `BASE_DOCKER_GFX942` / `BASE_DOCKER_GFX950` for SGLang); `MODEL` only when the model's recipe carries an `image:` block of its own. The additional context overrides the card for the same key. See [images.md](images.md). | madengine build |
 | `timeout` | madengine's per-model timeout in seconds. `0` or `-1` means no timeout. | madengine |
 | `multiple_results` | The CSV name the launcher publishes for madengine. | madengine |
 
@@ -706,7 +707,9 @@ madengine build --tags pyt_vllm_disagg_mori_kimi-k3 --registry <your-registry> \
 
 ```bash
 docker build -f docker/vllm.ubuntu.amd.Dockerfile -t <registry>/vllm-kimi-k3:gfx942 \
-  --build-arg TARGET=vllm-di --build-arg MODEL=Kimi-K3 --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
+  --build-arg TARGET=vllm-di --build-arg ROCM=7.2 --build-arg IMAGE=kimi-k3 \
+  --build-arg BASE_DOCKER=<release 7.2's vLLM base, from compat/rocm.yaml> \
+  --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
 ```
 
 Runtime differences between the arches (AITER MLA on gfx950 only, the int4 MoE requant on gfx942)
@@ -870,7 +873,7 @@ written as `<set>`.
 | Log location | `LOG_PATH` | |
 | Benchmark knobs | Card or `--additional-context` `env_vars`: `BENCHMARK_SCRIPT`, `BENCHMARK_COMBINATIONS`, `BENCHMARK_CON`, `BENCHMARK_ITR`, `NIAH_WORDS`, `DURATION`, `AGENTIC_*` | Or `benchmark:` in `mad-config.yaml` |
 | Image | `--use-image` on `madengine build`, or `MAD_CONTAINER_IMAGE`; plain `sbatch`: `DOCKER_IMAGE_NAME` | The card's `dockerfile` for what madengine builds |
-| Image base or build pins | The model's `image:` block in `models.yaml`; for one build, `docker_build_arg` in the card or the additional context | e.g. `BASE_IMAGE`, `MODEL`, a component such as `AITER` ([images.md](images.md)) |
+| Image base or build pins | The named image the model's recipe names (`image:` in `models.yaml`, defined in `compat/rocm.yaml`); for one build, `docker_build_arg` in the card or the additional context | e.g. `IMAGE`, `BASE_DOCKER`, a component such as `AITER` ([images.md](images.md)) |
 | GPU arch for a build | `docker_build_arg.MAD_SYSTEM_GPU_ARCHITECTURE` | `--build-arg` by hand |
 | GPU arch check | `GPU_ARCHS` in the recipe; card `skip_gpu_arch`; `GPU_ARCH_CHECK=0` to bypass | |
 | One-off override for a single run | `--additional-context '{"env_vars": {...}, "slurm": {...}}'`; plain `sbatch`: `export` before `sbatch` | Only forwarded names reach the container |

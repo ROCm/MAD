@@ -24,83 +24,77 @@
 # SOFTWARE.
 #
 #################################################################################
-# vLLM, as MAD builds it: single node (target vllm) and disaggregated serving (target vllm-di: the
+# vLLM, as MAD builds it: target vllm (single node) and target vllm-di (disaggregated serving: the
 # single-node image plus the router and the KV transport stack). docs/images.md explains it all.
 #
-# Every command is below. What they install comes from compat/rocm.yaml (the release's defaults for
-# vLLM) and, for a model whose recipe needs other builds, its `image:` block in
-# scripts/vllm_dissag/models.yaml; a build argument overrides either. From the MAD root:
+# Every command is below. What they install comes from compat/rocm.yaml (per ROCm release, the base
+# image and its named images), a model's `image:` block, and build arguments, which win. With a
+# release's defaults nothing is built: the image is the vLLM release image. From the MAD root:
 #
-#   docker build -f docker/vllm.ubuntu.amd.Dockerfile -t mad/vllm-di:gfx942 \
-#     --build-arg TARGET=vllm-di --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
-#   ... --build-arg MODEL=Kimi-K3                                          # that model's image
+#   docker build -f docker/vllm.ubuntu.amd.Dockerfile -t mad/vllm .
+#   ... --build-arg VLLM=https://.../vllm-<version>.whl                                 # another vLLM
+#   docker build -f docker/vllm.ubuntu.amd.Dockerfile -t mad/vllm-di:wide-ep \
+#     --build-arg TARGET=vllm-di --build-arg ROCM=7.2 --build-arg IMAGE=wide-ep \
+#     --build-arg BASE_DOCKER=<release 7.2's vLLM base> --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
 #   ... --build-arg AITER=git+https://github.com/ROCm/aiter.git@<commit>   # one component, by hand
-#   ... --build-arg VLLM=https://.../vllm-<version>.whl                    # a vLLM wheel
 #
-# A model whose recipe names another base (GLM-5.1) also needs --build-arg BASE_IMAGE=<that base>.
+# A source build is for one GPU (MAD_SYSTEM_GPU_ARCHITECTURE); an image on another base than the
+# Dockerfile's default (another release, or an image with its own) also needs BASE_DOCKER.
 
-ARG BASE_IMAGE=rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298
+ARG BASE_DOCKER=vllm/vllm-openai-rocm:v0.33.0@sha256:4fcd39b758b660c4e9c345c021e2ea8f0ccdb31e3c32507d676cc3005ae83fba
 ARG TARGET=vllm
 
 # ---------------------------------------------------------------------------------- single node
-FROM ${BASE_IMAGE} AS vllm
-ARG BASE_IMAGE
+FROM ${BASE_DOCKER} AS vllm
+ARG BASE_DOCKER
 ARG TARGET
-ARG ROCM=7.2
-ARG MAD_SYSTEM_GPU_ARCHITECTURE
+ARG ROCM=10.0
+ARG MAD_SYSTEM_GPU_ARCHITECTURE=
+ARG IMAGE=
 ARG MODEL=
 # Overrides, one per component: a build key from compat/rocm.yaml, git+<repo>@<commit>, a wheel URL,
-# a pip requirement, or "none" (keep the base's, or leave it out).
+# a pip requirement, or "none" (keep the base's).
 ARG MORI= AITER= FLYDSL= VLLM= ROUTER= UCX= GOOGLETEST= RIXL= ROCSHMEM= DEEPEP=
+# Settings for the build steps only (an ARG is in the steps' environment, not the image's).
+ARG PIP_BREAK_SYSTEM_PACKAGES=1 PIP_CONSTRAINT=/etc/pip-constraints.txt VLLM_TARGET_DEVICE=rocm MAX_JOBS=32
 SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
+USER root
 
-ENV PIP_BREAK_SYSTEM_PACKAGES=1 \
-    PIP_CONSTRAINT=/etc/pip-constraints.txt \
-    VLLM_TARGET_DEVICE=rocm \
-    PYTORCH_ROCM_ARCH=${MAD_SYSTEM_GPU_ARCHITECTURE} \
-    MORI_GPU_ARCHS=${MAD_SYSTEM_GPU_ARCHITECTURE} \
-    BUILD_UMBP=OFF \
-    BUILD_UMBP_SPDK=OFF \
-    MAX_JOBS=32 \
-    AITER_JIT_DIR=/opt/vllm_cache/aiter_jit \
-    VLLM_CACHE_ROOT=/opt/vllm_cache/vllm \
-    TRITON_CACHE_DIR=/opt/vllm_cache/triton \
-    COMGR_CACHE_DIR=/opt/vllm_cache/comgr
-WORKDIR /app
-
-# What to install: the release's defaults, the model's image: block, then the build arguments above,
-# as plain variables in /opt/mad/rocm.env (MORI_REPO, MORI_COMMIT, AITER_URL, ...). The build prints
+# What to install: the release's defaults, the named image (IMAGE), the model's image: block, then the
+# build arguments above,
+# as plain variables in /opt/mad/rocm.env (VLLM_URL, AITER_REPO, AITER_COMMIT, ...). The build prints
 # them, and whether a run has verified this combination (compat/rocm.yaml `verified`).
 COPY compat/rocm.yaml /opt/mad/compat/rocm.yaml
-COPY scripts/vllm_dissag/models.yaml /opt/mad/models.yaml
+COPY scripts/vllm_dissag/models.yaml /opt/mad/models/vllm_dissag.yaml
 COPY scripts/common/rocm/rocm.py /opt/mad/rocm.py
 RUN python3 -c 'import yaml' 2>/dev/null || pip install -q --no-cache-dir --target /tmp/pyyaml pyyaml; \
     PYTHONPATH=/tmp/pyyaml python3 /opt/mad/rocm.py resolve --framework vllm \
-      --matrix /opt/mad/compat/rocm.yaml --recipes /opt/mad/models.yaml --out /opt/mad \
-      --rocm "$ROCM" --gfx "$MAD_SYSTEM_GPU_ARCHITECTURE" --model "$MODEL" --target "$TARGET" \
-      --base "$BASE_IMAGE" \
+      --matrix /opt/mad/compat/rocm.yaml --recipes /opt/mad/models/vllm_dissag.yaml --out /opt/mad \
+      --rocm "$ROCM" --gfx "$MAD_SYSTEM_GPU_ARCHITECTURE" --image "$IMAGE" --model "$MODEL" --target "$TARGET" \
+      --base "$BASE_DOCKER" \
       --set MORI="$MORI" --set AITER="$AITER" --set FLYDSL="$FLYDSL" --set VLLM="$VLLM" \
       --set ROUTER="$ROUTER" --set UCX="$UCX" --set GOOGLETEST="$GOOGLETEST" --set RIXL="$RIXL" \
       --set ROCSHMEM="$ROCSHMEM" --set DEEPEP="$DEEPEP"; \
     rm -rf /tmp/pyyaml; \
     cp /opt/mad/pip-constraints.txt /etc/pip-constraints.txt
 
-# Build tools.
-RUN sed -i 's|http://|https://|g' /etc/apt/sources.list /etc/apt/sources.list.d/*.list \
+# Build tools, when something is built from source.
+RUN if ! grep -q '_COMMIT=' /opt/mad/rocm.env; then echo "nothing built from source: no build tools"; exit 0; fi; \
+    sed -i 's|http://|https://|g' /etc/apt/sources.list /etc/apt/sources.list.d/*.list \
       /etc/apt/sources.list.d/*.sources 2>/dev/null || true; \
     pip install meson==0.64.0 'pybind11[global]' tqdm prettytable; \
     apt-get update -y; \
     apt-get install -y --no-install-recommends ca-certificates curl git jq wget libatomic1 libgomp1 \
       build-essential cmake ninja-build ccache libssl-dev pkg-config
 
-# MoRI, from source (UMBP off: it needs gRPC, unrelated to EP).
+# MoRI, from source for this GPU (UMBP off: it needs gRPC, unrelated to EP).
 RUN . /opt/mad/rocm.env; \
     if [ -z "${MORI_COMMIT:-}" ]; then echo "MoRI: the base's"; exit 0; fi; \
     git clone "$MORI_REPO" /tmp/mori && cd /tmp/mori; \
     git checkout --detach "$MORI_COMMIT" || { git fetch -q origin "$MORI_COMMIT" && git checkout --detach FETCH_HEAD; }; \
     git submodule update --init --recursive; \
     pip uninstall -y amd_mori amd-mori amd-mori-nightly mori 2>/dev/null || true; \
-    BUILD_UMBP=OFF pip install .; \
+    PYTORCH_ROCM_ARCH="$MAD_SYSTEM_GPU_ARCHITECTURE" MORI_GPU_ARCHS="$MAD_SYSTEM_GPU_ARCHITECTURE" BUILD_UMBP=OFF BUILD_UMBP_SPDK=OFF pip install .; \
     cd / && rm -rf /tmp/mori
 
 # AITER: a release wheel, or a commit built for this GPU.
@@ -113,7 +107,7 @@ RUN . /opt/mad/rocm.env; \
       git checkout --detach "$AITER_COMMIT" || { git fetch -q origin "$AITER_COMMIT" && git checkout --detach FETCH_HEAD; }; \
       git submodule update --init --recursive; \
       pip uninstall -y amd_aiter amd-aiter aiter 2>/dev/null || true; \
-      GPU_ARCHS="$MAD_SYSTEM_GPU_ARCHITECTURE" pip install --no-build-isolation --no-deps -v .; \
+      PYTORCH_ROCM_ARCH="$MAD_SYSTEM_GPU_ARCHITECTURE" GPU_ARCHS="$MAD_SYSTEM_GPU_ARCHITECTURE" pip install --no-build-isolation --no-deps -v .; \
       cd / && rm -rf /tmp/aiter; \
     else echo "AITER: the base's"; exit 0; fi; \
     rm -rf /opt/vllm_cache/aiter_jit /root/.aiter
@@ -123,7 +117,7 @@ RUN . /opt/mad/rocm.env; \
     if [ -z "${FLYDSL_URL:-}${FLYDSL_REQUIREMENT:-}" ]; then echo "FlyDSL: the base's"; exit 0; fi; \
     pip install --no-deps --force-reinstall "${FLYDSL_URL:-$FLYDSL_REQUIREMENT}"
 
-# vLLM: a wheel, or a commit built from source.
+# vLLM: a wheel, or a commit built from source for this GPU.
 RUN . /opt/mad/rocm.env; \
     if [ -n "${VLLM_URL:-}" ]; then \
       pip uninstall -y vllm 2>/dev/null || true; \
@@ -132,14 +126,36 @@ RUN . /opt/mad/rocm.env; \
       git clone "$VLLM_REPO" /tmp/vllm && cd /tmp/vllm; \
       git checkout --detach "$VLLM_COMMIT" || { git fetch -q origin "$VLLM_COMMIT" && git checkout --detach FETCH_HEAD; }; \
       pip uninstall -y vllm 2>/dev/null || true; \
-      pip install --no-deps --no-build-isolation -v .; \
+      PYTORCH_ROCM_ARCH="$MAD_SYSTEM_GPU_ARCHITECTURE" pip install --no-deps --no-build-isolation -v .; \
       cd / && rm -rf /tmp/vllm; \
     else echo "vLLM: the base's"; fi
 
+# The single-node image's place to work, as the release image cards expect.
+ENV WORKSPACE_DIR=/workspace
+RUN mkdir -p $WORKSPACE_DIR
+WORKDIR $WORKSPACE_DIR
+ENTRYPOINT [""]
+
 # ------------------------------------------------------------------------- disaggregated serving
 FROM vllm AS vllm-di
-ENV LD_LIBRARY_PATH=/usr/local/ucx/lib:/usr/local/lib:/usr/local/RIXL/install/lib:${LD_LIBRARY_PATH} \
+ARG MAD_SYSTEM_GPU_ARCHITECTURE
+# The disaggregated-serving images' environment, as they were validated: build settings, the GPU,
+# the caches, and the transports' paths.
+ENV PIP_BREAK_SYSTEM_PACKAGES=1 \
+    PIP_CONSTRAINT=/etc/pip-constraints.txt \
+    VLLM_TARGET_DEVICE=rocm \
+    PYTORCH_ROCM_ARCH=${MAD_SYSTEM_GPU_ARCHITECTURE} \
+    MORI_GPU_ARCHS=${MAD_SYSTEM_GPU_ARCHITECTURE} \
+    BUILD_UMBP=OFF \
+    BUILD_UMBP_SPDK=OFF \
+    MAX_JOBS=32 \
+    AITER_JIT_DIR=/opt/vllm_cache/aiter_jit \
+    VLLM_CACHE_ROOT=/opt/vllm_cache/vllm \
+    TRITON_CACHE_DIR=/opt/vllm_cache/triton \
+    COMGR_CACHE_DIR=/opt/vllm_cache/comgr \
+    LD_LIBRARY_PATH=/usr/local/ucx/lib:/usr/local/lib:/usr/local/RIXL/install/lib:${LD_LIBRARY_PATH} \
     PATH=/usr/local/ucx/bin:${PATH}
+WORKDIR /app
 
 # vllm-router, with the MoRI-IO options the launcher uses, built with the Rust toolchain its build
 # names (cargo needs more open files than the default 1024).
@@ -217,12 +233,13 @@ RUN . /opt/mad/rocm.env; \
       CXXFLAGS="-O3 -fPIC --offload-arch=$MAD_SYSTEM_GPU_ARCHITECTURE" HIP_CXX_FLAGS='-O3 -fPIC' \
       python3 setup.py --variant rocm --nic "${DEEPEP_NIC:-cx7}" build develop
 
+# MoRI imports (it does not probe the GPU), and no stale MoRI JIT state ships in the image.
+RUN python3 -c 'import importlib.metadata as m, mori, mori.io, mori.ops; print("vllm", m.version("vllm"), "amd-aiter", m.version("amd-aiter"))'; \
+    rm -rf /root/.mori /tmp/mori_jit_* && mkdir -p /root/.mori
+ENTRYPOINT []
+
 # ---------------------------------------------------------------------------------- the image
 FROM ${TARGET}
-# The model's own checks (its image: block), then the ones every image passes. No `import aiter` or
-# `import vllm`: they probe the GPU, and a build host may have none; their versions are read instead.
-RUN cat /opt/mad/checks.sh; bash /opt/mad/checks.sh; \
-    python3 -c 'import importlib.metadata as m, mori, mori.io, mori.ops; print("vllm", m.version("vllm"), "amd-aiter", m.version("amd-aiter"))'; \
-    rm -rf /root/.mori /tmp/mori_jit_* && mkdir -p /root/.mori
-# /opt/mad/rocm.env stays in the image: what it was built with, and whether that was verified.
-ENTRYPOINT []
+# The image's own checks (its image: block and release). /opt/mad/rocm.env stays in the image: what it
+# was built with, and whether that was verified.
+RUN cat /opt/mad/checks.sh; bash /opt/mad/checks.sh; pip3 list

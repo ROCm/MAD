@@ -4,7 +4,11 @@
         "dockerfile": "../../docker/sglang",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di"
+            "TARGET": "sglang-di",
+            "ROCM": "7.2",
+            "IMAGE": "sglang-di",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf"
         },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
@@ -47,7 +51,11 @@
         "dockerfile": "../../docker/sglang",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di"
+            "TARGET": "sglang-di",
+            "ROCM": "7.2",
+            "IMAGE": "sglang-di",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf"
         },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
@@ -90,7 +98,11 @@
         "dockerfile": "../../docker/sglang",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di"
+            "TARGET": "sglang-di",
+            "ROCM": "7.2",
+            "IMAGE": "sglang-di",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf"
         },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
@@ -133,7 +145,11 @@
         "dockerfile": "../../docker/sglang",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di"
+            "TARGET": "sglang-di",
+            "ROCM": "7.2",
+            "IMAGE": "sglang-di",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf"
         },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
@@ -176,7 +192,11 @@
         "dockerfile": "../../docker/sglang",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di"
+            "TARGET": "sglang-di",
+            "ROCM": "7.2",
+            "IMAGE": "sglang-di",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf"
         },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
@@ -219,7 +239,11 @@
         "dockerfile": "../../docker/sglang",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di"
+            "TARGET": "sglang-di",
+            "ROCM": "7.2",
+            "IMAGE": "sglang-di",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf"
         },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
@@ -262,7 +286,11 @@
         "dockerfile": "../../docker/sglang",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di"
+            "TARGET": "sglang-di",
+            "ROCM": "7.2",
+            "IMAGE": "sglang-di",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf"
         },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
@@ -305,7 +333,11 @@
         "dockerfile": "../../docker/sglang",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di"
+            "TARGET": "sglang-di",
+            "ROCM": "7.2",
+            "IMAGE": "sglang-di",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf"
         },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
@@ -348,7 +380,11 @@
         "dockerfile": "../../docker/sglang",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di"
+            "TARGET": "sglang-di",
+            "ROCM": "7.2",
+            "IMAGE": "sglang-di",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf"
         },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
@@ -391,7 +427,11 @@
         "dockerfile": "../../docker/sglang",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di"
+            "TARGET": "sglang-di",
+            "ROCM": "7.2",
+            "IMAGE": "sglang-di",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf"
         },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
@@ -434,7 +474,11 @@
         "dockerfile": "../../docker/sglang",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di"
+            "TARGET": "sglang-di",
+            "ROCM": "7.2",
+            "IMAGE": "sglang-di",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf"
         },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
@@ -477,7 +521,11 @@
         "dockerfile": "../../docker/sglang",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di"
+            "TARGET": "sglang-di",
+            "ROCM": "7.2",
+            "IMAGE": "sglang-di",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf"
         },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
@@ -520,7 +568,11 @@
         "dockerfile": "../../docker/sglang",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di"
+            "TARGET": "sglang-di",
+            "ROCM": "7.2",
+            "IMAGE": "sglang-di",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf"
         },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
@@ -563,7 +615,11 @@
         "dockerfile": "../../docker/sglang",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di"
+            "TARGET": "sglang-di",
+            "ROCM": "7.2",
+            "IMAGE": "sglang-di",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf"
         },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
@@ -606,7 +662,11 @@
         "dockerfile": "../../docker/sglang",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di"
+            "TARGET": "sglang-di",
+            "ROCM": "7.2",
+            "IMAGE": "sglang-di",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf"
         },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
@@ -649,7 +709,11 @@
         "dockerfile": "../../docker/sglang",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di"
+            "TARGET": "sglang-di",
+            "ROCM": "7.2",
+            "IMAGE": "sglang-di",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf"
         },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
@@ -692,7 +756,11 @@
         "dockerfile": "../../docker/sglang",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di"
+            "TARGET": "sglang-di",
+            "ROCM": "7.2",
+            "IMAGE": "sglang-di",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf"
         },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
@@ -737,7 +805,11 @@
         "dockerfile": "../../docker/sglang",
         "dockercontext": ".",
         "docker_build_arg": {
-            "TARGET": "sglang-di"
+            "TARGET": "sglang-di",
+            "ROCM": "7.2",
+            "IMAGE": "sglang-di",
+            "BASE_DOCKER_GFX942": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+            "BASE_DOCKER_GFX950": "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf"
         },
         "scripts": "run_xPyD_models.slurm",
         "url": "",

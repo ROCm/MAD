@@ -1,4 +1,68 @@
-# Compatibility matrix: the ROCm releases, indexes and component builds MAD knows work together.
+# Compatibility: per ROCm release, what MAD's framework images are built from.
+#
+# MAD's framework Dockerfiles (docker/vllm.ubuntu.amd.Dockerfile, docker/sglang.ubuntu.amd.Dockerfile;
+# docs/images.md) spell out how each component installs and take what to install from here: a
+# release says, per framework, the base image and the build of each component it uses by default; a
+# model's recipe (models.yaml, `image:`) overrides what it needs; a build argument overrides anything.
+# A build is values only: a source (repo and commit), a url (a wheel), or a requirement (pip); its
+# commands are in the Dockerfile.
+#
+# A component build is keyed "<version or commit>@<origin>". A build from a fork says in its note why,
+# the upstream PR, and what retires it. MAD holds no patch files.
+#
+# The format, every key scripts/common/rocm/rocm.py reads (the examples are of the kind the
+# disaggregated-serving images use):
+#
+#   releases:
+#     "<rocm>":
+#       frameworks:
+#         <framework>:                          # vllm, sglang: a framework Dockerfile
+#           base: <image>@sha256:<digest>       # or one per GPU: {gfx942: ..., gfx950: ...} (SGLang)
+#           components:                         # the build of each component; a component left out
+#             mori: e31d426a@di                 #   keeps what the base ships
+#             amd-aiter: 0.1.16.post3@aiter-release
+#           pip_constraints: ["triton==3.7.0+amd.rocm7.2.0.git89002410"]   # pins for every pip install
+#           build_env: {NVCC_THREADS: "8"}      # environment of the build steps
+#           checks: ["python3 -c 'import mori'"]                            # the finished image must pass
+#           gfx950:                             # what this release builds differently on one GPU:
+#             components: {vllm: 862bfd8c@k3}   #   components, pip_constraints, build_env, checks
+#           images:                             # named images: one set of builds each, verified as a
+#             wide-ep:                          #   whole; a card selects one with IMAGE=<name>
+#               components: {vllm: 1ba8a2a9@wide-ep, vllm-router: 82dc9811@di, ...}
+#             kimi-k3:
+#               extends: wide-ep                # start from another image; list only what differs
+#               components: {vllm: 862bfd8c@k3}
+#               pip_constraints: ["setuptools<80"]    # also base, build_env, checks, <gfx>: blocks
+#
+#   components:
+#     <component>:
+#       <version or commit>@<origin>:
+#         source: {repo: https://github.com/ROCm/mori.git, commit: <full sha>}   # built by its step
+#         url: https://.../amd_aiter-0.1.16.post3...whl                         # or a wheel (or archive)
+#         requirement: flydsl==0.2.4                                            # or a pip requirement
+#         env: {RUST_TOOLCHAIN: "1.95"}       # values its step reads besides those (ROUTER_RUST_TOOLCHAIN)
+#         gpu_arch: [gfx942]                  # only on these GPUs; elsewhere the base's stays
+#         note: "why; the upstream PR; what retires it"
+#
+#   verified:                                 # one entry per combination a run proved, with its evidence
+#     - {rocm: "<rocm>", framework: <framework>, target: <target>, image: <named image, if one>,
+#        gfx: <gpu, or leave out for any>, model: <recipe, when its own image: block is used>,
+#        base: <the base it ran on; a new base is not verified until a run on it passes>,
+#        evidence: "<the run>"}
+#
+# A model's recipe (scripts/<dir>/models.yaml) names the image it runs on (`image: kimi-k3`), or
+# carries a block of its own with the same keys:
+#
+#   <Model>:
+#     image:
+#       base: <image>@sha256:<digest>         # its own base (the card passes it as BASE_DOCKER too)
+#       components: {vllm: 862bfd8c@k3, ucx: null}    # another build; null leaves one out
+#       pip_constraints: [...]                # these three add to the release's
+#       build_env: {...}
+#       checks: [...]
+#
+# ---- madengine image specs ----
+# The same file is madengine's compatibility matrix: the ROCm capabilities MAD authorizes.
 #
 # MAD's framework Dockerfiles (docker/vllm.ubuntu.amd.Dockerfile, docker/sglang.ubuntu.amd.Dockerfile;
 # docs/images.md) spell out how each component installs and take what to install from here: a
@@ -38,24 +102,13 @@ releases:
   "7.2":
     default_install: legacy
     legacy_installer_url: https://repo.radeon.com/amdgpu-install/7.2/ubuntu/noble/amdgpu-install_7.2.70200-1_all.deb
-    # What MAD's framework Dockerfiles build on this release by default: the base image (one for every
-    # GPU, or one per GPU), and the build of each component. A model's recipe (models.yaml `image:`)
-    # overrides what it needs; a component missing here stays as the base ships it.
+    # What MAD's framework Dockerfiles build on this release: per framework, its base image and the
+    # named images built on it. A named image is one set of builds, verified as a whole (`verified`);
+    # a card selects it with IMAGE. `extends` starts from another image of the same framework, so an
+    # image lists only what differs; deleting a line returns to the parent's build.
     frameworks:
       vllm:
         base: rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298
-        components:
-          mori: e31d426a@di
-          amd-aiter: 0.1.16.post3@aiter-release
-          flydsl: 0.2.2@di
-          vllm: 1ba8a2a9@wide-ep
-          # disaggregated serving (the vllm-di target)
-          vllm-router: 82dc9811@di
-          ucx: da3fac2a@di
-          googletest: 1.14.0@di
-          rixl: f33a5599@di
-          rocshmem: 9c43b232@di
-          deepep: 0f63d3e9@di-cx7
         # AITER built from source replaces the base's triton with "AITER-compatible" builds from AMD's
         # index (its setup.py runs .github/scripts/install_triton.sh: triton==3.7.0, triton-kernels==1.0.0,
         # AMD's index as an extra one). Which build pip takes depended on that index on the day, and a
@@ -66,17 +119,62 @@ releases:
           - triton-kernels==1.0.0+amd.rocm7.2.0.git89002410
         checks:
           - 'python3 -c ''import importlib.metadata as m; print("triton", m.version("triton"))'''
+        images:
+          wide-ep:
+            # Disaggregated serving with wide EP: the vLLM fork with the MoRI-IO disagg fixes, MoRI,
+            # the AITER release wheel, and the transports (router, UCX, RIXL, rocSHMEM, DeepEP).
+            components:
+              mori: e31d426a@di
+              amd-aiter: 0.1.16.post3@aiter-release
+              flydsl: 0.2.2@di
+              vllm: 1ba8a2a9@wide-ep
+              vllm-router: 82dc9811@di
+              ucx: da3fac2a@di
+              googletest: 1.14.0@di
+              rixl: f33a5599@di
+              rocshmem: 9c43b232@di
+              deepep: 0f63d3e9@di-cx7
+          kimi-k3:
+            extends: wide-ep
+            components:
+              mori: fe12a11a@di
+              amd-aiter: 68e42f5f@di            # carries the Kimi-K3 tuned MoE configs and aiter.ops.triton.conv
+              flydsl: 0.2.4@di
+              vllm: 862bfd8c@k3                 # fork commit for Kimi-K3 serving
+            pip_constraints: ["setuptools<80"]  # setuptools 80+ broke the MoRI wheel build
+            build_env: {NVCC_THREADS: "8"}
+            checks:
+              - pip install pyyaml
+              - 'python3 -c ''import importlib.metadata as m; assert any(str(f).startswith("aiter/ops/triton/conv/") for f in m.files("amd-aiter")), "aiter.ops.triton.conv missing"'''
+              - 'python3 -c ''import importlib.metadata as m; v = m.version("amd-aiter"); assert "68e42f5f" in v, "AITER replaced by the vLLM install: " + v'''
+          glm-5.1:
+            # Its own base and builds; MoRI-EP only: no rixl transport stack.
+            extends: wide-ep
+            base: rocm/vllm-dev:ci_base-dedbf6be8b1afa17a6220473b9c8c98242ac1c03@sha256:c513ec5e374842bc85b6757dac120385303cad7cbf1882907eb26f2d33b66d56
+            components:
+              mori: 624002c8@di
+              amd-aiter: 624e4358@glm51       # fork commit with ROCm/aiter#4957 (gqa64)
+              flydsl: 0.3.1@di
+              vllm: 094820b5@glm51            # fork commit for GLM-5.1 disaggregated serving
+              ucx: null
+              googletest: null
+              rixl: null
+              rocshmem: null
+              deepep: null
       sglang:
+        # SGLang's release image for each GPU.
         base:
           gfx942: lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a
           gfx950: rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf
-        components:
-          # disaggregated serving (the sglang-di target)
-          sglang-router: 0.3.2@pypi
-          py-spy: 0.4.2@pypi
-          flask: 3.1.3@pypi
-          pyyaml: 6.0.1@pypi
-          mori: 158c7e83@sglang          # gfx942 only (gpu_arch); gfx950's base ships the MoRI it needs
+        images:
+          sglang-di:
+            # Disaggregated serving: the router, the launcher's runtime dependencies, and MoRI.
+            components:
+              sglang-router: 0.3.2@pypi
+              py-spy: 0.4.2@pypi
+              flask: 3.1.3@pypi
+              pyyaml: 6.0.1@pypi
+              mori: 158c7e83@sglang          # gfx942 only (gpu_arch); gfx950's base ships the MoRI it needs
   "7.13":
     default_install: therock
     index: therock_multi_arch
@@ -89,6 +187,20 @@ releases:
     default_install: therock
     index: therock_stable
     pip_spec: ">=10.0,<10.1"
+    # What MAD's framework Dockerfiles build on this release by default: the base image (pinned by
+    # digest), and the build of each component. A model's recipe
+    # (models.yaml `image:`) overrides what it needs; a component missing here stays as the base ships it.
+    frameworks:
+      vllm:
+        # The vLLM release image, as it ships (the pyt_vllm cards).
+        base: vllm/vllm-openai-rocm:v0.33.0@sha256:4fcd39b758b660c4e9c345c021e2ea8f0ccdb31e3c32507d676cc3005ae83fba
+      sglang:
+        # The SGLang release image (the pyt_sglang cards), with what the benchmark scripts need.
+        base: lmsysorg/sglang:v0.5.22-rocm10-mi35x@sha256:1438dd8b9000adaefb5828edb1cc5713992815d4296f4ad1a1e98dee4e9c7e5f
+        components:
+          typer: min-0.17.0@pypi
+          pytorch-fid: latest@pypi
+          pillow: latest@pypi
   "10.1":
     default_install: therock
     index: therock_stable
@@ -337,17 +449,46 @@ components:
       requirement: pyyaml==6.0.1
       note: as in the validated image (rocm/sgl-dev v0.5.20 gfx950 build), read from its pip list on 2026-11-03
 
-# Verified: the combinations a run has shown to work, with the evidence. A build of anything else
-# prints that it is not verified, and builds. Add an entry when a run passes; never edit one.
-verified:
-  - {rocm: "7.2", framework: vllm, target: vllm-di, gfx: gfx942,
-     evidence: "DeepSeek-V3/R1 and Llama FP8 disaggregated cards on MI300X (the vllm_disagg_inference image)"}
-  - {rocm: "7.2", framework: vllm, target: vllm-di, model: GLM-5.1-FP8, gfx: gfx942,
-     evidence: "2P/2D EP16 and 4P/4D EP32, NIAH about 93-97% (the glmv5.1 image)"}
-  - {rocm: "7.2", framework: vllm, target: vllm-di, model: Kimi-K3, gfx: gfx942,
-     evidence: "2P/2D NIAH 10K-900K (PR #193); built with this file 2026-12-03, Python packages identical to the vllm_kimi_k3 image"}
-  - {rocm: "7.2", framework: sglang, target: sglang-di, gfx: gfx942,
-     evidence: "sglang_disagg cards on MI300X (the sglang_disagg_inference image)"}
-  - {rocm: "7.2", framework: sglang, target: sglang-di, gfx: gfx950,
-     evidence: "sglang_disagg cards on MI355X (SGLang release image for gfx950)"}
 
+  typer:
+    min-0.17.0@pypi:
+      requirement: typer>=0.17.0
+      note: the SGLang CLI needs typer 0.17 or newer
+  pytorch-fid:
+    latest@pypi:
+      requirement: pytorch-fid
+      note: image-generation benchmarks (FID); unpinned, as the pyt_sglang image installs it
+  pillow:
+    latest@pypi:
+      requirement: pillow
+      note: image-generation benchmarks; unpinned, as the pyt_sglang image installs it
+
+# Verified: the combinations a run has shown to work, with the evidence. A build of anything else
+# prints that it is not verified, and builds. Add an entry when a run passes; never edit one. An
+# entry without `gfx` covers every GPU the cards run on; its `base` is the image the run used, so a
+# new base (the weekly vLLM bump) builds NOT VERIFIED until a run on it is added.
+verified:
+  - {rocm: "7.2", framework: vllm, image: wide-ep, target: vllm-di, gfx: gfx942,
+     base: "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+     evidence: "DeepSeek-V3/R1 and Llama FP8 disaggregated cards on MI300X (the vllm_disagg_inference image)"}
+  - {rocm: "7.2", framework: vllm, image: glm-5.1, target: vllm-di, gfx: gfx942,
+     base: "rocm/vllm-dev:ci_base-dedbf6be8b1afa17a6220473b9c8c98242ac1c03@sha256:c513ec5e374842bc85b6757dac120385303cad7cbf1882907eb26f2d33b66d56",
+     evidence: "2P/2D EP16 and 4P/4D EP32, NIAH about 93-97% (the glmv5.1 image)"}
+  - {rocm: "7.2", framework: vllm, image: kimi-k3, target: vllm-di, gfx: gfx942,
+     base: "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
+     evidence: "2P/2D NIAH 10K-900K (PR #193); built with this file 2026-12-03, Python packages identical to the vllm_kimi_k3 image"}
+  - {rocm: "7.2", framework: sglang, image: sglang-di, target: sglang-di, gfx: gfx942,
+     base: "lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a",
+     evidence: "sglang_disagg cards on MI300X (the sglang_disagg_inference image)"}
+  - {rocm: "7.2", framework: sglang, image: sglang-di, target: sglang-di, gfx: gfx950,
+     base: "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf",
+     evidence: "sglang_disagg cards on MI355X (SGLang release image for gfx950)"}
+  - {rocm: "10.0", framework: vllm, target: vllm,
+     base: "vllm/vllm-openai-rocm:v0.33.0@sha256:4fcd39b758b660c4e9c345c021e2ea8f0ccdb31e3c32507d676cc3005ae83fba",
+     evidence: "the pyt_vllm cards' image (docker/pyt_vllm, vllm/vllm-openai-rocm:v0.33.0)"}
+  - {rocm: "10.0", framework: sglang, target: sglang,
+     base: "lmsysorg/sglang:v0.5.22-rocm10-mi35x@sha256:1438dd8b9000adaefb5828edb1cc5713992815d4296f4ad1a1e98dee4e9c7e5f",
+     evidence: "the pyt_sglang cards' image (docker/pyt_sglang, lmsysorg/sglang:v0.5.22-rocm10-mi35x)"}
+  - {rocm: "10.0", framework: sglang, target: sglang, model: Muse-Spark-Open-816B-A42B, gfx: gfx950,
+     base: "lmsysorg/sglang-rocm:muse-spark-open@sha256:72065dfc0b87818ab415f96c0fc08848233d25f22b002ac8f28c33fad6ec82a4",
+     evidence: "the pyt_sglang_muse-spark card's image (docker/pyt_sglang_muse-spark)"}

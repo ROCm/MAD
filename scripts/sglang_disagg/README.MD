@@ -23,14 +23,19 @@ This repository contains scripts and documentation to launch PD Disaggregation f
 ## Building the Docker image
 The cards build `docker/sglang.ubuntu.amd.Dockerfile`, target `sglang-di`
 (`"dockerfile": "../../docker/sglang"`, `"dockercontext": "."`,
-`"docker_build_arg": {"TARGET": "sglang-di"}`). `MAD_SYSTEM_GPU_ARCHITECTURE` is required and picks
+`"docker_build_arg": {"TARGET": "sglang-di", "ROCM": "7.2", "IMAGE": "sglang-di", "BASE_DOCKER_GFX942": ..., "BASE_DOCKER_GFX950": ...}`).
+The Dockerfile defaults to release 10.0 (the single-node image), so a DI build passes `ROCM=7.2`,
+`IMAGE=sglang-di` and release 7.2's SGLang base for its GPU (`BASE_DOCKER_GFX942` /
+`BASE_DOCKER_GFX950`; one release image per GPU). `MAD_SYSTEM_GPU_ARCHITECTURE` is required and picks
 the base: `lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x` on gfx942 (MoRI built at `158c7e83`),
 `rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924` on gfx950 (its own MoRI). What goes in comes from
 `compat/rocm.yaml`; see [docs/images.md](../../docs/images.md). From the MAD root:
 
 ```bash
 docker build -f docker/sglang.ubuntu.amd.Dockerfile -t sglang_disagg_pd_image \
-  --build-arg TARGET=sglang-di --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
+  --build-arg TARGET=sglang-di --build-arg ROCM=7.2 --build-arg IMAGE=sglang-di \
+  --build-arg BASE_DOCKER_GFX942=<release 7.2's SGLang base for gfx942, from compat/rocm.yaml> \
+  --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
 ```
 
 ### Build arguments
@@ -39,23 +44,32 @@ docker build -f docker/sglang.ubuntu.amd.Dockerfile -t sglang_disagg_pd_image \
 |-----|---------|-------------|
 | `MAD_SYSTEM_GPU_ARCHITECTURE` | none, required | `gfx942` or `gfx950`; selects the base. |
 | `TARGET` | `sglang` | `sglang-di` for disaggregated serving (what the cards build). |
+| `ROCM` | `10.0` | `7.2` for these cards: the release whose SGLang bases and `sglang-di` image they use. |
+| `IMAGE` | empty | `sglang-di`: the named image with the router, py-spy, flask, pyyaml and MoRI. |
+| `BASE_DOCKER_GFX942`, `BASE_DOCKER_GFX950` | `BASE_DOCKER` (release 10.0's SGLang image) | Release 7.2's SGLang base for each GPU; `MAD_SYSTEM_GPU_ARCHITECTURE` picks one. `rocm.py check` holds them to `compat/rocm.yaml`. |
 | `MODEL` | empty | A recipe in `models.yaml` whose `image:` block changes the image. |
-| `SGLANG_ROUTER`, `PY_SPY`, `FLASK`, `PYYAML`, `MORI` | the release's | Override one component: a build key from `compat/rocm.yaml`, a wheel URL, `git+<repo>@<commit>`, a pip requirement, or `none`. |
+| `SGLANG_ROUTER`, `PY_SPY`, `FLASK`, `PYYAML`, `MORI` | the `sglang-di` image's | Override one component: a build key from `compat/rocm.yaml`, a wheel URL, `git+<repo>@<commit>`, a pip requirement, or `none`. |
 
 Examples:
 
 ```bash
 # MI355X (gfx950)
 docker build -f docker/sglang.ubuntu.amd.Dockerfile -t sglang_disagg_pd_image \
-  --build-arg TARGET=sglang-di --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx950 .
+  --build-arg TARGET=sglang-di --build-arg ROCM=7.2 --build-arg IMAGE=sglang-di \
+  --build-arg BASE_DOCKER_GFX950=<release 7.2's SGLang base for gfx950, from compat/rocm.yaml> \
+  --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx950 .
 
 # Skip MoRI (e.g. when using Mooncake KV transfer only)
 docker build -f docker/sglang.ubuntu.amd.Dockerfile -t sglang_disagg_pd_image \
-  --build-arg TARGET=sglang-di --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 --build-arg MORI=none .
+  --build-arg TARGET=sglang-di --build-arg ROCM=7.2 --build-arg IMAGE=sglang-di \
+  --build-arg BASE_DOCKER_GFX942=<release 7.2's SGLang base for gfx942, from compat/rocm.yaml> \
+  --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 --build-arg MORI=none .
 
 # A different MoRI commit
 docker build -f docker/sglang.ubuntu.amd.Dockerfile -t sglang_disagg_pd_image \
-  --build-arg TARGET=sglang-di --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 \
+  --build-arg TARGET=sglang-di --build-arg ROCM=7.2 --build-arg IMAGE=sglang-di \
+  --build-arg BASE_DOCKER_GFX942=<release 7.2's SGLang base for gfx942, from compat/rocm.yaml> \
+  --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 \
   --build-arg MORI=git+https://github.com/ROCm/mori.git@<sha> .
 ```
 

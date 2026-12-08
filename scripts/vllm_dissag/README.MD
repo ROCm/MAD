@@ -46,10 +46,11 @@ neither → combo 1.
 
 Use these exact `MODEL_NAME` values (defined in `models.yaml` + the slurm allowlists).
 The **Combos** column lists which of the 4 valid combos above each model may run in; the
-slurm gate rejects any other pairing. Dense models are TP-only; `GLM-5.1-FP8` and the
-Kimi-K3 models are **wideEP-only** (TP is rejected — their recipes need the wideEP serve
-path). The DeepSeek family is wideEP plus moriio+TP (`MORIIO_TP_MODELS`), the TP baseline
-(card `pyt_vllm_disagg_mori_tp_deepseek-v3`).
+slurm gate rejects any other pairing. Dense models are TP-only; `GLM-5.1-FP8`, the
+`GLM-5.3-Flash-*-gfx942` cards and the Kimi-K3 models are **wideEP-only** (TP is rejected — their
+recipes need the wideEP serve path). The DeepSeek family is wideEP plus moriio+TP (`MORIIO_TP_MODELS`),
+the TP baseline (card `pyt_vllm_disagg_mori_tp_deepseek-v3`). The `Kimi-K3.1-Pro-gfx942` cards run
+moriio TP only (`MORIIO_TP_ONLY_MODELS`).
 
 | Model | Type | Combos (by #) | Notes |
 |-------|------|---------------|-------|
@@ -63,26 +64,31 @@ path). The DeepSeek family is wideEP plus moriio+TP (`MORIIO_TP_MODELS`), the TP
 | `DeepSeek-R1` | MoE | 2 (moriio TP), 3, 4 | needs a co-versioned AITER image (see Caveats) |
 | `DeepSeek-V4-Flash-FP8` | MoE | 3 (moriio wideEP) | own image (`dsv4` Dockerfile); MoRI-EP only; submit via `run_wideep.sh` |
 | `DeepSeek-V4-Pro-FP8` | MoE | 3 (moriio wideEP) | own image (`dsv4` Dockerfile); MoRI-EP only; submit via `run_wideep.sh` |
-| `GLM-5.1-FP8` | MoE + DSA | 3 (moriio wideEP only) | own base and pins in its `image:` block (`vllm-di, MODEL=GLM-5.1-FP8` + `BASE_IMAGE`); 2P/2D EP16 and 4P/4D EP32 validated on the current pins (NIAH ~93-97%) |
-| `Kimi-K3` | MoE | 3 (moriio wideEP only) | MI300X gfx942 2P/2D; **TP2×DP8** (`EP_TP_SIZE=2`); image `vllm-di, MODEL=Kimi-K3`; card `pyt_vllm_disagg_mori_kimi-k3` |
-| `Kimi-K3-MXFP4` | MoE | 3 (moriio wideEP only) | MI300X gfx942 2P/2D; **TP2×DP8**; image `vllm-di, MODEL=Kimi-K3`; card `pyt_vllm_disagg_mori_kimi-k3-mxfp4` |
-| `Kimi-K3-MXFP4-MI355X` | MoE | 3 (moriio wideEP only) | **MI355X gfx950, bring-up (not yet run)**; native MXFP4, TP1×DP16 (`EP_TP_SIZE=1`); image `vllm-di, MODEL=Kimi-K3` (built for gfx950); card `pyt_vllm_disagg_mori_kimi-k3-mxfp4_mi355x` |
+| `GLM-5.1-FP8` | MoE + DSA | 3 (moriio wideEP only) | own base and builds: image `vllm-di, IMAGE=glm-5.1` (its base as `BASE_DOCKER`); 2P/2D EP16 and 4P/4D EP32 validated on the current pins (NIAH ~93-97%) |
+| `Kimi-K3` | MoE | 3 (moriio wideEP only) | MI300X gfx942 2P/2D; **TP2×DP8** (`EP_TP_SIZE=2`); image `vllm-di, IMAGE=kimi-k3`; card `pyt_vllm_disagg_mori_kimi-k3` |
+| `Kimi-K3-MXFP4` | MoE | 3 (moriio wideEP only) | MI300X gfx942 2P/2D; **TP2×DP8**; image `vllm-di, IMAGE=kimi-k3`; card `pyt_vllm_disagg_mori_kimi-k3-mxfp4` |
+| `Kimi-K3-MXFP4-MI355X` | MoE | 3 (moriio wideEP only) | **MI355X gfx950, bring-up (not yet run)**; native MXFP4, TP1×DP16 (`EP_TP_SIZE=1`); image `vllm-di, IMAGE=kimi-k3` (built for gfx950); card `pyt_vllm_disagg_mori_kimi-k3-mxfp4_mi355x` |
+| `GLM-5.3-Flash-FP8-gfx942` | MoE + DSA + KDA | 3 (moriio wideEP only) | gfx942 (MI300X / MI325X); own image (`glmv53flash.gfx942` Dockerfile); 1P/1D EP8, MTP on both legs, FULL_AND_PIECEWISE decode; NIAH 256K / 512K / 750K |
+| `GLM-5.3-Flash-MXFP4-gfx942` | MoE + DSA + KDA | 3 (moriio wideEP only) | same image and recipe as the FP8 card; MXFP4 experts as exact FP8 blocks on prefill, 4-bit on decode |
+| `Kimi-K3.1-Pro-gfx942` | MoE + DSA + KDA | 2 (moriio TP only) | gfx942 (MI325X); own image (`kimik31pro.gfx942` Dockerfile); TP8 + DCP8 on every leg, MXFP4 experts as int4 per-group-32, prefill prefix-cache retention, sticky routing; run 2P/1D |
+| `Kimi-K3.1-Pro-gfx942-dspark` | MoE + DSA + KDA | 2 (moriio TP only) | the K3.1 card plus DSpark speculative decoding on both legs (draft next to the checkpoint) |
 
 Standalone reference launcher (debug / OCI): the Kimi-K3 disagg recipe in PR#241 (out of tree; not part of this framework-only branch).
 
 See [ARCHITECTURE.md — Kimi-K3 worker taxonomy](ARCHITECTURE.md#5-kimi-k3-mxfp4-worker-taxonomy-w1w5) for W1–W5 ↔ `NODE_RANK` mapping.
 
 **Docker image (in-tree):** every Kimi-K3 card builds `docker/vllm.ubuntu.amd.Dockerfile`,
-target `vllm-di`, with `MODEL` set to the card's model, for the GPU given as
-`MAD_SYSTEM_GPU_ARCHITECTURE` (gfx942 or gfx950; madengine and the MAD CI pipeline pass it).
-The vLLM fork, AITER, MoRI and FlyDSL builds come from the recipes' `image:` block
-(`_kimi_k3_image` in `models.yaml`), the rest from `compat/rocm.yaml`; all pinned by commit.
+target `vllm-di`, `ROCM=7.2`, `IMAGE=kimi-k3` (release 7.2's vLLM base as `BASE_DOCKER`), for the
+GPU given as `MAD_SYSTEM_GPU_ARCHITECTURE` (gfx942 or gfx950; madengine and the MAD CI pipeline pass it).
+Every Kimi-K3 recipe names `image: kimi-k3`: in `compat/rocm.yaml` it extends `wide-ep` with its own
+vLLM fork, AITER, MoRI and FlyDSL builds and keeps `wide-ep`'s router and transports; all pinned by commit.
 See [docs/images.md](../../docs/images.md).
 
 ```bash
 # Build (once per cluster / after a pin change), from the MAD repo root:
 docker build -f docker/vllm.ubuntu.amd.Dockerfile -t kimik3-wideep-disagg:latest \
-  --build-arg TARGET=vllm-di --build-arg MODEL=Kimi-K3 \
+  --build-arg TARGET=vllm-di --build-arg ROCM=7.2 --build-arg IMAGE=kimi-k3 \
+  --build-arg BASE_DOCKER=<release 7.2's vLLM base, from compat/rocm.yaml> \
   --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
 
 # Run via unified launcher (sbatch options, --export included, go BEFORE the script;
@@ -119,40 +125,48 @@ come from `scripts/common/cluster.sh`, which detects the fabric from the adapter
 ## Building the Docker image
 
 No public prebuilt image ships — build your own from `docker/vllm.ubuntu.amd.Dockerfile`,
-target `vllm-di` (MoRI + AITER + FlyDSL + vLLM + vllm-router + UCX/RIXL/rocSHMEM/DeepEP, at the
-builds `compat/rocm.yaml` lists for ROCm 7.2, on an open ROCm ci_base).
-`MAD_SYSTEM_GPU_ARCHITECTURE` is required. How it works: [docs/images.md](../../docs/images.md).
+target `vllm-di`, release 7.2's `wide-ep` image (MoRI + AITER + FlyDSL + vLLM + vllm-router +
+UCX/RIXL/rocSHMEM/DeepEP, at the builds `compat/rocm.yaml` lists for it, on an open ROCm ci_base).
+The Dockerfile defaults to release 10.0 (the single-node image), so pass `ROCM=7.2`, `IMAGE` and
+release 7.2's vLLM base as `BASE_DOCKER`. `MAD_SYSTEM_GPU_ARCHITECTURE` is required. How it works:
+[docs/images.md](../../docs/images.md).
 
 ```bash
 cd MAD
-docker build -f docker/vllm.ubuntu.amd.Dockerfile -t <your-registry>/vllm-disagg:local \
-  --build-arg TARGET=vllm-di --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
+docker build -f docker/vllm.ubuntu.amd.Dockerfile -t <your-registry>/vllm-disagg:wide-ep \
+  --build-arg TARGET=vllm-di --build-arg ROCM=7.2 --build-arg IMAGE=wide-ep \
+  --build-arg BASE_DOCKER=<release 7.2's vLLM base, from compat/rocm.yaml> \
+  --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
 ```
 
 That image serves every connector (moriio TP/wideEP + rixl NIXL TP + DeepEP wideEP) for
 every model in the table above **except** `GLM-5.1-FP8` and the Kimi-K3 models (their recipes
-have an `image:` block; add `--build-arg MODEL=GLM-5.1-FP8`, or `MODEL=Kimi-K3` for every Kimi-K3 model), and
+name images of their own that extend `wide-ep`: `IMAGE=glm-5.1`, or `IMAGE=kimi-k3` for every Kimi-K3 model),
+the `GLM-5.3-Flash-*-gfx942` and `Kimi-K3.1-Pro-gfx942[-dspark]` cards (their own Dockerfiles for now), and
 `amd-Llama-3.3-70B-Instruct-FP8-KV`, which boots and benchmarks on it but answers incorrectly
 (see the `dsv4` image below).
 
 ```bash
-# Kimi-K3 (the Kimi-K3-MXFP4 recipes share its image: block)
+# Kimi-K3 (every Kimi-K3 recipe names image kimi-k3)
 docker build -f docker/vllm.ubuntu.amd.Dockerfile -t <your-registry>/vllm-disagg:kimi-k3 \
-  --build-arg TARGET=vllm-di --build-arg MODEL=Kimi-K3 --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
+  --build-arg TARGET=vllm-di --build-arg ROCM=7.2 --build-arg IMAGE=kimi-k3 \
+  --build-arg BASE_DOCKER=<release 7.2's vLLM base, from compat/rocm.yaml> \
+  --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
 
-# GLM-5.1-FP8: its own base too (the `base:` in its image: block)
+# GLM-5.1-FP8: its own base too (the `base:` of image glm-5.1)
 docker build -f docker/vllm.ubuntu.amd.Dockerfile -t <your-registry>/vllm-disagg:glmv5.1 \
-  --build-arg TARGET=vllm-di --build-arg MODEL=GLM-5.1-FP8 \
-  --build-arg BASE_IMAGE=<GLM-5.1-FP8 image.base in models.yaml> \
+  --build-arg TARGET=vllm-di --build-arg ROCM=7.2 --build-arg IMAGE=glm-5.1 \
+  --build-arg BASE_DOCKER=<glm-5.1's base, from compat/rocm.yaml> \
   --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
 ```
 
-GLM-5.1's vLLM/AITER/MoRI builds differ from the release's, and its block leaves out
+GLM-5.1's vLLM/AITER/MoRI builds differ from `wide-ep`'s, and its image leaves out
 UCX/RIXL/rocSHMEM/DeepEP (`null`; MoRI-EP is all GLM-5.1 uses). Its vLLM build is a hard
 requirement, not a preference — MAD ships no runtime patchers for model fixes (the only
 patches are the two temporary, non-fatal KV-offload ones under `KV_OFFLOAD` below), so every
 GLM DSA fix has to be in-source in that image. A future model that needs other builds gets
-an `image:` block with only what differs, not a Dockerfile.
+a named image in `compat/rocm.yaml` that extends `wide-ep` with only what differs (its recipe
+says `image: <name>`, its cards `IMAGE`), not a Dockerfile.
 
 The build prints its selection and says `NOT VERIFIED` when no run in `compat/rocm.yaml`
 `verified` covers it (it still builds); `/opt/mad/rocm.env` in the image records what it was built with.
@@ -212,6 +226,51 @@ settings come from the environment: `PARTITION`, `ACCOUNT`, `QOS`.
 Prompt defaults are handled per model and should not be set by hand — the Flash
 NIAH branch primes the answer stem (`NIAH_LIST_PRIME=1.`) and the Pro branch runs
 unprimed. The MoRI dispatch trim and `DSV4_ENABLE_HMA=0` are hardcoded and cannot be overridden.
+
+`GLM-5.3-Flash-FP8-gfx942` and `GLM-5.3-Flash-MXFP4-gfx942` (MI300X / MI325X, gfx942) share their own
+image. Its vLLM, AITER and vllm-router come from `glm53-flash-gfx942*` fork branches that carry every
+GLM-5.3 fix in-source; the build fails if one is missing:
+
+```bash
+docker build --ulimit nofile=1048576:1048576 -t <your-registry>/vllm-disagg:glmv53flash-gfx942 \
+  -f docker/vllm_disagg_inference.glmv53flash.gfx942.ubuntu.amd.Dockerfile .
+```
+
+Their `models.yaml` entries run MoRIIO in READ mode (`MORIIO_READ_MODE=1`, an opt-in in
+`connectors/moriio.sh`), MTP on both legs, and route both legs with `consistent_hash`
+(`ROUTER_PREFILL_POLICY` / `ROUTER_DECODE_POLICY`, also opt-ins; the default is `round_robin`,
+and both can be overridden at submit time) so an agentic session stays on one DP rank and hits its prefix cache; aiperf
+sends the session header the router keys on via `AIPERF_HTTP_X_SESSION_ID_FROM_CORRELATION_ID`.
+`..._long_context` runs 256K/1K and 512K/1K at c=1 and c=8 with per-shape warm-ups. The checkpoint
+directory is `GLM-5.3-Flash-FP8`, not the recipe key: the `models.json` cards set
+`MODEL_WEIGHTS_NAME=GLM-5.3-Flash-FP8`, and a direct `sbatch` must export it too. On MI325X (Broadcom NICs) submit with `MORI_RDMA_DEVICES` and
+`NCCL_IB_HCA` set to `rdma0,...,rdma7` and `MORI_SOCKET_IFNAME=eno0` (not validated on these cards). The harness
+defaults match ConnectX-7 hosts.
+Short prompts (under ~2K tokens) need vLLM `6a0cb9395797` or later on the fork branch: earlier pins zeroed the decode
+leg's freshly allocated KV blocks after the MoRIIO READ had already filled them, so short requests looped or
+answered wrongly. Long-context results are unchanged.
+
+`GLM-5.3-Flash-MXFP4-gfx942` serves the AMD Quark MXFP4 checkpoint (`MODEL_WEIGHTS_NAME=GLM-5.3-Flash-MXFP4`)
+with the FP8 card's flags. gfx942 has no FP4 matrix math, so every MXFP4 expert converts exactly to FP8 128x128
+blocks at load: prefill runs routed and shared experts on the FP8 block paths, and decode keeps the routed experts
+4-bit (FlyDSL W4A16, exact e2m1 decode), which leaves more KV cache per GPU. The prefill-only switch goes through
+`PREFILL_EXTRA_ENV` (with `DECODE_EXTRA_ENV`, a per-leg `KEY=VAL ...` opt-in in `connectors/moriio.sh`).
+
+`Kimi-K3.1-Pro-gfx942[-dspark]` (gfx942) use their own image too:
+
+```bash
+docker build --ulimit nofile=1048576:1048576 -t <your-registry>/vllm-disagg:kimik31pro-gfx942 \
+  -f docker/vllm_disagg_inference.kimik31pro.gfx942.ubuntu.amd.Dockerfile .
+```
+
+It is the vLLM ROCm nightly with the Kimi K3.1 model split (vllm-project/vllm#66027) as a Python overlay, the gfx942
+K3.1 AITER build (fnuz `fp8_dsv32_mla` sparse MLA), two inline vLLM patches (`fp8_ds_mla` on gfx942; DSpark draft
+workspace lane) and vllm-router with vllm-project/router#540 (`VLLM_ROUTER_SLL_OVERFLOW_DELTA`). The build fails if a
+patch anchor or marker is missing. The checkpoint is `moonshotai/Kimi-K3.1-Pro`; the cards set
+`MODEL_WEIGHTS_NAME=Kimi-K3.1-Pro`, and the DSpark card expects `Inferact/Kimi-K3.1-Pro-DSpark-preview` at
+`<checkpoint>-DSpark-preview`. Weights load through mmap page faults, so warm the page cache on every node first
+(`cat <checkpoint>/*.safetensors > /dev/null`): from a cold cache loading exceeds `LOG_WAIT_TIMEOUT_SECONDS`.
+On Broadcom Thor2 NICs also export `MORI_IB_GID_INDEX=3 NCCL_IB_GID_INDEX=3`.
 
 Then `export DOCKER_IMAGE_NAME=<tag>` (or a published image) before submitting. The slurm
 `docker pull`s the image on every node, so a local-only tag must be pushed to a registry the nodes
@@ -519,7 +578,7 @@ It is a drop-in alternative to the default `benchmark_xPyD.sh` concurrency sweep
 
 > **Breaking change:** the legacy `AGENTIC` env shorthand has been removed. Use `BENCHMARK_SCRIPT=agentic` instead.
 
-The four validated agentic configurations are declared as first-class, `agentic`-tagged `models.json` entries. Discover them with:
+The validated agentic configurations are declared as first-class, `agentic`-tagged `models.json` entries. Discover them with:
 
 ```bash
 madengine run --tags agentic
@@ -533,8 +592,12 @@ madengine run --tags agentic
 | sglang | DeepSeek-V3 | mori_dp | `pyt_sglang_disagg_mori_dp_agentic_deepseek-v3` |
 | vllm | DeepSeek-V3 | mori | `pyt_vllm_disagg_mori_agentic_deepseek-v3` |
 | vllm | DeepSeek-V3-5layer | mori | `pyt_vllm_disagg_mori_agentic_deepseek-v3-5layer` |
+| vllm | GLM-5.3-Flash-FP8-gfx942 | mori | `pyt_vllm_disagg_mori_agentic_glm-5.3-flash-fp8_gfx942` (conformance_256k) |
+| vllm | GLM-5.3-Flash-FP8-gfx942 | mori | `pyt_vllm_disagg_mori_agentic_glm-5.3-flash-fp8_gfx942_512k` (conformance_512k) |
+| vllm | GLM-5.3-Flash-MXFP4-gfx942 | mori | `pyt_vllm_disagg_mori_agentic_glm-5.3-flash-mxfp4_gfx942` (conformance_256k) |
+| vllm | GLM-5.3-Flash-MXFP4-gfx942 | mori | `pyt_vllm_disagg_mori_agentic_glm-5.3-flash-mxfp4_gfx942_512k` (conformance_512k) |
 
-**vLLM specifics.** aiperf targets `AGENTIC_PORT`, which the launcher auto-resolves to the proxy/router port `BENCHMARK_PORT` (set by `connector_start_proxy`: `ROUTER_PORT` for `vllm_router`, `PROXY_PORT` for the toy proxy). Because the vLLM PD router 503s on `GET /v1/models` under MoRIIO service discovery (empty HTTP worker registry) while the shared harness gates readiness/served-model on `/v1/models`, the launcher starts a tiny stdlib shim (`agentic_models_shim.py`) on `BENCHMARK_PORT+1` that answers `/v1/models` (gated on the router's `/health`) and stream-proxies everything else; `AGENTIC_PORT` is then pointed at the shim. Both are byte-for-byte no-ops for the default sweep (guarded by `BENCHMARK_SCRIPT=agentic`).
+**vLLM specifics.** aiperf targets `AGENTIC_PORT`, which the launcher auto-resolves to the proxy/router port `BENCHMARK_PORT` (set by `connector_start_proxy`: `ROUTER_PORT` for `vllm_router`, `PROXY_PORT` for the toy proxy). Because the vLLM PD router 503s on `GET /v1/models` under MoRIIO service discovery (empty HTTP worker registry) while the shared harness gates readiness/served-model on `/v1/models`, the launcher starts a tiny stdlib shim (`agentic_models_shim.py`) on `BENCHMARK_PORT+1` that answers `/v1/models` (gated on the router's `/health`) and stream-proxies everything else; `AGENTIC_PORT` is then pointed at the shim, while aiperf's requests go to the router directly (`AGENTIC_TRAFFIC_PORT=BENCHMARK_PORT`). Both are byte-for-byte no-ops for the default sweep (guarded by `BENCHMARK_SCRIPT=agentic`).
 
 ### Quick start (canonical DeepSeek-V3 1P/1D, MoRI-EP)
 

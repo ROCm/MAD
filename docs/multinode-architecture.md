@@ -74,24 +74,27 @@ launcher applies no recipe `env:` block (SGLang recipes have none); its containe
 ## How an image is built
 
 Each distributed-inference card builds one Dockerfile per framework, from the MAD root
-(`"dockercontext": "."`). The target and, where needed, the model are build arguments in the card's
-`docker_build_arg`:
+(`"dockercontext": "."`). The target, the ROCm release, the named image and its base are build
+arguments in the card's `docker_build_arg`:
 
 | Dockerfile | Card fields | Used by |
 |---|---|---|
-| `docker/vllm.ubuntu.amd.Dockerfile` | `"dockerfile": "../../docker/vllm"`, `TARGET=vllm-di` | The vLLM disaggregated cards and the Kimi-K3 vLLM multinode cards |
-| `docker/sglang.ubuntu.amd.Dockerfile` | `"dockerfile": "../../docker/sglang"`, `TARGET=sglang-di` | The SGLang disaggregated cards |
+| `docker/vllm.ubuntu.amd.Dockerfile` | `"dockerfile": "../../docker/vllm"`, `TARGET=vllm-di`, `ROCM=7.2`, `IMAGE` (`wide-ep`, `kimi-k3` or `glm-5.1`), `BASE_DOCKER` | The vLLM disaggregated cards and the Kimi-K3 vLLM multinode cards |
+| `docker/sglang.ubuntu.amd.Dockerfile` | `"dockerfile": "../../docker/sglang"`, `TARGET=sglang-di`, `ROCM=7.2`, `IMAGE=sglang-di`, `BASE_DOCKER_GFX942`, `BASE_DOCKER_GFX950` | The SGLang disaggregated cards |
 
-What goes in comes from `compat/rocm.yaml` (the release's defaults per framework), then the
-model's `image:` block in `models.yaml` (Kimi-K3 and GLM-5.1 cards set `MODEL`; GLM-5.1 also sets
-`BASE_IMAGE`), then any per-component build argument. The GPU is the build argument
+What goes in comes from `compat/rocm.yaml` (the release's defaults per framework, then the named
+image the model's recipe in `models.yaml` names: `image: wide-ep`, `kimi-k3` or `glm-5.1`, which
+has its own base; `rocm.py check` holds each card's `IMAGE` and base to it), then any per-component
+build argument. The GPU is the build argument
 `MAD_SYSTEM_GPU_ARCHITECTURE` (required). Build through madengine or by hand, from the MAD root:
 
 ```bash
 madengine build --tags <card> --additional-context '{"docker_build_arg": {"MAD_SYSTEM_GPU_ARCHITECTURE": "gfx942"}}'
 
 docker build -f docker/vllm.ubuntu.amd.Dockerfile -t <tag> \
-  --build-arg TARGET=vllm-di --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
+  --build-arg TARGET=vllm-di --build-arg ROCM=7.2 --build-arg IMAGE=wide-ep \
+  --build-arg BASE_DOCKER=<release 7.2's vLLM base, from compat/rocm.yaml> \
+  --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
 ```
 
 The image keeps the values it was built with, and whether that combination was verified, in
