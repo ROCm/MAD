@@ -321,8 +321,12 @@ def oob_steps(row, sku, ref=None, repo=DEFAULT_REPO):
                     f"Its results file is {row['run']['multiple_results']}.",
         })
         return steps
+    ready = {  # what shows that the server can take requests, as the card's own runner waits for it
+        "vllm": "the log shows `Application startup complete.`",
+        "sglang": "`curl -s http://localhost:8000/health` answers",
+    }.get(row["registry"], "`curl -s http://localhost:8000/v1/models` answers")
     server_note = ("Run this inside the container, in the shell the previous step opened. It stays in the "
-                   "foreground: start the benchmark once the log shows `Application startup complete.`")
+                   f"foreground: start the benchmark once {ready}")
     if data["omitted"]:
         server_note += (f" The card's config has {data['omitted']} more server "
                         f"setup{'s' if data['omitted'] > 1 else ''}, not shown here.")

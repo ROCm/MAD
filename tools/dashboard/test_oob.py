@@ -251,8 +251,17 @@ class TestServingMode:
         (mad_tree / "scripts" / "atom_vllm" / "run_vllm.py").write_text("print('old')\n")
         assert not oob.serving_mode(row, str(mad_tree))
 
+    def test_a_sglang_card_runs_its_own_runner(self, mad_tree):
+        (mad_tree / "scripts" / "sglang").mkdir()
+        (mad_tree / "scripts" / "sglang" / "run_sglang.py").write_text("# --recipe\n")
+        row = make_row(name="sglang/pyt_sglang_x", registry="sglang")
+        row["run"]["scripts"] = "scripts/sglang/run.sh"
+        assert oob.serving_mode(row, str(mad_tree))
+        row["run"]["scripts"] = "scripts/sglang/run_kimi_k3.sh"  # a card with its own script has no recipe mode
+        assert not oob.serving_mode(row, str(mad_tree))
+
     def test_other_registries_have_no_serving_mode(self, mad_tree):
-        assert not oob.serving_mode(make_row(registry="sglang"), str(mad_tree))
+        assert not oob.serving_mode(make_row(registry="sglang_disagg"), str(mad_tree))
 
     def test_a_tree_without_recipe_mode_has_none(self, tmp_path):
         assert not oob.serving_mode(make_row(), str(tmp_path))

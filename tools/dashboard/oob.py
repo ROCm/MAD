@@ -26,6 +26,7 @@ RECIPE_RUNNERS = {
     "vllm": (os.path.join("scripts", "vllm"), "run_vllm.py"),
     "atom_vllm": (os.path.join("scripts", "atom_vllm"), "run_vllm.py"),
     "atom": (os.path.join("scripts", "atom"), "run_atom.py"),
+    "sglang": (os.path.join("scripts", "sglang"), "run_sglang.py"),
 }
 # madengine's console script, run through the interpreter that is running the dashboard.
 MADENGINE_ENTRY = "from madengine.cli.app import cli_main; cli_main()"
@@ -86,7 +87,7 @@ def _has_recipe_mode(repo_root, registry="vllm"):
 
 
 def serving_mode(row, repo_root):
-    """Cards whose server and benchmark commands recipe mode can write (vLLM, ATOM-vLLM, ATOM)."""
+    """Cards whose server and benchmark commands recipe mode can write (vLLM, ATOM-vLLM, ATOM, SGLang)."""
     card = parse_card_args(row["run"]["args"])
     registry = row["registry"]
     return (
