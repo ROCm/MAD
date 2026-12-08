@@ -212,8 +212,9 @@ class GitTrackingTest(unittest.TestCase):
         return git("check-ignore", "-q", rel).returncode == 0
 
     def test_capture_specs_and_env_profiles_are_tracked(self) -> None:
-        for rel in ("examples/training/dit_fp8_train_nan/capture.spec",
+        for rel in ("examples/training/qwen3_moe_gradient_nan_nohint/capture.spec",
                     "scripts/env/profiles/local-docker.env", "scripts/env/lib.sh"):
+            self.assertTrue((ND / rel).is_file(), f"{rel}: not shipped (ignored() is False for a missing path)")
             self.assertFalse(self.ignored(f"tools/numeric-doctor/{rel}"), rel)
 
     def test_no_package_file_is_ignored_by_a_rule_outside_the_package(self) -> None:
@@ -232,7 +233,8 @@ class GitTrackingTest(unittest.TestCase):
 
 class PreflightTest(unittest.TestCase):
     def test_an_example_is_scanned_alone_not_the_whole_mad_repo(self) -> None:
-        run = ND / "examples" / "training" / "dit_fp8_train_nan" / "run.sh"
+        run = ND / "examples" / "training" / "qwen3_moe_gradient_nan_nohint" / "run.sh"
+        self.assertTrue(run.is_file(), f"{run}: the preflight would scan a path that does not exist")
         out = subprocess.run([sys.executable, str(ND / "scripts" / "capture_preflight.py"), str(run)],
                              cwd=ND, capture_output=True, text=True, env={**os.environ, "ND_ENV": ""}).stdout
         self.assertIn(f"root={ND} ", out)
