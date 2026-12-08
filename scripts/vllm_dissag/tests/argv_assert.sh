@@ -56,6 +56,7 @@ _hasnot(){ grep -qF -- "$2" <<<"$1" && { printf "  FAIL  %s (unexpected: %s)\n" 
 _count() { local n; n="$(grep -cF -- "$2" <<<"$1")"; [[ "$n" == "$3" ]] && { printf "  PASS  %s (=%s)\n" "$4" "$n"; pass=$((pass+1)); } || { printf "  FAIL  %s (got %s want %s)\n" "$4" "$n" "$3"; fail=$((fail+1)); }; }
 # assert a flag line ($2) is immediately followed by an exact value line ($3) in argv $1
 _hasadj() { grep -A1 -xF -- "$2" <<<"$1" | grep -qxF -- "$3" && { printf "  PASS  %s\n" "$4"; pass=$((pass+1)); } || { printf "  FAIL  %s (want %s -> %s)\n" "$4" "$2" "$3"; fail=$((fail+1)); }; }
+_eq() { [[ "$1" == "$2" ]] && { printf "  PASS  %s\n" "$3"; pass=$((pass+1)); } || { printf "  FAIL  %s (got '%s' want '%s')\n" "$3" "$1" "$2"; fail=$((fail+1)); }; }
 
 echo "=== moriio + TP (Llama-70B) ==="
 A="$(_argv moriio 0 '' amd-Llama-3.3-70B-Instruct-FP8-KV /m/Llama)"
@@ -354,6 +355,195 @@ PY
 _has "$_OPTIN" "[GLM-5.1-FP8]" "models.yaml: GLM-5.1-FP8 is the ONLY warmup opt-in"
 _has "$(cat "$SLURM")" '${SHAPE_WARMUP:+-e SHAPE_WARMUP=' "slurm forwards SHAPE_WARMUP override"
 _has "$(cat "$SLURM")" '${USE_INDUCTOR_GRAPH_PARTITION:+-e USE_INDUCTOR_GRAPH_PARTITION=' "slurm forwards IGP override"
+
+# MoRIIO READ mode must stay opt-in: the kv-transfer-config is built for every moriio model,
+# so the default JSON has to be unchanged. The GLM-5.3-Flash and Kimi-K3.1 gfx942 cards opt in via their models.yaml env:.
+echo ""
+echo "=== MoRIIO read_mode is opt-in, not default-on ==="
+C="$(cat "$DIR/connectors/moriio.sh")"
+_has "$C" '${MORIIO_READ_MODE:-0}' "moriio.sh: read_mode gate defaults OFF"
+_kv() { env "$@" bash -c 'source "$1"; KV_PORT=1 MASTER_ADDR=h PROXY_PORT=1 PROXY_PING_PORT=1 SERVE_PORT=1 LOCAL_PING_PORT=1 HANDSHAKE_PORT=1 NOTIFY_PORT=1 _moriio_build_kv_transfer_config kv_producer' _ "$DIR/connectors/moriio.sh"; }
+_has "$(_kv)" '"read_mode":false' "moriio.sh: default kv-transfer-config has read_mode false"
+_has "$(_kv MORIIO_READ_MODE=1)" '"read_mode":true' "moriio.sh: MORIIO_READ_MODE=1 sets read_mode true"
+_OPTIN_RM="$(python3 - "$DIR/models.yaml" <<'PY'
+import sys, yaml
+y = yaml.safe_load(open(sys.argv[1])) or {}
+optin = [m for m, c in y.items()
+         if isinstance(c, dict) and (c.get("env") or {}).get("MORIIO_READ_MODE") == "1"]
+print("[" + ",".join(sorted(optin)) + "]")
+PY
+)"
+_has "$_OPTIN_RM" "[GLM-5.3-Flash-FP8-gfx942,GLM-5.3-Flash-MXFP4-gfx942,Kimi-K3.1-Pro-gfx942,Kimi-K3.1-Pro-gfx942-dspark]" "models.yaml: the GLM-5.3-Flash and Kimi-K3.1 gfx942 cards are the ONLY read_mode opt-ins"
+_has "$(cat "$SLURM")" '${MORIIO_READ_MODE:+-e MORIIO_READ_MODE=' "slurm forwards MORIIO_READ_MODE override"
+_has "$C" '--decode-policy "${ROUTER_DECODE_POLICY:-round_robin}"' "moriio.sh: router decode policy defaults to round_robin"
+_OPTIN_RP="$(python3 - "$DIR/models.yaml" <<'PY'
+import sys, yaml
+y = yaml.safe_load(open(sys.argv[1])) or {}
+print("[" + ",".join(sorted(m for m, c in y.items()
+      if isinstance(c, dict) and (c.get("env") or {}).get("ROUTER_PREFILL_POLICY"))) + "]")
+PY
+)"
+_has "$_OPTIN_RP" "[GLM-5.3-Flash-FP8-gfx942,GLM-5.3-Flash-MXFP4-gfx942,Kimi-K3.1-Pro-gfx942,Kimi-K3.1-Pro-gfx942-dspark]" "models.yaml: the GLM-5.3-Flash and Kimi-K3.1 gfx942 cards are the ONLY router-policy opt-ins"
+
+# GLM-5.3-Flash runs MTP on BOTH legs (the transferred KV cache groups must match) with a
+# FULL_AND_PIECEWISE decode graph; the speculative-config JSON must survive as ONE argv element.
+echo ""
+echo "=== GLM-5.3-Flash (gfx942): MTP on both legs, FAP decode, router policy opt-in ==="
+_argv_role() { # role(0=prefill,1=decode) -> one argv element per line
+  env -i PATH="$PATH" HOME="$HOME" NIXL_COOKBOOK_PATH="$DIR" DRY_RUN=1 NODE_RANK="$1" xP=1 yD=1 \
+    CONNECTOR=moriio WIDE_EP=1 EP_BACKEND=mori MODEL_NAME=GLM-5.3-Flash-FP8-gfx942 MODEL_PATH=/m/GLM53 \
+    MASTER_ADDR=10.0.0.1 IPADDRS=10.0.0.1,10.0.0.2 GPUS_PER_NODE=8 SLURM_JOB_ID=ASSERT \
+    PROXY_TYPE=vllm_router ROUTER_PORT=30000 bash "$DIR/vllm_disagg.sh" 2>/dev/null \
+    | awk '/^===DRYRUN/{f=1;next} /^===END===/{f=0} f' | tr ' ' '\n'
+}
+_MTP='{"method":"mtp","num_speculative_tokens":1}'
+GP="$(_argv_role 0)"; GD="$(_argv_role 1)"
+_has "$(grep -A1 -x -- '--speculative-config' <<<"$GP")" "$_MTP" "GLM-5.3 prefill: --speculative-config MTP as one argv element"
+_has "$(grep -A1 -x -- '--speculative-config' <<<"$GD")" "$_MTP" "GLM-5.3 decode: --speculative-config MTP as one argv element"
+_has "$GD" '"cudagraph_mode":"FULL_AND_PIECEWISE"' "GLM-5.3 decode: FULL_AND_PIECEWISE"
+_has "$GP" '--enforce-eager' "GLM-5.3 prefill: eager"
+_has "$(cat "$SLURM")" '${ROUTER_PREFILL_POLICY:+-e ROUTER_PREFILL_POLICY=' "slurm forwards ROUTER_PREFILL_POLICY override"
+# Per-leg env overrides are forwarded even when set empty (${VAR+...}), so an empty submit-time value beats models.yaml.
+_has "$(cat "$SLURM")" '${PREFILL_EXTRA_ENV+-e PREFILL_EXTRA_ENV=' "slurm forwards PREFILL_EXTRA_ENV override (set-but-empty too)"
+_has "$(cat "$SLURM")" '${DECODE_EXTRA_ENV+-e DECODE_EXTRA_ENV=' "slurm forwards DECODE_EXTRA_ENV override (set-but-empty too)"
+# Long-context runner exports the same CSV as the sweep, with the parser's [RUNNING] header.
+_has "$(cat "$DIR/benchmark_long_context.sh")" 'parse_to_csv.py' "long-context runner writes perf.csv via parse_to_csv.py"
+_has "$(cat "$DIR/benchmark_long_context.sh")" '[RUNNING] prompts ${n_prompts} isl ${isl} osl ${osl} con ${con}' "long-context [RUNNING] header matches the parser format"
+# A cell that fails before its result block must not take the next cell's throughput.
+_PCSV_DIR="$(mktemp -d)"
+printf '%s\n' 'Running the benchserving script for iter: 1' \
+  '[RUNNING] prompts 2 isl 262144 osl 1024 con 1 (warmups=1, timeout 1800s)' 'request failed' \
+  '[RUNNING] prompts 16 isl 262144 osl 1024 con 8 (warmups=1, timeout 1800s)' \
+  '============ Serving Benchmark Result ============' 'Total token throughput (tok/s):          5000.00' \
+  > "$_PCSV_DIR/log"
+python3 "$DIR/parse_to_csv.py" "$_PCSV_DIR/log" -o "$_PCSV_DIR/out.csv" >/dev/null 2>&1
+_PCSV="$(cat "$_PCSV_DIR/out.csv" 2>/dev/null)"
+_has "$_PCSV" "8,262144,1024,5000.00" "parse_to_csv: the result is filed under its own cell (con 8)"
+_hasnot "$_PCSV" "1,262144,1024,5000" "parse_to_csv: a failed cell's header does not claim the next result"
+_has "$_PCSV" "1,262144,1024,0.00" "parse_to_csv: the failed cell stays visible, with no throughput"
+rm -rf "$_PCSV_DIR"
+_has "$(cat "$SLURM")" '${ROUTER_DECODE_POLICY:+-e ROUTER_DECODE_POLICY=' "slurm forwards ROUTER_DECODE_POLICY override"
+
+# Kimi-K3.1 runs moriio + TP8 with DCP8 on BOTH legs (DCP must match across legs) and, on the
+# DSpark card, the same draft on both legs; JSON flags must survive as ONE argv element.
+echo ""
+echo "=== Kimi-K3.1-Pro (gfx942): TP8 + DCP8 both legs, DSpark draft both legs ==="
+_argv_k31() { # model role(0=prefill,1=decode) -> one argv element per line
+  env -i PATH="$PATH" HOME="$HOME" NIXL_COOKBOOK_PATH="$DIR" DRY_RUN=1 NODE_RANK="$2" xP=1 yD=1 \
+    CONNECTOR=moriio WIDE_EP=0 MODEL_NAME="$1" MODEL_PATH=/m/Kimi-K3.1-Pro \
+    MASTER_ADDR=10.0.0.1 IPADDRS=10.0.0.1,10.0.0.2 GPUS_PER_NODE=8 SLURM_JOB_ID=ASSERT \
+    PROXY_TYPE=vllm_router ROUTER_PORT=30000 bash "$DIR/vllm_disagg.sh" 2>/dev/null \
+    | awk '/^===DRYRUN/{f=1;next} /^===END===/{f=0} f' | tr ' ' '\n'
+}
+_DSPARK='{"method":"dspark","model":"/m/Kimi-K3.1-Pro-DSpark-preview","num_speculative_tokens":7,"draft_sample_method":"probabilistic","rejection_sample_method":"block","kv_cache_dtype":"auto"}'
+for _m in Kimi-K3.1-Pro-gfx942 Kimi-K3.1-Pro-gfx942-dspark; do
+  for _r in 0 1; do
+    _l=prefill; [[ $_r == 1 ]] && _l=decode
+    K="$(_argv_k31 "$_m" "$_r")"
+    _eq "$(grep -A1 -x -- '--tensor-parallel-size' <<<"$K" | tail -1)" 8 "$_m $_l: TP8"
+    _eq "$(grep -A1 -x -- '--decode-context-parallel-size' <<<"$K" | tail -1)" 8 "$_m $_l: DCP8"
+    _count "$K" "--tensor-parallel-size" 1 "$_m $_l: exactly one --tensor-parallel-size"
+    _count "$K" "--compilation-config" 1 "$_m $_l: exactly one --compilation-config"
+    _has "$(grep -A1 -x -- '--quantization-config' <<<"$K")" '{"moe":{"weight":"int4_per_group_32"}}' "$_m $_l: --quantization-config as one argv element"
+    _has "$K" '"read_mode":true' "$_m $_l: MoRIIO read_mode"
+    if [[ $_m == *-dspark ]]; then
+      _has "$(grep -A1 -x -- '--speculative-config' <<<"$K")" "$_DSPARK" "$_m $_l: DSpark draft at \${MODEL_PATH}-DSpark-preview"
+    else
+      _hasnot "$K" '--speculative-config' "$_m $_l: no speculative decoding"
+    fi
+  done
+done
+
+# The slurm probes <root>/$MODEL_WEIGHTS_NAME (default MODEL_NAME). Run its real probe block
+# with srun stubbed to "find" only the directory FOUND on every node.
+echo ""
+echo "=== MODEL_PATH probe (cluster.sh): MODEL_WEIGHTS_NAME (default MODEL_NAME) ==="
+# The launcher resolves the weights with cluster_resolve_model_path (scripts/common/cluster.sh):
+# its default candidates and the two functions, taken from cluster.sh, with srun standing in for
+# the nodes (every node has FOUND, and nothing else).
+_CLUSTER_SH="$DIR/../common/cluster.sh"
+_PROBE_SH="$(mktemp)"; trap 'rm -f "$_PROBE_SH"' EXIT
+cat > "$_PROBE_SH" <<'SH'
+srun() { local i; for i in $(seq "${SLURM_NNODES:-1}"); do
+  if [[ "$*" == *"_p='${FOUND}'"* ]]; then echo "n$i: + Found ${FOUND} fp=cfg real=${FOUND}"
+  else echo "n$i: - not staged"; fi; done; }
+dispatch_gather() { shift; srun "$@"; }   # the dispatcher's gather, where there is one
+SH
+grep -E '^export (NVME_ROOT|SHARED_MOUNT|MODEL_DIR_CANDIDATES|MODEL_WEIGHTS_NAME|REQUIRE_LOCAL_WEIGHTS)=' "$_CLUSTER_SH" >> "$_PROBE_SH"
+sed -n '/^cluster_check_model_path()/,/^}/p; /^cluster_resolve_model_path()/,/^}/p' "$_CLUSTER_SH" >> "$_PROBE_SH"
+echo 'cluster_resolve_model_path >/dev/null 2>&1 && echo "RESOLVED=$MODEL_PATH" || echo "RESOLVED="' >> "$_PROBE_SH"
+_probe() { # found_dir model_name [weights_name] -> resolved MODEL_PATH ("" if fatal)
+  env -i PATH="$PATH" SLURM_NNODES=2 FOUND="$1" MODEL_NAME="$2" ${3:+MODEL_WEIGHTS_NAME="$3"} \
+    bash "$_PROBE_SH" 2>/dev/null | sed -n 's/^RESOLVED=//p'
+}
+_NV=/mnt/m2m_nobackup/models_blog; _SH=/shared_inference/models_blog
+_eq "$(_probe "$_NV/GLM-5.1-FP8" GLM-5.1-FP8)" "$_NV/GLM-5.1-FP8" "probe: unset MODEL_WEIGHTS_NAME resolves MODEL_NAME (NVMe)"
+_eq "$(_probe "$_NV/GLM-5.3-Flash-FP8" GLM-5.3-Flash-FP8-gfx942 GLM-5.3-Flash-FP8)" "$_NV/GLM-5.3-Flash-FP8" "probe: GLM-5.3 gfx942 resolves the GLM-5.3-Flash-FP8 dir on NVMe"
+_eq "$(_probe "$_SH/GLM-5.3-Flash-FP8" GLM-5.3-Flash-FP8-gfx942 GLM-5.3-Flash-FP8)" "$_SH/GLM-5.3-Flash-FP8" "probe: GLM-5.3 gfx942 falls back to the shared-FS dir"
+_eq "$(_probe "$_NV/GLM-5.3-Flash-FP8" GLM-5.3-Flash-FP8-gfx942)" "" "probe: without MODEL_WEIGHTS_NAME the gfx942 key finds no weights"
+_eq "$(_probe "$_NV/Kimi-K3.1-Pro" Kimi-K3.1-Pro-gfx942-dspark Kimi-K3.1-Pro)" "$_NV/Kimi-K3.1-Pro" "probe: Kimi-K3.1 dspark card resolves the Kimi-K3.1-Pro dir on NVMe"
+_eq "$(_probe "$_SH/Kimi-K3.1-Pro" Kimi-K3.1-Pro-gfx942 Kimi-K3.1-Pro)" "$_SH/Kimi-K3.1-Pro" "probe: Kimi-K3.1 card falls back to the shared-FS dir"
+_eq "$(_probe "$_NV/Kimi-K3.1-Pro" Kimi-K3.1-Pro-gfx942)" "" "probe: without MODEL_WEIGHTS_NAME the gfx942 key finds no weights"
+_CARDS_WN="$(python3 - "$DIR/models.json" <<'PY'
+import json, sys
+print(sorted({(c["env_vars"]["MODEL_NAME"], c["env_vars"]["MODEL_WEIGHTS_NAME"])
+              for c in json.load(open(sys.argv[1])) if "MODEL_WEIGHTS_NAME" in c.get("env_vars", {})}))
+PY
+)"
+_eq "$_CARDS_WN" "[('GLM-5.3-Flash-FP8-gfx942', 'GLM-5.3-Flash-FP8'), ('GLM-5.3-Flash-MXFP4-gfx942', 'GLM-5.3-Flash-MXFP4'), ('Kimi-K3-MXFP4-MI355X', 'Kimi-K3-MXFP4'), ('Kimi-K3.1-Pro-gfx942', 'Kimi-K3.1-Pro'), ('Kimi-K3.1-Pro-gfx942-dspark', 'Kimi-K3.1-Pro')]" "models.json: only the arch-suffixed recipes over a shared checkpoint (GLM-5.3, Kimi-K3-MXFP4-MI355X, Kimi-K3.1) set MODEL_WEIGHTS_NAME"
+_CARDS_MISS="$(python3 - "$DIR/models.json" <<'PY'
+import json, sys
+print(len([c for c in json.load(open(sys.argv[1]))
+           if c["env_vars"]["MODEL_NAME"] in ("GLM-5.3-Flash-FP8-gfx942", "GLM-5.3-Flash-MXFP4-gfx942")
+           and "MODEL_WEIGHTS_NAME" not in c["env_vars"]]))
+PY
+)"
+_eq "$_CARDS_MISS" "0" "models.json: every GLM-5.3 gfx942 card sets MODEL_WEIGHTS_NAME"
+_CARDS_MISS="$(python3 - "$DIR/models.json" <<'PY'
+import json, sys
+print(len([c for c in json.load(open(sys.argv[1]))
+           if c["env_vars"]["MODEL_NAME"].startswith("Kimi-K3.1-Pro-gfx942") and "MODEL_WEIGHTS_NAME" not in c["env_vars"]]))
+PY
+)"
+_eq "$_CARDS_MISS" "0" "models.json: every Kimi-K3.1 card sets MODEL_WEIGHTS_NAME"
+
+# GLM-5.3-Flash-MXFP4: same argv as the FP8 card; the MXFP4 switches come from models.yaml env:, and
+# VLLM_ROCM_MXFP4_MOE_FP8BLOCK reaches the prefill leg only (PREFILL_EXTRA_ENV, exported per leg).
+echo ""
+echo "=== GLM-5.3-Flash-MXFP4 (gfx942): per-leg env, argv identical to the FP8 card ==="
+_out_role() { # model role(0=prefill,1=decode) -> full dry-run output
+  env -i PATH="$PATH" HOME="$HOME" NIXL_COOKBOOK_PATH="$DIR" DRY_RUN=1 NODE_RANK="$2" xP=1 yD=1 \
+    CONNECTOR=moriio WIDE_EP=1 EP_BACKEND=mori MODEL_NAME="$1" MODEL_PATH=/m/GLM53 \
+    MASTER_ADDR=10.0.0.1 IPADDRS=10.0.0.1,10.0.0.2 GPUS_PER_NODE=8 SLURM_JOB_ID=ASSERT \
+    PROXY_TYPE=vllm_router ROUTER_PORT=30000 bash "$DIR/vllm_disagg.sh" 2>/dev/null
+}
+_argv_of() { awk '/^===DRYRUN/{f=1;next} /^===END===/{f=0} f' | tr ' ' '\n'; }
+MP="$(_out_role GLM-5.3-Flash-MXFP4-gfx942 0)"; MD="$(_out_role GLM-5.3-Flash-MXFP4-gfx942 1)"
+FP="$(_out_role GLM-5.3-Flash-FP8-gfx942 0)"; FD="$(_out_role GLM-5.3-Flash-FP8-gfx942 1)"
+_has "$MP" "===LEGENV log_prefix=prefill VLLM_ROCM_MXFP4_MOE_FP8BLOCK=1===" "GLM-5.3 MXFP4 prefill: MoE experts as exact FP8 blocks (per-leg env)"
+_hasnot "$MD" "===LEGENV" "GLM-5.3 MXFP4 decode: no per-leg env (4-bit experts)"
+_hasnot "$FP$FD" "===LEGENV" "GLM-5.3 FP8: no per-leg env"
+_eq "$(_argv_of <<<"$MP")" "$(_argv_of <<<"$FP")" "GLM-5.3 MXFP4 prefill argv == FP8 prefill argv"
+_eq "$(_argv_of <<<"$MD")" "$(_argv_of <<<"$FD")" "GLM-5.3 MXFP4 decode argv == FP8 decode argv"
+_has "$C" 'PREFILL_EXTRA_ENV:-' "moriio.sh: per-leg env is opt-in (empty default)"
+# Run the hook itself: a child started inside the launcher function sees only its leg's list (no glob
+# expansion); the caller (router/benchmark on the same node) sees none of it.
+_LEGHOOK="$(awk '/# Per-leg env, opt-in/{f=1} f; /===LEGENV/{exit}' "$DIR/connectors/moriio.sh")"
+_leg() { (cd "$DIR" && env -i PATH="$PATH" PREFILL_EXTRA_ENV='LA=1 LB=*' DECODE_EXTRA_ENV='LC=2' log_prefix="$1" \
+  bash -c "f() { $_LEGHOOK
+  bash -c 'echo \"child LA=\${LA-} LB=\${LB-} LC=\${LC-}\"'
+}; f; echo \"caller LA=\${LA-} LB=\${LB-} LC=\${LC-}\"" | tr '\n' ' '); }
+_eq "$(_leg prefill)" "child LA=1 LB=* LC= caller LA= LB= LC= " "per-leg env: prefill child gets PREFILL_EXTRA_ENV only (no glob), caller gets nothing"
+_eq "$(_leg decode)" "child LA= LB= LC=2 caller LA= LB= LC= " "per-leg env: decode child gets DECODE_EXTRA_ENV only, caller gets nothing"
+_OPTIN_LEG="$(python3 - "$DIR/models.yaml" <<'PY'
+import sys, yaml
+y = yaml.safe_load(open(sys.argv[1])) or {}
+print("[" + ",".join(sorted(m for m, c in y.items() if isinstance(c, dict)
+      and ({"PREFILL_EXTRA_ENV", "DECODE_EXTRA_ENV"} & set(c.get("env") or {})))) + "]")
+PY
+)"
+_has "$_OPTIN_LEG" "[GLM-5.3-Flash-MXFP4-gfx942]" "models.yaml: GLM-5.3-Flash-MXFP4-gfx942 is the ONLY per-leg env opt-in"
+_eq "$(_probe "$_NV/GLM-5.3-Flash-MXFP4" GLM-5.3-Flash-MXFP4-gfx942 GLM-5.3-Flash-MXFP4)" "$_NV/GLM-5.3-Flash-MXFP4" "probe: GLM-5.3 MXFP4 gfx942 resolves the GLM-5.3-Flash-MXFP4 dir"
 
 echo ""
 echo "=== moriio + wideEP (Kimi-K3-MXFP4-MI355X, native MXFP4, 2P/2D TP1xDP16) ==="

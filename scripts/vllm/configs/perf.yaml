@@ -53,6 +53,9 @@
 - model: zai-org/GLM-5-FP8
   env:
     VLLM_ROCM_USE_AITER: 1
+    VLLM_ROCM_USE_AITER_FP8BMM: 1
+    VLLM_ROCM_USE_AITER_TRITON_SPARSE_MLA: 1
+    VLLM_ROCM_USE_AITER_FUSION_SHARED_EXPERTS: 1
   extra_args:
     --kv-cache-dtype: fp8
 
@@ -254,15 +257,16 @@
 
 ## MiMo-V2.6-Pro (AITER + fp8 KV + tool-call/reasoning parsers)
 - model: XiaomiMiMo/MiMo-V2.6-Pro-MOPD XiaomiMiMo/MiMo-V2.6-Pro-RL
+  docker_base: vllm/vllm-openai-rocm:v0.34.0
   extra_args:
     --trust-remote-code: True
     --max-model-len: auto
     --generation-config: vllm
     --gpu-memory-utilization: 0.93
     --kv-cache-dtype: fp8
+    --attention-backend: ROCM_AITER_UNIFIED_ATTN
     --tool-call-parser: mimo
     --enable-auto-tool-choice: True
     --reasoning-parser: mimo
   env:
     VLLM_ROCM_USE_AITER: 1
-    VLLM_ROCM_QUICK_REDUCE_QUANTIZATION: INT4
