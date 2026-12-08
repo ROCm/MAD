@@ -50,7 +50,8 @@
   .row .build-config { font: 12.5px var(--mono); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px; width: 230px; }
   .row .build-config-fields { margin-top: 8px; gap: 8px 14px; }
   .row .build-config-field { display: inline-flex; gap: 6px; align-items: center; }
-  .row .build-config-field label { font: 600 11px var(--sans); letter-spacing: .06em; color: var(--ink-3); }
+  .row .build-config-field label { font: 600 11px var(--sans); letter-spacing: .06em; color: var(--ink-3); flex: none; width: 70px; overflow: hidden; white-space: nowrap; }
+  .row .build-config-field .build-config { flex: none; width: 160px; }
   .crumbs { font-size: 13px; color: var(--ink-3); margin-bottom: 10px; }
   .crumbs a { color: var(--ink-2); }
   .support { margin: 16px 0 0; }
@@ -232,7 +233,7 @@
           {% if field_name not in BUILD_CONFIG_HIDDEN_FIELDS %}
             <div class="build-config-field">
               <label for="build-config-{{ field_name }}">{{ field_name }}</label>
-              <input class="build-config" type="text" id="build-config-{{ field_name }}" data-build-config-field="{{ loop.index0 }}" value="{{ build_configs[1][loop.index0] }}">
+              <input class="build-config" type="text" id="build-config-{{ field_name }}" data-build-config-field="{{ loop.index0 }}" value="{{ build_configs[1][loop.index0] }}" readonly>
             </div>
           {% endif %}
           {% endfor %}

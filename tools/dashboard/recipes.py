@@ -241,7 +241,7 @@ def gather_build_configs(repo_root=None, model_rows=None):
         build_configs: field names, then one build configuration per displayed `verified:` entry;
             empty when compat/rocm.yaml is missing or no entry is displayed, list of list of str
             build_configs[0]: field names found inside the {} of all entries, in first-seen order
-                (rocm, framework, target, tag, scope, base, evidence, model, gfx)
+                (rocm, framework, target, tag, scope, docker, evidence, model, gfx)
             build_configs[1:]: values of one displayed entry each, in the field order of
                 build_configs[0]; "" where the entry does not have the field
     """

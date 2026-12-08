@@ -89,11 +89,11 @@ components:
 # new base (the weekly vLLM bump) builds NOT VERIFIED until a run on it is added.
 verified:
   - {rocm: "10.0", framework: vllm, target: vllm, tag: all, scope: vllm,
-     base: "vllm/vllm-openai-rocm:v0.33.0@sha256:4fcd39b758b660c4e9c345c021e2ea8f0ccdb31e3c32507d676cc3005ae83fba",
+     docker: "vllm/vllm-openai-rocm:v0.33.0@sha256:4fcd39b758b660c4e9c345c021e2ea8f0ccdb31e3c32507d676cc3005ae83fba",
      evidence: "the pyt_vllm cards' image (docker/pyt_vllm, vllm/vllm-openai-rocm:v0.33.0)"}
   - {rocm: "10.0", framework: sglang, target: sglang, tag: all, scope: sglang,
-     base: "lmsysorg/sglang:v0.5.22-rocm10-mi35x@sha256:1438dd8b9000adaefb5828edb1cc5713992815d4296f4ad1a1e98dee4e9c7e5f",
+     docker: "lmsysorg/sglang:v0.5.22-rocm10-mi35x@sha256:1438dd8b9000adaefb5828edb1cc5713992815d4296f4ad1a1e98dee4e9c7e5f",
      evidence: "the pyt_sglang cards' image (docker/pyt_sglang, lmsysorg/sglang:v0.5.22-rocm10-mi35x)"}
   - {rocm: "10.0", framework: sglang, target: sglang, tag: all, scope: sglang, model: Muse-Spark-Open-816B-A42B, gfx: gfx950,
-     base: "lmsysorg/sglang-rocm:muse-spark-open@sha256:72065dfc0b87818ab415f96c0fc08848233d25f22b002ac8f28c33fad6ec82a4",
+     docker: "lmsysorg/sglang-rocm:muse-spark-open@sha256:72065dfc0b87818ab415f96c0fc08848233d25f22b002ac8f28c33fad6ec82a4",
      evidence: "the pyt_sglang_muse-spark card's image (docker/pyt_sglang_muse-spark)"}
