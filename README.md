@@ -244,14 +244,13 @@ directories.
 | `timeout` | ❌ | Model-specific timeout override in seconds |
 | `multiple_results` | ❌ | CSV file for multiple results |
 | `dockercontext` | ❌ | Build context; `"."` (the MAD root) for the framework Dockerfiles |
-| `docker_build_arg` | ❌ | Build arguments, e.g. `{"TARGET": "vllm"}` for the framework Dockerfiles |
+| `docker_build_arg` | ❌ | Build arguments, e.g. `{"IMAGE": "vllm-0.34", "BASE_DOCKER": "..."}` for another vLLM version |
 
 #### Step 3: Docker Setup
 
-A vLLM or SGLang model uses its framework's Dockerfile (`"dockerfile": "../../docker/vllm"` or
-`"../../docker/sglang"`, `"dockercontext": "."`, `"docker_build_arg": {"TARGET": "vllm"}`); what that
-image holds comes from `compat/rocm.yaml`, and a model that needs something else says so in its
-recipe ([docs/images.md](docs/images.md)). Otherwise create `docker/<name>.ubuntu.amd.Dockerfile`
+A single-node vLLM model uses the framework Dockerfile (`"dockerfile": "../../docker/vllm"`,
+`"dockercontext": "."`, and `docker_build_arg` `IMAGE` with its `BASE_DOCKER` for a vLLM version other
+than the default); what that image holds comes from `compat/rocm.yaml` ([docs/images.md](docs/images.md)). Otherwise create `docker/<name>.ubuntu.amd.Dockerfile`
 (reuse an existing Dockerfile of the same stack when you can). The `# CONTEXT` header must be the
 first line:
 
