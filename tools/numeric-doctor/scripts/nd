@@ -200,7 +200,7 @@ case $sub in
     # No node asked for, or the --prefer-node one busy: pin an idle node that already holds the image
     # (lib.sh nd_pick_image_node) -- a missed --prefer-node went fully unpinned and paid a 2-min pull
     # (2026-12-07); ND_IMAGE_NODES=0 turns it off.  One-node jobs only -- a multi-node job takes what Slurm gives.
-    if [ -z "$ND_NODELIST" ] && [ "$nodes" = 1 ] && [ "${ND_IMAGE_NODES:-1}" = 1 ] &&
+    if [ "$SCHED" = slurm ] && [ -z "$ND_NODELIST" ] && [ "$nodes" = 1 ] && [ "${ND_IMAGE_NODES:-1}" = 1 ] &&
        { [ "$RUNTIME" = docker ] || [ "$RUNTIME" = podman ]; } && [ -n "${ND_ART_HOST:-}" ]; then
       if inode=$(nd_pick_image_node); then
         ND_NODELIST=$inode; pinned=$inode; echo "IMAGE_NODE $inode: idle, the image is already there -- pinned (ND_IMAGE_NODES=0: off)"
@@ -435,7 +435,7 @@ case $sub in
           t=$(find "${ND_ART_HOST:-/nonexistent}" -maxdepth 4 \( -name "*.$jid.*" -o -path "*.$jid.*/*" \) \
                 -type f -newermt "@$last" -printf '%T@\n' 2>/dev/null | sort -n | tail -1)
           [ -n "$t" ] && last=${t%.*}
-          idle=$(( $(date +%s) - last ))
+          idle=$(( $(nd_fs_now "$log") - last ))
           [ "$idle" -ge "${ND_IDLE_WARN:-600}" ] &&
             echo "LOG_IDLE=${idle}s: no output for $((idle / 60)) min -- expected for this phase? else a stalled node: nd stop $1, resubmit with --exclude <its node>"
         fi

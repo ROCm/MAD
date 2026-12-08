@@ -151,7 +151,9 @@ def objects(path, work, arches=None, kre=None):
               flush=True)
         if pick is not None:
             files = pick
-    for f in files:
+    for n, f in enumerate(files, 1):
+        if len(files) >= 20 and n % 10 == 0:          # a whole-library scan is silent for minutes otherwise
+            print("SCAN    %d/%d files" % (n, len(files)), file=sys.stderr, flush=True)
         named = set(_ARCH_IN_NAME.findall(os.path.basename(f)))
         if arches and named and not (named & arches):
             continue

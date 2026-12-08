@@ -161,6 +161,11 @@ def sha256(path):
             h.update(b)
     return h.hexdigest()
 
+UNV_WRONG = ("This is a wrong-value capsule: the op returned a finite value that disagrees with its reference, "
+             "and the replay reproduces that value on the recorded operands. The verdict is unconfirmed until "
+             "the reference is checked on operands from the chain (`replay_nan_op.py --chain --chain-iters N "
+             "--chain-repeat-check`).")
+
 
 def propose(rows, terminal=None):
     verdict, why = _propose(rows, terminal)
@@ -353,6 +358,9 @@ def main():
     # A capsule captured for a wrong FINITE value (no NaN anywhere): its summary says so, and every
     # "NaN" sentence below would be false (2026-11-20: a blind run rewrote it by hand).
     wrongcap = any(l.lstrip().startswith('(wrong-value capsule') for l in summ)
+    if wrongcap and sentence in (UNV, UNV_OP):
+        # a wrong-value capsule has a reference check: "no CPU reference" and "NaN first APPEARS" are false for it
+        sentence = UNV_WRONG
     if wrongcap and verdict == 'KERNEL_BUG' and sentence not in (KB_WRONG, KB_RERUN):
         # a GEMM has no math_refs value check: the capture's GEMM check flagged it (2026-12-01: the README
         # credited math_refs.VALUE_CHECKS for a _grouped_mm)

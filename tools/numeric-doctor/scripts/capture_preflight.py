@@ -206,6 +206,52 @@ class Arms:
         return txt
 
 
+def _wrapped(p):
+    """True when the whole of p is one ( ... ) group."""
+    depth = 0
+    for i, c in enumerate(p):
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0 and i < len(p) - 1:
+                return False
+    return depth == 0
+
+
+def split_top(pattern):
+    """The alternatives of a regex: split on the | that is outside every group and class.
+    `(Loss|NaN)` is two; `grad_norm: +([1-9]|nan|inf)` is one (2026-12-08: a split inside the
+    group cut the signal into fragments that matched nothing)."""
+    p = pattern.strip()
+    while p.startswith("(") and _wrapped(p):
+        p = p[1:-1]
+    out, cur, depth, in_cls, i = [], "", 0, False, 0
+    while i < len(p):
+        c = p[i]
+        if c == "\\":
+            cur += p[i:i + 2]
+            i += 2
+            continue
+        if in_cls:
+            in_cls = c != "]"
+        elif c == "[":
+            in_cls = True
+        elif c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+        elif c == "|" and depth == 0:
+            out.append(cur)
+            cur = ""
+            i += 1
+            continue
+        cur += c
+        i += 1
+    out.append(cur)
+    return out
+
+
 def signal_alternatives(run_script, given, sources=()):
     """The run script's signal candidates: [(alternative, is_regex, arms label, kind)], kind
     'grep' (a literal / regex alternative of a grep) or 'field' (a verdict field of a result line,
@@ -259,8 +305,8 @@ def signal_alternatives(run_script, given, sources=()):
     rank = lambda x: 0 if arms.default is None or not arms.names or x[3] & arms.default else 1   # noqa: E731
     alts = []
     for p, regex, lab, on in sorted(pats, key=rank):
-        for a in (p.split("|") if regex else [p]):
-            a = a.strip("()^$ ") if regex else a
+        for a in (split_top(p) if regex else [p]):
+            a = a.strip(" ^$") if regex else a
             if len(a) >= 6 and a not in [x[0] for x in alts]:
                 alts.append((a, regex, lab, "grep"))
     for a, regex, lab, on in sorted(fields, key=rank):
@@ -587,7 +633,7 @@ def main():
         clean = matches_clean(alt)
         if clean:
             print("SIGNAL   %-34s MATCHES CLEAN OUTPUT ('%s') -- not a NaN signal; use the line printed on the NaN path%s"
-                  % ("'%s'" % alt[:32], clean, tag))
+                  % ("'%s'" % alt[:96], clean, tag))
             continue
         # a pattern with regex syntax (grep -o 'step: *[0-9]*', grep -E) is searched as one;
         # read literally it can never match the source
@@ -614,7 +660,7 @@ def main():
             verdict = ("? not in the source as a regex -- a pattern over formatted output cannot be "
                        "checked statically: confirm it on one model log" if rx else
                        "NOT RAISED ANYWHERE -- the run script cannot see this NaN")
-        print("SIGNAL   %-34s %s%s%s" % ("'%s'" % alt[:32], verdict,
+        print("SIGNAL   %-34s %s%s%s" % ("'%s'" % alt[:96], verdict,
                                          (": " + short(where, root=root)) if where else "", tag))
     if alts and all(k == "field" for *_, k in alts) and msgs:
         # 2026-11-24: the run script only reads a RESULT verdict,

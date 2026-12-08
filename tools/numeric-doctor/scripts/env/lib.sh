@@ -247,6 +247,14 @@ nd_image_stale() {
 # the sibling investigations' (<ART>/../*/jobs/image_nodes: which node holds an image is a cluster
 # fact; a pruned image is just pulled again; with IMAGE_ID set, only lines with that build's ID) -- not excluded, and not claimed by another submit in the
 # last 120 s: two jobs submitted together must not queue for the same node.
+# The time on the filesystem a log lives on. A host clock that runs ahead of an NFS server makes every quiet job
+# look stalled (2026-12-08: false LOG_IDLE warnings); a file written here carries the server's clock.
+nd_fs_now() {
+  local p t
+  p="$(dirname "$1")/.nd_clock.$$"
+  if touch "$p" 2>/dev/null && t=$(stat -c %Y "$p" 2>/dev/null); then rm -f "$p"; echo "$t"; else echo "$(date +%s)"; fi
+}
+
 nd_pick_image_node() {
   local f c now h img iid t st mine=
   f=$(nd_image_nodes_file); c=$f.claims; now=$(date +%s)

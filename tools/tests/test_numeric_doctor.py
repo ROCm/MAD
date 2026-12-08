@@ -962,5 +962,120 @@ class UpstreamParityTest(unittest.TestCase):
             self.assertIn("RESULT_COMPARE=SAME", mine[1])
 
 
+class DefectFixTest(unittest.TestCase):
+    """Defects the 2026-12-08 validation runs reported (the outcome report, items 1-8). Each test failed
+    before its fix. Two are source checks, not behaviour checks: their messages need a GPU run to print."""
+
+    def test_split_top_keeps_a_group_whole(self) -> None:
+        pf = load_script("capture_preflight")
+        for pattern, want in (
+            ("(Loss|NaN)", ["Loss", "NaN"]),
+            ("Loss is not finite|grad_norm: +([1-9][0-9]{2,}|nan|inf)",
+             ["Loss is not finite", "grad_norm: +([1-9][0-9]{2,}|nan|inf)"]),
+        ):
+            with self.subTest(pattern=pattern):
+                self.assertEqual(pf.split_top(pattern), want)
+
+    def test_a_grep_alternative_with_a_group_stays_one_candidate(self) -> None:
+        pf = load_script("capture_preflight")
+        with tempfile.TemporaryDirectory() as d:
+            run = Path(d, "run.sh")
+            run.write_text("python3 train.py | tee log.txt\n"
+                           "grep -E 'Loss is not finite|grad_norm: +([1-9][0-9]{2,}|nan|inf)' log.txt\n")
+            alts, _ = pf.signal_alternatives(str(run), None, ())
+        texts = [a[0] for a in alts]
+        self.assertIn("grad_norm: +([1-9][0-9]{2,}|nan|inf)", texts)
+        self.assertNotIn("grad_norm: +([1-9][0-9]{2,}", texts)
+
+    def test_a_given_signal_is_printed_whole(self) -> None:
+        sig = "Loss is not finite|grad_norm: +([1-9][0-9]{2,}|nan|inf)"
+        r = subprocess.run([sys.executable, str(ND / "scripts" / "capture_preflight.py"),
+                            str(MANUAL_EXAMPLE / "run.sh"), "--signal", sig],
+                           capture_output=True, text=True, timeout=120)
+        self.assertIn(sig, r.stdout)
+
+    def test_a_single_op_proposal_is_not_copied_into_the_verdict(self) -> None:
+        rc = load_script("result_card")
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "ledger.md").write_text(
+                "2026-12-08 01:00:00  capture_to_repro  CAPTURE_TO_REPRO_RESULT=REPRODUCED G1 proposed=KERNEL_BUG_UNVERIFIED\n")
+            bug = rc.facts(d)["bug"]
+        self.assertIsNone(bug["verdict"])
+        self.assertEqual(bug["proposed_verdict"], "KERNEL_BUG_UNVERIFIED")
+
+    def test_the_wrong_value_readme_sentence_claims_no_missing_reference(self) -> None:
+        mr = load_script("make_repro_readme")
+        self.assertNotIn("no CPU reference", mr.UNV_WRONG)
+        self.assertNotIn("first APPEARS", mr.UNV_WRONG)
+        self.assertNotIn("NaN", mr.UNV_WRONG)
+
+    def test_the_not_reproduced_advice_does_not_fix_an_order(self) -> None:
+        src = (ND / "scripts" / "replay_nan_op.py").read_text()
+        self.assertNotIn("Try --contend-auto FIRST", src)
+        self.assertIn("One launch proves little", src)
+
+    def test_the_timing_output_of_each_arm_is_printed_whole(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            cap = Path(d, "cap.pt")
+            cap.write_bytes(b"")
+            env = {**os.environ, "PERF_CMD": "for i in 1 2 3 4 5 6; do echo TIMING_$i; done"}
+            r = subprocess.run(["bash", str(ND / "scripts" / "env_workaround_validate.sh"), str(cap),
+                                "TENSILE_FIXED_WGMXCC=1"], cwd=ND, env=env, capture_output=True,
+                               text=True, timeout=300)
+        for i in range(1, 7):
+            self.assertIn(f"TIMING_{i}", r.stdout)
+
+    def test_a_long_scan_reports_progress(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            for i in range(45):
+                Path(d, f"f{i}.txt").write_text("x")
+            r = subprocess.run([sys.executable, str(ND / "scripts" / "gpu_objects.py"), d],
+                               capture_output=True, text=True, timeout=120)
+        self.assertIn("SCAN", r.stderr)
+
+    def test_a_local_site_has_no_image_node_search(self) -> None:
+        # one host: nothing to pin to, so the slurm-only "no idle node known to hold the image" line is wrong here
+        src = (ND / "scripts" / "nd").read_text()
+        self.assertIn('[ "$SCHED" = slurm ] && [ -z "$ND_NODELIST" ]', src)
+
+
+class ClockSkewTest(unittest.TestCase):
+    """nd wait flags a quiet job by the gap between the log's mtime and the clock. The clock must come from the
+    same filesystem as the log: a host clock that runs ahead of the file server makes every quiet job look stalled."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        art, venv = self.tmp / "art", self.tmp / "venv"
+        (venv / "bin").mkdir(parents=True)
+        (venv / "bin" / "activate").write_text("")
+        subprocess.run(["bash", str(ND / "scripts" / "nd"), "profile", "local-venv", "--art", str(art)],
+                       capture_output=True, text=True, check=True)
+        with open(art / "env.sh", "a") as f:
+            f.write(f"VENV={venv}\n")
+        self.env = {**os.environ, "ND_ENV": f"{art}/env.sh", "ND_WAIT_POLL": "1", "ND_CALL_BUDGET": "0",
+                    "NGPUS": ""}
+
+    def test_a_quiet_job_is_not_flagged_when_the_host_clock_runs_ahead(self) -> None:
+        bindir = self.tmp / "bin"
+        bindir.mkdir()
+        shim = bindir / "date"
+        shim.write_text('#!/bin/bash\nif [ "$1" = "+%s" ]; then echo $(( $(/bin/date +%s) + 700 )); '
+                        'else exec /bin/date "$@"; fi\n')
+        shim.chmod(0o755)
+        nd = str(ND / "scripts" / "nd")
+        exe = str(ND / "scripts" / "jobs" / "exec.sh")
+        subprocess.run(["bash", nd, "submit", "--name", "quiet", "--gpus", "0", "--", exe, "--gpus", "0",
+                        "--", "sleep 60"], env=self.env, capture_output=True, text=True, timeout=90)
+        try:
+            wait_env = {**self.env, "PATH": f"{bindir}:{os.environ['PATH']}", "ND_IDLE_WARN": "5"}
+            r = subprocess.run(["bash", nd, "wait", "quiet", "--max", "2"], env=wait_env,
+                               capture_output=True, text=True, timeout=90)
+            self.assertNotIn("LOG_IDLE", r.stdout + r.stderr)
+        finally:
+            subprocess.run(["bash", nd, "stop", "quiet"], env=self.env, capture_output=True, text=True, timeout=90)
+
+
 if __name__ == "__main__":
     unittest.main()

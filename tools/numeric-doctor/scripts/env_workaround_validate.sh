@@ -51,6 +51,6 @@ for arm in STOCK=1 $ARMS; do
   else echo "!! ARM $arm: the replay printed no result line (rc=$rc) -- its last lines:"; tail -8 <<<"$out"; fi
   [ "$arm" = STOCK=1 ] && grep -q 'NOT_REPRODUCED' <<<"$sel" &&
     echo "!! STOCK did not reproduce: export the environment the bug needs before this script; the arms prove nothing"
-  [ -n "${PERF_CMD:-}" ] && env $arm bash -c "$PERF_CMD" 2>&1 | tail -3
+  [ -n "${PERF_CMD:-}" ] && env $arm bash -c "$PERF_CMD" 2>&1 | tail -n 50
 done
 echo ENV_VALIDATE_DONE

@@ -5494,12 +5494,13 @@ def main():
             # genuinely intermittent at a given concurrency; it does nothing at
             # all for one that is gated on concurrency, because a serial loop in
             # one process is N sequential launches with the trigger absent every
-            # time.  So point at --contend first, and say what the capture saw.
+            # time.  So name both levers, and say what the capture saw.
             print("     This run was SOLO%s."
                   % ("" if not _np else ", but the capture saw %s process(es) on the"
                                         " device" % _np))
-            print("     Try --contend-auto FIRST -- for a contention-gated fault,")
-            print("     --iters cannot substitute for a second process.")
+            print("     One launch proves little for an intermittent fault: at a 10% rate a")
+            print("     single launch misses it nine times in ten. Raise --iters for that;")
+            print("     use --contend-auto for a fault that needs a second process.")
         print("     Also re-check the capsule's env was restored (--restore-env).")
         print("[verdict] NOT_REPRODUCED")
         # --list-mutations first, mirroring run_mutations' own precedence: it returns
