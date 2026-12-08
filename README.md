@@ -337,8 +337,8 @@ for yet are listed as candidates for new `compat/rocm.yaml` entries.
 The distributed-inference cards build one Dockerfile per framework,
 `docker/vllm_disagg.ubuntu.amd.Dockerfile` and
 `docker/sglang_disagg.ubuntu.amd.Dockerfile`, from the builds
-`compat/rocm.yaml` lists per release. A model that needs other builds says so in its recipe's
-`image:` block and its card's `MODEL` build argument; there is no Dockerfile per model. See
+`compat/rocm.yaml` lists per release. A model that needs other builds runs on a named image of its
+own: its recipe names it (`image: <name>`) and its card builds it (`IMAGE`); there is no Dockerfile per model. See
 [docs/images.md](docs/images.md).
 
 #### Step 4: Script Implementation

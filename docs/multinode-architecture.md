@@ -74,7 +74,7 @@ launcher applies no recipe `env:` block (SGLang recipes have none); its containe
 ## How an image is built
 
 Each distributed-inference card builds one Dockerfile per framework, from the MAD root
-(`"dockercontext": "."`). The target, the ROCm release, the named image and its base are build
+(`"dockercontext": "."`). The ROCm release, the named image and its base are build
 arguments in the card's `docker_build_arg`:
 
 | Dockerfile | Card fields | Used by |
