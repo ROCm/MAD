@@ -6,6 +6,7 @@ T1  each registry entry the image supports, on random inputs of several shapes a
     agrees with the kernel within its floor (no false positive on a correct kernel).
 T2a the kernel's output corrupted after the call -- rows scaled by 1.1, two rows swapped, a block zeroed, one
     constant written everywhere -- must exceed the floor; rows scaled by 1.003 (below the bf16 floor) must not.
+The inductor capsule must hold a correct output: `tests/twins/make_inductor_capsule.py` makes one.
 Last line: TWIN_ADAPTERS=PASS|FAIL <n checks> <n failed>.
 """
 import os

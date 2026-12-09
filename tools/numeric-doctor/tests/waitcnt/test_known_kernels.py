@@ -24,13 +24,14 @@ CASES = [
      {"0x2A8D9D0", "0x2A8F008", "0x2A90574"}, set()),
     ("hipBLASLt 483266 fixed", "2026-11-23-qwen_tf32_hipblaslt_nan-val/asm/lgkmcnt0_subset@set.Cijk_*.after.s",
      set(), set()),
-    ("aiter MLA stage 1 stock", "2026-11-23-deepseek_mla_aiter_decode_wrong-val/asm/vmcnt0@1572.*.before.s",
+    # any validation run of the MLA example: its call index (the @N) and run dir differ per run
+    ("aiter MLA stage 1 stock", "*deepseek_mla*/asm/vmcnt0@*.mla_dec_stage1*.before.s",
      {"0x2848"}, {"0x2848"}),
     ("hipBLASLt 344952 stock (blind prediction, confirmed)",
      "../../artifacts/2026-10-22-debug-nan/asm/lgkmcnt0@344952.Cijk_*.before.s",
      {"0x2516D30", "0x25177A0", "0x2518144"}, set()),
     ("aiter MLA stage 1 fixed",
-     "2026-11-23-deepseek_mla_aiter_decode_wrong-val/asm/vmcnt_minus1_each@0x2848@1572.*.after.s", set(), set()),
+     "*deepseek_mla*/asm/vmcnt_minus1_each@0x2848@*.mla_dec_stage1*.after.s", set(), set()),
 ]
 N, FAILS, SKIP = [0], [], [0]
 for name, pat, want_h1, want_h3 in CASES:
