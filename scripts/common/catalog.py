@@ -195,9 +195,17 @@ def image_of_card(card, catalog=None):
     "${images.<name>}"), or None."""
     args = card.get("docker_build_arg") or {}
     fw = os.path.basename(card.get("dockerfile") or "")
-    if fw in _image_module().DOCKERFILES:
+    I = _image_module()
+    if fw in I.DOCKERFILES:
         rocm = args.get("ROCM") or ("10.0" if fw == "vllm" else "7.2")
-        return args.get("IMAGE") or f"{fw}-{rocm}"
+        if args.get("IMAGE"):
+            return args["IMAGE"]
+        # The image whose own base the card builds on (its BASE_DOCKER, else the Dockerfile's default).
+        base = args.get("BASE_DOCKER") or I.dockerfile_base(I.dockerfile_args(os.path.join(I.MAD, I.DOCKERFILES[fw])), "gfx942")
+        try:
+            return I.select(I._yaml(I.MATRIX), fw, rocm, "", base=base)["image"] or f"{fw}-{rocm}"
+        except I.RocmError:
+            return f"{fw}-{rocm}"
     value = card.get("image_spec")
     if isinstance(value, dict):
         value = value.get("extends")

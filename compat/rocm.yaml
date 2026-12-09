@@ -1,63 +1,60 @@
 # Compatibility: per ROCm release, the stacks MAD builds and runs, and what each is made of.
 #
 # One Dockerfile per framework and use, each reading its own block under releases.<rocm>.frameworks:
-# vllm (docker/vllm.ubuntu.amd.Dockerfile, single node), vllm_disagg and sglang_disagg
-# (docker/<name>.ubuntu.amd.Dockerfile, disaggregated serving). A disaggregated model's recipe
-# (scripts/vllm_dissag/models.yaml, scripts/sglang_disagg/models.yaml) names the image it runs on
-# (`image: kimi-k3`), and its card builds that image (docker_build_arg IMAGE).
+# vllm (docker/vllm.ubuntu.amd.Dockerfile, single node: the vLLM release images, below), vllm_disagg and
+# sglang_disagg (docker/<name>.ubuntu.amd.Dockerfile, disaggregated serving: named images of source
+# builds, keys under `components`). A disaggregated model's recipe (scripts/vllm_dissag/models.yaml,
+# scripts/sglang_disagg/models.yaml) names the image it runs on, and its card builds it (IMAGE).
 #
-# Each named image is a set of components known to work together: the vLLM release image that ships
-# it (pinned by digest), and the wheels it is made of, from the indexes they are published on. So it
-# can be used two ways, with nothing to choose but the base: built on its own image, every step finds
-# its version already there and installs nothing (the release image as it ships); built on a plain OS
-# (BASE_DOCKER=ubuntu:22.04), it installs the same wheels. A build argument overrides one component
-# (AITER=amd-aiter==<version>) on either. docker/vllm.ubuntu.amd.Dockerfile spells out every command;
-# this file holds only values (docs/images.md).
+# One entry per vLLM release (vllm-0.33, vllm-0.34, ...): the docker image vLLM ships (its `base`),
+# and the wheels it is made of, at the versions that image holds, from the index vLLM publishes for
+# it. docker/vllm.ubuntu.amd.Dockerfile spells out every command; this file holds only values, and
+# scripts/common/rocm/rocm.py reads them during the build (docs/images.md).
 #
-# A component build is keyed "<version or commit>@<origin>". A build from a fork says in its note why,
-# the upstream PR, and what retires it. MAD holds no patch files.
+# The base picks the stack, with plain docker build arguments:
+#   BASE_DOCKER=vllm/vllm-openai-rocm:v0.34.0          vllm-0.34 as it ships: each step finds its
+#                                                       version there and installs nothing
+#   BASE_DOCKER=ubuntu:22.04 IMAGE=vllm-0.34           vllm-0.34 from its wheels, on a plain OS
+#   AITER=amd-aiter==<version> (or VLLM=, TORCH=, ...)  one component replaced, on either
+# The Dockerfile's default base is the default stack. Another stack's image as the base is refused (it
+# would mix two stacks).
 #
-# The format, every key scripts/common/rocm/rocm.py reads:
+# The format, every key rocm.py reads:
 #
 #   releases:
 #     "<rocm>":
 #       frameworks:
-#         <framework>:                          # vllm, vllm_disagg, sglang_disagg: docker/<framework>.ubuntu.amd.Dockerfile
-#           base: <image>@sha256:<digest>       # the default base; or one per GPU ({gfx942: ..., gfx950: ...})
-#           components: {...}                   # what the default builds; a component left out keeps
-#                                               #   what the base ships
-#           pip_constraints: ["<pkg>==<version>"]   # pins for every pip install
-#           build_env: {MAX_JOBS: "32"}         # environment of the build steps
-#           checks: ["python3 -c 'import vllm'"]    # the finished image must pass
-#           gfx950: {...}                       # what differs on one GPU: the same keys
-#           images:                             # named images (IMAGE=<name>)
-#             <name>:
-#               extends: <another image>        #   (optional) its layers first
-#               base: <image>@sha256:<digest>   #   the release image that ships this set
-#               components:                     #   the set: a build of each component
-#                 torch: 2.13.0+rocm10.0.0@vllm-0.34.0-rocm100
-#                 vllm: 0.34.0+rocm100@vllm-0.34.0-rocm100
+#         vllm:                                 # docker/vllm.ubuntu.amd.Dockerfile
+#           images:
+#             <name>:                           # vllm-0.34
+#               base: <image>@sha256:<digest>   # the docker image that ships this stack
+#               index: <name in indexes>        # where its wheels are
+#               wheels:                         # <component>: <version>, or {version, index}
+#                 torch: 2.13.0+rocm10.0.0
+#                 rocm-sdk: {version: 10.0.0, index: therock_stable}
+#               components: {<component>: <build key>}   # a build that is no plain wheel (below)
+#               extends: <another image>        # (optional) its layers first
+#               pip_constraints: [...]          # pins for every pip install
+#               build_env: {...}                # environment of the build steps
+#               checks: [...]                   # the finished image must pass
+#               gfx950: {...}                   # what differs on one GPU: the same keys
 #
-#   indexes:                                    # where the wheels are
+#   indexes:
 #     <name>: https://...
 #
-#   components:
+#   components:                                 # builds that are no plain wheel of an index
 #     <component>:
 #       <version or commit>@<origin>:
-#         requirement: torch==2.13.0+rocm10.0.0     # a pip requirement (a pinned wheel),
-#         index: <name in indexes>                  #   from this index (and PyPI)
-#         url: https://.../vllm-...whl              # or a wheel
-#         source: {repo: https://github.com/ROCm/aiter.git, commit: <full sha>}   # or built by its step
-#         env: {KEY: "value"}                       # values its step reads besides those (<PREFIX>_KEY)
-#         gpu_arch: [gfx942]                        # only on these GPUs; elsewhere the base's stays
+#         source: {repo: https://github.com/ROCm/aiter.git, commit: <full sha>}   # built by its step
+#         url: https://.../vllm-...whl          # or a wheel
+#         requirement: <pip requirement>        # or a requirement, with its index
 #         note: "why; the upstream PR; what retires it"
 #
-#   verified:                                   # what is known to work: one entry per image and base
-#     - {rocm: "<rocm>", framework: <framework>, image: <named image, or left out for the default>,
-#        gfx: <gpu, or left out for any>, base: <the base; another base is not verified until added>,
-#        evidence: "<how it is known>",
-#        contents: {<package>: <version>, ...}}     # what the image holds, read from it
-#                                                   #   (rocm.py contents, in the built image)
+#   verified:                                   # what is known to work (below)
+#     - {rocm, framework, image, gfx (left out: any GPU), base, evidence,
+#        contents: {<package>: <version>}}      # what the built image holds (rocm.py contents)
+#
+# A build from a fork says in its note why, the upstream PR, and what retires it. MAD holds no patch files.
 
 # ---- madengine image specs ----
 # The same file is madengine's compatibility matrix: the ROCm capabilities MAD authorizes.
@@ -214,31 +211,35 @@ releases:
     # the same wheels. A build argument (AITER=, VLLM=, ...) overrides any one component.
     frameworks:
       vllm:
-        # The pyt_vllm cards' image: vLLM 0.33 as it ships.
-        base: vllm/vllm-openai-rocm:v0.33.0@sha256:4fcd39b758b660c4e9c345c021e2ea8f0ccdb31e3c32507d676cc3005ae83fba
+        # One entry per vLLM release: the docker image vLLM ships (its base), and the wheels it is made
+        # of, at the versions it holds. Built on its own image, nothing installs (the release image as it
+        # ships); built on a plain OS, the wheels install. The Dockerfile's default base names the
+        # default stack; the weekly workflow adds the next release and moves it.
         images:
           vllm-0.33:
             base: vllm/vllm-openai-rocm:v0.33.0@sha256:4fcd39b758b660c4e9c345c021e2ea8f0ccdb31e3c32507d676cc3005ae83fba
-            components:
-              rocm-sdk: 10.0.0@therock_stable
-              torch: 2.13.0+rocm10.0.0@vllm-0.33.0-rocm100
-              torchvision: 0.28.0+rocm10.0.0@vllm-0.33.0-rocm100
-              torchaudio: 2.11.0+rocm10.0.0@vllm-0.33.0-rocm100
-              triton: 3.8.0+git669b31ac@vllm-0.33.0-rocm100
-              flash-attn: 2.8.3@vllm-0.33.0-rocm100
-              amd-aiter: 0.1.26@vllm-0.33.0-rocm100
-              vllm: 0.33.0+rocm100@vllm-0.33.0-rocm100
+            index: vllm-0.33.0-rocm100
+            wheels:
+              rocm-sdk: {version: 10.0.0, index: therock_stable}
+              torch: 2.13.0+rocm10.0.0
+              torchvision: 0.28.0+rocm10.0.0
+              torchaudio: 2.11.0+rocm10.0.0
+              triton: 3.8.0+git669b31ac
+              flash-attn: 2.8.3
+              amd-aiter: 0.1.26
+              vllm: 0.33.0+rocm100
           vllm-0.34:
             base: vllm/vllm-openai-rocm:v0.34.0@sha256:3cb773d23f063afa86291ef75773cdd486154ddea94c213300f4ed7cc42b7af1
-            components:
-              rocm-sdk: 10.0.0@therock_stable
-              torch: 2.13.0+rocm10.0.0@vllm-0.34.0-rocm100
-              torchvision: 0.28.0+rocm10.0.0@vllm-0.34.0-rocm100
-              torchaudio: 2.11.0+rocm10.0.0@vllm-0.34.0-rocm100
-              triton: 3.8.0+git669b31ac@vllm-0.34.0-rocm100
-              flash-attn: 2.8.3@vllm-0.34.0-rocm100
-              amd-aiter: 0.1.28.post1@vllm-0.34.0-rocm100
-              vllm: 0.34.0+rocm100@vllm-0.34.0-rocm100
+            index: vllm-0.34.0-rocm100
+            wheels:
+              rocm-sdk: {version: 10.0.0, index: therock_stable}
+              torch: 2.13.0+rocm10.0.0
+              torchvision: 0.28.0+rocm10.0.0
+              torchaudio: 2.11.0+rocm10.0.0
+              triton: 3.8.0+git669b31ac
+              flash-attn: 2.8.3
+              amd-aiter: 0.1.28.post1
+              vllm: 0.34.0+rocm100
 
   "10.1":
     default_install: therock
@@ -258,24 +259,12 @@ components:
       index: therock_stable
       requirement: "torch[device-{gpu_arch}]==2.13.0+rocm10.0.0"
       requires: ["rocm>=10.0,<10.1"]
-    2.13.0+rocm10.0.0@vllm-0.33.0-rocm100:
-      requirement: torch==2.13.0+rocm10.0.0
-      index: vllm-0.33.0-rocm100
-    2.13.0+rocm10.0.0@vllm-0.34.0-rocm100:
-      requirement: torch==2.13.0+rocm10.0.0
-      index: vllm-0.34.0-rocm100
   torchvision:
     "0.28.0+rocm10.1.0":
       index: therock_stable
       requirement: "torchvision[device-{gpu_arch}]==0.28.0+rocm10.1.0"
       requires: ["torch==2.13.0+rocm10.1.0"]
       note: The torchvision release paired with torch 2.13; pinned so pip cannot take a build for another ROCm release.
-    0.28.0+rocm10.0.0@vllm-0.33.0-rocm100:
-      requirement: torchvision==0.28.0+rocm10.0.0
-      index: vllm-0.33.0-rocm100
-    0.28.0+rocm10.0.0@vllm-0.34.0-rocm100:
-      requirement: torchvision==0.28.0+rocm10.0.0
-      index: vllm-0.34.0-rocm100
   amd-aiter:
     "0.1.22.post2.dev0+gb4d9154d1.d20261002@frameworks-vllm":
       url: https://rocm.frameworks.amd.com/whl-multi-arch/vllm/amd-aiter/amd_aiter-0.1.22.post2.dev0%2Bgb4d9154d1.d20261002-cp314-cp314-linux_x86_64.whl
@@ -296,24 +285,12 @@ components:
         repo: https://github.com/raviguptaamd/aiter.git
         commit: 624e43586bbdb33617812ff1de5abce83d42db65
       note: 'A fork commit, not upstream yet: AITER with the gqa64 fix GLM-5.1 needs. Upstream: ROCm/aiter#4957; retires when an AITER release with ROCm/aiter#4957.'
-    0.1.26@vllm-0.33.0-rocm100:
-      requirement: amd-aiter==0.1.26
-      index: vllm-0.33.0-rocm100
-    0.1.28.post1@vllm-0.34.0-rocm100:
-      requirement: amd-aiter==0.1.28.post1
-      index: vllm-0.34.0-rocm100
   flash-attn:
     "2.8.3@frameworks-vllm":
       url: https://rocm.frameworks.amd.com/whl-multi-arch/vllm/flash-attn/flash_attn-2.8.3-cp314-cp314-linux_x86_64.whl
       built_by: frameworks/vllm
       python: ["3.14"]
       requires: ["torch==2.13.0+rocm10.1.0"]
-    2.8.3@vllm-0.33.0-rocm100:
-      requirement: flash-attn==2.8.3
-      index: vllm-0.33.0-rocm100
-    2.8.3@vllm-0.34.0-rocm100:
-      requirement: flash-attn==2.8.3
-      index: vllm-0.34.0-rocm100
   vllm:
     "0.29.1.dev0+rocm10.1.0.g98dff2a81.d20261002@frameworks-vllm":
       url: https://rocm.frameworks.amd.com/whl-multi-arch/vllm/vllm/vllm-0.29.1.dev0%2Brocm10.1.0.g98dff2a81.d20261002-cp314-cp314-linux_x86_64.whl
@@ -408,12 +385,6 @@ components:
           placement:
           - hbm
           evidence: GLM-5.1-FP8 2P/2D and 4P/4D on MI300X
-    0.33.0+rocm100@vllm-0.33.0-rocm100:
-      requirement: vllm==0.33.0+rocm100
-      index: vllm-0.33.0-rocm100
-    0.34.0+rocm100@vllm-0.34.0-rocm100:
-      requirement: vllm==0.34.0+rocm100
-      index: vllm-0.34.0-rocm100
   mori:
     "1.2.3.post1@kvcache":
       source:
@@ -589,25 +560,6 @@ components:
       requirement: pyyaml==6.0.1
       note: as in the validated image (rocm/sgl-dev v0.5.20 gfx950 build), read from its pip list on 2026-11-03
 
-  rocm-sdk:
-    10.0.0@therock_stable:
-      requirement: rocm==10.0.0
-      index: therock_stable
-      note: the ROCm SDK as wheels (core, libraries, devel, and the device libraries per GPU)
-  torchaudio:
-    2.11.0+rocm10.0.0@vllm-0.33.0-rocm100:
-      requirement: torchaudio==2.11.0+rocm10.0.0
-      index: vllm-0.33.0-rocm100
-    2.11.0+rocm10.0.0@vllm-0.34.0-rocm100:
-      requirement: torchaudio==2.11.0+rocm10.0.0
-      index: vllm-0.34.0-rocm100
-  triton:
-    3.8.0+git669b31ac@vllm-0.33.0-rocm100:
-      requirement: triton==3.8.0+git669b31ac
-      index: vllm-0.33.0-rocm100
-    3.8.0+git669b31ac@vllm-0.34.0-rocm100:
-      requirement: triton==3.8.0+git669b31ac
-      index: vllm-0.34.0-rocm100
 
 # What an engine build supports per target: weight, activation and KV-cache formats, where
 # weights can live, and conversions it performs (a format the target cannot compute on,
@@ -666,11 +618,10 @@ engines:
 
 
 
-# Verified: the combinations known to work, with the evidence and what the image holds (read from it).
-# A build of anything else prints that it is not verified, and builds. Add an entry per new image;
-# never edit one. An entry without `gfx` covers every GPU the cards run on; its `base` is the image it
-# holds, so another base (a wheels build on ubuntu:22.04, the next vLLM release) builds NOT VERIFIED
-# until an entry for it is added.
+# Known to work: per image, GPU (left out: any) and base, the evidence, and what the built image holds
+# (`rocm.py contents` in it prints the entry). A build is VERIFIED when an entry names its image, GPU
+# and base (by name: a tag is enough), and the finished image holds the same `contents` (checked at the
+# end of the build). Add an entry per image and base that a run proves; never edit one.
 verified:
   - {rocm: "7.2", framework: vllm_disagg, image: wide-ep, gfx: gfx942,
      base: "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298",
@@ -687,18 +638,13 @@ verified:
   - {rocm: "7.2", framework: sglang_disagg, image: sglang-di, gfx: gfx950,
      base: "rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf",
      evidence: "sglang_disagg cards on MI355X (SGLang release image for gfx950)"}
-  - {rocm: "10.0", framework: vllm,
-     base: "vllm/vllm-openai-rocm:v0.33.0@sha256:4fcd39b758b660c4e9c345c021e2ea8f0ccdb31e3c32507d676cc3005ae83fba",
-     evidence: "the pyt_vllm cards' image (vllm/vllm-openai-rocm:v0.33.0)"}
   - {rocm: "10.0", framework: vllm, image: vllm-0.33,
      base: "vllm/vllm-openai-rocm:v0.33.0@sha256:4fcd39b758b660c4e9c345c021e2ea8f0ccdb31e3c32507d676cc3005ae83fba",
      evidence: "the vLLM 0.33.0 release image; pyt_vllm_qwen3-8b through madengine on gfx942, 2026-12-08",
-     contents: {rocm-sdk: 10.0.0, python: "3.12", torch: 2.13.0+rocm10.0.0, triton: 3.8.0+git669b31ac,
-                flash-attn: 2.8.3, amd-aiter: 0.1.26, amd-mori: 1.2.3.post1,
-                flydsl: 0.4.0, vllm: 0.33.0+rocm100}}
+     contents: {python: "3.12", rocm-sdk: 10.0.0, torch: 2.13.0+rocm10.0.0, triton: 3.8.0+git669b31ac,
+                flash-attn: 2.8.3, amd-aiter: 0.1.26, amd-mori: 1.2.3.post1, flydsl: 0.4.0, vllm: 0.33.0+rocm100}}
   - {rocm: "10.0", framework: vllm, image: vllm-0.34,
      base: "vllm/vllm-openai-rocm:v0.34.0@sha256:3cb773d23f063afa86291ef75773cdd486154ddea94c213300f4ed7cc42b7af1",
      evidence: "the vLLM 0.34.0 release image; pyt_vllm_qwen3-8b through madengine on gfx942, 2026-12-08",
-     contents: {rocm-sdk: 10.0.0, python: "3.12", torch: 2.13.0+rocm10.0.0, triton: 3.8.0+git669b31ac,
-                flash-attn: 2.8.3, amd-aiter: 0.1.28.post1, amd-mori: 1.2.3.post1,
-                flydsl: 0.4.2, vllm: 0.34.0+rocm100}}
+     contents: {python: "3.12", rocm-sdk: 10.0.0, torch: 2.13.0+rocm10.0.0, triton: 3.8.0+git669b31ac,
+                flash-attn: 2.8.3, amd-aiter: 0.1.28.post1, amd-mori: 1.2.3.post1, flydsl: 0.4.2, vllm: 0.34.0+rocm100}}
