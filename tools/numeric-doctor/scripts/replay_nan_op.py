@@ -3837,6 +3837,13 @@ class _CollectiveNoise(object):
         return self.dist.all_reduce(self.buf, async_op=True)
 
 
+def _verify_label(verify):
+    """The check a wrong-value run is scored by, for the replay's count line: "rerun" for a rerun capsule
+    (replay_verdict.py parses it), else "value" -- a twin, reference or bound capsule is scored by the value
+    check (math_refs or the twin), whatever kind the capture recorded."""
+    return "rerun" if (verify or {}).get("kind") == "rerun" else "value"
+
+
 def _wrong_value(v, func, args, kwargs, live):
     """The capsule's wrong-value check re-run on a replayed output: the bound ratio
     or the reference error when it fails again, else None."""
@@ -4979,7 +4986,7 @@ def chain_loop(cap, dev):
           % (bad, ran, "" if not load else "  (under %s)" % load,
              _stopped_note(ran, iters),
              "  [wrong-value capsule: a run counts when the terminal op fails its %s "
-             "check again]" % cap["verify"].get("kind") if cap.get("verify") else ""))
+             "check again]" % _verify_label(cap["verify"]) if cap.get("verify") else ""))
     if ran:
         _BASELINE["rate"] = bad / float(ran)
     if bad:
@@ -5404,7 +5411,7 @@ def main():
     verify = cap.get("verify")
     if verify:
         print("  [wrong-value capsule: a launch counts when the op fails its %s check again]"
-              % verify.get("kind"))
+              % _verify_label(verify))
     t_replay = time.time()
     rerun_cap = (verify or {}).get("kind") == "rerun"
     if rerun_cap:
@@ -5469,7 +5476,7 @@ def main():
           % (bad, ran, "" if not _load else "  (under %s)" % _load,
              _stopped_note(ran, args.iters).replace("at the first;", "at the first NaN;"),
              "  [wrong-value capsule: a launch counts when the op fails its %s check again -- wrong "
-             "finite values, not NaN]" % cap["verify"].get("kind") if cap.get("verify") else ""))
+             "finite values, not NaN]" % _verify_label(cap["verify"]) if cap.get("verify") else ""))
     if _MUTATING and args.mutate_timeout is None and ran:
         # The one line that makes an auto --mutate-timeout reproducible from the log.
         print("  timing: %.1fs setup + %.4gs/launch -> a mutation trial gets %.0fs"

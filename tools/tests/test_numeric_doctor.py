@@ -270,6 +270,70 @@ class NdWaitTest(unittest.TestCase):
         self.assertIn("--max", r.stderr)
 
 
+class ReplayCheckLabelTest(unittest.TestCase):
+    """The replay's "[wrong-value capsule: ... fails its X check again]" label names the check that scored the
+    run. A twin / reference / bound capsule is scored by the value check (math_refs or the twin), so it reads
+    "value"; a rerun capsule keeps "rerun" (replay_verdict.py parses that exact text)."""
+
+    SRC = ND / "scripts" / "replay_nan_op.py"
+
+    def helper(self):
+        import ast
+        tree = ast.parse(self.SRC.read_text())
+        fn = next((n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_verify_label"), None)
+        self.assertIsNotNone(fn, "replay_nan_op.py has no _verify_label")
+        ns: dict = {}
+        exec(compile(ast.Module([fn], []), str(self.SRC), "exec"), ns)
+        return ns["_verify_label"]
+
+    def test_kinds_map_to_the_check_that_scored(self) -> None:
+        label = self.helper()
+        self.assertEqual(label({"kind": "rerun"}), "rerun")
+        for kind in ("twin", "reference", "bound", None):
+            self.assertEqual(label({"kind": kind}), "value", kind)
+
+    def test_the_three_label_sites_use_it(self) -> None:
+        text = self.SRC.read_text()
+        self.assertNotIn('% cap["verify"].get("kind")', text)
+        self.assertNotIn('% verify.get("kind"))', text)
+        self.assertGreaterEqual(text.count("_verify_label("), 4)  # the def and the three sites
+
+
+class SkillTextTest(unittest.TestCase):
+    """What the skill text may and may not say."""
+
+    def test_no_skill_or_script_text_states_an_example_answer(self) -> None:
+        # validate-examples' Blindness rule: an example card's answer stated outright is a leak. The kernel
+        # file or solution a card names, and the exact change its fix lists, must not appear in the text an
+        # agent reads (dated anecdotes may describe a run, not name the card's kernel).
+        import json
+        needles = {}
+        for card in sorted((ND / "validation" / "expected").glob("*.json")):
+            c = json.loads(card.read_text())
+            kernel = (c.get("root_cause", {}).get("location") or {}).get("kernel") or ""
+            for tok in re.findall(r"[\w.]+\.co\b|solution \d+", kernel):
+                needles[tok] = card.name
+            for ch in (c.get("fix") or {}).get("changes") or []:
+                if re.search(r"=\d", str(ch)) or "@" in str(ch):
+                    needles[str(ch)] = card.name
+        self.assertTrue(needles, "no card needles found")
+        hits = []
+        for path in list((ND / "skills").rglob("*.md")) + list((ND / "scripts").rglob("*.py")) \
+                + list((ND / "scripts").rglob("*.sh")):
+            text = path.read_text(errors="ignore")
+            for needle, card in needles.items():
+                if needle in text:
+                    hits.append(f"{path.relative_to(ND)} names {needle!r} ({card})")
+        self.assertEqual(hits, [], "\n".join(hits))
+
+    def test_the_gemm_case_does_not_send_a_tensile_co_to_llvm_objdump(self) -> None:
+        # A Tensile .co is an offload bundle: llvm-objdump alone fails with "not a valid object file"
+        # (2026-12-08 validation run); gpu_objects unbundles it and prints the per-kernel address range.
+        text = (ND / "skills" / "debug-numeric" / "reference" / "step7-case-gemm.md").read_text()
+        self.assertNotIn("`llvm-objdump` on the `.co`", text)
+        self.assertIn("gpu_objects", text)
+
+
 class WireCaptureHintTest(unittest.TestCase):
     """wire_capture.py apply/restore/status require --backup-dir. Every command line the docs and the
     locator print must carry it, or the agent runs a command that exits with a usage error."""

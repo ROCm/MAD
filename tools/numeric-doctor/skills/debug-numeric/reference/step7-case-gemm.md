@@ -39,7 +39,9 @@ same probes on `torch._scaled_mm` with the capsule's dtypes and scales), one che
    M, good on a bad one -- is both the mechanism and the targeted workaround.
    **Then confirm the kernel-side consumer** before naming the source: which code in the
    dispatched code object reads that argument, and how -- disassemble it (`--list-mutations`
-   / `llvm-objdump` on the `.co`) or trace it, and match it to the generator's routine for
+   / `python3 -m gpu_objects <library dir> --kernel <regex> --out <dir>`: a Tensile `.co` is an offload
+   bundle, `llvm-objdump` alone rejects it, and the `KRANGE` line it prints is the disassembly command
+   for that kernel) or trace it, and match it to the generator's routine for
    that kernel's version. A rule that predicts every bad value is the trigger, not yet the
    faulty code: the host may pack a value for one algorithm into a kernel built with another
    (a host / kernel contract mismatch), and the generator's current source need not be what

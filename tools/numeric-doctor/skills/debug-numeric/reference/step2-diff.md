@@ -100,8 +100,7 @@ module's source is then read with `find_capture_points.py` (step 4).
 
 A head swap planted in layer 3 of the default attention backend of a real Qwen2.5-0.5B: vLLM and SGLang
 `DIVERGE` 14/40, `switch=attention`; check mode hits exactly those 14 requests; locate names `Attention#3`.
-The blind MLA example (aiter#7631, no hand-written check): `NONDETERMINISTIC` 63/1536 -> check mode as the
-signal -> the capture-to-reproducer job with twins on: `REPRODUCED`, `KERNEL_BUG`,
-`mla_dec_stage1_bf16_a16w16_subQ128_mqa128.co`. The torchcompile training example: `NONDETERMINISTIC` at
+The blind MLA example (no hand-written check): `NONDETERMINISTIC` 63/1536 -> check mode as the
+signal -> the capture-to-reproducer job with twins on: `REPRODUCED`, `KERNEL_BUG`. The torchcompile training example: `NONDETERMINISTIC` at
 step 20 (a loss / grad-norm spike in one run), 26-58 steps before its NaN. Clean runs (vLLM, SGLang, HF,
 eager training): `AGREE`.
