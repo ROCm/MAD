@@ -66,12 +66,10 @@ class Selection(unittest.TestCase):
     def test_the_wheels_on_a_plain_os(self):
         sel = R.select(M, "vllm", REL, "gfx942", image="vllm-0.34", base="ubuntu:22.04")
         self.assertEqual(sorted(builds(sel)), WHEELS)
-        self.assertIsNone(sel["verified"])                                       # until an entry names that base
-        m = copy.deepcopy(M)
-        m["verified"].append({"rocm": REL, "framework": "vllm", "image": "vllm-0.34", "gfx": "gfx942",
-                              "base": "ubuntu:22.04", "evidence": "built from its wheels", "contents": {"vllm": "0.34.0+rocm100"}})
-        self.assertTrue(R.select(m, "vllm", REL, "gfx942", image="vllm-0.34", base="ubuntu:22.04")["verified"])
-        self.assertIsNone(R.select(m, "vllm", REL, "gfx950", image="vllm-0.34", base="ubuntu:22.04")["verified"])
+        self.assertEqual(sel["verified"]["base"], "ubuntu:22.04")                # recorded on gfx942
+        self.assertNotIn("amd-mori", sel["verified"]["contents"])                # no wheel of this stack
+        self.assertIsNone(R.select(M, "vllm", REL, "gfx950", image="vllm-0.34", base="ubuntu:22.04")["verified"])
+        self.assertIsNone(R.select(M, "vllm", REL, "gfx942", image="vllm-0.34", base="ubuntu:24.04")["verified"])
 
     def test_another_stacks_image_is_refused(self):
         """IMAGE=vllm-0.34 on the default (0.33) base would install 0.34's wheels into 0.33's image."""
