@@ -82,7 +82,7 @@ def run_name(card_name, nnodes):
     name = re.sub(r"-+", "-", name)
     room = 63 - len(f"-{max(nnodes - 1, 0)}")
     if len(name) > room:
-        digest = hashlib.sha1(card_name.encode()).hexdigest()[:6]
+        digest = hashlib.sha1(card_name.encode(), usedforsecurity=False).hexdigest()[:6]  # a name, not security
         name = f"{name[: room - 7].rstrip('-')}-{digest}"
     return name
 
