@@ -156,16 +156,44 @@ users can also directly run the vLLm benchmark scripts and change the benchmarki
 >`benchmark: serving`, so it does not run GSM8K: over `/v1/completions` the always-on reasoning
 >exhausts the `max_gen_toks=2048` budget and the score is meaningless.
 
-### Standalone benchmarking              
+### Standalone benchmarking
 -----------------------------
 
-Users also can run the benchmark tool after they launch a Docker container. For more information, please see the configs in [scripts/vllm/configs/](../../scripts/vllm/configs/) as well as the documentation for the [vLLM engine](https://docs.vllm.ai/en/latest/configuration/engine_args.html#engineargs) and the [vLLM benchmarks](https://github.com/vllm-project/vllm/blob/main/benchmarks/README.md)
+Without madengine: build the vLLM stack you want from MAD's Dockerfile, then run any workload with the
+same script and per-model configuration madengine uses. From a MAD checkout:
+
+```sh
+git clone https://github.com/ROCm/MAD.git && cd MAD
+
+# 1. Build the stack: pick one. compat/rocm.yaml says what each holds.
+docker build -f docker/vllm.ubuntu.amd.Dockerfile -t mad/vllm:0.33 .                      # vLLM 0.33 (the default)
+docker build -f docker/vllm.ubuntu.amd.Dockerfile -t mad/vllm:0.34 \
+  --build-arg BASE_DOCKER=vllm/vllm-openai-rocm:v0.34.0 .                                 # vLLM 0.34
+docker build -f docker/vllm.ubuntu.amd.Dockerfile -t mad/vllm:0.34-wheels \
+  --build-arg BASE_DOCKER=ubuntu:22.04 --build-arg IMAGE=vllm-0.34 \
+  --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .                                        # vLLM 0.34 from its wheels (gfx950 on MI355X)
+
+# 2. Run a workload: the same script and per-model config madengine uses.
+docker run --rm --device=/dev/kfd --device=/dev/dri --group-add video --ipc=host --shm-size 16G \
+  --security-opt seccomp=unconfined -v "$PWD":/mad -w /mad/scripts/vllm \
+  -v "$HOME/.cache/huggingface":/hf -e HF_HUB_CACHE=/hf/hub -e HF_TOKEN \
+  mad/vllm:0.34 bash run.sh --model_repo amd/Llama-3.1-8B-Instruct-FP8-KV --config configs/extended.yaml
+```
+
+Another model is another `--model_repo`: each card in [scripts/vllm/models.json](../../scripts/vllm/models.json)
+lists its `--model_repo` and `--config`. The results land in `scripts/perf_<model>.csv`. Set `HF_TOKEN`
+for gated models.
+
+A stack built from its wheels holds the same versions of the key packages as the vLLM release image,
+but not the libraries that image adds besides its wheels: use the release images for performance
+numbers, and the wheels where a docker image is not an option (see [docs/images.md](../../docs/images.md)).
+
+To run vLLM's own benchmark commands by hand instead, start a container of the image you built and
+use the commands below in it.
 
 #### Docker launch
 ```sh
-docker pull vllm/vllm-openai-rocm:v0.33.0
-
-docker run -it --device=/dev/kfd --device=/dev/dri --group-add video --shm-size 16G --security-opt seccomp=unconfined --security-opt apparmor=unconfined --cap-add=SYS_PTRACE -v $(pwd):/workspace --env VLLM_ROCM_USE_AITER=1 --env HUGGINGFACE_HUB_CACHE=/workspace --name test vllm/vllm-openai-rocm:v0.33.0
+docker run -it --device=/dev/kfd --device=/dev/dri --group-add video --shm-size 16G --security-opt seccomp=unconfined --security-opt apparmor=unconfined --cap-add=SYS_PTRACE -v $(pwd):/workspace --env VLLM_ROCM_USE_AITER=1 --env HUGGINGFACE_HUB_CACHE=/workspace --name test mad/vllm:0.34
 ```
 
 >[!NOTE]
