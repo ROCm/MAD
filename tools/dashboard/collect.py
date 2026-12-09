@@ -378,6 +378,23 @@ def arg_value(args, flag):
     return m.group(1) if m else None
 
 
+# The GPU architecture is the page's hardware selection, not part of a model's name.
+_GFX_TOKEN = re.compile(r"[-_.]gfx[0-9a-f]+(?=$|[-_.])", re.I)
+# Words that make a variant of a model without being a precision: word -> how the page labels it.
+VARIANT_WORDS = {"dspark": "DSpark"}
+
+
+def strip_gfx(label):
+    """'GLM-5.3-Flash-FP8-gfx942' -> 'GLM-5.3-Flash-FP8': which GPU runs it is chosen on the page."""
+    return _GFX_TOKEN.sub("", label)
+
+
+def variant_words(label):
+    """The VARIANT_WORDS in a label, as the page shows them: 'Kimi-K3.1-Pro-dspark' -> ['DSpark']."""
+    return [shown for word, shown in VARIANT_WORDS.items()
+            if re.search(rf"(?:^|[-_.]){word}(?=$|[-_.])", label, re.I)]
+
+
 def model_label(model):
     """(display name, Hugging Face repo or None)."""
     args = model.get("args", "")
@@ -386,14 +403,14 @@ def model_label(model):
         return repo.split("/", 1)[1], repo
     env_name = (model.get("env_vars") or {}).get("MODEL_NAME")
     if env_name:
-        return env_name, None
+        return strip_gfx(env_name), None
     config = arg_value(args, "--config_path")
     if config:
         return os.path.splitext(os.path.basename(config))[0], None
     workload = arg_value(args, "--workload")
     if workload:
         return workload, None
-    return re.sub(r"^pyt_", "", model["name"].rsplit("/", 1)[-1]), None
+    return strip_gfx(re.sub(r"^pyt_", "", model["name"].rsplit("/", 1)[-1])), None
 
 
 def precision_of(model):
@@ -446,7 +463,9 @@ _VARIANT_TOKENS = r"(?:w-[a-z0-9]+-a-[a-z0-9]+|mxfp8|mxfp4|nanoo_fp8|bf16|fp16|f
 
 def family_of(label):
     """'Llama-3.1-405B-Instruct-MXFP4-Preview' -> 'Llama-3.1-405B-Instruct', so variants share a page."""
-    name = re.sub(rf"[-_.]{_VARIANT_TOKENS}(?=$|[-_.])", "", label, flags=re.I)
+    name = re.sub(rf"[-_.]{_VARIANT_TOKENS}(?=$|[-_.])", "", strip_gfx(label), flags=re.I)
+    for word in VARIANT_WORDS:
+        name = re.sub(rf"[-_.]{word}(?=$|[-_.])", "", name, flags=re.I)
     return re.sub(r"^amd[-_]", "", name, flags=re.I) or label
 
 

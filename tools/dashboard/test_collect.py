@@ -219,6 +219,10 @@ def test_merge_one_page():
     ("gpt-oss120b-w-mxfp4-a-fp8", "gpt-oss120b"),
     ("llama3.1_8B-BF16-pretrain", "llama3.1_8B-pretrain"),
     ("Qwen3-8B", "Qwen3-8B"),
+    ("GLM-5.3-Flash-FP8-gfx942", "GLM-5.3-Flash"),
+    ("Kimi-K3.1-Pro-gfx942", "Kimi-K3.1-Pro"),
+    ("Kimi-K3.1-Pro-gfx942-dspark", "Kimi-K3.1-Pro"),
+    ("Kimi-K3.1-Pro-dspark", "Kimi-K3.1-Pro"),
 ])
 def test_family_of(label, family):
     assert collect.family_of(label) == family
@@ -358,3 +362,13 @@ def test_priority_ranks_flags_stale_and_unknown(capsys):
 
 def test_committed_priority_yaml_is_valid():
     assert isinstance(collect.load_priority(collect.PRIORITY_PATH), dict)
+
+
+@pytest.mark.parametrize("label, shown, words", [
+    ("GLM-5.3-Flash-FP8-gfx942", "GLM-5.3-Flash-FP8", []),
+    ("Kimi-K3.1-Pro-gfx942-dspark", "Kimi-K3.1-Pro-dspark", ["DSpark"]),
+    ("Qwen3-8B", "Qwen3-8B", []),
+])
+def test_architecture_is_not_part_of_a_model_name(label, shown, words):
+    assert collect.strip_gfx(label) == shown
+    assert collect.variant_words(shown) == words

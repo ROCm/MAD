@@ -125,6 +125,7 @@ def _variant_label(row, family_rows):
         return row["variant"]
     shared = set.intersection(*(set(r["suites"]) for r in family_rows))
     parts = [row["precision"].upper()] if row["precision"] else []
+    parts += collect.variant_words(row["model"])
     parts += [s for s in row["suites"] if s not in shared]
     return " · ".join(parts) or "Default"
 
