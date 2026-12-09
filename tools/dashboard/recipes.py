@@ -481,7 +481,9 @@ def sglang_disagg_oob_steps(row, sku, ref=None, repo=DEFAULT_REPO):
         {"title": "Start the router (node 0)",
          "code": ("# In a second terminal on node 0:\n"
                   f"docker exec -it {OOB_CONTAINER} bash\n\n# Then, in that shell:\n" + _sglang_text(d["router"])),
-         "note": "The router sends each request to a prefill server, then to the decode server."},
+         "note": "The router sends each request to a prefill server, then to the decode server. MAD runs one prefill server "
+                 "and gives the router no bootstrap port; with more than one, upstream gives each its own: "
+                 "`--prefill <url> <bootstrap-port>`, matching the server's `--disaggregation-bootstrap-port`."},
         {"title": "Run the benchmark (node 0)",
          "code": ("# In a third terminal on node 0:\n"
                   f"docker exec -it {OOB_CONTAINER} bash\n\n# Then, in that shell:\n" + bench),
