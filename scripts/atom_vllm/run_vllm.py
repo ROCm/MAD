@@ -26,6 +26,7 @@
 
 import os
 import sys
+import tempfile
 import csv
 import glob
 import json
@@ -488,18 +489,18 @@ def _build_bench_serve_cmd(model, config, bench_args=None, extra_flags=""):
 
 
 def _warmup(model, config):
-    """Send 1×concurrency prefill-only requests (OSL=1) to trigger Triton JIT compilation.
+    """Send 1×concurrency warmup requests (OSL=2) to trigger Triton JIT compilation.
 
-    Modeled after InferenceX's warmup phase: exercise the full prefill path at
-    the benchmark's ISL and concurrency so that all Triton kernels are compiled
-    before measurement begins. OSL=1 keeps each request fast (prefill-dominated)
-    while naturally scaling warmup time with workload complexity.
+    Exercise both prefill and decode paths at the benchmark's ISL and concurrency
+    so that all Triton kernels and graph captures are compiled before measurement
+    begins. OSL=2 triggers one decode step in addition to prefill, keeping each
+    request fast while naturally scaling warmup time with workload complexity.
     """
     concurrency = int(config['max_concurrency'])
     inp = int(config['inp'])
     num_warmups = concurrency
-    print(f"Warmup: sending {num_warmups} prefill-only requests "
-          f"(ISL={inp}, OSL=1, concurrency={concurrency})...")
+    print(f"Warmup: sending {num_warmups} requests "
+          f"(ISL={inp}, OSL=2, concurrency={concurrency})...")
     warmup_script = (
         "import asyncio, aiohttp, random, string, sys, time\n"
         "VOCAB = [c + d for c in string.ascii_lowercase for d in string.ascii_lowercase]\n"
@@ -507,7 +508,7 @@ def _warmup(model, config):
         "async def send_one(session, model, inp):\n"
         "    global failed\n"
         "    words = ' '.join(random.choices(VOCAB, k=max(1, inp // 4)))\n"
-        "    payload = {'model': model, 'prompt': words, 'max_tokens': 1, 'temperature': 0, 'stream': False}\n"
+        "    payload = {'model': model, 'prompt': words, 'max_tokens': 2, 'temperature': 0, 'stream': False}\n"
         "    try:\n"
         "        async with session.post('http://localhost:8000/v1/completions', json=payload,\n"
         "                                timeout=aiohttp.ClientTimeout(total=600)) as r:\n"
@@ -661,25 +662,26 @@ def run_serving_profile(model, config):
         else "--compilation-config '{\"cudagraph_num_of_warmups\": 3}'"
     )
     vllm_cmd = _build_server_cmd(model, config, "", extra_args, extra_flags=warmup_flags)
-    marker_socket = f"/tmp/roctx_marker_{os.getpid()}.sock"
+    marker_socket = os.path.join(tempfile.mkdtemp(prefix="roctx_"), f"marker_{os.getpid()}.sock")
     marker_ready = f"{marker_socket}.ready"
-    inner_env = f"ROCTX_MARKER_SOCKET={marker_socket} {watchdog_env} {roctx_env} {env}"
+    inner_env = f"ROCTX_MARKER_SOCKET={marker_socket} {watchdog_env} {env} {roctx_env}"
 
     marker_daemon_script = os.path.join(profiling_dir, "roctx_marker_daemon.py")
     inner_script = os.path.join(profile_dir, "_rtl_inner.sh")
+    q_ready = shlex.quote(marker_ready)
+    q_daemon = shlex.quote(marker_daemon_script)
     with open(inner_script, "w") as f:
         f.write("#!/bin/bash\n")
-        f.write(f"rm -f {marker_ready}\n")
-        f.write(f"{inner_env} python3 {marker_daemon_script} &\n")
+        f.write(f"rm -f {q_ready}\n")
+        f.write(f"{inner_env} python3 {q_daemon} &\n")
         f.write("DAEMON_PID=$!\n")
-        f.write(f"for i in $(seq 1 30); do [ -f {marker_ready} ] && break; sleep 1; done\n")
-        f.write(f"[ ! -f {marker_ready} ] && echo 'WARNING: roctx marker daemon did not start' >&2\n")
+        f.write(f"for i in $(seq 1 60); do [ -f {q_ready} ] && break; sleep 1; done\n")
+        f.write(f"if [ ! -f {q_ready} ]; then echo 'ERROR: roctx marker daemon did not start after 60s' >&2; kill $DAEMON_PID 2>/dev/null; exit 1; fi\n")
         f.write(f"{inner_env} {vllm_cmd}\n")
         f.write("VLLM_RC=$?\n")
         f.write("kill $DAEMON_PID 2>/dev/null; wait $DAEMON_PID 2>/dev/null\n")
         f.write("exit $VLLM_RC\n")
-    os.chmod(inner_script, 0o755)
-    server_cmd = f"rtl trace --mode full -o {rtl_trace_path} -- bash {inner_script}"
+    server_cmd = f"rtl trace --mode full -o {shlex.quote(rtl_trace_path)} -- bash {shlex.quote(inner_script)}"
 
     os.environ["ROCTX_MARKER_SOCKET"] = marker_socket
     sys.path.insert(0, profiling_dir)
@@ -712,7 +714,8 @@ def run_serving_profile(model, config):
         print(f"Server at {server.pid} ready for profiling", flush=True)
 
         _warmup(model, config)
-        roctx_mark("WARMUP_END")
+        if not roctx_mark("WARMUP_END"):
+            raise RuntimeError("WARMUP_END marker not sent — aborting profile run")
 
         bench_cmd = _build_bench_serve_cmd(model, config, bench_args)
         print(bench_cmd)
