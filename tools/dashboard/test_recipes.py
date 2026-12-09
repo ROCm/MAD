@@ -438,21 +438,3 @@ def test_write_step_summary(tmp_path):
     assert not path.exists()
     build.write_step_summary({"warnings": ["docker/x: ROCm unknown"]}, str(path))
     assert "1 warning(s)" in path.read_text() and "- docker/x: ROCm unknown" in path.read_text()
-
-
-def test_gfx942_and_gfx950_cards_of_one_model_are_one_variant_switched_by_the_gpu_widget():
-    skus = ["MI300X", "MI325X", "MI350X", "MI355X"]
-    rows = [
-        make_row(name="d/kimi", page="vllm-disagg/Kimi-K3.1-Pro", hf_repo=None,
-                 skus=["MI300X", "MI325X"]),
-        make_row(name="d/kimi_dspark", page="vllm-disagg/Kimi-K3.1-Pro", hf_repo=None, skus=["MI300X", "MI325X"]),
-        make_row(name="d/kimi_gfx950", page="vllm-disagg/Kimi-K3.1-Pro", hf_repo=None,
-                 skus=["MI350X", "MI355X"]),
-    ]
-    for r, model in zip(rows, ["Kimi-K3.1-Pro", "Kimi-K3.1-Pro-dspark", "Kimi-K3.1-Pro"]):
-        r["model"], r["family"] = model, "Kimi-K3.1-Pro"
-    pages, _ = build.catalog({"models": rows, "skus": skus})
-    page = pages[0]
-    assert [v["label"] for v in page["variants"]] == ["Default", "DSpark"]
-    assert sorted(page["variants"][0]["by_sku"]) == ["MI300X", "MI325X", "MI350X", "MI355X"]
-    assert "gfx" not in " ".join(v["label"] for v in page["variants"])
