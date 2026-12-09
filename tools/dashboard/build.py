@@ -380,8 +380,12 @@ def render_site(env, out_dir, tree, trees, prev):
     for family in tree["pages"]:
         repo = snapshot.get("source_repo", recipes.DEFAULT_REPO)
         cards = [{sku: recipes.recipe(row, sku, ref, repo) for sku, row in v["by_sku"].items()} for v in family["variants"]]
+        # Per (variant, GPU) page details the picker swaps in: chips and what differs from other architectures.
+        sku_info = [{sku: {"image": row["image"], "rocm": row["rocm"], "registry": row["registry"],
+                           "diff": recipes.differences(v["by_sku"], sku)}
+                     for sku, row in v["by_sku"].items()} for v in family["variants"]]
         page("recipe.html.j2", f"models/{family['page']}/index.html", "models", f=family, frameworks=tree["frameworks"],
-             recipes=cards, clusters=recipes.CLUSTERS, isa_of=recipes.ISA_OF, default_sku=default_sku(family),
+             recipes=cards, sku_info=sku_info, clusters=recipes.CLUSTERS, isa_of=recipes.ISA_OF, default_sku=default_sku(family),
              gh_ref=ref or "develop")
 
 

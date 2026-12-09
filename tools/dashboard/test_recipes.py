@@ -331,6 +331,9 @@ def test_site_renders_every_page_with_no_broken_links(tmp_path):
     with open(os.path.join(out, "models/vllm/llama/index.html")) as f:
         page = f.read()
     assert "git checkout" not in page
+    # The picker swaps the chips and the per-GPU differences with the selection.
+    assert 'data-sel="image"' in page and 'id="sku-diff"' in page and "var INFO = " in page
+    assert 'data-why="MI300X (gfx942) is not supported' in page
     # The disaggregated page exists only in develop, so v26.9's switcher falls back to its catalog.
     with open(os.path.join(out, "models/vllm-disaggregated-p-d/deepseek/index.html")) as f:
         disagg = f.read()
@@ -438,3 +441,17 @@ def test_write_step_summary(tmp_path):
     assert not path.exists()
     build.write_step_summary({"warnings": ["docker/x: ROCm unknown"]}, str(path))
     assert "1 warning(s)" in path.read_text() and "- docker/x: ROCm unknown" in path.read_text()
+
+
+def test_differences_name_what_changes_between_architectures():
+    a = make_row(name="d/a", skus=["MI300X", "MI325X"])
+    b = make_row(name="d/b", skus=["MI355X"])
+    b["image"], b["rocm"] = "lmsysorg/sglang:mi35x", "7.3"
+    by_sku = {"MI300X": a, "MI325X": a, "MI355X": b}
+    notes = recipes.differences(by_sku, "MI300X")
+    assert any("uses d/b" in n for n in notes)
+    assert any("lmsysorg/sglang:mi35x" in n for n in notes) and any("ROCm" in n for n in notes)
+    # Same-ISA products never differ from each other, and an identical recipe has nothing to say.
+    assert recipes.differences({"MI300X": a, "MI325X": a}, "MI300X") == []
+    c = dict(a, name="d/a")
+    assert recipes.differences({"MI300X": a, "MI355X": c}, "MI355X") == []

@@ -85,11 +85,11 @@
         <h1 style="margin:0">{% if f.org %}<span class="org">{{ f.org }}/</span>{% endif %}{{ f.name }}</h1>
       </div>
       <p>{{ f.framework }} {{ f.workload }} benchmark on AMD Instinct GPUs{% if f.variants | length > 1 %}, {{ f.variants | length }} variants{% endif %}.</p>
-      <p class="faint" style="font-size:13px"><em>Base image <span class="mono">{{ mn.image }}</span> · ROCm {{ mn.rocm }}</em></p>
+      <p class="faint" style="font-size:13px"><em>Base image <span class="mono" data-sel="image">{{ mn.image }}</span> · ROCm <span data-sel="rocm">{{ mn.rocm }}</span></em></p>
       <div class="links">
         {% if f.hf_repo %}<a href="https://huggingface.co/{{ f.hf_repo }}" class="with-ico" style="gap:6px">{{ icons.mark("huggingface", 15) }}View on Hugging Face ↗</a>{% endif %}
         {% if f.readme %}<a href="{{ gh }}/blob/{{ gh_ref }}/{{ f.readme }}">{{ f.framework }} guide ↗</a>{% endif %}
-        <a href="{{ gh }}/tree/{{ gh_ref }}/scripts/{{ mn.registry }}">Model card and scripts ↗</a>
+        <a data-sel="registry" href="{{ gh }}/tree/{{ gh_ref }}/scripts/{{ mn.registry }}">Model card and scripts ↗</a>
       </div>
       <div>
         <span class="chip solid with-ico" style="gap:5px">{{ icons.framework(f.framework, 13) }}{{ f.framework }}</span>
@@ -99,13 +99,17 @@
         <span class="chip">{{ f.scale_label }}</span>
         {% if f.k8s %}<span class="chip">Kubernetes: manual</span>{% endif %}
         {% if f.opt_in %}<span class="chip">opt-in · experimental</span>{% endif %}
-        <span class="chip">ROCm {{ mn.rocm }}</span>
+        <span class="chip">ROCm <span data-sel="rocm">{{ mn.rocm }}</span></span>
       </div>
       {% if f.opt_in %}
       <p class="faint" style="font-size:13px;margin-top:8px">madengine discovers this config only with <code>{{ mn.deployment.switch }}=1</code>: it is sized for two or more nodes. The recipe uses madengine's <code>primus</code> launcher on SLURM, which MAD has not validated for this model.</p>
       {% endif %}
     </div>
 
+    <div id="sku-diff" class="faint" style="font-size:13px;margin:12px 0 0" hidden>
+      <strong>What differs on this GPU</strong>
+      <ul id="sku-diff-list" style="margin:4px 0 0 18px;padding:0"></ul>
+    </div>
     {% for v in f.variants %}{% for sku, rec in recipes[v.index | int].items() %}{% for c, by_method in rec.items() %}{% for m, steps in by_method.items() %}
     <div class="cmd" data-n="{{ v.nodes }}" data-v="{{ v.index }}" data-sku="{{ sku }}" data-c="{{ c }}" data-m="{{ m }}" hidden>
       <div class="cmd-head">
@@ -142,7 +146,7 @@
           <div class="sub"><span class="faint with-ico" style="gap:6px">{{ icons.mark("amd", 15) }}AMD</span>
             <div class="opts" role="group" aria-label="GPU">
             {% for sku in snap.skus %}
-              <button class="pill" type="button" data-pick="sku" data-value="{{ sku }}" aria-pressed="false">{{ sku }} <small>{{ isa_of[sku] }}</small></button>
+              <button class="pill" type="button" data-pick="sku" data-value="{{ sku }}" aria-pressed="false" data-why="{{ sku }} ({{ isa_of[sku] }}) is not supported by this variant's model card (skip_gpu_arch or a per-GPU config).">{{ sku }} <small>{{ isa_of[sku] }}</small></button>
             {% endfor %}
             </div>
           </div>
@@ -274,6 +278,20 @@
     var state = { n: "", v: "0", sku: {{ default_sku | tojson }}, c: "", m: "madengine" };
     var params = new URLSearchParams(location.search);
     ORDER.forEach(function (k) { if (params.get(k)) state[k] = params.get(k); });
+    var INFO = {{ sku_info | tojson }};
+    function showSelection() {
+      var info = (INFO[Number(state.v)] || {})[state.sku];
+      if (!info) return;
+      document.querySelectorAll('[data-sel="image"]').forEach(function (e) { e.textContent = info.image; });
+      document.querySelectorAll('[data-sel="rocm"]').forEach(function (e) { e.textContent = info.rocm; });
+      document.querySelectorAll('[data-sel="registry"]').forEach(function (e) {
+        e.href = e.href.replace(/\/scripts\/[^/]*$/, "/scripts/" + info.registry);
+      });
+      var list = document.getElementById("sku-diff-list");
+      list.textContent = "";
+      info.diff.forEach(function (t) { var li = document.createElement("li"); li.textContent = t; list.appendChild(li); });
+      document.getElementById("sku-diff").hidden = !info.diff.length;
+    }
     var nodePicker = !!document.querySelector('[data-pick="n"]');
     // Compare datasets rather than build a CSS selector: URL values are untrusted (?sku=a"b
     // would make querySelector throw and leave every command hidden).
@@ -302,6 +320,7 @@
           b.setAttribute("aria-pressed", state[k] === b.dataset.value);
           // Variants of another node count are not "unsupported", just elsewhere: hide them.
           if (k === "v" && nodePicker) b.hidden = !ok; else b.disabled = !ok;
+          if (b.dataset.why) { if (ok) b.removeAttribute("title"); else b.title = b.dataset.why; }
         });
         fixed[k] = state[k];
       });
@@ -315,6 +334,7 @@
       document.querySelectorAll("[data-guide]").forEach(function (e) {
         e.hidden = !(e.dataset.guide === state.v && e.dataset.guideSkus.split(" ").indexOf(state.sku) >= 0);
       });
+      showSelection();
       var out = new URLSearchParams();
       ORDER.forEach(function (k) { if (k !== "n" || nodePicker) out.set(k, state[k]); });
       history.replaceState(null, "", "?" + out.toString());

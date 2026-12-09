@@ -709,3 +709,29 @@ def recipe(row, sku, ref=None, repo=DEFAULT_REPO):
     if dep["k8s"] == "manual":
         out["k8s"] = {"docker": MANUAL_STEPS[row["registry"]](row, sku, ref, repo)}
     return out
+
+
+def differences(by_sku, sku):
+    """What the recipe for `sku` does differently from the same variant's recipe on the other architectures.
+
+    `by_sku` maps product -> card row. Products that share an ISA (MI300X/MI325X) run the same recipe, so
+    only other ISAs are compared. Returns short sentences; empty when nothing differs."""
+    row, isa = by_sku[sku], ISA_OF[sku]
+    notes = []
+    others = {}
+    for other, orow in by_sku.items():
+        if ISA_OF[other] != isa:
+            others.setdefault(ISA_OF[other], (other, orow))
+    for oisa, (other, orow) in sorted(others.items()):
+        if orow["name"] != row["name"]:
+            notes.append(f"Runs card {row['name']}; {oisa} ({other}) uses {orow['name']}.")
+        if orow["image"] != row["image"]:
+            notes.append(f"Base image {row['image']}; {oisa} uses {orow['image']}.")
+        if orow["rocm"] != row["rocm"]:
+            notes.append(f"ROCm {row['rocm']}; {oisa} uses {orow['rocm']}.")
+        mine, theirs = row.get("arch_build_args", {}).get(isa), row.get("arch_build_args", {}).get(oisa)
+        if mine != theirs:
+            notes.append(f"Image build arguments for {isa} differ from {oisa}: {mine or 'defaults'} vs {theirs or 'defaults'}.")
+        if row.get("oob", {}).get(isa) != row.get("oob", {}).get(oisa) and isa in row.get("oob", {}):
+            notes.append(f"The out-of-box commands are generated for {isa}; {oisa} gets its own.")
+    return notes
