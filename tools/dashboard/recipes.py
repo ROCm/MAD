@@ -279,6 +279,100 @@ def _model_run(row):
     return "\n".join(setup) + "\n" + continued(invoke, groups)
 
 
+def _by_hand(text):
+    """The extracted commands name the two nodes PREFILL_NODE_IP and DECODE_NODE_IP; show them as
+    the placeholders a person fills in."""
+    import oob
+    return text.replace(oob.PREFILL_IP, "<PREFILL_NODE_IP>").replace(oob.DECODE_IP, "<DECODE_NODE_IP>")
+
+
+def _exports(env):
+    return "\n".join(f"export {k}={shlex.quote(v)}" for k, v in sorted(env.items()))
+
+
+def disagg_oob_steps(row, sku, ref=None, repo=DEFAULT_REPO):
+    """The two-node run by hand, without SLURM: the prefill server and the router on node 0, the
+    decode server on node 1, then the benchmark from node 0. The commands are the ones
+    vllm_disagg.sh's DRY_RUN printed (oob.extract_disagg); the container options and the
+    benchmark loop mirror run_xPyD_models.slurm and benchmark_xPyD.sh."""
+    import oob
+
+    data = row["oob"][ISA_OF[sku]]
+    d = data["disagg"]
+    image = image_name(row)
+    model = d["model"]
+    prefill_env, decode_env = d["prefill"]["env"], d["decode"]["env"]
+    common = {k: v for k, v in prefill_env.items() if decode_env.get(k) == v}
+    only = lambda env: {k: v for k, v in env.items() if k not in common}
+    container = continued(f"docker run -it --rm --name {OOB_CONTAINER}", [
+        "--network host --ipc host --privileged -u root --group-add video",
+        "--cap-add SYS_PTRACE --security-opt seccomp=unconfined",
+        "--device /dev/kfd --device /dev/dri --device /dev/infiniband",
+        "--shm-size 256G --ulimit memlock=-1:-1 --ulimit nofile=524288:524288",
+        "-v <MODEL_DIR>:/models",
+        *(f"-e {k}={shlex.quote(v)}" for k, v in d["connector_env"].items()),
+        image,
+        "bash",
+    ])
+    serve = lambda role: _by_hand(oob.format_command(shlex.join(d[role]["argv"])))
+    router_port = d["router"][d["router"].index("--port") + 1]
+    router = _by_hand(oob.format_command(shlex.join(d["router"])))
+    combos = d["benchmark"]["combos"]
+    warmup = oob.BENCH_DEFAULTS["warmup"]
+    bench = "\n".join([
+        f"MODEL=/models/{model}",
+        f"PORT={router_port}",
+        "",
+        "# warmup",
+        f"vllm bench serve --model $MODEL --backend vllm --host 127.0.0.1 --port $PORT --dataset-name random \\",
+        f"  --random-input-len {warmup['isl']} --random-output-len {warmup['osl']} --random-prefix-len 0 \\",
+        f"  --num-prompts {warmup['prompts']} --request-rate inf --ignore-eos --max-concurrency {warmup['con']}",
+        "",
+        "# sweep",
+        f"for combo in {combos}; do",
+        '  isl=${combo%/*}; osl=${combo#*/}',
+        f"  for con in {oob.BENCH_DEFAULTS['con']}; do",
+        "    prompts=$((con * 2)); [ \"$prompts\" -lt 16 ] && prompts=16",
+        "    vllm bench serve --model $MODEL --backend vllm --host 127.0.0.1 --port $PORT --dataset-name random \\",
+        "      --random-input-len $isl --random-output-len $osl --random-prefix-len 0 \\",
+        "      --num-prompts $prompts --request-rate inf --ignore-eos --max-concurrency $con",
+        "  done",
+        "done",
+    ])
+    return [
+        {"title": "Plan the two nodes",
+         "code": "# Node 0 runs the prefill server and the router; node 1 runs the decode server.\n"
+                 "# <PREFILL_NODE_IP>  node 0's address on the RDMA network\n"
+                 "# <DECODE_NODE_IP>   node 1's address\n"
+                 f"# <MODEL_DIR>        a directory on both nodes that holds {model}",
+         "note": "Fill the three placeholders in below. This run needs no SLURM: you start a container on each node yourself. "
+                 "The RDMA settings below are the values MAD runs with (validated on a MI300X RoCEv2 cluster). "
+                 "Set MORI_RDMA_DEVICES, NCCL_IB_HCA, MORI_IB_GID_INDEX, NCCL_IB_GID_INDEX, MORI_RDMA_TC, MORI_RDMA_SL "
+                 "and the *_SOCKET_IFNAME variables to your fabric's."},
+        {"title": "Get MAD", "code": get_mad(row, ref, repo)},
+        {"title": "Dockerfile", "code": data["dockerfile"].rstrip("\n"),
+         "note": f"{data['dockerfile_path']} in the MAD checkout. It builds vLLM, the MoRI libraries and vllm-router."},
+        {"title": "Build the image (both nodes)", "code": build_command(row, sku, image)},
+        {"title": "Start a container (both nodes)", "code": container,
+         "note": "The -e options are connectors/moriio.env, which MAD passes to every container."},
+        {"title": "Set the environment (both nodes)", "code": _exports(common),
+         "note": "Run these in the container's shell, once per shell you start a server or the router in."},
+        {"title": "Start the decode server (node 1)", "code": (_exports(only(decode_env)) + "\n\n" if only(decode_env) else "") + serve("decode"),
+         "note": "Stays in the foreground."},
+        {"title": "Start the prefill server (node 0)", "code": (_exports(only(prefill_env)) + "\n\n" if only(prefill_env) else "") + serve("prefill"),
+         "note": "Stays in the foreground. Wait until both servers log `Application startup complete.`"},
+        {"title": "Start the router (node 0)",
+         "code": ("# In a second terminal on node 0:\n"
+                  f"docker exec -it {OOB_CONTAINER} bash\n\n# Then, in that shell:\n" + router),
+         "note": "The servers register with the router at the discovery address."},
+        {"title": "Run the benchmark (node 0)",
+         "code": ("# In a third terminal on node 0:\n"
+                  f"docker exec -it {OOB_CONTAINER} bash\n\n# Then, in that shell:\n" + bench),
+         "note": "The same warmup and concurrency sweep MAD runs. MAD also times each step out and writes the results to perf.csv; "
+                 "here you read each `vllm bench serve` summary."},
+    ]
+
+
 def oob_steps(row, sku, ref=None, repo=DEFAULT_REPO):
     """The run by hand: build the image, start a container, then run the model inside it.
 
@@ -288,6 +382,8 @@ def oob_steps(row, sku, ref=None, repo=DEFAULT_REPO):
     import oob  # oob imports this module for ISA_OF, so it cannot be imported at the top
 
     data = row["oob"][ISA_OF[sku]]
+    if "disagg" in data:
+        return disagg_oob_steps(row, sku, ref, repo)
     image = image_name(row)
     # `vllm serve` and `vllm bench serve` read no MAD_* variable: run_vllm.py --recipe already
     # applied the architecture and the benchmark when it wrote them, and HF_TOKEN is what vLLM

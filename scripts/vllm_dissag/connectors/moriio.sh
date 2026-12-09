@@ -740,6 +740,40 @@ connector_wait_workers_ready() {
     _wait_log_signal_or_fail "${DECODE_LOG}" "decode master" "${SEARCH_SIGNAL}" "${TIMEOUT_SECONDS}" "${SLEEP_SECONDS}"
 }
 
+# The vllm-router arguments for the MoRIIO connector. Shared by connector_start_proxy and
+# connector_dryrun_proxy, so a recipe cannot drift from a real run. Sets
+# _MORIIO_ROUTER_ARGS (array) and _MORIIO_ROUTER_DP_LOCAL.
+_moriio_router_args() {
+    local PREFILL_URL="http://${PREFILL_MASTER_ADDR}:${SERVE_PORT}"
+    local DECODE_URL="http://${DECODE_MASTER_ADDR}:${SERVE_PORT}"
+    local _prefill_policy; _prefill_policy="$(_moriio_prefill_policy)"
+    _MORIIO_ROUTER_DP_LOCAL="${ROUTER_INTRA_NODE_DP:-${DP_PARALLEL_SIZE_LOCAL}}"
+    parallelism_is_wide_ep || _MORIIO_ROUTER_DP_LOCAL=1
+    local _PROMETHEUS_PORT="${VLLM_ROUTER_PROMETHEUS_PORT:-29000}"
+    _MORIIO_ROUTER_ARGS=(
+        --host 0.0.0.0
+        --port "${ROUTER_PORT}"
+        --vllm-pd-disaggregation
+        --kv-connector moriio
+        --prefill "${PREFILL_URL}"
+        --decode "${DECODE_URL}"
+        --vllm-discovery-address "0.0.0.0:${PROXY_PING_PORT}"
+        --intra-node-data-parallel-size "${_MORIIO_ROUTER_DP_LOCAL}"
+        --policy "${ROUTER_POLICY:-round_robin}"
+        --prefill-policy "${_prefill_policy}"
+        --decode-policy "${ROUTER_DECODE_POLICY:-round_robin}"
+        --log-level "${VLLM_ROUTER_LOG_LEVEL:-info}"
+        --prometheus-port "${_PROMETHEUS_PORT}"
+    )
+}
+
+# DRY_RUN=1, rank 0: describe the router a real run would start (vllm_router proxy only).
+connector_dryrun_proxy() {
+    [ "$PROXY_TYPE" == "vllm_router" ] || return 0
+    _moriio_router_args
+    _dryrun_emit "moriio" "router" "proxy" vllm-router "${_MORIIO_ROUTER_ARGS[@]}"
+}
+
 connector_start_proxy() {
     # Ported faithfully from the validated MAD-private PR#324 mori launcher.
     # vllm_router: production router with --kv-connector moriio (needs the binary on
@@ -800,28 +834,12 @@ connector_start_proxy() {
         # turn goes back to the rank that holds its prefix KV. The decode leg is pinned to the prefill rank, so
         # the decode policy does not matter. Needs a router with #386 (v0.1.17+); an older router sees one worker
         # per role, where any policy is moot. ROUTER_PREFILL_POLICY overrides.
-        local _prefill_policy; _prefill_policy="$(_moriio_prefill_policy)"
-        local _router_dp_local="${ROUTER_INTRA_NODE_DP:-${_router_dp_default}}"
-        parallelism_is_wide_ep || _router_dp_local=1
+        _moriio_router_args
+        local _router_dp_local="${_MORIIO_ROUTER_DP_LOCAL}"
 
         echo "Starting vllm-router (MoRIIO): HTTP ${ROUTER_PORT}"
         echo "  prefill=${PREFILL_URL}  decode=${DECODE_URL}  dp_local=${_router_dp_local}"
-        local _PROMETHEUS_PORT="${VLLM_ROUTER_PROMETHEUS_PORT:-29000}"
-        local -a _router_args=(
-            --host 0.0.0.0
-            --port "${ROUTER_PORT}"
-            --vllm-pd-disaggregation
-            --kv-connector moriio
-            --prefill "${PREFILL_URL}"
-            --decode "${DECODE_URL}"
-            --vllm-discovery-address "0.0.0.0:${PROXY_PING_PORT}"
-            --intra-node-data-parallel-size "${_router_dp_local}"
-            --policy "${ROUTER_POLICY:-round_robin}"
-            --prefill-policy "${_prefill_policy}"
-            --decode-policy "${ROUTER_DECODE_POLICY:-round_robin}"
-            --log-level "${VLLM_ROUTER_LOG_LEVEL:-info}"
-            --prometheus-port "${_PROMETHEUS_PORT}"
-        )
+        local -a _router_args=("${_MORIIO_ROUTER_ARGS[@]}")
         # Ravi 2P2D KV-notify: --moriio-dp-size = prefill DP world. Latest
         # upstream may have folded this into discovery; pass it only if present.
         if [[ "${ROUTER_SKIP_MORIIO_DP_SIZE:-1}" != "1" ]] && \

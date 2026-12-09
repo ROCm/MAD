@@ -30,6 +30,10 @@
 
 SCRIPT_DIR="${NIXL_COOKBOOK_PATH:-$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)}"
 
+# DRY_RUN=1: remember the environment the launcher started with, so _dryrun_emit can
+# print exactly what the launcher and the connector add to it (the recipe's env block).
+[[ "${DRY_RUN:-0}" == "1" ]] && _DRYRUN_BASE_ENV="$(env | sort)"
+
 # =============================================================================
 # Initialization — container-side boot setup
 # =============================================================================
@@ -191,6 +195,13 @@ _dryrun_emit() {
     local a
     for a in "$@"; do printf '%s\n' "$a"; done
     echo "===END==="
+    # What this launcher added to the starting environment (exported variables only), for
+    # a person who runs the command by hand. Not part of the argv block above.
+    echo "===DRYENV log_prefix=${log_prefix}==="
+    comm -13 <(printf '%s\n' "${_DRYRUN_BASE_ENV:-}") <(env | sort) \
+        | grep -E '^[A-Za-z_][A-Za-z0-9_]*=' \
+        | grep -Ev '^(_|SHLVL|PWD|OLDPWD|LS_COLORS|BASH_[A-Z_]*|DRY_RUN|NODE_RANK)=' || true
+    echo "===ENDENV==="
 }
 
 # A worker that dies at boot never prints the ready signal, so without this the
@@ -365,7 +376,11 @@ if [ "$NODE_RANK" -eq 0 ]; then
     print_node_info "Prefill master + Proxy node (co-located)"
     connector_launch_worker "master" "${PREFILL_DP_SIZE}" "${PREFILL_MASTER_ADDR}" "kv_producer" "prefill"
     local_worker_pid=$WORKER_PID
-    [[ "${DRY_RUN:-0}" == "1" ]] && { echo "[dry-run] rank0 prefill master emitted; skipping proxy/benchmark."; exit 0; }
+    if [[ "${DRY_RUN:-0}" == "1" ]]; then
+        # The connector may describe its router too (no router is started).
+        declare -F connector_dryrun_proxy >/dev/null && connector_dryrun_proxy
+        echo "[dry-run] rank0 prefill master emitted; skipping proxy/benchmark."; exit 0
+    fi
 
     connector_wait_workers_ready
     # HOLD_AFTER_READY=1: keep P+D up, skip router/toy proxy and the bench.

@@ -28,6 +28,17 @@ RECIPE_RUNNERS = {
     "atom": (os.path.join("scripts", "atom"), "run_atom.py"),
     "sglang": (os.path.join("scripts", "sglang"), "run_sglang.py"),
 }
+# The disaggregated launcher: its DRY_RUN=1 prints each node's `vllm serve` argv and environment,
+# and the router's argv, without starting anything.
+DISAGG_DIR = os.path.join("scripts", "vllm_dissag")
+PREFILL_IP, DECODE_IP = "PREFILL_NODE_IP", "DECODE_NODE_IP"  # swapped for <placeholders> when rendered
+# Environment a person needs: what vLLM, PyTorch, ROCm, NCCL/RCCL, MoRI and UCX read. The launcher's
+# own bookkeeping variables (MODEL_CONFIG_*, KV_OFFLOAD, PARALLEL_MODE, ...) are already in the argv.
+RECIPE_ENV_PREFIXES = ("VLLM_", "MORI_", "NCCL_", "GLOO_", "UCX_", "NIXL_", "HSA_", "HIP_", "GPU_MAX_",
+                       "ROCSHMEM_", "PYTORCH_", "TORCH", "TRITON_", "AITER_", "COMGR_", "AMDGCN_")
+# benchmark_xPyD.sh defaults (a test keeps them in step with the script).
+BENCH_DEFAULTS = {"con": "8 16 32 64 128 256 512", "combos": "1024/1024 8192/1024 1024/8192",
+                  "warmup": {"con": 1, "prompts": 16, "isl": 32, "osl": 32}}
 # madengine's console script, run through the interpreter that is running the dashboard.
 MADENGINE_ENTRY = "from madengine.cli.app import cli_main; cli_main()"
 TIMEOUT_SECONDS = 600
@@ -292,6 +303,126 @@ def _docker_commands(names, isa, product, repo_root, warnings, run):
     }
 
 
+# --------------------------------------------------------------------------- disaggregated
+
+
+def disagg_mode(row, repo_root):
+    """Cards whose two-node run the dashboard can write by hand: vLLM MoRI wide-EP, one prefill
+    and one decode node, the default benchmark sweep. The launcher must have the DRY_RUN output
+    this reads; an older tree does not, and the site may describe one."""
+    env = row["run"].get("env_vars") or {}
+    if row["registry"] != "vllm_dissag":
+        return False
+    try:
+        with open(os.path.join(repo_root, DISAGG_DIR, "vllm_disagg.sh")) as f:
+            has_dry_run = "===DRYENV" in f.read()
+    except OSError:
+        return False
+    return (
+        has_dry_run
+        and row["registry"] == "vllm_dissag"
+        and row["run"]["launcher"] == "slurm_multi"
+        and env.get("RUN_MORI") == "1" and env.get("RUN_DEEPEP", "0") != "1"
+        and env.get("xP") == "1" and env.get("yD") == "1"
+        and not env.get("BENCHMARK_SCRIPT")
+        and bool(env.get("MODEL_NAME"))
+    )
+
+
+def connector_env(repo_root, connector):
+    """connectors/<connector>.env as {name: value}: run_xPyD_models.slurm passes these to every
+    container with `docker -e`, so the recipe does too."""
+    found = {}
+    with open(os.path.join(repo_root, DISAGG_DIR, "connectors", f"{connector}.env")) as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                name, _, value = line.partition("=")
+                found[name.strip()] = value.strip()
+    return found
+
+
+def parse_dry_run(stdout):
+    """The blocks the launcher's DRY_RUN prints: [{role, argv, env}] in order. An argv block is
+    ===DRYRUN ... role=R=== argument lines ===END===; the environment follows as
+    ===DRYENV...=== NAME=value lines ===ENDENV===."""
+    blocks, current, mode = [], None, None
+    for line in stdout.splitlines():
+        if line.startswith("===DRYRUN "):
+            current = {"role": re.search(r"role=(\S+?)(?:\s|=)", line).group(1), "argv": [], "env": {}}
+            blocks.append(current)
+            mode = "argv"
+        elif line.startswith("===DRYENV"):
+            mode = "env"
+        elif line.startswith("===END"):
+            mode = None
+        elif mode == "argv" and current is not None:
+            current["argv"].append(line)
+        elif mode == "env" and current is not None and "=" in line:
+            name, _, value = line.partition("=")
+            if name.startswith(RECIPE_ENV_PREFIXES):
+                current["env"][name] = value
+    return blocks
+
+
+def _disagg_commands(row, repo_root, warnings, run):
+    """{prefill, decode, router, connector_env, ...} from the launcher's DRY_RUN on node ranks 0
+    (prefill master and router) and 1 (decode master). The nodes' addresses are placeholders."""
+    env = row["run"]["env_vars"]
+    model = env["MODEL_NAME"]
+    repo_root = os.path.abspath(repo_root)  # the launcher runs from its own directory
+    platform_env = connector_env(repo_root, "moriio")
+    found = {}
+    with tempfile.TemporaryDirectory() as home:
+        for rank in (0, 1):
+            run_env = {
+                "PATH": os.environ.get("PATH", ""), "HOME": home,
+                "NIXL_COOKBOOK_PATH": os.path.join(repo_root, DISAGG_DIR),
+                "DRY_RUN": "1", "PY_BOOT_DEPS": "off",  # a dry run installs nothing
+                "NODE_RANK": str(rank), "xP": "1", "yD": "1",
+                "CONNECTOR": "moriio", "WIDE_EP": "1", "EP_BACKEND": "mori",
+                "MODEL_NAME": model, "MODEL_PATH": f"/models/{model}",
+                "MASTER_ADDR": PREFILL_IP, "IPADDRS": f"{PREFILL_IP},{DECODE_IP}",
+                "GPUS_PER_NODE": "8", "SLURM_JOB_ID": "recipe", "PROXY_TYPE": "vllm_router",
+                **platform_env,
+            }
+            result = run(["bash", "vllm_disagg.sh"], cwd=os.path.join(repo_root, DISAGG_DIR), env=run_env)
+            if result.returncode != 0:
+                warnings.append(f"{row['name']}: vllm_disagg.sh DRY_RUN failed for node {rank}: {_failure(result)}")
+                return None
+            for block in parse_dry_run(result.stdout):
+                if block["role"] == "proxy":
+                    found["router"] = block["argv"]
+                elif block["role"] == "master":
+                    found["prefill" if rank == 0 else "decode"] = block
+    if not all(k in found for k in ("prefill", "decode", "router")):
+        warnings.append(f"{row['name']}: vllm_disagg.sh DRY_RUN did not print the prefill, decode and router commands")
+        return None
+    benchmark = {"combos": env.get("BENCHMARK_COMBINATIONS") or BENCH_DEFAULTS["combos"]}
+    return {"prefill": found["prefill"], "decode": found["decode"], "router": found["router"],
+            "connector_env": platform_env, "benchmark": benchmark, "model": model}
+
+
+def extract_disagg(rows, repo_root, warnings, run=run_process):
+    """{card name: {isa: {"disagg": commands, dockerfile...}}} for the two-node cards (see disagg_mode)."""
+    found = {}
+    for row in rows:
+        if not disagg_mode(row, repo_root):
+            continue
+        commands = _disagg_commands(row, repo_root, warnings, run)
+        if commands is None:
+            continue
+        dockerfile_path = row["run"]["dockerfile_path"]
+        with open(os.path.join(repo_root, dockerfile_path)) as f:
+            dockerfile = strip_license(f.read())
+        for sku in row["skus"]:
+            isa = recipes.ISA_OF.get(sku)
+            if isa:
+                found.setdefault(row["name"], {})[isa] = {
+                    "dockerfile_path": dockerfile_path, "dockerfile": dockerfile, "disagg": commands}
+    return found
+
+
 def extract(rows, repo_root, warnings, run=run_process):
     """{card name: {isa: commands}} for every single-node card.
 
@@ -341,6 +472,8 @@ def extract(rows, repo_root, warnings, run=run_process):
 def attach(rows, repo_root, warnings, run=run_process):
     """Give each row that has a recipe mode its `oob` data (see extract); the rest are untouched."""
     found = extract(rows, repo_root, warnings, run=run)
+    for name, by_isa in extract_disagg(rows, repo_root, warnings, run=run).items():
+        found.setdefault(name, {}).update(by_isa)
     for row in rows:
         if row["name"] in found:
             row["oob"] = found[row["name"]]
