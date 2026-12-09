@@ -186,3 +186,24 @@ internal links. `tools/tests/test_numeric_doctor.py` checks for them; set
 `NUMERIC_DOCTOR_DENYLIST` to a file of extra terms (one per line) to check terms that cannot be
 listed in a public repo. Keep example READMEs and comments free of root causes, and the skill's worked
 examples free of any example's buffer, function, site or fix value: the validation runs are blind.
+
+### Security scan
+
+A pull request runs bandit, zizmor, trivy and CodeQL (`.github/workflows/pr-security-scan.yml`). The
+findings in this directory that stay on purpose, so a later change does not "fix" them:
+
+* **`scripts/hsa_shim/hsa_patch_shim.c` opens paths from `NUMERIC_DOCTOR_HSA_*` (CodeQL path injection).**
+  The harness that `LD_PRELOAD`s the shim sets them for its own trial; whoever controls that environment
+  can already run code as the same user. The shim does name the mode of the files it creates (0644).
+* **`scripts/ledger.py` makes `/tmp/numeric-doctor-sessions` mode `1777` (bandit B103, CodeQL).** It is a
+  shared drop box like `/tmp` (one small file per session, sticky bit) that an outside panel reads.
+* **`os.chmod(..., 0o777)` on a capture directory in `scripts/sglang_capture/sitecustomize.py`, and
+  `chmod 777` in the job scripts.** A container may run under another uid and must write there.
+* **`shell=True` for `--contend-with` in `scripts/replay_nan_op.py`.** The command is the user's own.
+* **The two example Dockerfiles end with a non-root `USER`.** `run.sh` and `nd` always pass `--user`
+  (or `--userns=keep-id`), which overrides it.
+
+Bandit honors `# nosec <ID> # reason` on the flagged line; CodeQL has no inline suppression, so a
+maintainer dismisses its alerts as "won't fix". Digests that only name a file or a key use
+`hashlib.sha1(..., usedforsecurity=False)`. Third-party actions in `mad-validate.yml` are pinned to a
+commit SHA. trivy also reports `docker/*` Dockerfiles outside this directory; they are not ours.
