@@ -206,3 +206,37 @@ class TestTheRealLauncher:
 
     def test_mooncake_changes_only_the_transfer_backend(self):
         assert "--disaggregation-transfer-backend mooncake" in " ".join(self.dry_run(0, backend="mooncake")[0]["argv"])
+
+
+SGLANG_DOCKERFILE = "ARG BASE_DOCKER=lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x\nFROM $BASE_DOCKER\n"
+
+
+class TestArchitectures:
+    def test_the_base_image_follows_the_gpu_family(self):
+        assert oob.arch_build_args(SGLANG_DOCKERFILE, "gfx950") == {"BASE_DOCKER": "lmsysorg/sglang:v0.5.12.post1-rocm720-mi35x"}
+        assert oob.arch_build_args(SGLANG_DOCKERFILE, "gfx942") == {}  # the default is already gfx942's
+        assert oob.arch_build_args("FROM ubuntu\n", "gfx950") == {}
+
+    def test_it_is_applied_to_sglang_disagg_only(self, mad_tree):
+        row = sglang_row()
+        (mad_tree / "docker" / "sglang_disagg_inference.ubuntu.amd.Dockerfile").write_text(SGLANG_DOCKERFILE)
+        assert list(oob._row_arch_build_args(row, str(mad_tree))) == ["gfx950"]
+        row["registry"] = "sglang"  # pyt_sglang names its base for the GPU on purpose: no guessing
+        assert oob._row_arch_build_args(row, str(mad_tree)) == {}
+
+    def test_the_recipes_build_the_gpus_base_image(self, mad_tree):
+        (mad_tree / "docker" / "sglang_disagg_inference.ubuntu.amd.Dockerfile").write_text(SGLANG_DOCKERFILE)
+        row = sglang_row()
+        row["skus"] = ["MI300X", "MI355X"]
+        row["nodes"] = 2
+        row["run"].update({"multiple_results": "", "build_args": {}, "context": "./docker"})
+        oob.attach([row], str(mad_tree), [], run=FakeRun())
+        steps = {s["title"]: s for s in recipes.oob_steps(row, "MI355X", "main", "ROCm/MAD")}
+        build = steps["Build the image (both nodes)"]
+        assert "--build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx950" in build["code"]
+        assert "--build-arg BASE_DOCKER=lmsysorg/sglang:v0.5.12.post1-rocm720-mi35x" in build["code"]
+        assert "mi35x base image for gfx950" in build["note"]
+        gfx942 = {s["title"]: s for s in recipes.oob_steps(row, "MI300X", "main", "ROCm/MAD")}["Build the image (both nodes)"]
+        assert "BASE_DOCKER" not in gfx942["code"]
+        assert '"docker_build_arg": {"BASE_DOCKER"' in recipes.madengine_steps(row, "MI355X", "main", "ROCm/MAD")[1]["code"]
+        assert "docker_build_arg" not in recipes.madengine_steps(row, "MI300X", "main", "ROCm/MAD")[1]["code"]

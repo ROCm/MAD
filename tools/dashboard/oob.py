@@ -390,6 +390,46 @@ def connector_env(repo_root, connector):
     return found
 
 
+GFX = re.compile(r"gfx[0-9a-f]+")
+# lmsysorg/sglang names its images by GPU family: -mi30x is gfx942, -mi35x is gfx950.
+IMAGE_FAMILY = {"gfx942": "mi30x", "gfx950": "mi35x"}
+# Where the swap is applied: both tags are on Docker Hub for sglang_disagg's base image. Other
+# Dockerfiles name their base for the GPU on purpose (pyt_sglang defaults to -mi35x and says how
+# to point it at an mi30x image), so the dashboard does not guess a tag for them.
+ARCH_IMAGE_REGISTRIES = {"sglang_disagg"}
+
+
+def card_isas(row):
+    """The architectures a card is built for when its name says so: a MODEL_NAME or a Dockerfile
+    with a gfx token (GLM-5.3-Flash-FP8-gfx942, vllm_disagg_gfx942_inference...) is that
+    architecture's, whatever the catalog lists. None when the card names none."""
+    env = row["run"].get("env_vars") or {}
+    named = set(GFX.findall(f"{env.get('MODEL_NAME', '')} {row['run'].get('dockerfile_path', '')}"))
+    return named or None
+
+
+def for_isa(env, isa):
+    """A connector's platform env for this architecture: a value that is a bare gfx name
+    (MORI_GPU_ARCHS=gfx942) is the page's architecture. Everything else is unchanged."""
+    return {k: (isa if re.fullmatch(GFX, v) else v) for k, v in env.items()}
+
+
+def arch_build_args(dockerfile_text, isa):
+    """Build args a Dockerfile needs for this architecture that MAD_SYSTEM_GPU_ARCHITECTURE alone
+    does not give it: a BASE_DOCKER default named for another GPU family (sglang -mi30x on gfx950)."""
+    found = re.search(r"^ARG BASE_DOCKER=(\S+)", dockerfile_text, re.M)
+    family = IMAGE_FAMILY.get(isa)
+    if not found or not family:
+        return {}
+    base = found.group(1)
+    others = [f for f in IMAGE_FAMILY.values() if f != family and f"-{f}" in base]
+    if not others:
+        return {}
+    for other in others:
+        base = base.replace(f"-{other}", f"-{family}")
+    return {"BASE_DOCKER": base}
+
+
 def parse_dry_run(stdout):
     """The blocks the launcher's DRY_RUN prints: [{role, argv, env}] in order. An argv block is
     ===DRYRUN ... role=R=== argument lines ===END===; the environment follows as
@@ -413,7 +453,7 @@ def parse_dry_run(stdout):
     return blocks
 
 
-def _sglang_commands(row, mode, repo_root, warnings, run):
+def _sglang_commands(row, mode, isa, repo_root, warnings, run):
     """The same from sglang_disagg_mori_io_ep.sh, whose DRY_RUN prints each command as one line."""
     env = row["run"]["env_vars"]
     model = env["MODEL_NAME"]
@@ -423,7 +463,7 @@ def _sglang_commands(row, mode, repo_root, warnings, run):
         for rank in (0, 1):
             run_env = {
                 "PATH": os.environ.get("PATH", ""), "HOME": home,
-                "MOONCAKE_COOKBOOK_PATH": directory, "DRY_RUN": "1",
+                "MOONCAKE_COOKBOOK_PATH": directory, "DRY_RUN": "1", "MAD_SYSTEM_GPU_ARCHITECTURE": isa,
                 "NODE_RANK": str(rank), "xP": "1", "yD": "1", "DP_MODE": mode["dp_mode"],
                 "DRY_RUN_HOST_IP": PREFILL_IP if rank == 0 else DECODE_IP,
                 "MODEL_NAME": model, "MODEL_PATH": f"/models/{model}",
@@ -456,7 +496,7 @@ def _sglang_commands(row, mode, repo_root, warnings, run):
             "benchmark": benchmark, "model": model}
 
 
-def _disagg_commands(row, repo_root, warnings, run):
+def _disagg_commands(row, isa, repo_root, warnings, run):
     """{prefill, decode, router, connector_env, ...} from the launcher's DRY_RUN on node ranks 0
     (prefill master and router) and 1 (decode master). The nodes' addresses are placeholders."""
     env = row["run"]["env_vars"]
@@ -464,8 +504,8 @@ def _disagg_commands(row, repo_root, warnings, run):
     mode = disagg_mode(row, repo_root)
     repo_root = os.path.abspath(repo_root)  # the launcher runs from its own directory
     if mode["family"] == "sglang":
-        return _sglang_commands(row, mode, repo_root, warnings, run)
-    platform_env = connector_env(repo_root, mode["connector"])
+        return _sglang_commands(row, mode, isa, repo_root, warnings, run)
+    platform_env = for_isa(connector_env(repo_root, mode["connector"]), isa)
     found = {}
     with tempfile.TemporaryDirectory() as home:
         for rank in (0, 1):
@@ -473,6 +513,7 @@ def _disagg_commands(row, repo_root, warnings, run):
                 "PATH": os.environ.get("PATH", ""), "HOME": home,
                 "NIXL_COOKBOOK_PATH": os.path.join(repo_root, DISAGG_DIR),
                 "DRY_RUN": "1", "PY_BOOT_DEPS": "off",  # a dry run installs nothing
+                "MAD_SYSTEM_GPU_ARCHITECTURE": isa,
                 "NODE_RANK": str(rank), "xP": "1", "yD": "1",
                 "CONNECTOR": mode["connector"], "WIDE_EP": mode["wide_ep"],
                 "DRY_RUN_HOST_IP": PREFILL_IP if rank == 0 else DECODE_IP,
@@ -501,22 +542,28 @@ def _disagg_commands(row, repo_root, warnings, run):
 
 
 def extract_disagg(rows, repo_root, warnings, run=run_process):
-    """{card name: {isa: {"disagg": commands, dockerfile...}}} for the two-node cards (see disagg_mode)."""
+    """{card name: {isa: {"disagg": commands, dockerfile...}}} for the two-node cards (see disagg_mode).
+
+    The launcher's DRY_RUN runs once per architecture the card supports: its catalog products
+    (skus), narrowed to the architecture its name or Dockerfile gives it (card_isas)."""
     found = {}
     for row in rows:
         if not disagg_mode(row, repo_root):
             continue
-        commands = _disagg_commands(row, repo_root, warnings, run)
-        if commands is None:
-            continue
+        named = card_isas(row)
+        isas = sorted({recipes.ISA_OF[sku] for sku in row["skus"] if sku in recipes.ISA_OF})
+        isas = [isa for isa in isas if named is None or isa in named]
         dockerfile_path = row["run"]["dockerfile_path"]
         with open(os.path.join(repo_root, dockerfile_path)) as f:
-            dockerfile = strip_license(f.read())
-        for sku in row["skus"]:
-            isa = recipes.ISA_OF.get(sku)
-            if isa:
-                found.setdefault(row["name"], {})[isa] = {
-                    "dockerfile_path": dockerfile_path, "dockerfile": dockerfile, "disagg": commands}
+            raw = f.read()
+        dockerfile = strip_license(raw)
+        for isa in isas:
+            commands = _disagg_commands(row, isa, repo_root, warnings, run)
+            if commands is None:
+                continue
+            found.setdefault(row["name"], {})[isa] = {
+                "dockerfile_path": dockerfile_path, "dockerfile": dockerfile, "disagg": commands,
+                "build_args": arch_build_args(raw, isa)}
     return found
 
 
@@ -566,6 +613,20 @@ def extract(rows, repo_root, warnings, run=run_process):
     return found
 
 
+def _row_arch_build_args(row, repo_root):
+    """{isa: build args} that this card's Dockerfile needs beyond MAD_SYSTEM_GPU_ARCHITECTURE; only
+    the architectures where there are some."""
+    if row["registry"] not in ARCH_IMAGE_REGISTRIES:
+        return {}
+    try:
+        with open(os.path.join(repo_root, row["run"]["dockerfile_path"])) as f:
+            text = f.read()
+    except (OSError, KeyError):
+        return {}
+    per_isa = {isa: arch_build_args(text, isa) for isa in IMAGE_FAMILY}
+    return {isa: args for isa, args in per_isa.items() if args}
+
+
 def attach(rows, repo_root, warnings, run=run_process):
     """Give each row that has a recipe mode its `oob` data (see extract); the rest are untouched."""
     found = extract(rows, repo_root, warnings, run=run)
@@ -574,3 +635,6 @@ def attach(rows, repo_root, warnings, run=run_process):
     for row in rows:
         if row["name"] in found:
             row["oob"] = found[row["name"]]
+        extra = _row_arch_build_args(row, repo_root)
+        if extra:
+            row["arch_build_args"] = extra

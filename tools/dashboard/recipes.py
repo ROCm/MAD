@@ -158,12 +158,18 @@ def madengine_steps(row, sku, ref=None, repo=DEFAULT_REPO):
     # madengine sizes the allocation from slurm.nodes; it hands the card's args (-N 2 -n 2)
     # to the launcher script, not to sbatch, so the node count has to be in the context.
     slurm = {"partition": "<partition>", "nodes": row["nodes"]}
+    build_context = {"slurm": slurm}
+    extra = (row.get("arch_build_args") or {}).get(ISA_OF[sku], {})
+    if extra:  # e.g. the sglang base image for this GPU family; madengine itself passes the architecture
+        build_context["docker_build_arg"] = extra
     steps.append({
         "title": "Build on a compute node and push",
         "code": f"export MAD_SECRETS_HFTOKEN=<your-hf-token>   {HF_TOKEN_NOTE}\n" + continued(
             f"madengine build --tags {tag}",
             ["--registry <namespace>/<repo> --build-on-compute",
-             "--additional-context " + shlex.quote(json.dumps({"slurm": slurm}))]),
+             "--additional-context " + shlex.quote(json.dumps(build_context))]),
+        **({"note": f"docker_build_arg picks the {ISA_OF[sku]} base image; madengine passes MAD_SYSTEM_GPU_ARCHITECTURE itself."}
+           if extra else {}),
     })
     steps.append({
         "title": f"Run on {nodes_label(row['nodes'])}",
@@ -189,7 +195,10 @@ def madengine_steps(row, sku, ref=None, repo=DEFAULT_REPO):
 
 def build_command(row, sku, image):
     run = row["run"]
-    build_args = {"MAD_SYSTEM_GPU_ARCHITECTURE": ISA_OF[sku], **run["build_args"]}
+    # The architecture, then what this Dockerfile needs for it beyond that (oob.arch_build_args); a
+    # build arg the card sets itself wins.
+    build_args = {"MAD_SYSTEM_GPU_ARCHITECTURE": ISA_OF[sku],
+                  **(row.get("arch_build_args") or {}).get(ISA_OF[sku], {}), **run["build_args"]}
     return continued("docker build --network=host --pull", [
         f"-t {shlex.quote(image)}",
         f"-f {shlex.quote(run['dockerfile_path'])}",
@@ -277,6 +286,16 @@ def _model_run(row):
     setup += [f"cp -vLR {script_dir}/. {model_dir}/", f"cd {model_dir}"]
     groups = [" ".join(shlex.quote(t) for t in g) for g in oob.option_groups(shlex.split(run["args"] or ""))]
     return "\n".join(setup) + "\n" + continued(invoke, groups)
+
+
+def _arch_note(sku, extra):
+    """What makes the build and the run this GPU's: the architecture build arg, and any other the
+    Dockerfile needs for it (the sglang base image is named for the GPU family)."""
+    note = (f"Builds for {ISA_OF[sku]}: MAD_SYSTEM_GPU_ARCHITECTURE sets the GPU architecture of the "
+            "image and of MoRI.")
+    if extra.get("BASE_DOCKER"):
+        note += f" BASE_DOCKER is the {extra['BASE_DOCKER'].rsplit('-', 1)[-1]} base image for {ISA_OF[sku]}."
+    return note
 
 
 def _by_hand(text):
@@ -367,7 +386,8 @@ def disagg_oob_steps(row, sku, ref=None, repo=DEFAULT_REPO):
         {"title": "Dockerfile", "code": data["dockerfile"].rstrip("\n"),
          "note": f"{data['dockerfile_path']} in the MAD checkout. It builds vLLM, the "
                                     f"{'MoRI' if mori else 'NIXL/UCX'} transfer libraries and vllm-router."},
-        {"title": "Build the image (both nodes)", "code": build_command(row, sku, image)},
+        {"title": "Build the image (both nodes)", "code": build_command(row, sku, image),
+         "note": _arch_note(sku, data["build_args"])},
         {"title": "Start a container (both nodes)", "code": container,
          "note": f"The -e options are connectors/{'moriio' if mori else 'rixl'}.env, which MAD passes to every container."},
         {"title": "Set the environment (both nodes)", "code": _exports(common),
@@ -470,7 +490,8 @@ def sglang_disagg_oob_steps(row, sku, ref=None, repo=DEFAULT_REPO):
         {"title": "Get MAD", "code": get_mad(row, ref, repo)},
         {"title": "Dockerfile", "code": data["dockerfile"].rstrip("\n"),
          "note": f"{data['dockerfile_path']} in the MAD checkout. It is the SGLang image with MoRI and sglang-router; MAD runs the {backend} cards in it."},
-        {"title": "Build the image (both nodes)", "code": build_command(row, sku, image)},
+        {"title": "Build the image (both nodes)", "code": build_command(row, sku, image),
+         "note": _arch_note(sku, data["build_args"])},
         {"title": "Start a container (both nodes)", "code": container},
         {"title": "Set the environment (both nodes)", "code": env_step,
          "note": "Run these in the container's shell, once per shell you start a server or the router in."},
@@ -573,6 +594,9 @@ def slurm_steps(row, sku, ref=None, repo=DEFAULT_REPO):
     exports = [f"export {k}={shlex.quote(image)}" for k in image_vars]
     exports += [f"export {k}={shlex.quote(v)}" for k, v in run["env_vars"].items() if k not in image_vars]
     exports.append(f"export MAD_MODEL_NAME={shlex.quote(row['name'])}")
+    if row["registry"] == "vllm_dissag":
+        # connectors/*.env pins MORI_GPU_ARCHS=gfx942 (a submit-time export wins): name this GPU's.
+        exports.append(f"export MORI_GPU_ARCHS={ISA_OF[sku]}")
     if run["multiple_results"]:
         exports.append(f"export MAD_OUTPUT_CSV={shlex.quote(run['multiple_results'])}")
     sbatch_opts = run["args"] or f"-N {row['nodes']} -n {row['nodes']}"

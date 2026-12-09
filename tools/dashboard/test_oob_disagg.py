@@ -89,7 +89,7 @@ def mad_tree(tmp_path):
     d = tmp_path / "scripts" / "vllm_dissag"
     (d / "connectors").mkdir(parents=True)
     (d / "vllm_disagg.sh").write_text("# prints ===DRYENV blocks\n")
-    (d / "connectors" / "moriio.env").write_text("# comment\nMORI_IB_GID_INDEX=1\nHSA_ENABLE_SDMA=1\n")
+    (d / "connectors" / "moriio.env").write_text("# comment\nMORI_IB_GID_INDEX=1\nHSA_ENABLE_SDMA=1\nMORI_GPU_ARCHS=gfx942\n")
     (d / "connectors" / "rixl.env").write_text("# comment\nHSA_NO_SCRATCH_RECLAIM=1\n")
     (d / "run_xPyD_models.slurm").write_text(
         'WIDE_EP_ONLY_MODELS=( "DeepSeek-V3" "DeepSeek-R1" \\\n    "GLM-5.1-FP8" )\n')
@@ -165,6 +165,7 @@ class TestExtract:
         assert env["IPADDRS"] == "PREFILL_NODE_IP,DECODE_NODE_IP"
         assert env["CONNECTOR"] == "moriio" and env["WIDE_EP"] == "1" and env["EP_BACKEND"] == "mori"
         assert env["MORI_IB_GID_INDEX"] == "1"  # connectors/moriio.env, as the SLURM script passes it
+        assert env["MAD_SYSTEM_GPU_ARCHITECTURE"] == "gfx942"
         assert os.path.isabs(env["NIXL_COOKBOOK_PATH"])
         assert set(found["vllm_dissag/pyt_vllm_disagg_mori_deepseek-v3"]) == {"gfx942"}
 
@@ -182,7 +183,7 @@ class TestExtract:
         d = found["vllm_dissag/pyt_vllm_disagg_mori_deepseek-v3"]["gfx942"]["disagg"]
         assert d["prefill"]["argv"][0] == "vllm" and d["decode"]["argv"][0] == "vllm"
         assert d["router"][0] == "vllm-router"
-        assert d["connector_env"] == {"MORI_IB_GID_INDEX": "1", "HSA_ENABLE_SDMA": "1"}
+        assert d["connector_env"] == {"MORI_IB_GID_INDEX": "1", "HSA_ENABLE_SDMA": "1", "MORI_GPU_ARCHS": "gfx942"}
         assert d["benchmark"]["combos"] == "1024/1024"
 
     def test_a_failed_dry_run_warns_and_leaves_the_card_out(self, mad_tree):
@@ -328,3 +329,73 @@ class TestTheRealLauncher:
         (decode,) = self.dry_run(1)
         assert "kv_consumer" in " ".join(decode["argv"])
         assert decode["argv"][decode["argv"].index("--data-parallel-address") + 1] == oob.DECODE_IP
+
+
+class TestArchitectures:
+    """A two-node recipe is for the page's GPU architecture, not always gfx942."""
+
+    def both(self, **env):
+        row = disagg_row(**env)
+        row["skus"] = ["MI300X", "MI325X", "MI350X", "MI355X"]
+        return row
+
+    def test_the_launcher_runs_once_per_architecture(self, mad_tree):
+        run = FakeRun()
+        found = oob.extract_disagg([self.both()], str(mad_tree), [], run=run)
+        assert sorted(found["vllm_dissag/pyt_vllm_disagg_mori_deepseek-v3"]) == ["gfx942", "gfx950"]
+        assert sorted({c["env"]["MAD_SYSTEM_GPU_ARCHITECTURE"] for c in run.calls}) == ["gfx942", "gfx950"]
+
+    def test_the_container_gets_the_pages_gpu_architecture(self, mad_tree):
+        found = oob.extract_disagg([self.both()], str(mad_tree), [], run=FakeRun())["vllm_dissag/pyt_vllm_disagg_mori_deepseek-v3"]
+        assert found["gfx942"]["disagg"]["connector_env"]["MORI_GPU_ARCHS"] == "gfx942"
+        assert found["gfx950"]["disagg"]["connector_env"]["MORI_GPU_ARCHS"] == "gfx950"
+        assert found["gfx950"]["disagg"]["connector_env"]["MORI_IB_GID_INDEX"] == "1"  # fabric settings are not touched
+
+    def test_a_card_named_for_one_architecture_is_that_architectures(self, mad_tree):
+        row = self.both(MODEL_NAME="GLM-5.3-Flash-FP8-gfx942")
+        assert oob.card_isas(row) == {"gfx942"}
+        found = oob.extract_disagg([row], str(mad_tree), [], run=FakeRun())[row["name"]]
+        assert list(found) == ["gfx942"]
+
+    def test_a_dockerfile_named_for_one_architecture_is_too(self):
+        row = disagg_row()
+        row["run"]["dockerfile_path"] = "docker/vllm_disagg_gfx942_inference.dsv4.ubuntu.amd.Dockerfile"
+        assert oob.card_isas(row) == {"gfx942"}
+        assert oob.card_isas(disagg_row()) is None
+
+    def test_only_a_bare_gfx_value_follows_the_architecture(self):
+        env = {"MORI_GPU_ARCHS": "gfx942", "NOTE": "built for gfx942 first", "MORI_IB_GID_INDEX": "1"}
+        assert oob.for_isa(env, "gfx950") == {"MORI_GPU_ARCHS": "gfx950", "NOTE": "built for gfx942 first", "MORI_IB_GID_INDEX": "1"}
+
+    def test_the_slurm_page_exports_the_gpu_architecture(self):
+        row = self.both()
+        row["nodes"] = 2
+        row["run"].update({"multiple_results": "", "build_args": {}, "context": "./docker"})
+        code = recipes.slurm_steps(row, "MI355X", "main", "ROCm/MAD")[2]["code"]
+        assert "export MORI_GPU_ARCHS=gfx950" in code
+        assert "export MORI_GPU_ARCHS=gfx942" in recipes.slurm_steps(row, "MI300X", "main", "ROCm/MAD")[2]["code"]
+
+
+class TestRepositoryIsArchitectureAware:
+    """The Dockerfiles and the registry say what MAD builds and runs for each architecture."""
+
+    DOCKER = os.path.join(REPO, "docker")
+
+    @pytest.mark.parametrize("name", ["vllm_disagg_inference.ubuntu.amd.Dockerfile",
+                                      "vllm_disagg_inference.glmv5.1.ubuntu.amd.Dockerfile"])
+    def test_the_shared_vllm_disagg_dockerfiles_build_for_the_requested_architecture(self, name):
+        text = open(os.path.join(self.DOCKER, name)).read()
+        assert "ARG MAD_SYSTEM_GPU_ARCHITECTURE\n" in text
+        for var in ("GFX_COMPILATION_ARCH", "PYTORCH_ROCM_ARCH"):
+            assert f'ARG {var}="${{MAD_SYSTEM_GPU_ARCHITECTURE:-gfx942}}"' in text
+        assert "ENV MORI_GPU_ARCHS=${MAD_SYSTEM_GPU_ARCHITECTURE:-gfx942}" in text
+        assert "ENV MORI_GPU_ARCHS=gfx942" not in text
+
+    def test_a_card_named_for_an_architecture_skips_the_others(self):
+        import json
+        for registry in ("vllm_dissag", "sglang_disagg"):
+            for card in json.load(open(os.path.join(REPO, "scripts", registry, "models.json"))):
+                named = set(oob.GFX.findall(card["name"]))
+                if named:
+                    skipped = set(card.get("skip_gpu_arch", "").replace(",", " ").split())
+                    assert "gfx950" in skipped or named == {"gfx950"}, card["name"]
