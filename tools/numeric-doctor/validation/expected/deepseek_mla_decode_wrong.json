@@ -40,6 +40,11 @@
       "source": [
         "mla.py:mla_decode_fwd"
       ],
+      "source_alternatives": [
+        [
+          "asm_mla_decode_fwd.py:compile"
+        ]
+      ],
       "config": []
     },
     "conditions": [

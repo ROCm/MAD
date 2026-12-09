@@ -1040,6 +1040,58 @@ class DefectFixTest(unittest.TestCase):
                                capture_output=True, text=True, timeout=120)
         self.assertIn("SCAN", r.stderr)
 
+    def test_a_different_stack_of_the_same_op_is_not_folded(self) -> None:
+        mr = load_script("make_report")
+        replayed = [("aiter.mla_decode_stage1_asm_fwd.default", "aaaaaaaa", "G1")]
+        same = mr.unreplayed_reason("aiter.mla_decode_stage1_asm_fwd.default", "aaaaaaaa", replayed)
+        other = mr.unreplayed_reason("aiter.mla_decode_stage1_asm_fwd.default", "bbbbbbbb", replayed)
+        self.assertIn("folded into it", same)
+        self.assertIn("different stack -- not folded", other)
+        self.assertNotIn("folded into it", other)
+
+    def test_a_local_image_tag_is_already_present(self) -> None:
+        pf = load_script("capture_preflight")
+        pf.oci_image_present = lambda runtime, name: name == "local/already:1"
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "Dockerfile").write_text("FROM scratch\nRUN echo build\n")
+            Path(d, "run.sh").write_text("IMAGE=${IMAGE:-local/already:1}\ndocker build -t \"$IMAGE\" .\n")
+            env = {**os.environ, "RUNTIME": "docker", "IMAGE": "local/already:1", "ND_ENV": ""}
+            old = os.environ.copy()
+            os.environ.update(RUNTIME="docker", IMAGE="local/already:1")
+            os.environ.pop("ND_ENV", None)
+            try:
+                import io
+                from contextlib import redirect_stdout
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    pf.image_check(str(Path(d, "run.sh")))
+                text = buf.getvalue()
+            finally:
+                os.environ.clear()
+                os.environ.update(old)
+        self.assertIn("already has IMAGE=local/already:1", text)
+        self.assertNotIn("BUILDS its image", text)
+        del env
+
+    def test_a_persistent_shell_is_not_this_call(self) -> None:
+        lib = ND / "scripts" / "env" / "lib.sh"
+        with tempfile.TemporaryDirectory() as d:
+            child = Path(d, "age.sh")
+            child.write_text(f'#!/bin/bash\nsource "{lib}"\nage=$(nd_call_age)\necho "AGE=${{age:-empty}}"\n')
+            child.chmod(0o755)
+            # parent younger than the budget: its age is this call
+            young = subprocess.run(["bash", "-c", f"sleep 2; bash {child}"],
+                                   env={**os.environ, "ND_CALL_BUDGET": "240"},
+                                   capture_output=True, text=True, timeout=15)
+            # parent already older than the budget: a session shell, not this call
+            old = subprocess.run(["bash", "-c", f"sleep 2; bash {child}"],
+                                 env={**os.environ, "ND_CALL_BUDGET": "1"},
+                                 capture_output=True, text=True, timeout=15)
+        match = re.search(r"AGE=(\d+)", young.stdout)
+        self.assertIsNotNone(match, young.stdout + young.stderr)
+        self.assertGreaterEqual(int(match.group(1)), 1)
+        self.assertIn("AGE=empty", old.stdout)
+
     def test_image_node_pinning_is_not_limited_to_slurm(self) -> None:
         # sched_local.sh pins this host when it is idle and already holds the image
         src = (ND / "scripts" / "nd").read_text()

@@ -329,7 +329,7 @@ case $sub in
       if [ ${#names[@]} -gt 1 ]; then
         cb=${ND_CALL_BUDGET:-240}
         if [ -n "$wmax" ] && [ "$cb" -gt 0 ]; then
-          pe=$(ps -o etimes= -p "$PPID" 2>/dev/null | tr -d ' ')
+          pe=$(nd_call_age)
           if [[ $pe =~ ^[0-9]+$ ]] && [ $((pe + wmax)) -gt "$cb" ]; then
             nw=$((cb - pe)); [ $nw -lt 5 ] && nw=5; echo "nd wait: --max $wmax -> $nw (one call stays under ${cb}s)"; wmax=$nw
           fi
@@ -361,10 +361,12 @@ case $sub in
     # --max bounds the agent's whole tool call, not only this wait: a call that submitted (or built,
     # or ran a probe) and then waited --max 240 took 5:12, the gap to the next API call passed the
     # 5-min prompt cache, and the run re-wrote its whole 200k context (2026-12-06: 0.25M token-eq).
-    # So the wait ends by ND_CALL_BUDGET seconds after the calling shell started (0: off).
+    # So the wait ends by ND_CALL_BUDGET seconds after a shell that is still inside that budget
+    # (0: off). A shell already older than the budget is a persistent session; --max is kept
+    # (nd_call_age).
     cb=${ND_CALL_BUDGET:-240}
     if [ "$sub" = wait ] && [ -n "$wmax" ] && [ "$cb" -gt 0 ]; then
-      pe=$(ps -o etimes= -p "$PPID" 2>/dev/null | tr -d ' ')
+      pe=$(nd_call_age)
       if [[ $pe =~ ^[0-9]+$ ]] && [ $((pe + wmax)) -gt "$cb" ]; then
         nw=$((cb - pe)); [ $nw -lt 5 ] && nw=5
         echo "nd wait: --max $wmax -> $nw (this call has run ${pe}s; one call stays under ${cb}s)"; wmax=$nw

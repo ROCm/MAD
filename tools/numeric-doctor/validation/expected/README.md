@@ -18,7 +18,9 @@ from two validation rounds per example (each card's `evidence`), skill 15442b0.
 
 `deepseek_mla_decode_wrong.json` (no NaN: wrong finite values) was added from two blind `PRIORS=none`
 runs, skill d9801c0. Its `fix.alternatives` are accepted answers: a run that ships one of them compares
-`REFINED` (`vmcnt0@0x2848` where the card has the minimal `vmcnt(18)@0x2848`). An alternative may be
+`REFINED` (`vmcnt0@0x2848` where the card has the minimal `vmcnt(18)@0x2848`). `location.source` stays
+`mla.py:mla_decode_fwd`; `asm_mla_decode_fwd.py:compile` (the Python that emits the kernel, 2026-12-09)
+is a `source_alternatives` entry and compares `REFINED`. An alternative may be
 another kind of fix, so a run that ships one compares `REFINED` on `fix.status` / `fix.kind` too (2026-12-01:
 a validated Triton real fix where the card recommends an Inductor override). Env values are compared as
 numbers, `<atol>_<rtol>` pairs element by element (`0.1_0.1` == `1e-1_1e-1`).

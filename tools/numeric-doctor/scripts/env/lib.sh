@@ -22,6 +22,20 @@ ND_PYDIRS=${ND_PYDIRS:-scripts}
 
 nd_die() { echo "nd: $*" >&2; exit 2; }
 
+# Seconds this tool call has already run, or empty when the parent shell is already older than
+# ND_CALL_BUDGET. A shell started for the call is younger than the budget, and nd wait keeps the
+# call inside it. A persistent shell (this session's bash, which is itself `bash -c` and stays
+# up) is older than one call: its age is not this call, and a later `nd wait --max` keeps the
+# seconds it was given (2026-12-09: after 240s every wait was rewritten to 5s).
+nd_call_age() {
+  local pe cb
+  pe=$(ps -o etimes= -p "$PPID" 2>/dev/null | tr -d ' ')
+  [[ $pe =~ ^[0-9]+$ ]] || return 0
+  cb=${ND_CALL_BUDGET:-240}
+  [ "$cb" -gt 0 ] && [ "$pe" -ge "$cb" ] && return 0
+  echo "$pe"
+}
+
 # The command of `nd run -- <command>` / `exec.sh ... -- <command>` as ONE bash -c string.  One
 # argument is the command as written (the documented form: '...' with $ND_REPO / $ND_ART).  Several
 # arguments are words: one with whitespace or a shell character is double-quoted, so

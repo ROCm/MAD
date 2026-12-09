@@ -474,6 +474,19 @@ def thin_dockerfile(path):
     return base
 
 
+def oci_image_present(runtime, name):
+    """True when this node's docker/podman already has name. A missing runtime or a missing
+    image is False: the caller then says the run script still has to build it."""
+    if not name or runtime not in ("docker", "podman"):
+        return False
+    try:
+        r = subprocess.run([runtime, "image", "inspect", "--format", "{{.Id}}", name],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0
+
+
 def image_check(rs):
     """IMAGE: the image the run script needs, and what to do before any job is spent.
     Runtime-aware (env-runtime.md *Images*): a SIF is a file to check only under apptainer; a docker/
@@ -528,9 +541,16 @@ def image_check(rs):
               % (thin[0], thin_base, thin_base))
     elif builds or builds_cmd:
         what = ", ".join(builds) or builds_cmd.group(0)
-        print("IMAGE    the run script BUILDS its image (%s): build it once for RUNTIME=%s and set IMAGE=\n"
-              "           (+ IMAGE_TAR= so other nodes load it) in the profile -- env-runtime.md *Images*"
-              % (what, rt or "?"))
+        img = _profile_var("IMAGE")
+        # a local tag is the image (2026-12-09: qwen3-moe was already loaded, and the only
+        # "already present" path required IMAGE_TAR, so the preflight said to build it)
+        if rt in ("docker", "podman") and img and oci_image_present(rt, img):
+            print("IMAGE    the run script builds its image (%s), and this node already has IMAGE=%s"
+                  " -- nothing to do now" % (what, img))
+        else:
+            print("IMAGE    the run script BUILDS its image (%s): build it once for RUNTIME=%s and set IMAGE=\n"
+                  "           (+ IMAGE_TAR= so other nodes load it) in the profile -- env-runtime.md *Images*"
+                  % (what, rt or "?"))
     if rt == "apptainer":
         proj = os.environ.get("PROJ") or os.path.dirname(HERE)   # runtime_apptainer.sh: PROJ defaults to the repo
         sifs = list(dict.fromkeys(sifs))

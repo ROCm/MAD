@@ -29,6 +29,7 @@ compare_nan_capsules.py, the node launchers and make_repro_readme.py write.
 """
 import argparse
 import glob
+import json
 import os
 import re
 import subprocess
@@ -196,6 +197,44 @@ def fill(path, answers_path, led):
     result_card('escalate', os.path.dirname(os.path.abspath(path)))
 
 
+def stack_digests(artifact):
+    """group name -> stack_digest from groups.json, matched to groups_priority.txt by order."""
+    path = os.path.join(artifact, 'groups.json')
+    pri = os.path.join(artifact, 'groups_priority.txt')
+    if not os.path.isfile(path):
+        return {}
+    try:
+        groups = json.load(open(path)).get('groups') or []
+    except (OSError, ValueError):
+        return {}
+    lines = read(pri).splitlines() if os.path.isfile(pri) else []
+    out = {}
+    for i, g in enumerate(groups):
+        digest = (g.get('identity') or {}).get('stack_digest')
+        if i < len(lines) and lines[i].split():
+            out[lines[i].split()[0]] = digest
+    return out
+
+
+def unreplayed_reason(op, stack, replayed):
+    """Suffix for a group that was not replayed. replayed is (op, stack or None, group).
+
+    Same op and the same stack was captured again and folded into the replayed group.
+    Same op and a different stack is another capture, left out because only the largest
+    group is replayed -- not folded."""
+    rows = [r for r in replayed if r[0] == op]
+    if not rows:
+        return '  -- **not replayed**: TODO(agent) why'
+    if stack:
+        same = [g for s, g in ((r[1], r[2]) for r in rows) if s == stack]
+        if same:
+            return '  -- **not replayed**: same op as %s (replayed) -- folded into it' % same[0]
+        other = [g for s, g in ((r[1], r[2]) for r in rows) if s and s != stack]
+        if other:
+            return '  -- **not replayed**: same op as %s, different stack -- not folded' % other[0]
+    return '  -- **not replayed**: same op as %s (replayed) -- folded into it' % rows[0][2]
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     p.add_argument('artifact_dir')
@@ -351,21 +390,16 @@ def main():
     w('## Groups\n\n(capsule paths are relative to the artifact dir)\n')
     pr = read(os.path.join(A, 'groups_priority.txt')).splitlines()
     replayed = {group_of(f['dir']) for f in facts} | set(coll)
-    # op of each group (groups_priority.txt: <G> <n> <capsule> <op>): a group with a replayed group's op is the
-    # same site captured again -- said here, not left as a TODO (2026-11-23: three of them, one answer)
+    # op of each group (groups_priority.txt: <G> <n> <capsule> <op>). Same op and the same stack is
+    # the same site captured again (2026-11-23). Same op and another stack is a different capture
+    # left out because only the largest group is replayed (2026-12-09: G2) -- not folded.
     gop = {l.split()[0]: l.split()[3] for l in pr if len(l.split()) >= 4}
-    rop = {}
-    for g in sorted(replayed):
-        rop.setdefault(gop.get(g), g)
+    stacks = stack_digests(A)
+    replayed_rows = [(gop.get(g), stacks.get(g), g) for g in sorted(replayed)]
     for l in pr:
         g = l.split()[0]
         l = re.sub(r'\S*/%s/' % re.escape(os.path.basename(A)), '', l)   # relative to the artifact dir
-        if g in replayed:
-            why = ''
-        elif gop.get(g) in rop:
-            why = '  -- **not replayed**: same op as %s (replayed) -- folded into it' % rop[gop[g]]
-        else:
-            why = '  -- **not replayed**: TODO(agent) why'
+        why = '' if g in replayed else unreplayed_reason(gop.get(g), stacks.get(g), replayed_rows)
         w('* %s%s' % (l, why))
     w('')
 
