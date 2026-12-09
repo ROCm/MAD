@@ -260,6 +260,33 @@ class NdWaitTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("[NAME|ID ...]", r.stderr)
 
+    def test_wait_rejects_an_unknown_option_instead_of_hanging(self) -> None:
+        # `--timeout` is not an option (it is --max): read as a job name, the several-job wait polled
+        # for a job that never exists and never returned. The call must fail at once, naming the option.
+        r = subprocess.run(["bash", str(ND / "scripts" / "nd"), "wait", "a", "b", "--timeout", "540"],
+                           capture_output=True, text=True, env=self.env, check=False, timeout=20)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("--timeout", r.stderr)
+        self.assertIn("--max", r.stderr)
+
+
+class WireCaptureHintTest(unittest.TestCase):
+    """wire_capture.py apply/restore/status require --backup-dir. Every command line the docs and the
+    locator print must carry it, or the agent runs a command that exits with a usage error."""
+
+    def test_every_printed_or_documented_wire_capture_command_names_the_backup_dir(self) -> None:
+        cmd = re.compile(r"wire_capture\.py\s+(apply|restore|status)\s+\S")
+        bad = []
+        for path in sorted(list((ND / "skills").rglob("*.md")) + list((ND / "scripts").rglob("*.py"))
+                           + list((ND / "scripts").rglob("*.sh"))):
+            lines = path.read_text(errors="ignore").splitlines()
+            for i, line in enumerate(lines):
+                if cmd.search(line) and "wire_capture.py" in line and "MARK" not in line:
+                    window = " ".join(lines[i:i + 2])
+                    if "--backup-dir" not in window:
+                        bad.append(f"{path.relative_to(ND)}:{i + 1}: {line.strip()[:110]}")
+        self.assertEqual(bad, [], "\n".join(bad))
+
 
 class PublicContentTest(unittest.TestCase):
     def scan(self, patterns: dict) -> list:

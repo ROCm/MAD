@@ -712,7 +712,7 @@ def main():
                            "not wired in the source -- a torchtitan run is wired by "
                            "scripts/torchtitan_capture_train.py instead (step4-distributed.md): "
                            "nothing to edit" if titan else
-                           "not wired (wire_capture.py apply <source>)"))
+                           "not wired (wire_capture.py apply <source> --backup-dir <ARTIFACT_DIR>)"))
 
     # ENV: does the run script's env reach the trainer?
     src = open(rs).read()

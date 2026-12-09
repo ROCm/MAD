@@ -192,7 +192,7 @@ Checks (also applied to a wave's first steps):
   disabled (each forward of a `generate()`) -- and names the loop around them; `capture_digest.py`
   shows its `[op-nan-locate]` lines:
   * `OK: the wired loop ...` -- done;
-  * `NEXT: wire_capture.py apply <file> --loop-line N` (beside `CAPTURE NEVER
+  * `NEXT: wire_capture.py apply <file> --loop-line N --backup-dir <ARTIFACT_DIR>` (beside `CAPTURE NEVER
     CONSTRUCTED`, or a summary where another loop has more steps than the wired
     one) -- `wire_capture.py restore` the wrong file, apply the named one, re-run
     the smoke test;

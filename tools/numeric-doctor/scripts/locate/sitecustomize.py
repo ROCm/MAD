@@ -14,7 +14,7 @@ stderr:
 
     [op-nan-locate] LOOP /repo/launch.py:925 in run_distributed() via optimizer.step wired=no ...
     [op-nan-locate] summary pid 123: /repo/launch.py:925 run_distributed() x200 optimizer.step wired=no; ...
-    [op-nan-locate] NEXT: wire_capture.py apply /repo/launch.py --loop-line 925
+    [op-nan-locate] NEXT: wire_capture.py apply /repo/launch.py --loop-line 925 --backup-dir <ARTIFACT_DIR>
 
 LOOP = a for/while in the model's own code (where wire_capture.py puts
 cap.step()).  HOOK = the nearest loop is in site-packages: a framework owns the
@@ -159,7 +159,7 @@ def _summary():
             continue
         s = ranked[0][1]
         if s[0] == "LOOP" and s[4] != "yes":
-            _say("NEXT: wire_capture.py apply %s --loop-line %d   (the loop with the most %s calls)"
+            _say("NEXT: wire_capture.py apply %s --loop-line %d --backup-dir <ARTIFACT_DIR>   (the loop with the most %s calls)"
                  % (s[1], s[2], kind))
         elif s[0] == "LOOP":
             _say("OK: the wired loop %s:%d is the one with the most %s calls" % (s[1], s[2], kind))

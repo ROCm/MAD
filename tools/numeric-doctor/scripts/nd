@@ -322,7 +322,9 @@ case $sub in
     if [ "$sub" = wait ]; then
       names=() wmax="" anyj=0
       while [ $# -gt 0 ]; do
-        case $1 in --max) wmax=$2; shift 2 ;; --any) anyj=1; shift ;; *) names+=("$1"); shift ;; esac
+        case $1 in --max) wmax=$2; shift 2 ;; --any) anyj=1; shift ;;
+          --*) nd_die "nd wait: unknown option $1 (the options are --max SEC and --any)" ;;
+          *) names+=("$1"); shift ;; esac
       done
       [ ${#names[@]} -ge 1 ] || nd_die "nd wait NAME|ID [NAME|ID ...] [--max SEC] [--any]"
       [ -z "$wmax" ] || [[ $wmax =~ ^[0-9]+$ ]] || nd_die "nd wait ... --max SEC: SEC must be whole seconds"
