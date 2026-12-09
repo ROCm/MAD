@@ -9,3 +9,6 @@ ENTRYPOINT []
 
 WORKDIR /opt/deepseek_mla_decode
 COPY mla_decode_serve.py ./
+
+# Not root by default. run.sh and nd always pass --user "$(id -u):$(id -g)" (or --userns=keep-id), which overrides this.
+USER 1000:1000

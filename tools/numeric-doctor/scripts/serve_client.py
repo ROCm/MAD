@@ -92,7 +92,7 @@ def sglang_request(base, r, args):
 
 def record(i, r, toks, chosen, per):
     key = r.get("prompt_token_ids", r.get("prompt"))
-    inp = hashlib.sha1(json.dumps(key).encode()).hexdigest()[:16]
+    inp = hashlib.sha1(json.dumps(key).encode(), usedforsecurity=False).hexdigest()[:16]
     margin = []
     for d in per:
         vals = sorted((v for v in d.values() if v is not None and math.isfinite(v)), reverse=True)

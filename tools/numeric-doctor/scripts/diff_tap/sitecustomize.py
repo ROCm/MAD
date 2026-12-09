@@ -82,7 +82,7 @@ def _file(name):
 
 
 def _hash(ids):
-    return hashlib.sha1(json.dumps([int(x) for x in ids]).encode()).hexdigest()[:16]
+    return hashlib.sha1(json.dumps([int(x) for x in ids]).encode(), usedforsecurity=False).hexdigest()[:16]
 
 
 def _load_ref():

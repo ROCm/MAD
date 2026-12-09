@@ -242,7 +242,7 @@ def write_status(path):
             try:
                 os.makedirs(d, exist_ok=True)
                 if d == SESSIONS_TMP:
-                    os.chmod(d, 0o1777)
+                    os.chmod(d, 0o1777)  # nosec B103 # a shared drop box like /tmp: sticky, one small file per session
                 with open(os.path.join(d, sid), 'w') as f:
                     f.write(st['artifact_dir'] + '\n')
             except OSError:

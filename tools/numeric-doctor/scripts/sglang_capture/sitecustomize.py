@@ -57,7 +57,7 @@ def _patch(mod):
                 rep = (gpu - int(getattr(sa, "base_gpu_id", 0) or 0)) // max(1, tp * pp)
                 os.environ["NAN_CAPTURE_DIR"] = os.path.join(os.environ["NAN_CAPTURE_DIR"], "dp%d" % rep)
                 os.makedirs(os.environ["NAN_CAPTURE_DIR"], exist_ok=True)   # the capture asserts its dir exists
-                os.chmod(os.environ["NAN_CAPTURE_DIR"], 0o777)
+                os.chmod(os.environ["NAN_CAPTURE_DIR"], 0o777)  # nosec B103 # a container uid writes here; every job script does the same
             sys.path.insert(0, os.path.join(os.environ["NUMERIC_DOCTOR_ROOT"], "scripts"))
             from op_nan_capture import capture_from_env
             cap = state["cap"] = capture_from_env()

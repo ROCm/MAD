@@ -1502,7 +1502,7 @@ def _kernel_tag(kernel, limit=40):
         return _safe_name(base)
     import hashlib
     return _safe_name(base[:limit]) + "-" + hashlib.sha1(
-        kernel.encode()).hexdigest()[:8]
+        kernel.encode(), usedforsecurity=False).hexdigest()[:8]
 
 
 def want_asm():
@@ -3013,7 +3013,7 @@ def start_contenders(n):
     sink = open(args.contend_log, "a") if args.contend_log else subprocess.DEVNULL
     if args.contend_with:
         print("  co-tenant: %s" % args.contend_with)
-        _CONTENDERS.append(subprocess.Popen(args.contend_with, shell=True,
+        _CONTENDERS.append(subprocess.Popen(args.contend_with, shell=True,  # nosec B602 # the user's own --contend-with command
                                             stdout=sink, stderr=subprocess.STDOUT,
                                             start_new_session=True))
     else:

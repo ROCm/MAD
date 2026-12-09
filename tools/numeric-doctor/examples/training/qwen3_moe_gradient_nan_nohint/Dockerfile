@@ -15,3 +15,6 @@ RUN pip install "torch==2.14.0+rocm7.14" "rocm[device-all,libraries]==7.14.0" \
 
 # The container runs as the host uid, which has no passwd entry in the image (dynamo calls getpass.getuser()).
 ENV USER=repro LOGNAME=repro HOME=/tmp PYTHONUNBUFFERED=1
+
+# Not root by default. run.sh and nd always pass --user "$(id -u):$(id -g)" (or --userns=keep-id), which overrides this.
+USER 1000:1000
