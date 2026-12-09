@@ -170,6 +170,8 @@ echo "Listing NIXL_COOKBOOK_PATH: ${NIXL_COOKBOOK_PATH:-<unset>}"
 [[ -n "${NIXL_COOKBOOK_PATH:-}" ]] && ls "${NIXL_COOKBOOK_PATH}"
 
 host_ip=$(hostname -I | awk '{print $1}')
+# DRY_RUN only: a recipe names each node by a placeholder, not the machine this runs on.
+[[ "${DRY_RUN:-0}" == "1" && -n "${DRY_RUN_HOST_IP:-}" ]] && host_ip="${DRY_RUN_HOST_IP}"
 host_name=$(hostname)
 
 # =============================================================================

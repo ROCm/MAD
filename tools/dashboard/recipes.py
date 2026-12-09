@@ -287,7 +287,12 @@ def _by_hand(text):
 
 
 def _exports(env):
-    return "\n".join(f"export {k}={shlex.quote(v)}" for k, v in sorted(env.items()))
+    """export lines; a value that is a node's address shows the placeholder, in quotes so that
+    the shell does not read <...> as a redirection."""
+    def value(v):
+        shown = _by_hand(v)
+        return f'"{shown}"' if shown != v else shlex.quote(v)
+    return "\n".join(f"export {k}={value(v)}" for k, v in sorted(env.items()))
 
 
 def disagg_oob_steps(row, sku, ref=None, repo=DEFAULT_REPO):
@@ -304,6 +309,9 @@ def disagg_oob_steps(row, sku, ref=None, repo=DEFAULT_REPO):
     prefill_env, decode_env = d["prefill"]["env"], d["decode"]["env"]
     common = {k: v for k, v in prefill_env.items() if decode_env.get(k) == v}
     only = lambda env: {k: v for k, v in env.items() if k not in common}
+    mori = d.get("connector", "moriio") == "moriio"
+    # what the router adds to the prefill node's environment (rixl: UCX_TLS), as a prefix line
+    router_env = {k: v for k, v in d.get("router_env", {}).items() if prefill_env.get(k) != v}
     container = continued(f"docker run -it --rm --name {OOB_CONTAINER}", [
         "--network host --ipc host --privileged -u root --group-add video",
         "--cap-add SYS_PTRACE --security-opt seccomp=unconfined",
@@ -316,7 +324,7 @@ def disagg_oob_steps(row, sku, ref=None, repo=DEFAULT_REPO):
     ])
     serve = lambda role: _by_hand(oob.format_command(shlex.join(d[role]["argv"])))
     router_port = d["router"][d["router"].index("--port") + 1]
-    router = _by_hand(oob.format_command(shlex.join(d["router"])))
+    router = (_exports(router_env) + "\n\n" if router_env else "") + _by_hand(oob.format_command(shlex.join(d["router"])))
     combos = d["benchmark"]["combos"]
     warmup = oob.BENCH_DEFAULTS["warmup"]
     bench = "\n".join([
@@ -346,15 +354,22 @@ def disagg_oob_steps(row, sku, ref=None, repo=DEFAULT_REPO):
                  "# <DECODE_NODE_IP>   node 1's address\n"
                  f"# <MODEL_DIR>        a directory on both nodes that holds {model}",
          "note": "Fill the three placeholders in below. This run needs no SLURM: you start a container on each node yourself. "
-                 "The RDMA settings below are the values MAD runs with (validated on a MI300X RoCEv2 cluster). "
-                 "Set MORI_RDMA_DEVICES, NCCL_IB_HCA, MORI_IB_GID_INDEX, NCCL_IB_GID_INDEX, MORI_RDMA_TC, MORI_RDMA_SL "
-                 "and the *_SOCKET_IFNAME variables to your fabric's."},
+                 "The network settings below are the values MAD runs with. "
+                 + ("Set MORI_RDMA_DEVICES, NCCL_IB_HCA, MORI_IB_GID_INDEX, NCCL_IB_GID_INDEX, MORI_RDMA_TC, MORI_RDMA_SL "
+                    "and the *_SOCKET_IFNAME variables to your fabric's."
+                    if mori else
+                    "Set UCX_NET_DEVICES (the RDMA device and port) and NCCL_SOCKET_IFNAME to your fabric's. "
+                    "This is tensor-parallel NIXL (NixlConnector): each node serves the whole model on its 8 GPUs, "
+                    "the prefill node sends the KV cache to the decode node over RDMA. "
+                    "The Dockerfile's own notes say NIXL with tensor parallel still has an open all-reduce issue on this image, "
+                    "so treat it as less proven than the MoRI cards.")},
         {"title": "Get MAD", "code": get_mad(row, ref, repo)},
         {"title": "Dockerfile", "code": data["dockerfile"].rstrip("\n"),
-         "note": f"{data['dockerfile_path']} in the MAD checkout. It builds vLLM, the MoRI libraries and vllm-router."},
+         "note": f"{data['dockerfile_path']} in the MAD checkout. It builds vLLM, the "
+                                    f"{'MoRI' if mori else 'NIXL/UCX'} transfer libraries and vllm-router."},
         {"title": "Build the image (both nodes)", "code": build_command(row, sku, image)},
         {"title": "Start a container (both nodes)", "code": container,
-         "note": "The -e options are connectors/moriio.env, which MAD passes to every container."},
+         "note": f"The -e options are connectors/{'moriio' if mori else 'rixl'}.env, which MAD passes to every container."},
         {"title": "Set the environment (both nodes)", "code": _exports(common),
          "note": "Run these in the container's shell, once per shell you start a server or the router in."},
         {"title": "Start the decode server (node 1)", "code": (_exports(only(decode_env)) + "\n\n" if only(decode_env) else "") + serve("decode"),
@@ -364,7 +379,8 @@ def disagg_oob_steps(row, sku, ref=None, repo=DEFAULT_REPO):
         {"title": "Start the router (node 0)",
          "code": ("# In a second terminal on node 0:\n"
                   f"docker exec -it {OOB_CONTAINER} bash\n\n# Then, in that shell:\n" + router),
-         "note": "The servers register with the router at the discovery address."},
+         "note": ("The servers register with the router at the discovery address." if mori else
+                  "The router reaches the two servers at the addresses given with --prefill and --decode.")},
         {"title": "Run the benchmark (node 0)",
          "code": ("# In a third terminal on node 0:\n"
                   f"docker exec -it {OOB_CONTAINER} bash\n\n# Then, in that shell:\n" + bench),

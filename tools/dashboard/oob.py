@@ -306,10 +306,22 @@ def _docker_commands(names, isa, product, repo_root, warnings, run):
 # --------------------------------------------------------------------------- disaggregated
 
 
+def _wide_ep_only_models(repo_root):
+    """The models run_xPyD_models.slurm refuses in TP mode (the DeepSeek family and GLM)."""
+    try:
+        with open(os.path.join(repo_root, DISAGG_DIR, "run_xPyD_models.slurm")) as f:
+            found = re.search(r"WIDE_EP_ONLY_MODELS=\(([^)]*)\)", f.read())
+    except OSError:
+        return None
+    return set(re.findall(r'"([^"]+)"', found.group(1))) if found else None
+
+
 def disagg_mode(row, repo_root):
-    """Cards whose two-node run the dashboard can write by hand: vLLM MoRI wide-EP, one prefill
-    and one decode node, the default benchmark sweep. The launcher must have the DRY_RUN output
-    this reads; an older tree does not, and the site may describe one."""
+    """How the launcher runs a card the dashboard can write by hand, else False: one prefill and
+    one decode node, the default benchmark sweep, and either MoRI wide-EP (RUN_MORI=1) or NIXL
+    tensor parallel (neither RUN_MORI nor RUN_DEEPEP). The launcher must have the DRY_RUN output
+    this reads; an older tree does not, and the site may describe one. A DeepSeek card set to
+    NIXL is not offered: the launcher rejects every model of that family in TP mode."""
     env = row["run"].get("env_vars") or {}
     if row["registry"] != "vllm_dissag":
         return False
@@ -318,15 +330,21 @@ def disagg_mode(row, repo_root):
             has_dry_run = "===DRYENV" in f.read()
     except OSError:
         return False
-    return (
+    if not (
         has_dry_run
-        and row["registry"] == "vllm_dissag"
         and row["run"]["launcher"] == "slurm_multi"
-        and env.get("RUN_MORI") == "1" and env.get("RUN_DEEPEP", "0") != "1"
+        and env.get("RUN_DEEPEP", "0") != "1"
         and env.get("xP") == "1" and env.get("yD") == "1"
         and not env.get("BENCHMARK_SCRIPT")
         and bool(env.get("MODEL_NAME"))
-    )
+    ):
+        return False
+    if env.get("RUN_MORI") == "1":
+        return {"connector": "moriio", "wide_ep": "1", "ep_backend": "mori"}
+    wide_only = _wide_ep_only_models(repo_root)
+    if wide_only is not None and env["MODEL_NAME"] not in wide_only:
+        return {"connector": "rixl", "wide_ep": "0", "ep_backend": ""}
+    return False
 
 
 def connector_env(repo_root, connector):
@@ -370,8 +388,9 @@ def _disagg_commands(row, repo_root, warnings, run):
     (prefill master and router) and 1 (decode master). The nodes' addresses are placeholders."""
     env = row["run"]["env_vars"]
     model = env["MODEL_NAME"]
+    mode = disagg_mode(row, repo_root)
     repo_root = os.path.abspath(repo_root)  # the launcher runs from its own directory
-    platform_env = connector_env(repo_root, "moriio")
+    platform_env = connector_env(repo_root, mode["connector"])
     found = {}
     with tempfile.TemporaryDirectory() as home:
         for rank in (0, 1):
@@ -380,10 +399,12 @@ def _disagg_commands(row, repo_root, warnings, run):
                 "NIXL_COOKBOOK_PATH": os.path.join(repo_root, DISAGG_DIR),
                 "DRY_RUN": "1", "PY_BOOT_DEPS": "off",  # a dry run installs nothing
                 "NODE_RANK": str(rank), "xP": "1", "yD": "1",
-                "CONNECTOR": "moriio", "WIDE_EP": "1", "EP_BACKEND": "mori",
+                "CONNECTOR": mode["connector"], "WIDE_EP": mode["wide_ep"],
+                "DRY_RUN_HOST_IP": PREFILL_IP if rank == 0 else DECODE_IP,
                 "MODEL_NAME": model, "MODEL_PATH": f"/models/{model}",
                 "MASTER_ADDR": PREFILL_IP, "IPADDRS": f"{PREFILL_IP},{DECODE_IP}",
                 "GPUS_PER_NODE": "8", "SLURM_JOB_ID": "recipe", "PROXY_TYPE": "vllm_router",
+                **({"EP_BACKEND": mode["ep_backend"]} if mode["ep_backend"] else {}),
                 **platform_env,
             }
             result = run(["bash", "vllm_disagg.sh"], cwd=os.path.join(repo_root, DISAGG_DIR), env=run_env)
@@ -393,6 +414,7 @@ def _disagg_commands(row, repo_root, warnings, run):
             for block in parse_dry_run(result.stdout):
                 if block["role"] == "proxy":
                     found["router"] = block["argv"]
+                    found["router_env"] = block["env"]
                 elif block["role"] == "master":
                     found["prefill" if rank == 0 else "decode"] = block
     if not all(k in found for k in ("prefill", "decode", "router")):
@@ -400,7 +422,7 @@ def _disagg_commands(row, repo_root, warnings, run):
         return None
     benchmark = {"combos": env.get("BENCHMARK_COMBINATIONS") or BENCH_DEFAULTS["combos"]}
     return {"prefill": found["prefill"], "decode": found["decode"], "router": found["router"],
-            "connector_env": platform_env, "benchmark": benchmark, "model": model}
+            "router_env": found["router_env"], "connector": mode["connector"], "connector_env": platform_env, "benchmark": benchmark, "model": model}
 
 
 def extract_disagg(rows, repo_root, warnings, run=run_process):

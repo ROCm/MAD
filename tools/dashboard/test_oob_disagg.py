@@ -90,6 +90,9 @@ def mad_tree(tmp_path):
     (d / "connectors").mkdir(parents=True)
     (d / "vllm_disagg.sh").write_text("# prints ===DRYENV blocks\n")
     (d / "connectors" / "moriio.env").write_text("# comment\nMORI_IB_GID_INDEX=1\nHSA_ENABLE_SDMA=1\n")
+    (d / "connectors" / "rixl.env").write_text("# comment\nHSA_NO_SCRATCH_RECLAIM=1\n")
+    (d / "run_xPyD_models.slurm").write_text(
+        'WIDE_EP_ONLY_MODELS=( "DeepSeek-V3" "DeepSeek-R1" \\\n    "GLM-5.1-FP8" )\n')
     (tmp_path / "docker").mkdir()
     (tmp_path / "docker" / "vllm_disagg_inference.ubuntu.amd.Dockerfile").write_text("FROM base\n")
     return tmp_path
@@ -124,10 +127,19 @@ class TestDisaggMode:
     def test_a_mori_card_at_one_prefill_one_decode(self, mad_tree):
         assert oob.disagg_mode(disagg_row(), str(mad_tree))
 
-    @pytest.mark.parametrize("env", [{"RUN_MORI": "0"}, {"RUN_DEEPEP": "1"}, {"xP": "2"}, {"yD": "2"},
+    @pytest.mark.parametrize("env", [{"RUN_MORI": "0"},  # DeepSeek in TP mode: the launcher rejects it
+                                     {"RUN_DEEPEP": "1"}, {"xP": "2"}, {"yD": "2"},
                                      {"BENCHMARK_SCRIPT": "agentic"}])
     def test_other_cards_have_none(self, mad_tree, env):
         assert not oob.disagg_mode(disagg_row(**env), str(mad_tree))
+
+    def test_a_nixl_card_of_a_tp_model_runs_tensor_parallel(self, mad_tree):
+        row = disagg_row(RUN_MORI="0", MODEL_NAME="gpt-oss-120b")
+        assert oob.disagg_mode(row, str(mad_tree)) == {"connector": "rixl", "wide_ep": "0", "ep_backend": ""}
+
+    def test_a_nixl_card_needs_the_launchers_model_list(self, mad_tree):
+        (mad_tree / "scripts" / "vllm_dissag" / "run_xPyD_models.slurm").write_text("# no list\n")
+        assert not oob.disagg_mode(disagg_row(RUN_MORI="0", MODEL_NAME="gpt-oss-120b"), str(mad_tree))
 
     def test_other_registries_have_none(self, mad_tree):
         row = disagg_row()
@@ -151,6 +163,15 @@ class TestExtract:
         assert env["MORI_IB_GID_INDEX"] == "1"  # connectors/moriio.env, as the SLURM script passes it
         assert os.path.isabs(env["NIXL_COOKBOOK_PATH"])
         assert set(found["vllm_dissag/pyt_vllm_disagg_mori_deepseek-v3"]) == {"gfx942"}
+
+    def test_a_nixl_card_runs_the_launcher_as_rixl_tp(self, mad_tree):
+        run = FakeRun()
+        oob.extract_disagg([disagg_row(RUN_MORI="0", MODEL_NAME="gpt-oss-120b")], str(mad_tree), [], run=run)
+        env = run.calls[0]["env"]
+        assert env["CONNECTOR"] == "rixl" and env["WIDE_EP"] == "0" and "EP_BACKEND" not in env
+        assert env["HSA_NO_SCRATCH_RECLAIM"] == "1" and "MORI_IB_GID_INDEX" not in env
+        # each node names itself by its placeholder, not by the machine the dashboard builds on
+        assert [c["env"]["DRY_RUN_HOST_IP"] for c in run.calls] == [oob.PREFILL_IP, oob.DECODE_IP]
 
     def test_keeps_the_prefill_decode_router_and_platform_env(self, mad_tree):
         found = oob.extract_disagg([disagg_row()], str(mad_tree), [], run=FakeRun())
@@ -219,6 +240,16 @@ class TestSteps:
         assert "for combo in 1024/1024; do" in code
         assert "for con in 8 16 32 64 128 256 512; do" in code
 
+    def test_an_address_in_an_export_is_a_quoted_placeholder(self):
+        assert recipes._exports({"A": oob.DECODE_IP, "B": "x y"}) == 'export A="<DECODE_NODE_IP>"\nexport B=\'x y\''
+
+    def test_a_nixl_page_names_nixl_and_its_known_issue(self, mad_tree):
+        row = disagg_row(RUN_MORI="0", MODEL_NAME="gpt-oss-120b")
+        row["oob"] = oob.extract_disagg([row], str(mad_tree), [], run=FakeRun())[row["name"]]
+        steps = {s["title"]: s for s in recipes.oob_steps(row, "MI300X", "main", "ROCm/MAD")}
+        assert "NixlConnector" in steps["Plan the two nodes"]["note"] and "all-reduce" in steps["Plan the two nodes"]["note"]
+        assert "connectors/rixl.env" in steps["Start a container (both nodes)"]["note"]
+
     def test_the_page_offers_it_under_the_slurm_card(self, mad_tree):
         row = disagg_row()
         row["oob"] = oob.extract_disagg([row], str(mad_tree), [], run=FakeRun())[row["name"]]
@@ -265,6 +296,29 @@ class TestTheRealLauncher:
         assert prefill["argv"][:2] == ["vllm", "serve"] and "kv_producer" in " ".join(prefill["argv"])
         assert router["argv"][0] == "vllm-router" and "--vllm-pd-disaggregation" in router["argv"]
         assert prefill["env"]["VLLM_ALL2ALL_BACKEND"] == "mori"
+
+    def test_a_nixl_tp_card_prints_each_node_by_its_placeholder(self):
+        pytest.importorskip("yaml")
+        d = os.path.join(REPO, "scripts", "vllm_dissag")
+        out = {}
+        for rank, ip in ((0, oob.PREFILL_IP), (1, oob.DECODE_IP)):
+            env = {"PATH": os.environ["PATH"], "HOME": "/tmp", "NIXL_COOKBOOK_PATH": d, "DRY_RUN": "1",
+                   "PY_BOOT_DEPS": "off", "NODE_RANK": str(rank), "xP": "1", "yD": "1", "CONNECTOR": "rixl",
+                   "WIDE_EP": "0", "MODEL_NAME": "gpt-oss-120b", "MODEL_PATH": "/models/gpt-oss-120b",
+                   "MASTER_ADDR": oob.PREFILL_IP, "IPADDRS": f"{oob.PREFILL_IP},{oob.DECODE_IP}",
+                   "GPUS_PER_NODE": "8", "SLURM_JOB_ID": "t", "PROXY_TYPE": "vllm_router",
+                   "DRY_RUN_HOST_IP": ip, **oob.connector_env(REPO, "rixl")}
+            result = subprocess.run(["bash", "vllm_disagg.sh"], cwd=d, env=env, capture_output=True, text=True, timeout=120)
+            assert result.returncode == 0, result.stderr[-500:]
+            out[rank] = oob.parse_dry_run(result.stdout)
+        prefill, router = out[0]
+        (decode,) = out[1]
+        assert prefill["env"]["VLLM_NIXL_SIDE_CHANNEL_HOST"] == oob.PREFILL_IP
+        assert decode["env"]["VLLM_NIXL_SIDE_CHANNEL_HOST"] == oob.DECODE_IP
+        assert f'"kv_ip": "{oob.DECODE_IP}"' in " ".join(decode["argv"])
+        assert router["argv"][router["argv"].index("--prefill") + 1].startswith(f"http://{oob.PREFILL_IP}:")
+        assert router["argv"][router["argv"].index("--decode") + 1].startswith(f"http://{oob.DECODE_IP}:")
+        assert router["env"]["UCX_TLS"] == "tcp,self,shm"
 
     def test_node_1_prints_the_decode_server(self):
         (decode,) = self.dry_run(1)

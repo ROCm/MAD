@@ -394,6 +394,28 @@ connector_wait_workers_ready() {
     fi
 }
 
+# The vllm-router arguments for the NixlConnector (rixl). Shared by connector_start_proxy and
+# connector_dryrun_proxy, so a recipe cannot drift from a real run. Sets _RIXL_ROUTER_ARGS (array).
+_rixl_router_args() {
+    local i ip
+    _RIXL_ROUTER_ARGS=(--host 0.0.0.0 --port "${ROUTER_PORT}" --vllm-pd-disaggregation)
+    for ((i=0; i<xP && i<${#IP_ARRAY[@]}; i++)); do _RIXL_ROUTER_ARGS+=(--prefill "http://${IP_ARRAY[$i]}:${SERVER_PORT}"); done
+    for ((i=xP; i<${#IP_ARRAY[@]}; i++)); do _RIXL_ROUTER_ARGS+=(--decode "http://${IP_ARRAY[$i]}:${SERVER_PORT}"); done
+    _RIXL_ROUTER_ARGS+=(
+        --policy "${ROUTER_POLICY:-round_robin}" --prefill-policy "${ROUTER_PREFILL_POLICY:-round_robin}"
+        --decode-policy "${ROUTER_DECODE_POLICY:-round_robin}" --intra-node-data-parallel-size 1
+    )
+    # deepep uses a trimmed router invocation (no retry/prometheus); TP uses the full one.
+    parallelism_is_wide_ep || _RIXL_ROUTER_ARGS+=(--retry-max-retries 3 --prometheus-port 29000)
+}
+
+# DRY_RUN=1, rank 0: describe the router a real run would start (vllm_router proxy only).
+connector_dryrun_proxy() {
+    [ "$PROXY_TYPE" == "vllm_router" ] || return 0
+    _rixl_router_args
+    UCX_TLS=tcp,self,shm VLLM_USE_V1=1 _dryrun_emit "rixl" "router" "proxy" vllm-router "${_RIXL_ROUTER_ARGS[@]}"
+}
+
 connector_start_proxy() {
     local PREFILL_ARGS="" DECODE_ARGS="" PREFILL_PORTS="" DECODE_PORTS="" i
     # Agentic replay: point aiperf at the backend vLLM servers' /metrics (SERVER_PORT)
@@ -424,25 +446,10 @@ connector_start_proxy() {
             exit 1
         fi
         echo "Using vllm-router binary: ${ROUTER_BIN}"
-        local PREFILL_URLS="" DECODE_URLS="" ip
-        for ip in ${PREFILL_ARGS}; do PREFILL_URLS+="--prefill http://${ip}:${SERVER_PORT} "; done
-        for ip in ${DECODE_ARGS};  do DECODE_URLS+="--decode http://${ip}:${SERVER_PORT} "; done
-        # deepep uses a trimmed router invocation (no retry/prometheus); TP uses the full one.
-        if parallelism_is_wide_ep; then
-            UCX_TLS=tcp,self,shm VLLM_USE_V1=1 \
-            "${ROUTER_BIN}" --host 0.0.0.0 --port "${ROUTER_PORT}" --vllm-pd-disaggregation \
-                $PREFILL_URLS $DECODE_URLS \
-                --policy "${ROUTER_POLICY:-round_robin}" --prefill-policy "${ROUTER_PREFILL_POLICY:-round_robin}" --decode-policy "${ROUTER_DECODE_POLICY:-round_robin}" \
-                --intra-node-data-parallel-size 1 \
-                2>&1 | tee /run_logs/${SLURM_JOB_ID}/vllm_router_NODE${NODE_RANK}.log >/dev/null &
-        else
-            UCX_TLS=tcp,self,shm VLLM_USE_V1=1 \
-            "${ROUTER_BIN}" --host 0.0.0.0 --port $ROUTER_PORT --vllm-pd-disaggregation \
-                $PREFILL_URLS $DECODE_URLS \
-                --policy "${ROUTER_POLICY:-round_robin}" --prefill-policy "${ROUTER_PREFILL_POLICY:-round_robin}" --decode-policy "${ROUTER_DECODE_POLICY:-round_robin}" \
-                --intra-node-data-parallel-size 1 --retry-max-retries 3 --prometheus-port 29000 \
-                2>&1 | tee /run_logs/${SLURM_JOB_ID}/vllm_router_NODE${NODE_RANK}.log >/dev/null &
-        fi
+        _rixl_router_args
+        UCX_TLS=tcp,self,shm VLLM_USE_V1=1 \
+        "${ROUTER_BIN}" "${_RIXL_ROUTER_ARGS[@]}" \
+            2>&1 | tee /run_logs/${SLURM_JOB_ID}/vllm_router_NODE${NODE_RANK}.log >/dev/null &
         proxy_pid=$!
     else
         echo "Starting Toy Proxy Server on port ${PROXY_PORT}..."
