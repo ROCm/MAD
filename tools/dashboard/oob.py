@@ -367,6 +367,8 @@ def disagg_mode(row, repo_root):
         and bool(env.get("MODEL_NAME"))
     ):
         return False
+    if env.get("CONNECTOR") or env.get("WIDE_EP"):
+        return False  # a card that names its own connector or parallelism: its script recipe says it
     if env.get("RUN_MORI") == "1":
         return {"family": "vllm", "connector": "moriio", "wide_ep": "1", "ep_backend": "mori"}
     wide_only = _wide_ep_only_models(repo_root)

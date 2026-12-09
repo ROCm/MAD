@@ -133,6 +133,10 @@ class TestDisaggMode:
     def test_other_cards_have_none(self, mad_tree, env):
         assert not oob.disagg_mode(disagg_row(**env), str(mad_tree))
 
+    @pytest.mark.parametrize("env", [{"CONNECTOR": "moriio"}, {"WIDE_EP": "0", "RUN_MORI": "0", "MODEL_NAME": "gpt-oss-120b"}])
+    def test_a_card_that_names_its_connector_is_left_to_its_script(self, mad_tree, env):
+        assert not oob.disagg_mode(disagg_row(**env), str(mad_tree))
+
     def test_a_nixl_card_of_a_tp_model_runs_tensor_parallel(self, mad_tree):
         row = disagg_row(RUN_MORI="0", MODEL_NAME="gpt-oss-120b")
         assert oob.disagg_mode(row, str(mad_tree)) == {"family": "vllm", "connector": "rixl", "wide_ep": "0", "ep_backend": ""}
