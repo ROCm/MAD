@@ -32,11 +32,16 @@ RECIPE_RUNNERS = {
 # and the router's argv, without starting anything.
 DISAGG_DIR = os.path.join("scripts", "vllm_dissag")
 PREFILL_IP, DECODE_IP = "PREFILL_NODE_IP", "DECODE_NODE_IP"  # swapped for <placeholders> when rendered
+SGLANG_IFNAME = "eth0"  # stands in for the default-route interface the sglang launcher would look up
 # Environment a person needs: what vLLM, PyTorch, ROCm, NCCL/RCCL, MoRI and UCX read. The launcher's
 # own bookkeeping variables (MODEL_CONFIG_*, KV_OFFLOAD, PARALLEL_MODE, ...) are already in the argv.
-RECIPE_ENV_PREFIXES = ("VLLM_", "MORI_", "NCCL_", "GLOO_", "UCX_", "NIXL_", "HSA_", "HIP_", "GPU_MAX_",
+RECIPE_ENV_PREFIXES = ("VLLM_", "SGLANG_", "MORI_", "NCCL_", "GLOO_", "UCX_", "NIXL_", "HSA_", "HIP_", "GPU_MAX_",
                        "ROCSHMEM_", "PYTORCH_", "TORCH", "TRITON_", "AITER_", "COMGR_", "AMDGCN_")
 # benchmark_xPyD.sh defaults (a test keeps them in step with the script).
+SGLANG_DIR = "scripts/sglang_disagg"
+# benchmark_xPyD.sh (sglang_disagg): the warmup run, the sweep, and the flags every run carries.
+SGLANG_BENCH_DEFAULTS = {"con": "8 16 32 64 128 256 512", "combos": "1024/1024 8192/1024",
+                         "warmup": {"con": 512, "prompts": 1024, "isl": 1024, "osl": 1024}}
 BENCH_DEFAULTS = {"con": "8 16 32 64 128 256 512", "combos": "1024/1024 8192/1024 1024/8192",
                   "warmup": {"con": 1, "prompts": 16, "isl": 32, "osl": 32}}
 # madengine's console script, run through the interpreter that is running the dashboard.
@@ -316,6 +321,27 @@ def _wide_ep_only_models(repo_root):
     return set(re.findall(r'"([^"]+)"', found.group(1))) if found else None
 
 
+def _sglang_mode(row, repo_root):
+    """sglang_disagg cards: one prefill and one decode node, the default sweep, MoRI IO or Mooncake
+    (RUN_MORI), tensor parallel or DP attention (DP_MODE). The launcher needs its DRY_RUN output."""
+    env = row["run"].get("env_vars") or {}
+    try:
+        with open(os.path.join(repo_root, SGLANG_DIR, "sglang_disagg_mori_io_ep.sh")) as f:
+            has_dry_run = "===DRYENV" in f.read()
+    except OSError:
+        return False
+    if not (
+        has_dry_run
+        and row["run"]["launcher"] == "slurm_multi"
+        and env.get("xP") == "1" and env.get("yD") == "1"
+        and not env.get("BENCHMARK_SCRIPT")
+        and bool(env.get("MODEL_NAME"))
+    ):
+        return False
+    return {"family": "sglang", "connector": "mori" if env.get("RUN_MORI") == "1" else "mooncake",
+            "dp_mode": env.get("DP_MODE", "0")}
+
+
 def disagg_mode(row, repo_root):
     """How the launcher runs a card the dashboard can write by hand, else False: one prefill and
     one decode node, the default benchmark sweep, and either MoRI wide-EP (RUN_MORI=1) or NIXL
@@ -323,6 +349,8 @@ def disagg_mode(row, repo_root):
     this reads; an older tree does not, and the site may describe one. A DeepSeek card set to
     NIXL is not offered: the launcher rejects every model of that family in TP mode."""
     env = row["run"].get("env_vars") or {}
+    if row["registry"] == "sglang_disagg":
+        return _sglang_mode(row, repo_root)
     if row["registry"] != "vllm_dissag":
         return False
     try:
@@ -340,10 +368,10 @@ def disagg_mode(row, repo_root):
     ):
         return False
     if env.get("RUN_MORI") == "1":
-        return {"connector": "moriio", "wide_ep": "1", "ep_backend": "mori"}
+        return {"family": "vllm", "connector": "moriio", "wide_ep": "1", "ep_backend": "mori"}
     wide_only = _wide_ep_only_models(repo_root)
     if wide_only is not None and env["MODEL_NAME"] not in wide_only:
-        return {"connector": "rixl", "wide_ep": "0", "ep_backend": ""}
+        return {"family": "vllm", "connector": "rixl", "wide_ep": "0", "ep_backend": ""}
     return False
 
 
@@ -383,6 +411,49 @@ def parse_dry_run(stdout):
     return blocks
 
 
+def _sglang_commands(row, mode, repo_root, warnings, run):
+    """The same from sglang_disagg_mori_io_ep.sh, whose DRY_RUN prints each command as one line."""
+    env = row["run"]["env_vars"]
+    model = env["MODEL_NAME"]
+    directory = os.path.join(repo_root, SGLANG_DIR)
+    found = {}
+    with tempfile.TemporaryDirectory() as home:
+        for rank in (0, 1):
+            run_env = {
+                "PATH": os.environ.get("PATH", ""), "HOME": home,
+                "MOONCAKE_COOKBOOK_PATH": directory, "DRY_RUN": "1",
+                "NODE_RANK": str(rank), "xP": "1", "yD": "1", "DP_MODE": mode["dp_mode"],
+                "DRY_RUN_HOST_IP": PREFILL_IP if rank == 0 else DECODE_IP,
+                "MODEL_NAME": model, "MODEL_PATH": f"/models/{model}",
+                "MASTER_ADDR": PREFILL_IP, "IPADDRS": f"{PREFILL_IP},{DECODE_IP}",
+                "SLURM_JOB_ID": "recipe", "USE_CX7_NICS": env.get("USE_CX7_NICS", "0"),
+                "GLOO_SOCKET_IFNAME": SGLANG_IFNAME,  # else the launcher reads this machine's default route
+                **({"KV_TRANSFER_BACKEND": "mooncake"} if mode["connector"] == "mooncake" else {}),
+            }
+            result = run(["bash", "sglang_disagg_mori_io_ep.sh"], cwd=directory, env=run_env)
+            if result.returncode != 0:
+                warnings.append(f"{row['name']}: sglang_disagg_mori_io_ep.sh DRY_RUN failed for node {rank}: {_failure(result)}")
+                return None
+            for block in parse_dry_run(result.stdout):
+                block["env"].setdefault("GLOO_SOCKET_IFNAME", SGLANG_IFNAME)
+                if block["role"] == "proxy":
+                    found["router"] = block["argv"]
+                    found["router_env"] = block["env"]
+                elif block["role"] == "master":
+                    found["prefill" if rank == 0 else "decode"] = block
+    if not all(k in found for k in ("prefill", "decode", "router")):
+        warnings.append(f"{row['name']}: sglang_disagg_mori_io_ep.sh DRY_RUN did not print the prefill, decode and router commands")
+        return None
+    # one line per command: split on whitespace only, so `$(seq 1 512)` stays as the launcher wrote it
+    for key in ("prefill", "decode"):
+        found[key]["argv"] = " ".join(found[key]["argv"]).split()
+    found["router"] = " ".join(found["router"]).split()
+    benchmark = {"combos": env.get("BENCHMARK_COMBINATIONS") or SGLANG_BENCH_DEFAULTS["combos"]}
+    return {"family": "sglang", "prefill": found["prefill"], "decode": found["decode"], "router": found["router"],
+            "router_env": found["router_env"], "connector": mode["connector"], "connector_env": {},
+            "benchmark": benchmark, "model": model}
+
+
 def _disagg_commands(row, repo_root, warnings, run):
     """{prefill, decode, router, connector_env, ...} from the launcher's DRY_RUN on node ranks 0
     (prefill master and router) and 1 (decode master). The nodes' addresses are placeholders."""
@@ -390,6 +461,8 @@ def _disagg_commands(row, repo_root, warnings, run):
     model = env["MODEL_NAME"]
     mode = disagg_mode(row, repo_root)
     repo_root = os.path.abspath(repo_root)  # the launcher runs from its own directory
+    if mode["family"] == "sglang":
+        return _sglang_commands(row, mode, repo_root, warnings, run)
     platform_env = connector_env(repo_root, mode["connector"])
     found = {}
     with tempfile.TemporaryDirectory() as home:

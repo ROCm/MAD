@@ -389,6 +389,107 @@ def disagg_oob_steps(row, sku, ref=None, repo=DEFAULT_REPO):
     ]
 
 
+def _sglang_text(tokens):
+    """A one-line sglang command from the launcher, laid out one option group per line. `$(seq 1 N)`
+    stays as the launcher wrote it: the shell that runs the recipe expands it, as the launcher's eval does."""
+    import oob
+    text = " ".join(tokens)
+    seqs = re.findall(r"\$\(seq \d+ \d+\)", text)
+    for i, expr in enumerate(seqs):
+        text = text.replace(expr, f"@@SEQ{i}@@", 1)
+    laid_out = oob.format_command(text)
+    for i, expr in enumerate(seqs):
+        laid_out = laid_out.replace(f"@@SEQ{i}@@", expr)
+    return _by_hand(laid_out)
+
+
+def sglang_disagg_oob_steps(row, sku, ref=None, repo=DEFAULT_REPO):
+    """The two-node sglang run by hand: the prefill server and the router on node 0, the decode
+    server on node 1, then the benchmark from node 0. The commands are the ones
+    sglang_disagg_mori_io_ep.sh's DRY_RUN printed (oob.extract_disagg); the container options
+    mirror run_xPyD_models.slurm and the benchmark loop mirrors benchmark_xPyD.sh."""
+    import oob
+
+    data = row["oob"][ISA_OF[sku]]
+    d = data["disagg"]
+    image = image_name(row)
+    model = d["model"]
+    mori = d["connector"] == "mori"
+    prefill_env, decode_env = d["prefill"]["env"], d["decode"]["env"]
+    common = {k: v for k, v in prefill_env.items() if decode_env.get(k) == v}
+    only = lambda env: {k: v for k, v in env.items() if k not in common}
+    container = continued(f"docker run -it --rm --name {OOB_CONTAINER}", [
+        "--network host --ipc host --privileged --group-add video",
+        "--cap-add SYS_PTRACE --security-opt seccomp=unconfined",
+        "--device /dev/kfd --device /dev/dri --device /dev/infiniband",
+        "--shm-size 64G",
+        "-v <MODEL_DIR>:/models",
+        image,
+        "bash",
+    ])
+    env_step = _exports(common) + (
+        "\n\n# The launcher also puts the image's AITER on the path and starts in the sglang checkout:\n"
+        "[ -d /sgl-workspace/aiter ] && export PYTHONPATH=/sgl-workspace/aiter:${PYTHONPATH:-}\n"
+        "cd /sgl-workspace/sglang")
+    with_env = lambda env, text: (_exports(env) + "\n\n" if env else "") + text
+    router_port = d["router"][d["router"].index("--port") + 1]
+    combos = d["benchmark"]["combos"]
+    warm, sweep = oob.SGLANG_BENCH_DEFAULTS["warmup"], oob.SGLANG_BENCH_DEFAULTS
+    bench_serving = ("python3 -m sglang.bench_serving --model $MODEL --backend sglang --host 127.0.0.1 --port $PORT "
+                     "--dataset-name random --random-range-ratio 1.0 --pd-separated")
+    bench = "\n".join([
+        f"MODEL=/models/{model}",
+        f"PORT={router_port}",
+        "",
+        "# warmup",
+        f"{bench_serving} \\",
+        f"  --random-input {warm['isl']} --random-output {warm['osl']} --max-concurrency {warm['con']} --num-prompt {warm['prompts']}",
+        "",
+        "# sweep",
+        f"for combo in {combos}; do",
+        '  isl=${combo%/*}; osl=${combo#*/}',
+        f"  for con in {sweep['con']}; do",
+        "    prompts=$((con * 2)); [ \"$prompts\" -lt 16 ] && prompts=16",
+        f"    {bench_serving} \\",
+        "      --random-input $isl --random-output $osl --max-concurrency $con --num-prompt $prompts",
+        "  done",
+        "done",
+    ])
+    backend = "MoRI IO" if mori else "Mooncake"
+    return [
+        {"title": "Plan the two nodes",
+         "code": "# Node 0 runs the prefill server and the router; node 1 runs the decode server.\n"
+                 "# <PREFILL_NODE_IP>  node 0's address on the RDMA network\n"
+                 "# <DECODE_NODE_IP>   node 1's address\n"
+                 f"# <MODEL_DIR>        a directory on both nodes that holds {model}",
+         "note": "Fill the three placeholders in below. This run needs no SLURM: you start a container on each node yourself. "
+                 f"KV cache moves between the nodes with the {backend} transfer backend. "
+                 "The RDMA settings below are the values MAD runs with. Set --disaggregation-ib-device and the "
+                 "IB_DEVICES, NCCL_IB_HCA, MORI_RDMA_DEVICES, NCCL_IB_GID_INDEX and *_SOCKET_IFNAME variables to your fabric's "
+                 "(the launcher takes the socket interface from the default route; eth0 stands in here)."},
+        {"title": "Get MAD", "code": get_mad(row, ref, repo)},
+        {"title": "Dockerfile", "code": data["dockerfile"].rstrip("\n"),
+         "note": f"{data['dockerfile_path']} in the MAD checkout. It is the SGLang image with MoRI and sglang-router; MAD runs the {backend} cards in it."},
+        {"title": "Build the image (both nodes)", "code": build_command(row, sku, image)},
+        {"title": "Start a container (both nodes)", "code": container},
+        {"title": "Set the environment (both nodes)", "code": env_step,
+         "note": "Run these in the container's shell, once per shell you start a server or the router in."},
+        {"title": "Start the decode server (node 1)", "code": with_env(only(decode_env), _sglang_text(d["decode"]["argv"])),
+         "note": "Stays in the foreground. It is ready when the log shows `The server is fired up and ready to roll!`"},
+        {"title": "Start the prefill server (node 0)", "code": with_env(only(prefill_env), _sglang_text(d["prefill"]["argv"])),
+         "note": "Stays in the foreground. Wait for the same line on both servers before you start the router."},
+        {"title": "Start the router (node 0)",
+         "code": ("# In a second terminal on node 0:\n"
+                  f"docker exec -it {OOB_CONTAINER} bash\n\n# Then, in that shell:\n" + _sglang_text(d["router"])),
+         "note": "The router sends each request to a prefill server, then to the decode server."},
+        {"title": "Run the benchmark (node 0)",
+         "code": ("# In a third terminal on node 0:\n"
+                  f"docker exec -it {OOB_CONTAINER} bash\n\n# Then, in that shell:\n" + bench),
+         "note": "The same warmup and concurrency sweep MAD runs, without its pauses between runs. MAD also writes the results to "
+                 "perf.csv; here you read each `sglang.bench_serving` summary."},
+    ]
+
+
 def oob_steps(row, sku, ref=None, repo=DEFAULT_REPO):
     """The run by hand: build the image, start a container, then run the model inside it.
 
@@ -399,6 +500,8 @@ def oob_steps(row, sku, ref=None, repo=DEFAULT_REPO):
 
     data = row["oob"][ISA_OF[sku]]
     if "disagg" in data:
+        if data["disagg"].get("family") == "sglang":
+            return sglang_disagg_oob_steps(row, sku, ref, repo)
         return disagg_oob_steps(row, sku, ref, repo)
     image = image_name(row)
     # `vllm serve` and `vllm bench serve` read no MAD_* variable: run_vllm.py --recipe already

@@ -135,7 +135,7 @@ class TestDisaggMode:
 
     def test_a_nixl_card_of_a_tp_model_runs_tensor_parallel(self, mad_tree):
         row = disagg_row(RUN_MORI="0", MODEL_NAME="gpt-oss-120b")
-        assert oob.disagg_mode(row, str(mad_tree)) == {"connector": "rixl", "wide_ep": "0", "ep_backend": ""}
+        assert oob.disagg_mode(row, str(mad_tree)) == {"family": "vllm", "connector": "rixl", "wide_ep": "0", "ep_backend": ""}
 
     def test_a_nixl_card_needs_the_launchers_model_list(self, mad_tree):
         (mad_tree / "scripts" / "vllm_dissag" / "run_xPyD_models.slurm").write_text("# no list\n")
