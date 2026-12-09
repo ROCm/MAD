@@ -648,3 +648,11 @@ verified:
      evidence: "the vLLM 0.34.0 release image; pyt_vllm_qwen3-8b through madengine on gfx942, 2026-12-08",
      contents: {python: "3.12", rocm-sdk: 10.0.0, torch: 2.13.0+rocm10.0.0, triton: 3.8.0+git669b31ac,
                 flash-attn: 2.8.3, amd-aiter: 0.1.28.post1, amd-mori: 1.2.3.post1, flydsl: 0.4.2, vllm: 0.34.0+rocm100}}
+  - {rocm: "10.0", framework: vllm, image: vllm-0.33, gfx: gfx942, base: "ubuntu:22.04",
+     evidence: "built from its wheels; pyt_vllm_llama-3.1-8b_fp8 through madengine and the standalone docker commands, 2026-12-09",
+     contents: {python: "3.12", rocm-sdk: 10.0.0, torch: 2.13.0+rocm10.0.0, triton: 3.8.0+git669b31ac,
+                flash-attn: 2.8.3, amd-aiter: 0.1.26, flydsl: 0.4.0, vllm: 0.33.0+rocm100}}
+  - {rocm: "10.0", framework: vllm, image: vllm-0.34, gfx: gfx942, base: "ubuntu:22.04",
+     evidence: "built from its wheels; pyt_vllm_llama-3.1-8b_fp8 through madengine and the standalone docker commands, 2026-12-09",
+     contents: {python: "3.12", rocm-sdk: 10.0.0, torch: 2.13.0+rocm10.0.0, triton: 3.8.0+git669b31ac,
+                flash-attn: 2.8.3, amd-aiter: 0.1.28.post1, flydsl: 0.4.2, vllm: 0.34.0+rocm100}}
