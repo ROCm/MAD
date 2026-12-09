@@ -122,7 +122,7 @@ def main():
                 'waitcnt_scan.py'):
         if not os.path.exists(os.path.join(sd, dep)) and os.path.exists(os.path.join(HERE, dep)):
             shutil.copy2(os.path.join(HERE, dep), sd)
-    os.chmod(os.path.join(sd, 'nd'), 0o750)
+    os.chmod(os.path.join(sd, 'nd'), 0o700)
     rname = os.path.basename(repro.rstrip('/'))
     body = '''#!/bin/bash
 #SBATCH --job-name=nan-fix-validate
@@ -154,7 +154,7 @@ exit $(( rc ? rc : v ))
            cmd="'%s'" % a.cmd.replace("'", "'\\''"))
     out = os.path.join(fix, 'validate.sh')
     open(out, 'w').write(body)
-    os.chmod(out, 0o750)
+    os.chmod(out, 0o700)
     r = subprocess.run(['bash', '-n', out], capture_output=True, text=True)
     if r.returncode:
         sys.exit('make_fix_validate: %s does not parse: %s' % (out, r.stderr.strip()))
