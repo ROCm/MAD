@@ -63,6 +63,7 @@
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -95,11 +96,24 @@ static int nd_spec_loaded;
 static unsigned long nd_seen;
 static char nd_replace[4096];           /* FILE <path>, empty if unset */
 
+/* Creates the log and the dumped code objects.  fopen() would create them with mode 0666
+ * (world-writable before the umask); name the mode instead.  APPEND: 1 appends, 0 truncates. */
+static FILE *nd_fopen_new(const char *path, int append)
+{
+    int fd = open(path, O_WRONLY | O_CREAT | (append ? O_APPEND : O_TRUNC), 0644);
+    if (fd < 0)
+        return NULL;
+    FILE *f = fdopen(fd, append ? "a" : "wb");
+    if (!f)
+        close(fd);
+    return f;
+}
+
 static void nd_log(const char *fmt, ...)
 {
     if (!nd_logp)
         return;
-    FILE *f = fopen(nd_logp, "a");
+    FILE *f = nd_fopen_new(nd_logp, 1);
     if (!f)
         return;
     va_list ap;
@@ -226,6 +240,9 @@ static void nd_init(void)
     if (nd_ready)
         return;
     nd_ready = 1;
+    /* The paths come from the environment on purpose: the harness that LD_PRELOADs this shim
+     * sets them for its own trial, and the shim opens them with that process's own rights.
+     * Whoever can set them can already run code as the same user, so they are not a boundary. */
     nd_dump = getenv("NUMERIC_DOCTOR_HSA_DUMP");
     nd_match = getenv("NUMERIC_DOCTOR_HSA_MATCH");
     nd_spec = getenv("NUMERIC_DOCTOR_HSA_SPEC");
@@ -261,7 +278,7 @@ nd_status_t hsa_code_object_reader_create_from_memory(
     if (nd_dump && matched) {
         char path[4096];
         snprintf(path, sizeof(path), "%s/co_%06lu_%zu.co", nd_dump, n, size);
-        FILE *f = fopen(path, "wb");
+        FILE *f = nd_fopen_new(path, 0);
         if (f) {
             fwrite(code_object, 1, size, f);
             fclose(f);

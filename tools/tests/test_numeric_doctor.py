@@ -9,6 +9,7 @@ user handles) to scan for terms that cannot be listed in a public repo.
 
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1226,6 +1227,38 @@ class ClockSkewTest(unittest.TestCase):
             self.assertNotIn("LOG_IDLE", r.stdout + r.stderr)
         finally:
             subprocess.run(["bash", nd, "stop", "quiet"], env=self.env, capture_output=True, text=True, timeout=90)
+
+
+@unittest.skipUnless(shutil.which("gcc") or shutil.which("cc"), "needs a C compiler")
+class ShimFileModeTest(unittest.TestCase):
+    """hsa_patch_shim.c names the mode of the files it creates (CodeQL: a bare fopen makes them 0666 before the
+    umask): with a umask of 0, the log and a dumped code object come out 0644, not world-writable."""
+
+    def test_log_and_dump_are_not_world_writable(self) -> None:
+        cc = shutil.which("gcc") or shutil.which("cc")
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "dump").mkdir()
+            (d / "stub.c").write_text("#include <stddef.h>\nint hsa_code_object_reader_create_from_memory"
+                                      "(const void *p, size_t n, void *r){(void)p;(void)n;(void)r;return 0;}\n")
+            (d / "main.c").write_text("#include <stddef.h>\nint hsa_code_object_reader_create_from_memory"
+                                      "(const void *, size_t, void *);\nint main(void){char b[16]=\"x\";"
+                                      "return hsa_code_object_reader_create_from_memory(b,sizeof b,0);}\n")
+            src = str(ND / "scripts" / "hsa_shim" / "hsa_patch_shim.c")
+            for cmd in ([cc, "-shared", "-fPIC", "-o", str(d / "libstub.so"), str(d / "stub.c")],
+                        [cc, "-o", str(d / "main"), str(d / "main.c"), f"-L{d}", "-lstub", f"-Wl,-rpath,{d}"],
+                        [cc, "-shared", "-fPIC", "-o", str(d / "shim.so"), src, "-ldl"]):
+                subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=120)
+            env = {**os.environ, "LD_PRELOAD": str(d / "shim.so"), "NUMERIC_DOCTOR_HSA_DUMP": str(d / "dump"),
+                   "NUMERIC_DOCTOR_HSA_LOG": str(d / "shim.log")}
+            r = subprocess.run([str(d / "main")], env=env, capture_output=True, text=True, timeout=60,
+                               preexec_fn=lambda: os.umask(0))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            dumped = list((d / "dump").glob("co_*.co"))
+            self.assertEqual(len(dumped), 1)
+            for f in (d / "shim.log", dumped[0]):
+                mode = f.stat().st_mode & 0o777
+                self.assertEqual(mode, 0o644, "%s is %o" % (f.name, mode))
 
 
 if __name__ == "__main__":
