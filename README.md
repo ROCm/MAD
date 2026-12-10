@@ -248,14 +248,13 @@ directories.
 | `multiple_results` | ❌ | CSV file for multiple results |
 | `image_spec` | ❌ | Declarative image instead of `dockerfile` (see below) |
 | `dockercontext` | ❌ | Build context; `"."` (the MAD root) for the framework Dockerfiles |
-| `docker_build_arg` | ❌ | Build arguments, e.g. `{"TARGET": "vllm"}` for the framework Dockerfiles |
+| `docker_build_arg` | ❌ | Build arguments, e.g. `{"BASE_DOCKER": "vllm/vllm-openai-rocm:v0.34.0"}` for another vLLM version |
 
 #### Step 3: Docker Setup
 
-A vLLM or SGLang model uses its framework's Dockerfile (`"dockerfile": "../../docker/vllm"` or
-`"../../docker/sglang"`, `"dockercontext": "."`, `"docker_build_arg": {"TARGET": "vllm"}`); what that
-image holds comes from `compat/rocm.yaml`, and a model that needs something else says so in its
-recipe ([docs/images.md](docs/images.md)). Otherwise create `docker/<name>.ubuntu.amd.Dockerfile`
+A single-node vLLM model uses the framework Dockerfile (`"dockerfile": "../../docker/vllm"`,
+`"dockercontext": "."`, and `docker_build_arg` `BASE_DOCKER`, the vLLM release image, for a version other
+than the default); what that image holds comes from `compat/rocm.yaml` ([docs/images.md](docs/images.md)). Otherwise create `docker/<name>.ubuntu.amd.Dockerfile`
 (reuse an existing Dockerfile of the same stack when you can). The `# CONTEXT` header must be the
 first line:
 

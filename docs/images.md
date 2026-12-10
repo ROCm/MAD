@@ -1,148 +1,149 @@
 # Images: one Dockerfile per framework, compatibility in compat/rocm.yaml
 
-How MAD builds its vLLM and SGLang images, and how to change what they hold.
+How MAD builds its vLLM image, what `compat/rocm.yaml` records about the stacks it runs on, and how to
+change what an image holds.
 
 ## How it works
 
 ```
-docker/vllm.ubuntu.amd.Dockerfile        one Dockerfile per framework, every command written out,
-docker/sglang.ubuntu.amd.Dockerfile      a step per component
-        |  each step installs what these values say
+docker/vllm.ubuntu.amd.Dockerfile        every command written out, a step per component
+        |  each step installs what these values say (or skips what the base already has)
         v
-/opt/mad/rocm.env  VLLM_URL=... AITER_REPO=... AITER_COMMIT=... TYPER_REQUIREMENT=...
+/opt/mad/rocm.env  TORCH_REQUIREMENT=... TORCH_INDEX=... TORCH_VERSION=... AITER_VERSION=...
         ^  written once, early in the build, by scripts/common/rocm/rocm.py, from
         |
-compat/rocm.yaml   releases.<rocm>.frameworks.<framework>   the base image, and the default build of each component
-                   components                               each build's values: a repo and commit, a URL,
-                                                            or a pip requirement (and its note)
-                   verified                                 the combinations a run has shown to work
+compat/rocm.yaml   releases.<rocm>.frameworks.vllm.images.<name>
+                       base       the docker image vLLM ships for that release
+                       index      where its wheels are
+                       wheels     the version of each component that image holds
+                   indexes        the wheel indexes
+                   verified       what is known to work, with what the built image holds
         +
-models.yaml        <model>.image                            what a model needs differently (optional)
-        +
-build arguments    TARGET, MODEL, ROCM, MAD_SYSTEM_GPU_ARCHITECTURE, and one per component: these win
+build arguments    BASE_DOCKER, IMAGE, MAD_SYSTEM_GPU_ARCHITECTURE, and one per component
 ```
 
-**The Dockerfile says how; the yaml says what.** Each framework has one Dockerfile with the commands
-that install each component, one `RUN` per component. The steps read their values (which wheel, which
-repository and commit, which version) from plain shell variables. With a release's defaults nothing
-may be built at all: release 10.0's vLLM image is the vLLM release image as it ships, and its SGLang
-image the SGLang release image plus the three packages the benchmark scripts need.
+**The Dockerfile says how; the yaml says what.** One `RUN` per component (Python, the ROCm SDK, torch,
+torchvision and torchaudio, Triton, FlashAttention, AITER, vLLM). Each step reads its values (which
+wheel, from which index, which version) from plain shell variables, and skips the component when the
+base already has that version.
 
-**`rocm.py` only reconciles values.** Early in the build, `scripts/common/rocm/rocm.py` reads
-`compat/rocm.yaml`, the model's `image:` block and the build arguments, and writes those variables to
-`/opt/mad/rocm.env`. It runs no install command, and nobody runs it to build or launch anything. The
-build prints the file, with whether a run has verified the combination, and it stays in the image.
+**`rocm.py` only reconciles values.** Early in the build it reads `compat/rocm.yaml` and the build
+arguments, and writes those variables to `/opt/mad/rocm.env`, and the selected wheels' versions to the
+pip constraints every later install uses (so no dependency swaps torch or Triton for another build).
+It runs no install command. At the end of the build it checks the finished image against `verified`
+(below); the verdict goes into `/opt/mad/rocm.env`, which stays in the image.
 
-**The order of precedence**, highest first: a build argument > the model's `image:` > the release's
-block for this GPU > the release's defaults. A combination no run in `verified` covers says
-`NOT VERIFIED` and builds anyway; a release, model or build that does not exist stops the build and
-says what exists.
+## One entry per vLLM release
 
-## Build and run
+Each vLLM release image is a snapshot of packages that work together. `compat/rocm.yaml` records it
+once: the image, where its wheels are, and their versions.
 
-Through madengine, as before: the cards carry `dockerfile`, `dockercontext` and `docker_build_arg`.
+```yaml
+images:
+  vllm-0.34:
+    base: vllm/vllm-openai-rocm:v0.34.0@sha256:3cb773d2...
+    index: vllm-0.34.0-rocm100
+    wheels:
+      rocm-sdk: {version: 10.0.0, index: therock_stable}
+      torch: 2.13.0+rocm10.0.0
+      torchvision: 0.28.0+rocm10.0.0
+      torchaudio: 2.11.0+rocm10.0.0
+      triton: 3.8.0+git669b31ac
+      flash-attn: 2.8.3
+      amd-aiter: 0.1.28.post1
+      vllm: 0.34.0+rocm100
+```
+
+## Picking a stack: the base
+
+The base picks the stack. A vLLM release image is its own stack; a plain OS needs `IMAGE` to say
+which stack to install from its wheels.
+
+| You want | Plain docker, from the MAD root | The build |
+|---|---|---|
+| the default stack | `docker build -f docker/vllm.ubuntu.amd.Dockerfile -t mad/vllm .` | the Dockerfile's default base; nothing installs |
+| vLLM 0.34 | `... --build-arg BASE_DOCKER=vllm/vllm-openai-rocm:v0.34.0` | that image; nothing installs |
+| vLLM 0.34 from its wheels | `... --build-arg BASE_DOCKER=ubuntu:22.04 --build-arg IMAGE=vllm-0.34 --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942` | Python and every wheel install |
+| another AITER on either | add `--build-arg AITER=amd-aiter==<version>` | only the AITER step installs |
+
+Two combinations stop the build with the fix: `IMAGE=vllm-0.34` on another stack's image (it would mix
+two stacks: pass `BASE_DOCKER=` its image, or a plain OS), and a plain OS without `IMAGE`.
+
+On a plain OS the build also installs what the stack needs from the system: Python 3.12, a C compiler
+(torch's compiler builds Triton's kernel launchers at run time) and libnuma. A release image holds
+more than its wheels (system libraries, NIC drivers, connectors), so the wheels build is verified on
+its own, per GPU.
+
+Through madengine, as before, with the same build arguments:
 
 ```bash
-madengine run --tags pyt_vllm_llama-3.1-8b
+madengine run --tags pyt_vllm_qwen3-8b                                      # the default stack
+madengine run --tags pyt_vllm_qwen3-8b \
+  --additional-context '{"docker_build_arg": {"BASE_DOCKER": "vllm/vllm-openai-rocm:v0.34.0"}}'
 ```
 
-With plain Docker, from the MAD root:
+## Verified
 
-```bash
-docker build -f docker/vllm.ubuntu.amd.Dockerfile -t mad/vllm .
-docker build -f docker/sglang.ubuntu.amd.Dockerfile -t mad/sglang .
+```yaml
+verified:
+  - {rocm: "10.0", framework: vllm, image: vllm-0.34, base: "vllm/vllm-openai-rocm:v0.34.0@sha256:3cb7...",
+     evidence: "the vLLM 0.34.0 release image; pyt_vllm_qwen3-8b through madengine on gfx942, 2026-12-08",
+     contents: {python: "3.12", rocm-sdk: 10.0.0, torch: 2.13.0+rocm10.0.0, triton: 3.8.0+git669b31ac,
+                flash-attn: 2.8.3, amd-aiter: 0.1.28.post1, amd-mori: 1.2.3.post1, flydsl: 0.4.2, vllm: 0.34.0+rocm100}}
 ```
 
-The build prints what it installs:
+A build is VERIFIED when an entry names its image, GPU (an entry without `gfx` covers any) and base (by
+name: a tag is enough), no build argument replaced a component, and the finished image holds the same
+`contents`. So an image re-pushed under the same tag with other packages is not verified, and a tag
+that still holds them is. The build prints the verdict at the end:
 
 ```
-# sglang sglang on ROCm 10.0 for any GPU
-# base lmsysorg/sglang:v0.5.22-rocm10-mi35x@sha256:1438dd8b...
-# VERIFIED: the pyt_sglang cards' image (docker/pyt_sglang, lmsysorg/sglang:v0.5.22-rocm10-mi35x)
-export TYPER_BUILD=min-0.17.0@pypi
-export TYPER_REQUIREMENT='typer>=0.17.0'
-...
+VERIFIED: the vLLM 0.34.0 release image; pyt_vllm_qwen3-8b through madengine on gfx942, 2026-12-08
+NOT VERIFIED: the image differs from the verified one: amd-aiter 0.1.30 (verified: 0.1.28.post1)
 ```
 
-and the image keeps it: `docker run --rm --entrypoint cat <image> /opt/mad/rocm.env`.
+To add an entry, build the image and run `python3 /opt/mad/rocm.py contents --rocm 10.0 --image
+vllm-0.34 --base <the base>` in it; it prints the entry with what the image holds. Add entries; never
+edit one. `rocm.py check` fails when an entry's `contents` disagree with its image's `wheels`.
 
-`MAD_SYSTEM_GPU_ARCHITECTURE` is needed only when the image is built for one GPU (a component built
-from source). The build says so when it is missing.
+## A new vLLM release
+
+`.github/workflows/update-vllm-base.yml` opens a PR when vLLM publishes a newer ROCm release image:
+
+1. it adds the release as an entry (`vllm-X.Y`): its image, its index, and the versions its vLLM
+   wheel pins (`rocm.py add-image`);
+2. it moves the Dockerfile's default base to it (the default stack).
+
+The entries before it stay as they are, so the last releases stay buildable. The new one builds
+`NOT VERIFIED` until its `verified` entry is added.
 
 ## Change what an image holds
 
 | What | Where |
 |---|---|
-| How a component installs (the commands) | its step in `docker/<framework>.ubuntu.amd.Dockerfile` |
-| A release's base and default builds per framework | `compat/rocm.yaml` `releases.<rocm>.frameworks.<framework>` |
-| A build's values | `compat/rocm.yaml` `components.<component>.<build key>` |
-| What a model needs differently | `scripts/<dir>/models.yaml` `<model>.image` |
-| What runs have verified | `compat/rocm.yaml` `verified` |
+| How a component installs (the commands) | its step in `docker/vllm.ubuntu.amd.Dockerfile` |
+| A vLLM release's image and wheels | `compat/rocm.yaml` `releases.<rocm>.frameworks.vllm.images.<name>` |
+| A build that is no plain wheel (a commit, a URL) | `compat/rocm.yaml` `components.<component>.<build key>`, named in the image's `components` |
+| What is known to work | `compat/rocm.yaml` `verified` |
 | The check that they agree | `python3 scripts/common/rocm/rocm.py check` |
 
-**Try a component by hand, editing nothing.** A build argument overrides one component for one build:
-a build key from `compat/rocm.yaml`, `git+<repo>@<commit>` (built by that component's step), a wheel
-URL, a pip requirement, or `none`.
-
-```bash
-docker build -f docker/vllm.ubuntu.amd.Dockerfile -t mad/vllm:try \
-  --build-arg VLLM=https://<host>/vllm-<version>-cp312-cp312-linux_x86_64.whl .
-docker build -f docker/vllm.ubuntu.amd.Dockerfile -t mad/vllm:aiter \
-  --build-arg AITER=git+https://github.com/ROCm/aiter.git@<commit> --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
-```
-
-It builds and says `NOT VERIFIED`; nobody mistakes it for a verified image.
-
-**A model that needs something else.** Its recipe gets an `image:` block with only what differs, and
-its card names it. The Muse-Spark card runs on its own SGLang build:
-
-```yaml
-# scripts/sglang/models.yaml
-Muse-Spark-Open-816B-A42B:
-  image:
-    base: lmsysorg/sglang-rocm:muse-spark-open@sha256:72065dfc...
-```
-
-```json
-"docker_build_arg": {"TARGET": "sglang", "MODEL": "Muse-Spark-Open-816B-A42B",
-                     "BASE_DOCKER": "lmsysorg/sglang-rocm:muse-spark-open@sha256:72065dfc..."}
-```
-
-(Docker needs a base before anything reads the yaml, so a model's own base is also passed as a build
-argument, `BASE_DOCKER`; `rocm.py check` holds the two equal.) Keys of `image:`: `base`,
-`components` (a build key, or `null` to leave one out), `pip_constraints`, `build_env`, `checks`.
-When the model's needs reach a release, delete the block.
-
-**Add a build.** Once under `components:`; any release or model can then name it. A build is one of
-`url` (a wheel), `source` (`repo` and `commit`), or `requirement` (pip); a value a step needs besides
-those goes in its `env` and reaches the step as `<PREFIX>_<KEY>`. A build from a fork says in its
-`note` why, the upstream PR, and what retires it. MAD holds no patch files.
+**Try a component by hand, editing nothing.** A build argument replaces one component for one build: a
+pip requirement (`AITER=amd-aiter==<version>`), a wheel URL, `git+<repo>@<commit>` (built by that
+component's step, for `MAD_SYSTEM_GPU_ARCHITECTURE`), a build key from `components`, or `none`. It
+builds and says `NOT VERIFIED`.
 
 **A build that installs differently.** Change the component's step in the Dockerfile, where everyone
 reads it. A new component is a new step, a build argument, and a line in `rocm.py`'s `COMPONENTS`
 table (the offline tests fail until the three agree).
 
-**A new release.** Add `releases."<rocm>".frameworks.<framework>` with its base (pinned by digest) and
-default builds; build with `--build-arg ROCM=<rocm>` and `--build-arg BASE_DOCKER=<that base>`. To make
-it the default, change the Dockerfile's `ROCM` and `BASE_DOCKER` defaults with it; `rocm.py check` fails
-while they disagree. When a run verifies a combination, add it to `verified` (never edit an entry),
-with the base it ran on.
-
-**The weekly vLLM base bump.** `.github/workflows/update-vllm-base.yml` opens a PR when vLLM publishes
-a newer ROCm release image: it moves release 10.0's vLLM base (tag and digest) in `compat/rocm.yaml`
-and the Dockerfile's default together. Because `verified` names the base a run used, the new image
-builds `NOT VERIFIED` until a run on it passes and its entry is added.
-
 **Something unexpected in an image.** Each component is its own `RUN` step, so the build log says which
-one installed it. A component's install pulling it in for every image: that component's step. A
-dependency resolving differently over time: `pip_constraints` of the release (or of the model). A
-model that must have, or must not have, something: the model's `checks`.
+one installed it. A dependency resolving differently over time: `pip_constraints` of the image.
 
 ## Before a PR
 
 ```bash
-python3 scripts/common/rocm/rocm.py check                     # Dockerfiles, releases, recipes, cards and verified agree
-python3 -m unittest discover -s scripts/common/rocm/tests     # rocm.py and the Dockerfiles
+python3 scripts/common/rocm/rocm.py check                     # the Dockerfile, images, cards and verified agree
+python3 -m unittest discover -s scripts/common/rocm/tests     # rocm.py and the Dockerfile
 ```
 
 Rules of thumb: commands in the Dockerfile, values in the yaml; a wheel before a source build;
