@@ -810,10 +810,40 @@ class CatalogReadinessTest(unittest.TestCase):
             self.assertGreaterEqual(len(no), 2, skill)
             self.assertTrue(any(e.get("expected_behavior") or e.get("unexpected_behavior") for e in yes), skill)
             for e in no:
-                self.assertLessEqual(set(e), {"id", "prompt", "note", "skill_should_trigger"}, e["id"])
+                # amd/skills: a `false` evaluation carries only an id and a prompt
+                self.assertLessEqual(set(e), {"id", "prompt", "skill_should_trigger"}, e["id"])
             for e in evals:
                 self.assertNotIn(e["id"], seen, e["id"])
                 seen.add(e["id"])
+
+    def test_each_skill_ships_a_linux_only_machine_file(self) -> None:
+        for skill in SKILLS:
+            machine = (ND / "skills" / PACKAGE_DIR[skill] / "evals" / "machine.yml").read_text()
+            self.assertEqual(machine.split(), ["os:", "[Linux]"], skill)
+
+    def test_a_skill_folder_does_not_reach_its_sibling_by_a_relative_path(self) -> None:
+        # the catalog renames each folder to its `as:` name, so `../debug-numeric` would point nowhere
+        for skill in SKILLS:
+            self.assertNotIn("../", frontmatter(ND / "skills" / PACKAGE_DIR[skill] / "SKILL.md"), skill)
+
+    def test_validate_examples_finds_the_tools_or_says_none(self) -> None:
+        """Step 0's root lookup: a skill installed on its own (no tools beside it) asks instead of guessing."""
+        text = (ND / "skills" / PACKAGE_DIR["mad-validate-examples"] / "SKILL.md").read_text()
+        block = re.search(r"```bash\n(S=<SKILL_DIR>.*?exit 2)\n", text, re.S)
+        self.assertTrue(block, "step 0's root lookup")
+        with tempfile.TemporaryDirectory() as d:
+            skill = Path(d, "catalog", "skills", "mad-validate-examples")
+            skill.mkdir(parents=True)
+            script = block.group(1).replace("<SKILL_DIR>", str(skill))
+            env = {k: v for k, v in os.environ.items() if k != "NUMERIC_DOCTOR_ROOT"}
+            alone = subprocess.run(["bash", "-c", script], cwd=d, env=env, capture_output=True, text=True)
+            self.assertEqual((alone.returncode, alone.stdout.strip()), (2, "REPO_ROOT=NONE"))
+            env["NUMERIC_DOCTOR_ROOT"] = str(ND)
+            given = subprocess.run(["bash", "-c", script], cwd=d, env=env, capture_output=True, text=True)
+            self.assertEqual((given.returncode, given.stdout.strip()), (0, f"REPO_ROOT={ND.resolve()}"))
+            env.pop("NUMERIC_DOCTOR_ROOT")
+            in_package = subprocess.run(["bash", "-c", script], cwd=ND, env=env, capture_output=True, text=True)
+            self.assertIn(f"REPO_ROOT={ND.resolve()}", in_package.stdout)
 
     def test_allowed_tools_write_and_edit_are_scoped_and_bash_is_not(self) -> None:
         # Bash stays unscoped: a live Claude Code session showed that a Bash pattern

@@ -1,6 +1,6 @@
 ---
 name: mad-validate-examples
-description: Validate the debug-numeric skill (and with it the Numeric Doctor install) end to end -- run ../debug-numeric/SKILL.md unattended on every example under examples/training and examples/inference, one background agent per example, and judge each run's result.json against validation/expected/<example>.json with compare_results.py. Use for "validate the examples", "validate the skill", "is numeric doctor installed correctly", "run all examples", or a named subset ("validate qwen3_moe_gradient_nan_nohint").
+description: Validate the debug-numeric skill (and with it the Numeric Doctor install) end to end -- run the debug-numeric skill (mad-debug-numeric) unattended on every example under examples/training and examples/inference, one background agent per example, and judge each run's result.json against validation/expected/<example>.json with compare_results.py. Use for "validate the examples", "validate the skill", "is numeric doctor installed correctly", "run all examples", or a named subset ("validate qwen3_moe_gradient_nan_nohint").
 allowed-tools: Read Grep Glob Agent Edit(**/artifacts/**) Write(**/artifacts/**) Bash
 ---
 
@@ -16,12 +16,19 @@ rounds: 10 examples each, one at a time, 9-118 min and about $1.5-7.4 of agent s
 ## 0. Resolve, check the install, scope -- before any agent
 
 ```bash
-R=$(cd -P <this skill's dir>/../.. && pwd -P)    # <REPO_ROOT>: holds scripts/replay_nan_op.py and validation/expected/
+S=<SKILL_DIR>; R=; G=$(git rev-parse --show-toplevel 2>/dev/null)     # <SKILL_DIR> = this file's directory
+for d in "$NUMERIC_DOCTOR_ROOT" "$S/../.." "$PWD" "$PWD/tools/numeric-doctor" "$G" "$G/tools/numeric-doctor"; do
+  [ -n "$d" ] && [ -f "$d/scripts/replay_nan_op.py" ] && { R=$(cd -P "$d" && pwd -P); break; }
+done                                       # <REPO_ROOT>: holds scripts/replay_nan_op.py and validation/expected/
+echo "REPO_ROOT=${R:-NONE}"; [ -n "$R" ] || exit 2
 cd "$R" && git --no-pager log --oneline -1 && git --no-pager status --short scripts skills examples validation
 ls -d examples/training/*/ examples/inference/*/      # examples = dirs with a run.sh; never examples/tbd/
 ls validation/expected/*.json
 ```
 
+* **`REPO_ROOT=NONE`**: the skill was installed on its own (the tools are not in the skill folder) and
+  the session is not in a ROCm/MAD checkout. Stop and ask for the path of a checkout (its
+  `tools/numeric-doctor`, also accepted as `NUMERIC_DOCTOR_ROOT`) -- never guess.
 * **Install check first** (what "properly installed" means, cheap): the debug-numeric step-0 command
   (its SKILL.md *The ladder*, step 0) for `<REPO_ROOT>`, the tools and the GPU gate, then ONE GPU job
   through `nd` with any example's profile (`nd profile <site> --art <ART> IMAGE=<its run.sh image>`,
