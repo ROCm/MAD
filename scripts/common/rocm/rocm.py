@@ -165,8 +165,9 @@ def _override(builds, value):
     return {"requirement": value}, value
 
 
-def select(matrix, framework, rocm, gfx, base=None, overrides=None, image=None):
-    """{component: (label, entry or None)}, the extras, and whether a run verified this selection."""
+def select(matrix, framework, rocm, gfx, base=None, overrides=None, image=None, base_has_framework=False):
+    """{component: (label, entry or None)}, the extras, and whether a run verified this selection.
+    base_has_framework: the base already holds the framework (resolve looks inside the base)."""
     table = COMPONENTS[framework]
     fw = defaults(matrix, framework, rocm)
     images = fw.get("images") or {}
@@ -177,13 +178,17 @@ def select(matrix, framework, rocm, gfx, base=None, overrides=None, image=None):
         mine = [n for n, b in own.items() if _name(base) in _names(b)]
         if len(mine) == 1:
             image = mine[0]
-    if not image and not fw.get("base"):
+    # A base no image names, that holds the framework (a nightly, an older release, an image of one's
+    # own), builds as it ships: nothing installs but the build arguments, and it is not verified.
+    shipped = bool(not image and not fw.get("base") and base and base_has_framework)
+    if not image and not fw.get("base") and not shipped:
         names = ", ".join(images) or "none"
-        raise RocmError((f"BASE_DOCKER {base} is no image of release {rocm}'s {framework}; " if base else "")
+        raise RocmError((f"BASE_DOCKER {base} is no image of release {rocm}'s {framework} and holds no {framework}; "
+                         if base else "")
                         + f"name the stack with IMAGE=<{'|'.join(images) or 'an image'}> (images: {names})")
     # The layers, lowest first: the release, its GPU block, the named image (after the images it
-    # extends, each with its GPU block).
-    layers = [fw, fw.get(gfx) or {}]
+    # extends, each with its GPU block). A base as it ships has none.
+    layers = [] if shipped else [fw, fw.get(gfx) or {}]
     for _, layer in (named_image(fw, image, rocm, framework) if image else []):
         layers += [layer, layer.get(gfx) or {}]
     comps = matrix.get("components") or {}
@@ -238,8 +243,10 @@ def select(matrix, framework, rocm, gfx, base=None, overrides=None, image=None):
                         + (f"{', '.join(needs)} build{'s' if len(needs) > 1 else ''} from source for one GPU"
                            if needs else "the base image differs per GPU")
                         + ", and an image built for the wrong one fails at run time")
-    want = base_for(base_spec, gfx)
-    if base and _name(base) != _name(want):
+    want = base if shipped else base_for(base_spec, gfx)
+    if shipped:
+        notes.append(f"base {base} as it ships (no image of release {rocm} names it)")
+    elif base and _name(base) != _name(want):
         # Another stack's image as the base would mix two stacks: refused. Any other base (a plain OS,
         # where the stack installs from its wheels; an image of one's own) builds, not verified until
         # an entry names it.
@@ -254,7 +261,7 @@ def select(matrix, framework, rocm, gfx, base=None, overrides=None, image=None):
     # image, GPU and base (by name; one that records `contents` is confirmed at the end of the build
     # against what the image holds, one without needs the base's digest too).
     verified = None
-    if not any(n.endswith("(build argument)") for n in notes):
+    if not shipped and not any(n.endswith("(build argument)") for n in notes):
         for v in matrix.get("verified") or []:
             if (str(v.get("rocm")), v.get("framework"), v.get("image")) != (str(rocm), framework, image or None) \
                     or v.get("gfx") not in (None, gfx):
@@ -508,11 +515,11 @@ def check(matrix, root=MAD):
             given = (args.get(f"BASE_DOCKER_{gfx.upper()}") or args.get("BASE_DOCKER")
                      or dockerfile_base(df_args[fw], gfx))
             try:
-                sel = select(matrix, fw, rocm, gfx, base=given, image=args.get("IMAGE"))
+                sel = select(matrix, fw, rocm, gfx, base=given, image=args.get("IMAGE"), base_has_framework=True)
             except RocmError as e:
                 problems.append(f"{where} ({gfx}): {e}")
                 continue
-            if sel["overridden"]:
+            if sel["overridden"] and not any(" as it ships " in n for n in sel["overridden"]):
                 problems.append(f"{where} ({gfx}): builds another stack than its image: " + "; ".join(sel["overridden"]))
     return problems
 
@@ -688,7 +695,8 @@ def main(argv=None):
     try:
         if a.cmd == "resolve":
             overrides = dict(x.split("=", 1) for x in a.set)
-            sel = select(_yaml(a.matrix), a.framework, a.rocm, a.gfx, a.base or None, overrides, a.image or None)
+            sel = select(_yaml(a.matrix), a.framework, a.rocm, a.gfx, a.base or None, overrides, a.image or None,
+                         base_has_framework=a.framework in contents())
             write(sel, a.out)
             print(env_text(sel), end="")
         elif a.cmd == "check":
