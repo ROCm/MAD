@@ -18,7 +18,7 @@ jobs:
   check-and-update:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: develop
 
@@ -134,18 +134,29 @@ jobs:
           fi
           NEW_BASE="vllm/vllm-openai-rocm:${NEW_TAG}@${DIGEST}"
 
-          # The release's base (unquoted) and the Dockerfile's default, together. The `verified`
-          # entries keep the base their runs used (quoted), so the new image builds NOT VERIFIED
-          # until a run on it passes.
-          sed -i -E "s|^(\s+base: )vllm/vllm-openai-rocm:${OLD_TAG}@sha256:[0-9a-f]+\s*$|\1${NEW_BASE}|" compat/rocm.yaml
+          # The default stack is the Dockerfile's default base: it moves to the new release image (whose
+          # entry is added below). The entries of the releases before it stay as they are.
           sed -i -E "s|^ARG BASE_DOCKER=vllm/vllm-openai-rocm:${OLD_TAG}@sha256:[0-9a-f]+$|ARG BASE_DOCKER=${NEW_BASE}|" \
             docker/vllm.ubuntu.amd.Dockerfile
           # The template the skills render from.
           sed -i "s|vllm/vllm-openai-rocm:${OLD_TAG}|vllm/vllm-openai-rocm:${NEW_TAG}|" \
             docker/pyt_vllm.ubuntu.amd.Dockerfile
 
-          # The Dockerfile, the release and the cards still agree.
+          # The new release as an entry of compat/rocm.yaml (vllm-X.Y): its image, its index, and the
+          # versions its vLLM wheel pins.
           pip install -q pyyaml
+          VER="${NEW_TAG#v}"
+          NAME="vllm-${VER%.0}"
+          INDEX_URL="https://wheels.vllm.ai/rocm/${VER}/rocm100/"
+          WHEELS=$(mktemp -d)
+          # (the runner's Python 3.12 on x86_64 matches the wheel; only its METADATA is read)
+          pip download -q --no-deps --only-binary :all: --index-url "$INDEX_URL" -d "$WHEELS" "vllm==${VER}+rocm100"
+          python3 -c 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); sys.stdout.write(z.read(next(n for n in z.namelist() if n.endswith(".dist-info/METADATA"))).decode())' \
+            "$WHEELS"/vllm-*.whl > "$WHEELS/METADATA"
+          python3 scripts/common/rocm/rocm.py add-image --rocm 10.0 --name "$NAME" --base "$NEW_BASE" \
+            --index-name "vllm-${VER}-rocm100" --index-url "$INDEX_URL" --metadata "$WHEELS/METADATA"
+
+          # The Dockerfile, the release and the cards still agree.
           python3 scripts/common/rocm/rocm.py check
 
           git add compat/rocm.yaml docker/vllm.ubuntu.amd.Dockerfile docker/pyt_vllm.ubuntu.amd.Dockerfile
@@ -166,11 +177,14 @@ jobs:
 
           ### What this changes
 
-          Moves release 10.0's vLLM base in compat/rocm.yaml and the default BASE_DOCKER of
-          docker/vllm.ubuntu.amd.Dockerfile (what the vLLM cards build) to the new image, and the
-          template docker/pyt_vllm.ubuntu.amd.Dockerfile. Until a run on it passes, the image builds
-          NOT VERIFIED: compat/rocm.yaml's verified entry names the base its run used. If the new image
-          is on another ROCm release, move it to that release instead.
+          Adds the new release to compat/rocm.yaml as \`${NAME}\`: its image, and the wheels it is
+          made of (the versions its vLLM wheel pins, from ${INDEX_URL}). The entries before it stay as
+          they are. It also moves the default BASE_DOCKER of docker/vllm.ubuntu.amd.Dockerfile (the
+          default stack, what the vLLM cards build) and the template docker/pyt_vllm.ubuntu.amd.Dockerfile
+          to the new image.
+
+          Until its contents are recorded in compat/rocm.yaml \`verified\`, the image builds NOT
+          VERIFIED. If the new image is on another ROCm release, move it to that release instead.
 
           ### What this does NOT change
 
@@ -183,7 +197,9 @@ jobs:
 
           - [ ] Run serving benchmarks against this image on key models
           - [ ] Verify no regressions in throughput or latency
-          - [ ] Add a verified entry to compat/rocm.yaml for the new base, with the run as evidence
+          - [ ] Build it (the default now) and add its verified entry: in the image,
+                \`python3 /opt/mad/rocm.py contents --rocm 10.0 --image ${NAME} --base ${NEW_BASE}\`
+                prints it
           - [ ] Update perf.yaml model-specific overrides if appropriate
           PREOF
 
