@@ -12,3 +12,6 @@ COPY mla_decode_serve.py ./
 
 # Not root by default. run.sh and nd always pass --user "$(id -u):$(id -g)" (or --userns=keep-id), which overrides this.
 USER 1000:1000
+
+# One-shot job image, not a service: there is nothing to probe.
+HEALTHCHECK NONE

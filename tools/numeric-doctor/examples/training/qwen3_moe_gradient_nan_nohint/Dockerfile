@@ -18,3 +18,6 @@ ENV USER=repro LOGNAME=repro HOME=/tmp PYTHONUNBUFFERED=1
 
 # Not root by default. run.sh and nd always pass --user "$(id -u):$(id -g)" (or --userns=keep-id), which overrides this.
 USER 1000:1000
+
+# One-shot job image, not a service: there is nothing to probe.
+HEALTHCHECK NONE

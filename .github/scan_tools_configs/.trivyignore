@@ -17,3 +17,13 @@
 # This file sits beside the configured trivy.yml, so the scan uses it.
 # A .trivyignore at the repository root applies only when this file is
 # absent; the two are never merged.
+
+# Existing docker/*.Dockerfile images: DS-0002 (no non-root USER; benchmark
+# containers need device access), DS-0029 (apt-get install without
+# --no-install-recommends) and DS-0017 (apt-get update in its own RUN).
+# trivy scans the whole tree once any Dockerfile changes, so these block
+# unrelated PRs. Dated so they are reviewed again; fix the Dockerfiles, then
+# drop the lines.
+AVD-DS-0002 exp:2027-06-30
+AVD-DS-0029 exp:2027-06-30
+AVD-DS-0017 exp:2027-06-30
