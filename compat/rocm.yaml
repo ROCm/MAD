@@ -97,3 +97,6 @@ verified:
   - {rocm: "10.0", framework: sglang, target: sglang, tag: all, scope: sglang, model: Muse-Spark-Open-816B-A42B, gfx: gfx950,
      docker: "lmsysorg/sglang-rocm:muse-spark-open@sha256:72065dfc0b87818ab415f96c0fc08848233d25f22b002ac8f28c33fad6ec82a4",
      evidence: "the pyt_sglang_muse-spark card's image (docker/pyt_sglang_muse-spark)"}
+  - {framework: global_univ2, tag: pyt_huggingface_bert, scope: huggingface_bert, gfx: gfx942,
+     docker: "rocm/pytorch:latest",
+     evidence: "madengine build of the pyt_huggingface_bert card's image (docker/global_univ2, rocm/pytorch:latest): build only, no model run (log/madengine.build.pyt_huggingface_bert.log)"}
