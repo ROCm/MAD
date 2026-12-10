@@ -69,9 +69,10 @@ RUN if command -v "python${PYTHON_VERSION}" >/dev/null 2>&1; then echo "Python $
     update-alternatives --install /usr/bin/python3 python3 "/usr/bin/python${PYTHON_VERSION}" 1; \
     curl -sS https://bootstrap.pypa.io/get-pip.py | PIP_CONSTRAINT= "python${PYTHON_VERSION}"
 
-# Where the ROCm SDK wheels put ROCm, when the base sets none (a base with its own ROCm keeps its own).
-ENV ROCM_PATH=${ROCM_PATH:-/usr/local/lib/python3.12/dist-packages/_rocm_sdk_devel} \
-    ROCM_HOME=${ROCM_HOME:-/usr/local/lib/python3.12/dist-packages/_rocm_sdk_devel} \
+# Where the ROCm SDK wheels put ROCm, when the base sets none (a base with its own ROCm keeps its own;
+# ROCM_HOME follows ROCM_PATH, as torch's does when a base sets only ROCM_PATH).
+ENV ROCM_PATH=${ROCM_PATH:-/usr/local/lib/python3.12/dist-packages/_rocm_sdk_devel}
+ENV ROCM_HOME=${ROCM_HOME:-$ROCM_PATH} \
     LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-/usr/local/lib/python3.12/dist-packages/_rocm_sdk_devel/lib:/usr/local/lib/python3.12/dist-packages/_rocm_sdk_core/lib}
 
 # What to install: the release's defaults, the named image (IMAGE), then the
