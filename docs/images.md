@@ -65,6 +65,7 @@ which stack to install from its wheels.
 | vLLM 0.34 | `... --build-arg BASE_DOCKER=vllm/vllm-openai-rocm:v0.34.0` | that image; nothing installs |
 | vLLM 0.34 from its wheels | `... --build-arg BASE_DOCKER=ubuntu:22.04 --build-arg IMAGE=vllm-0.34 --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942` | Python and every wheel install |
 | another AITER on either | add `--build-arg AITER=amd-aiter==<version>` | only the AITER step installs |
+| a vLLM image `rocm.yaml` does not record (a nightly, an older release) | `... --build-arg BASE_DOCKER=vllm/vllm-openai-rocm:<tag>` | that image as it ships; nothing installs; NOT VERIFIED |
 
 Two combinations stop the build with the fix: `IMAGE=vllm-0.34` on another stack's image (it would mix
 two stacks: pass `BASE_DOCKER=` its image, or a plain OS), and a plain OS without `IMAGE`.
