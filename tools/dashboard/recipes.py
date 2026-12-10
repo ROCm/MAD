@@ -90,6 +90,16 @@ CONFIG_ENABLE_DYN_CMD_IMAGE_SPEC = 1
 
 BUILD_CONFIG_TAG_ALL = "all"
 
+# Field of a compat/rocm.yaml `verified:` entry in the earlier format, mapped to the field that
+# took its place in the latest format; a build configuration carries it under the latest name.
+
+BUILD_CONFIG_RENAMED_FIELDS = {"docker": "base"}
+
+# Fields that the latest format of compat/rocm.yaml `verified:` added; no build configuration
+# carries them for now, so they get no text box and fill no command.
+
+BUILD_CONFIG_IGNORED_FIELDS = ("image", "contents")
+
 # docker_build_arg values the uni-docker command shows when no jsonlib file matches the model.
 
 UNI_DOCKER_STATIC_DOCKER_ARGS = {
@@ -110,7 +120,7 @@ UNI_DOCKER_STEP_TITLES = (
 # value of the uni-docker `madengine run` command, that takes the value of that field.
 
 MAP_BUILD_CONFIG_FIELD_TO_UNIDOCKER = {
-    "docker": ("docker_build_arg", "BASE_DOCKER"),
+    "base": ("docker_build_arg", "BASE_DOCKER"),
 }
 
 # Build configuration field (text box label) mapped to the `docker build` command line argument
@@ -119,8 +129,7 @@ MAP_BUILD_CONFIG_FIELD_TO_UNIDOCKER = {
 
 MAP_BUILD_CONFIG_FIELD_TO_DOCKER_BUILD_RUN = {
     "rocm": "--build-arg ROCM=",
-    "target": "--build-arg TARGET=",
-    "docker": "--build-arg BASE_DOCKER=",
+    "base": "--build-arg BASE_DOCKER=",
 }
 
 # Stands for the value of one build configuration field inside the `build_config_code` of a step;
@@ -280,14 +289,17 @@ def gather_build_configs(repo_root=None, model_rows=None):
     as merged from branch pr-341. `scope` and `tag` of an entry decide the recipe pages that display
     it: `scope` is the scripts/<scope> directory of the model cards, and `tag` is `all` (or missing)
     for every model card of that directory, or a comma separated list of model card names for the
-    recipe pages of those model cards.
+    recipe pages of those model cards. An entry of the latest format has no `scope`; its `framework`
+    is the scripts/ directory then. A `docker` field is gathered as `base` (BUILD_CONFIG_RENAMED_FIELDS)
+    and the BUILD_CONFIG_IGNORED_FIELDS fields are left out.
 
     Input:
         repo_root: MAD checkout that holds compat/rocm.yaml; the checkout of this module when not
             given, str
         model_rows: snapshot rows of the model cards of one recipe page; every `verified:` entry is
             gathered when not given, list of dict
-            registry: directory of the model card under scripts/, compared with `scope`, str
+            registry: directory of the model card under scripts/, compared with `scope`, or with
+                `framework` for an entry without `scope`, str
             name: model card name, compared with the names in `tag` with and without its
                 <registry>/ prefix, str
             ...
@@ -295,7 +307,7 @@ def gather_build_configs(repo_root=None, model_rows=None):
         build_configs: field names, then one build configuration per displayed `verified:` entry;
             empty when compat/rocm.yaml is missing or no entry is displayed, list of list of str
             build_configs[0]: field names found inside the {} of all entries, in first-seen order
-                (rocm, framework, target, tag, scope, docker, evidence, model, gfx)
+                (framework, tag, scope, gfx, base, evidence, rocm)
             build_configs[1:]: values of one displayed entry each, in the field order of
                 build_configs[0]; "" where the entry does not have the field
     """
@@ -306,6 +318,16 @@ def gather_build_configs(repo_root=None, model_rows=None):
         return []
     with open(compatibility_matrix_path) as compatibility_matrix_file:
         verified_entries = (yaml.safe_load(compatibility_matrix_file) or {}).get("verified") or []
+
+    # Every entry is brought to the field names of the latest format before anything reads it:
+    # `docker` of the earlier format is carried as `base`, so one field holds the image that
+    # BASE_DOCKER takes whichever format the entry is in, and the fields the latest format added
+    # are left out.
+
+    verified_entries = [
+        {BUILD_CONFIG_RENAMED_FIELDS.get(field_name, field_name): field_value
+         for field_name, field_value in verified_entry.items() if field_name not in BUILD_CONFIG_IGNORED_FIELDS}
+        for verified_entry in verified_entries]
 
     # The entries do not all carry the same fields (only some name `model` and `gfx`), so the field
     # names are gathered across every entry first and each entry is then laid out in that one order:
@@ -318,7 +340,8 @@ def gather_build_configs(repo_root=None, model_rows=None):
     # An entry is displayed on the recipe page when its `scope` is the scripts/ directory of a model
     # card of the page and its `tag` selects the page: a missing `tag` or `tag: all` selects every
     # page of the scope, and any other `tag` is split at "," and selects the pages of the model cards
-    # it names. An entry without `scope` is displayed on no page.
+    # it names. An entry without `scope` takes its `framework` as the scripts/ directory
+    # (framework: vllm selects the pages of scripts/vllm).
 
     displayed_entries = verified_entries
     if model_rows is not None:
@@ -328,7 +351,8 @@ def gather_build_configs(repo_root=None, model_rows=None):
             selecting_tags.update((model_row["name"], model_row["name"].rsplit("/", 1)[-1]))
         displayed_entries = [
             verified_entry for verified_entry in verified_entries
-            if verified_entry.get("scope") in registry_directories and selecting_tags.intersection(
+            if verified_entry.get("scope", verified_entry.get("framework")) in registry_directories
+            and selecting_tags.intersection(
                 entry_tag.strip() for entry_tag in str(verified_entry.get("tag") or BUILD_CONFIG_TAG_ALL).split(","))]
     if not displayed_entries:
         return []
