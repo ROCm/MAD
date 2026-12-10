@@ -58,6 +58,10 @@
     [
      "origami.cpp:select_workgroup_mapping",
      "ContractionSolution.cpp:ContractionSolution.kernelArgs"
+    ],
+    [
+     "Naming.py:getKeyNoInternalArgs",
+     "WorkGroupMappingAlgos.py:wgmXCC"
     ]
    ]
   },

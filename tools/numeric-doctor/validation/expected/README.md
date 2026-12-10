@@ -38,7 +38,10 @@ transform that would read it as a chunk is not in that kernel. So `root_cause.lo
 (`location.source_alternatives`, a list of accepted sets; a run matching one compares `REFINED`). A run that names Tensile's
 kernel generator (`StreamK.py`) as the source compares DIFFERENT on `root_cause`.
 `calculateInternalArgs` alone (the `kernelArgs` helper that packs `internalArgs1`) was added as an alternative after
-blind run 15 (2026-12-05) located the packing there.
+blind run 15 (2026-12-05) located the packing there. The validation run of 2026-12-09 (`PRIORS=none`, HEAD `2d25cfa`) named the
+generator and the naming function instead of the host packer: `Naming.py:getKeyNoInternalArgs` and
+`WorkGroupMappingAlgos.py:wgmXCC`, the same kernel, mechanism and fix. That pair is the card's last `source_alternatives` entry
+(one fault, several layers: see `step9-report.md`, field `root_cause.location.source`).
 
 ## Reading the fix level
 
