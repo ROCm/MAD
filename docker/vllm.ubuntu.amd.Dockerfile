@@ -147,7 +147,8 @@ RUN if ! grep -q '_COMMIT=' /opt/mad/rocm.env; then echo "nothing built from sou
     apt-get install -y --no-install-recommends ca-certificates curl git jq wget libatomic1 libgomp1 \
       build-essential cmake ninja-build ccache libssl-dev pkg-config
 
-# AITER: a wheel (unless the base has this version), or a commit built for this GPU.
+# AITER: a wheel (unless the base has this version), or a commit built for this GPU. A commit build keeps
+# the stack's Triton (AITER's setup would remove it for its own, which --no-deps never installs).
 RUN . /opt/mad/rocm.env; \
     if [ -n "${AITER_URL:-}" ]; then \
       pip uninstall -y amd_aiter amd-aiter aiter 2>/dev/null || true; \
@@ -160,7 +161,8 @@ RUN . /opt/mad/rocm.env; \
       git checkout --detach "$AITER_COMMIT" || { git fetch -q origin "$AITER_COMMIT" && git checkout --detach FETCH_HEAD; }; \
       git submodule update --init --recursive; \
       pip uninstall -y amd_aiter amd-aiter aiter 2>/dev/null || true; \
-      PYTORCH_ROCM_ARCH="$MAD_SYSTEM_GPU_ARCHITECTURE" GPU_ARCHS="$MAD_SYSTEM_GPU_ARCHITECTURE" pip install --no-build-isolation --no-deps -v .; \
+      AITER_USE_SYSTEM_TRITON=1 PYTORCH_ROCM_ARCH="$MAD_SYSTEM_GPU_ARCHITECTURE" GPU_ARCHS="$MAD_SYSTEM_GPU_ARCHITECTURE" \
+        pip install --no-build-isolation --no-deps -v .; \
       cd / && rm -rf /tmp/aiter; \
     else echo "AITER: the base's"; exit 0; fi; \
     rm -rf /opt/vllm_cache/aiter_jit /root/.aiter
