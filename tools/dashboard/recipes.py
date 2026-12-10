@@ -18,6 +18,10 @@ get madengine's primus launcher on SLURM; registries that document a manual per-
 A third method, out-of-box (`oob`), lays the same run out by hand for single-node models: build
 the image, start a container, then run the model inside it (vLLM also gets its server and
 benchmark as separate steps). It exists only where `row["oob"]` has data for the GPU's architecture.
+
+A fourth method, uni-docker (`unidocker`), shows the `madengine run` command that carries the
+uni-docker --additional-context. It exists only for a single-node model whose model card builds
+from docker/global_univ2.* (unidocker_display_eligibility).
 """
 import json
 import os
@@ -44,20 +48,20 @@ DOCKER_RUN_OPTS = [
 
 HF_TOKEN_NOTE = "# Hugging Face token; required for gated models"
 
-# CONFIG_ENABLE_UNIDOCKER_DISPLAY_CMDS = 1 adds the uni-docker `madengine run` steps to the
-# madengine recipe of a single-node model whose model card builds from docker/global_univ2.*
-# (unidocker_display_eligibility); 0 leaves the madengine recipe as it was.
+# CONFIG_ENABLE_UNIDOCKER_DISPLAY_CMDS = 1 adds the uni-docker recipe (method `unidocker`), which
+# holds the uni-docker `madengine run` steps, to a single-node model whose model card builds from
+# docker/global_univ2.* (unidocker_display_eligibility); 0 adds the uni-docker recipe to no model.
 
 CONFIG_ENABLE_UNIDOCKER_DISPLAY_CMDS = 1
 
 
 def unidocker_display_eligibility(row):
     """
-    Decide whether the madengine recipe of one model displays the uni-docker `madengine run` steps.
+    Decide whether one model gets the uni-docker recipe, which displays the uni-docker `madengine run` steps.
 
     A model is eligible when the `dockerfile` field of its entry in scripts/<registry>/models.json
     names the uni-docker Dockerfile, docker/global_univ2.*; any other model gets 0, which turns
-    CONFIG_ENABLE_UNIDOCKER_DISPLAY_CMDS off for the recipe of that model only.
+    CONFIG_ENABLE_UNIDOCKER_DISPLAY_CMDS off for that model only.
 
     Input:
         row: snapshot row of the model, dict
@@ -76,9 +80,9 @@ def unidocker_display_eligibility(row):
 # CONFIG_ENABLE_DYN_CMD_IMAGE_SPEC = 1 adds the BUILD CONFIGURATION drop-down list and its text boxes
 # below Method on the recipe page of a model that a compat/rocm.yaml `verified:` entry selects by
 # its `scope` and `tag`. On that recipe page the madengine recipe of a single-node model also names
-# its run step "Run (madengine)", adds the "Run (docker build/run)" step, and fills the mapped
-# fields of that step and of the uni-docker steps from the build configuration picked in the
-# drop-down list. 0 leaves the recipe page as it was.
+# its run step "Run (madengine)", and the build configuration picked in the drop-down list fills
+# the mapped fields of the "Build the image" step of the Docker recipe and of the steps of the
+# uni-docker recipe. 0 leaves the recipe page as it was.
 
 CONFIG_ENABLE_DYN_CMD_IMAGE_SPEC = 1
 
@@ -110,10 +114,10 @@ MAP_BUILD_CONFIG_FIELD_TO_UNIDOCKER = {
 }
 
 # Build configuration field (text box label) mapped to the `docker build` command line argument
-# that the value of that field follows, in the order the "Run (docker build/run)" step shows them.
+# that the value of that field follows in the "Build the image" step of the Docker recipe; an
+# argument that the model card sets as well keeps its place, any other comes after them.
 
 MAP_BUILD_CONFIG_FIELD_TO_DOCKER_BUILD_RUN = {
-    "tag": "-t ",
     "rocm": "--build-arg ROCM=",
     "target": "--build-arg TARGET=",
     "docker": "--build-arg BASE_DOCKER=",
@@ -332,6 +336,39 @@ def gather_build_configs(repo_root=None, model_rows=None):
                             for verified_entry in displayed_entries]
 
 
+def fill_build_config_code(steps, build_configs):
+    """
+    Give every step that follows the build configuration the command it displays first.
+
+    Input:
+        steps: steps of one recipe in display order, list of dict
+            title: step title, which the recipe page numbers, str
+            build_config_code: command with a BUILD_CONFIG_TOKEN in place of every value that a
+                build configuration fills; only on a step that follows the build configuration, str
+            ...
+        build_configs: build configurations of the recipe page, as gather_build_configs returns
+            them; read only when a step has `build_config_code`, list of list of str
+            build_configs[0]: field names
+            build_configs[1:]: values of one build configuration each; build_configs[1] fills `code`
+    Output:
+        steps: the steps given, in the same order, list of dict
+            code: on a step with `build_config_code`, that command with every token replaced by
+                the value of that field in build_configs[1]; as given on any other step, str
+            ...
+    """
+
+    # A step that follows the build configuration shows, as its `code`, its `build_config_code`
+    # with every token replaced by the value of that field in the first build configuration,
+    # which is the build configuration the drop-down list starts on.
+
+    for step in steps:
+        if "build_config_code" in step:
+            step["code"] = step["build_config_code"]
+            for field_name, field_value in zip(build_configs[0], build_configs[1]):
+                step["code"] = step["code"].replace(BUILD_CONFIG_TOKEN.format(field_name), field_value)
+    return steps
+
+
 def get_mad(row, ref=None, repo=DEFAULT_REPO):
     """Clone MAD; a frozen release pins the commit it was frozen from."""
     lines = [f"git clone https://github.com/{repo}.git", "cd " + repo.rsplit("/", 1)[-1]]
@@ -374,30 +411,25 @@ def madengine_steps(row, sku, ref=None, repo=DEFAULT_REPO, build_configs=None):
     Lay out the steps of the madengine recipe of one model on one GPU product.
 
     With CONFIG_ENABLE_DYN_CMD_IMAGE_SPEC = 1 and a build configuration on the recipe page, a
-    single-node model gets "Run (madengine)" in place of "Run", the "Run (docker build/run)" step,
-    and the mapped fields of that step and of the uni-docker steps filled from the build configuration.
+    single-node model gets "Run (madengine)" in place of "Run". The `docker build` command that
+    follows the build configuration is laid out by docker_steps, the uni-docker steps by unidocker_steps.
 
     Input:
         row: snapshot row of the model, dict
             name: model card name, passed to `madengine run --tags`, str
-            run: what madengine builds and runs; `dockerfile_path` and `context` form the
-                `docker build` command, dict
-            uni_docker_context: --additional-context value saved for a frozen release, dict
             ...
         sku: GPU product the recipe is for (a key of ISA_OF), str
         ref: MAD commit that a frozen release pins; a live build when not given, str
         repo: GitHub <owner>/<name> that the recipe clones, str
         build_configs: build configurations of the recipe page, as gather_build_configs returns
-            them; no step follows a build configuration when not given, list of list of str
+            them; the run step keeps the title "Run" when not given, list of list of str
             build_configs[0]: field names
-            build_configs[1:]: values of one build configuration each; build_configs[1] fills `code`
+            build_configs[1:]: values of one build configuration each
     Output:
         steps: steps of the recipe in display order, list of dict
             title: step title, which the recipe page numbers, str
             code: command that the step shows, str
             note: remark under the command; only on some steps, str
-            build_config_code: `code` with a BUILD_CONFIG_TOKEN in place of every value that a build
-                configuration fills; only on a step that follows the build configuration, str
     """
     tag = row["name"]
     follows_build_config = bool(CONFIG_ENABLE_DYN_CMD_IMAGE_SPEC and build_configs)
@@ -412,68 +444,6 @@ def madengine_steps(row, sku, ref=None, repo=DEFAULT_REPO, build_configs=None):
             "note": f"madengine detects the {sku} ({ISA_OF[sku]}), builds the image, runs the benchmark and "
                     "appends the result to perf.csv in the MAD directory.",
         })
-        if follows_build_config:
-
-            # The `docker build` command takes -f and the build context from the model card, and one
-            # command line argument per MAP_BUILD_CONFIG_FIELD_TO_DOCKER_BUILD_RUN field; the value of
-            # each argument is a token until a build configuration fills it.
-
-            steps.append({
-                "title": "Run (docker build/run)",
-                "build_config_code": continued(
-                    f"docker build -f {shlex.quote(row['run']['dockerfile_path'])}",
-                    [docker_build_argument + BUILD_CONFIG_TOKEN.format(field_name)
-                     for field_name, docker_build_argument in MAP_BUILD_CONFIG_FIELD_TO_DOCKER_BUILD_RUN.items()]
-                    + [shlex.quote(row["run"]["context"])]),
-            })
-        if unidocker_display_eligibility(row):
-
-            # A frozen release shows the context saved in its snapshot row, so its command stays
-            # the one the release was frozen with; a live build resolves the context from jsonlib.
-
-            if ref:
-                if "uni_docker_context" not in row:
-                    raise ValueError(f"Frozen snapshot for {tag} has no saved uni-docker context; regenerate the snapshot.")
-                uni_docker_context = row["uni_docker_context"]
-                uni_docker_context_source = row.get("uni_docker_context_source", "saved in frozen snapshot")
-            else:
-                uni_docker_context, uni_docker_context_source = customize_uni_docker_cmd(
-                    row, *resolve_uni_docker_additional_context(tag))
-
-            # Each MAP_BUILD_CONFIG_FIELD_TO_UNIDOCKER field puts its token at its key path in a copy
-            # of the context, so the context that the row or the jsonlib file holds stays as read.
-
-            if follows_build_config:
-                for field_name, (context_section_name, context_key) in MAP_BUILD_CONFIG_FIELD_TO_UNIDOCKER.items():
-                    context_section = dict(uni_docker_context.get(context_section_name) or {})
-                    context_section[context_key] = BUILD_CONFIG_TOKEN.format(field_name)
-                    uni_docker_context = dict(uni_docker_context, **{context_section_name: context_section})
-            uni_docker_context_json = json.dumps(uni_docker_context, separators=(",", ":"))
-            uni_docker_command = f"export MAD_SECRETS_HFTOKEN=<your-hf-token>   {HF_TOKEN_NOTE}\n" + continued(
-                f"madengine run --tags {tag}",
-                ["--live-output", "--additional-context " + shlex.quote(uni_docker_context_json)])
-
-            # Both uni-docker steps carry the same fully resolved command and note; only the
-            # step title tells the two options apart.
-
-            for uni_docker_step_title in UNI_DOCKER_STEP_TITLES:
-                steps.append({
-                    "title": uni_docker_step_title,
-                    "build_config_code" if follows_build_config else "code": uni_docker_command,
-                    "note": "All uni-docker parameters are resolved in recipe generation; "
-                            f"additional context is {uni_docker_context_source}.",
-                })
-
-        # A step that follows the build configuration shows, as its `code`, its `build_config_code`
-        # with every token replaced by the value of that field in the first build configuration,
-        # which is the build configuration the drop-down list starts on.
-
-        if follows_build_config:
-            for step in steps:
-                if "build_config_code" in step:
-                    step["code"] = step["build_config_code"]
-                    for field_name, field_value in zip(build_configs[0], build_configs[1]):
-                        step["code"] = step["code"].replace(BUILD_CONFIG_TOKEN.format(field_name), field_value)
         return steps
 
     env = {k: v for k, v in row["run"]["env_vars"].items() if placeholder(v)}
@@ -509,16 +479,121 @@ def madengine_steps(row, sku, ref=None, repo=DEFAULT_REPO, build_configs=None):
     return steps
 
 
+# --------------------------------------------------------------------------- uni-docker
+
+
+def unidocker_steps(row, ref=None, repo=DEFAULT_REPO, build_configs=None):
+    """
+    Lay out the steps of the uni-docker recipe of one single-node model on docker/global_univ2.*.
+
+    The recipe holds the "Get MAD and madengine" step and one step per UNI_DOCKER_STEP_TITLES title.
+    With CONFIG_ENABLE_DYN_CMD_IMAGE_SPEC = 1 and a build configuration on the recipe page, the
+    MAP_BUILD_CONFIG_FIELD_TO_UNIDOCKER fields of the uni-docker steps follow the build configuration.
+
+    Input:
+        row: snapshot row of the model, dict
+            name: model card name, passed to `madengine run --tags`, str
+            registry: directory of the model under scripts/, looked up for image_spec.yaml, str
+            uni_docker_context: --additional-context value saved for a frozen release, dict
+            uni_docker_context_source: where the saved context came from, shown in the step note, str
+            ...
+        ref: MAD commit that a frozen release pins; a live build when not given, str
+        repo: GitHub <owner>/<name> that the recipe clones, str
+        build_configs: build configurations of the recipe page, as gather_build_configs returns
+            them; no step follows a build configuration when not given, list of list of str
+            build_configs[0]: field names
+            build_configs[1:]: values of one build configuration each; build_configs[1] fills `code`
+    Output:
+        steps: steps of the recipe in display order, list of dict
+            title: step title, which the recipe page numbers, str
+            code: command that the step shows, str
+            note: remark under the command; only on the uni-docker steps, str
+            build_config_code: `code` with a BUILD_CONFIG_TOKEN in place of every value that a build
+                configuration fills; only on a step that follows the build configuration, str
+    """
+    tag = row["name"]
+    follows_build_config = bool(CONFIG_ENABLE_DYN_CMD_IMAGE_SPEC and build_configs)
+    steps = [
+        {"title": "Get MAD and madengine", "code": get_mad(row, ref, repo) + "\npip install -r requirements.txt"},
+    ]
+
+    # A frozen release shows the context saved in its snapshot row, so its command stays
+    # the one the release was frozen with; a live build resolves the context from jsonlib.
+
+    if ref:
+        if "uni_docker_context" not in row:
+            raise ValueError(f"Frozen snapshot for {tag} has no saved uni-docker context; regenerate the snapshot.")
+        uni_docker_context = row["uni_docker_context"]
+        uni_docker_context_source = row.get("uni_docker_context_source", "saved in frozen snapshot")
+    else:
+        uni_docker_context, uni_docker_context_source = customize_uni_docker_cmd(
+            row, *resolve_uni_docker_additional_context(tag))
+
+    # Each MAP_BUILD_CONFIG_FIELD_TO_UNIDOCKER field puts its token at its key path in a copy
+    # of the context, so the context that the row or the jsonlib file holds stays as read.
+
+    if follows_build_config:
+        for field_name, (context_section_name, context_key) in MAP_BUILD_CONFIG_FIELD_TO_UNIDOCKER.items():
+            context_section = dict(uni_docker_context.get(context_section_name) or {})
+            context_section[context_key] = BUILD_CONFIG_TOKEN.format(field_name)
+            uni_docker_context = dict(uni_docker_context, **{context_section_name: context_section})
+    uni_docker_context_json = json.dumps(uni_docker_context, separators=(",", ":"))
+    uni_docker_command = f"export MAD_SECRETS_HFTOKEN=<your-hf-token>   {HF_TOKEN_NOTE}\n" + continued(
+        f"madengine run --tags {tag}",
+        ["--live-output", "--additional-context " + shlex.quote(uni_docker_context_json)])
+
+    # Both uni-docker steps carry the same fully resolved command and note; only the
+    # step title tells the two options apart.
+
+    for uni_docker_step_title in UNI_DOCKER_STEP_TITLES:
+        steps.append({
+            "title": uni_docker_step_title,
+            "build_config_code" if follows_build_config else "code": uni_docker_command,
+            "note": "All uni-docker parameters are resolved in recipe generation; "
+                    f"additional context is {uni_docker_context_source}.",
+        })
+    return fill_build_config_code(steps, build_configs)
+
+
 # --------------------------------------------------------------------------- docker
 
 
-def build_command(row, sku, image):
+def build_command(row, sku, image, follows_build_config=False):
+    """
+    Form the `docker build` command of one model on one GPU product.
+
+    Input:
+        row: snapshot row of the model, dict
+            run: what madengine builds and runs, dict
+                dockerfile_path: Dockerfile of the model card, as a path from the MAD checkout, str
+                context: Docker build context, as a path from the MAD checkout, str
+                build_args: Docker build argument name mapped to its value, dict
+                ...
+            ...
+        sku: GPU product the image is built for (a key of ISA_OF), str
+        image: name the image is tagged with (-t), str
+        follows_build_config: True gives every MAP_BUILD_CONFIG_FIELD_TO_DOCKER_BUILD_RUN argument
+            a BUILD_CONFIG_TOKEN as its value; False keeps the command as the model card gives it, bool
+    Output:
+        docker_build_command: `docker build` command, one option group per line, str
+    """
     run = row["run"]
     build_args = {"MAD_SYSTEM_GPU_ARCHITECTURE": ISA_OF[sku], **run["build_args"]}
+    build_argument_values = {f"--build-arg {build_argument_name}=": shlex.quote(str(build_argument_value))
+                             for build_argument_name, build_argument_value in build_args.items()}
+
+    # A MAP_BUILD_CONFIG_FIELD_TO_DOCKER_BUILD_RUN argument that the model card sets as well keeps
+    # its place in the command and takes the token as its value; an argument that the model card
+    # does not set comes after the build arguments of the model card.
+
+    if follows_build_config:
+        for field_name, docker_build_argument in MAP_BUILD_CONFIG_FIELD_TO_DOCKER_BUILD_RUN.items():
+            build_argument_values[docker_build_argument] = BUILD_CONFIG_TOKEN.format(field_name)
     return continued("docker build --network=host --pull", [
         f"-t {shlex.quote(image)}",
         f"-f {shlex.quote(run['dockerfile_path'])}",
-        *(f"--build-arg {k}={shlex.quote(str(v))}" for k, v in build_args.items()),
+        *(docker_build_argument + build_argument_value
+          for docker_build_argument, build_argument_value in build_argument_values.items()),
         shlex.quote(run["context"]),
     ])
 
@@ -540,12 +615,41 @@ def container_script(row):
     return "\n".join(["set -e"] + steps), model_dir
 
 
-def docker_steps(row, sku, ref=None, repo=DEFAULT_REPO):
+def docker_steps(row, sku, ref=None, repo=DEFAULT_REPO, build_configs=None):
+    """
+    Lay out the steps of the Docker recipe of one model on one GPU product.
+
+    A multi-node model gets the sbatch steps of slurm_steps. With CONFIG_ENABLE_DYN_CMD_IMAGE_SPEC = 1
+    and a build configuration on the recipe page, the "Build the image" step of a single-node model
+    follows the build configuration in its MAP_BUILD_CONFIG_FIELD_TO_DOCKER_BUILD_RUN arguments;
+    -t of that step and the "Run the benchmark" step keep the image name that image_name gives.
+
+    Input:
+        row: snapshot row of the model, dict
+            name: model card name, passed to the container as MAD_MODEL_NAME, str
+            run: what madengine builds and runs; forms the `docker build` and `docker run` commands, dict
+            ...
+        sku: GPU product the recipe is for (a key of ISA_OF), str
+        ref: MAD commit that a frozen release pins; a live build when not given, str
+        repo: GitHub <owner>/<name> that the recipe clones, str
+        build_configs: build configurations of the recipe page, as gather_build_configs returns
+            them; no step follows a build configuration when not given, list of list of str
+            build_configs[0]: field names
+            build_configs[1:]: values of one build configuration each; build_configs[1] fills `code`
+    Output:
+        steps: steps of the recipe in display order, list of dict
+            title: step title, which the recipe page numbers, str
+            code: command that the step shows, str
+            note: remark under the command; only on some steps, str
+            build_config_code: `code` with a BUILD_CONFIG_TOKEN in place of every value that a build
+                configuration fills; only on a step that follows the build configuration, str
+    """
     if is_multi_node(row):
         return slurm_steps(row, sku, ref, repo)
     run = row["run"]
     image = image_name(row)
     n = gpu_count(run)
+    follows_build_config = bool(CONFIG_ENABLE_DYN_CMD_IMAGE_SPEC and build_configs)
     env = [
         f"-e MAD_MODEL_NAME={shlex.quote(row['name'])}",
         f"-e MAD_SYSTEM_GPU_ARCHITECTURE={ISA_OF[sku]}",
@@ -573,12 +677,13 @@ def docker_steps(row, sku, ref=None, repo=DEFAULT_REPO):
         result = f"Results are written to {model_dir}/{run['multiple_results']} in the MAD directory."
     else:
         result = "The script prints the result as a `performance: <value> <unit>` line."
-    return [
+    return fill_build_config_code([
         {"title": "Get MAD", "code": get_mad(row, ref, repo)},
-        {"title": "Build the image", "code": build_command(row, sku, image)},
+        {"title": "Build the image",
+         "build_config_code" if follows_build_config else "code": build_command(row, sku, image, follows_build_config)},
         {"title": "Run the benchmark", "code": f"export HF_TOKEN=<your-hf-token>   {HF_TOKEN_NOTE}\n{run_cmd}",
          "note": f"Uses {'all ' + str(n) if n == GPUS_PER_NODE else n} GPU{'s' if n > 1 else ''}. {result}"},
-    ]
+    ], build_configs)
 
 
 # --------------------------------------------------------------------------- out of the box
@@ -769,17 +874,20 @@ MANUAL_STEPS = {"kvcache_transfer_bench": kvcache_manual_steps}
 
 def recipe(row, sku, ref=None, repo=DEFAULT_REPO, build_configs=None):
     """{cluster: {method: steps}} for one model on one GPU product; `ref` pins the MAD commit (frozen releases);
-    `build_configs` (from gather_build_configs) are the build configurations that the madengine steps follow."""
+    `build_configs` (from gather_build_configs) are the build configurations that the madengine, Docker and
+    uni-docker steps follow."""
     dep = row["deployment"]
     if dep["status"] == "opt-in":
         out = {"slurm": {"madengine": opt_in_steps(row, sku, ref, repo)}}
     else:
         out = {clusters(row)[0]: {
             "madengine": madengine_steps(row, sku, ref, repo, build_configs),
-            "docker": docker_steps(row, sku, ref, repo),
+            "docker": docker_steps(row, sku, ref, repo, build_configs),
         }}
         if ISA_OF[sku] in row.get("oob", {}):
             out[clusters(row)[0]]["oob"] = oob_steps(row, sku, ref, repo)
+        if not is_multi_node(row) and unidocker_display_eligibility(row):
+            out[clusters(row)[0]]["unidocker"] = unidocker_steps(row, ref, repo, build_configs)
     if dep["k8s"] == "manual":
         out["k8s"] = {"docker": MANUAL_STEPS[row["registry"]](row, sku, ref, repo)}
     return out

@@ -2,9 +2,11 @@
 {% import "macros.html.j2" as ui with context %}
 {% set methods = [("madengine", "madengine CLI", "one command; madengine builds, runs and records the result"), ("docker", "Docker", "plain docker build + docker run, no madengine")] %}
 {# The out-of-box method exists only for models whose commands were extracted (tools/dashboard/oob.py). #}
-{% set has = namespace(oob=false) %}
-{% for v in f.variants %}{% for sku, rec in recipes[v.index | int].items() %}{% for c, by_method in rec.items() %}{% if "oob" in by_method %}{% set has.oob = true %}{% endif %}{% endfor %}{% endfor %}{% endfor %}
+{% set has = namespace(oob=false, unidocker=false) %}
+{% for v in f.variants %}{% for sku, rec in recipes[v.index | int].items() %}{% for c, by_method in rec.items() %}{% if "oob" in by_method %}{% set has.oob = true %}{% endif %}{% if "unidocker" in by_method %}{% set has.unidocker = true %}{% endif %}{% endfor %}{% endfor %}{% endfor %}
 {% if has.oob %}{% set methods = methods + [("oob", "Out-of-box", "the step-by-step run: build the image, start a container, then run the model by hand")] %}{% endif %}
+{# The uni-docker method exists only for single-node models whose model card builds from docker/global_univ2.* (unidocker_display_eligibility in tools/dashboard/recipes.py). #}
+{% if has.unidocker %}{% set methods = methods + [("unidocker", "Uni-docker", "one command; madengine run with the uni-docker --additional-context")] %}{% endif %}
 {% set mn = f.variants[0].rows[0] %}
 {% block title %}{{ f.name }} on AMD Instinct — {{ f.framework }} | MAD Recipes{% endblock %}
 {% block style %}

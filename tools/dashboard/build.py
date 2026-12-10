@@ -382,7 +382,8 @@ def render_site(env, out_dir, tree, trees, prev):
 
         # A recipe page shows only the build configurations whose `scope` and `tag` in compat/rocm.yaml
         # `verified:` select one of its model cards, so they are gathered per page from the rows of the page.
-        # The recipes of the page take them as well: their madengine steps follow the build configuration.
+        # The recipes of the page take them as well: their madengine, Docker and uni-docker steps follow the
+        # build configuration.
 
         model_rows = [model_row for variant in family["variants"] for model_row in variant["rows"]]
         build_configs = (recipes.gather_build_configs(model_rows=model_rows)
