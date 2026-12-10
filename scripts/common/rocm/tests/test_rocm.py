@@ -80,6 +80,23 @@ class Selection(unittest.TestCase):
         with self.assertRaisesRegex(R.RocmError, "IMAGE=<vllm-0.33|vllm-0.34>"):
             R.select(M, "vllm", REL, "gfx942", base="ubuntu:22.04")
 
+    def test_a_base_no_image_names_builds_as_it_ships(self):
+        """A vLLM image rocm.yaml does not record (a nightly, an older release) keeps what it holds."""
+        nightly = "vllm/vllm-openai-rocm:v0.29.0"
+        sel = R.select(M, "vllm", REL, "", base=nightly, base_has_framework=True)
+        self.assertEqual(builds(sel), {})                                       # nothing installs
+        self.assertEqual((sel["base"], sel["image"], sel["verified"]), (nightly, None, None))
+        self.assertIn("as it ships", R.status(sel))
+        self.assertTrue(R.status(sel).startswith("NOT VERIFIED"))
+        sel = R.select(M, "vllm", REL, "", base=nightly, base_has_framework=True,
+                       overrides={"AITER": "amd-aiter==0.1.29"})                # a build argument still applies
+        self.assertEqual(values(sel)["AITER_VERSION"], "0.1.29")
+        self.assertEqual(set(builds(sel)), {"amd-aiter"})
+        # A recorded image's base still picks its stack, and a base without vLLM still needs IMAGE.
+        self.assertEqual(R.select(M, "vllm", REL, "", base=V34, base_has_framework=True)["image"], "vllm-0.34")
+        with self.assertRaisesRegex(R.RocmError, "holds no vllm.*IMAGE=<"):
+            R.select(M, "vllm", REL, "gfx942", base="ubuntu:22.04", base_has_framework=False)
+
     def test_one_wheel_overridden(self):
         sel = R.select(M, "vllm", REL, "", base=V34, overrides={"AITER": "amd-aiter==0.1.29"})
         v = values(sel)
