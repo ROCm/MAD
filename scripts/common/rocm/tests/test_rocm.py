@@ -22,7 +22,7 @@ M = R._yaml(R.MATRIX)
 REL = "10.0"
 V33 = "vllm/vllm-openai-rocm:v0.33.0@sha256:4fcd39b758b660c4e9c345c021e2ea8f0ccdb31e3c32507d676cc3005ae83fba"
 V34 = "vllm/vllm-openai-rocm:v0.34.0@sha256:3cb773d23f063afa86291ef75773cdd486154ddea94c213300f4ed7cc42b7af1"
-WHEELS = ["amd-aiter", "flash-attn", "rocm-sdk", "torch", "torchaudio", "torchvision", "triton", "vllm"]
+WHEELS = ["amd-aiter", "flash-attn", "flydsl", "rocm-sdk", "torch", "torchaudio", "torchvision", "triton", "vllm"]
 
 
 def builds(sel):
@@ -96,6 +96,19 @@ class Selection(unittest.TestCase):
         self.assertEqual(R.select(M, "vllm", REL, "", base=V34, base_has_framework=True)["image"], "vllm-0.34")
         with self.assertRaisesRegex(R.RocmError, "holds no vllm.*IMAGE=<"):
             R.select(M, "vllm", REL, "gfx942", base="ubuntu:22.04", base_has_framework=False)
+
+    def test_flydsl_moves_with_aiter(self):
+        """Each image pins the FlyDSL its AITER is built for; another AITER names the FlyDSL it needs."""
+        self.assertEqual(values(R.select(M, "vllm", REL, "", base=V33))["FLYDSL_VERSION"], "0.4.0")
+        self.assertEqual(values(R.select(M, "vllm", REL, "", base=V34))["FLYDSL_VERSION"], "0.4.2")
+        sel = R.select(M, "vllm", REL, "gfx942", base=V34, overrides={"AITER": "git+https://github.com/ROCm/aiter.git@1a2b3c4d",
+                                                                "FLYDSL": "flydsl==0.5.5"})
+        v = values(sel)
+        self.assertEqual((v["AITER_COMMIT"], v["FLYDSL_VERSION"]), ("1a2b3c4d", "0.5.5"))
+        self.assertNotIn("FLYDSL_INDEX", v)                                       # PyPI, pip's default
+        self.assertIn(("flydsl", "0.5.5"), R._pins(sel))                         # and constrains every later install
+        self.assertTrue(R.status(sel).startswith("NOT VERIFIED"))
+        self.assertIn("FLYDSL=flydsl==0.5.5 (build argument)", sel["overridden"])
 
     def test_one_wheel_overridden(self):
         sel = R.select(M, "vllm", REL, "", base=V34, overrides={"AITER": "amd-aiter==0.1.29"})
@@ -232,6 +245,23 @@ class ANewRelease(unittest.TestCase):
             self.assertEqual(m["releases"][REL]["frameworks"]["vllm"]["images"][name], image)
         with self.assertRaises(R.RocmError):
             R.add_image(text, REL, "vllm-0.35", base, "x", "y", self.META)
+
+    def test_flydsl_as_its_aiter_wheel_pins_it(self):
+        """FlyDSL is not pinned by vLLM's wheel but by AITER's: added from AITER's METADATA, from PyPI."""
+        base = "vllm/vllm-openai-rocm:v0.35.0@sha256:0"
+        aiter = "Name: amd-aiter\nVersion: 0.1.30\nRequires-Dist: flydsl==0.5.3\nRequires-Dist: einops\n"
+        text = R.add_image(read(R.MATRIX), REL, "vllm-0.35", base, "vllm-0.35.0-rocm100",
+                           "https://wheels.vllm.ai/rocm/0.35.0/rocm100/", self.META, aiter_metadata=aiter)
+        m = __import__("yaml").safe_load(text)
+        v = values(R.select(m, "vllm", REL, "", image="vllm-0.35"))
+        self.assertEqual((v["FLYDSL_VERSION"], v["FLYDSL_INDEX"]), ("0.5.3", "https://pypi.org/simple/"))
+        self.assertEqual(R.check(m), [])
+        without = __import__("yaml").safe_load(R.add_image(read(R.MATRIX), REL, "vllm-0.35", base, "vllm-0.35.0-rocm100",
+                                                           "https://wheels.vllm.ai/rocm/0.35.0/rocm100/", self.META))
+        self.assertNotIn("flydsl", without["releases"][REL]["frameworks"]["vllm"]["images"]["vllm-0.35"]["wheels"])
+        with self.assertRaisesRegex(R.RocmError, "AITER wheel is 0.1.29"):        # another AITER than vLLM pins
+            R.add_image(read(R.MATRIX), REL, "vllm-0.35", base, "x", "y", self.META,
+                        aiter_metadata=aiter.replace("0.1.30", "0.1.29"))
 
     def test_its_contents_as_a_verified_entry(self):
         entry = R.verified_entry(REL, "vllm", "vllm-0.35", "b@sha256:0", "the image",

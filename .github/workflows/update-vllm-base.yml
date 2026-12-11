@@ -153,8 +153,14 @@ jobs:
           pip download -q --no-deps --only-binary :all: --index-url "$INDEX_URL" -d "$WHEELS" "vllm==${VER}+rocm100"
           python3 -c 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); sys.stdout.write(z.read(next(n for n in z.namelist() if n.endswith(".dist-info/METADATA"))).decode())' \
             "$WHEELS"/vllm-*.whl > "$WHEELS/METADATA"
+          # FlyDSL is pinned by the AITER wheel vLLM pins: its METADATA too.
+          AITER=$(sed -n 's/^Requires-Dist: *amd[-_]aiter *== *\([^ ;]*\).*/\1/p' "$WHEELS/METADATA" | head -1)
+          pip download -q --no-deps --only-binary :all: --index-url "$INDEX_URL" -d "$WHEELS/aiter" "amd-aiter==${AITER}"
+          python3 -c 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); sys.stdout.write(z.read(next(n for n in z.namelist() if n.endswith(".dist-info/METADATA"))).decode())' \
+            "$WHEELS"/aiter/amd_aiter-*.whl > "$WHEELS/AITER_METADATA"
           python3 scripts/common/rocm/rocm.py add-image --rocm 10.0 --name "$NAME" --base "$NEW_BASE" \
-            --index-name "vllm-${VER}-rocm100" --index-url "$INDEX_URL" --metadata "$WHEELS/METADATA"
+            --index-name "vllm-${VER}-rocm100" --index-url "$INDEX_URL" --metadata "$WHEELS/METADATA" \
+            --aiter-metadata "$WHEELS/AITER_METADATA"
 
           # The Dockerfile, the release and the cards still agree.
           python3 scripts/common/rocm/rocm.py check
