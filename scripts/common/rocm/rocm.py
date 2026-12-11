@@ -135,6 +135,26 @@ def defaults(matrix, framework, rocm):
     return fw
 
 
+def release_for(matrix, framework, base=None, image=None):
+    """The release whose `framework` has the image IMAGE names, else the image whose base this is, else
+    None. Each vLLM release image is recorded under the ROCm release it is built on."""
+    for want, key in ((image, "name"), (base, "base")):
+        if not want:
+            continue
+        for rocm, rel in (matrix.get("releases") or {}).items():
+            for n, layer in (((rel.get("frameworks") or {}).get(framework) or {}).get("images") or {}).items():
+                if (n == want) if key == "name" else (_name(want) in _names((layer or {}).get("base"))):
+                    return str(rocm)
+    return None
+
+
+def latest_release(matrix, framework):
+    have = [str(r) for r, v in (matrix.get("releases") or {}).items() if framework in (v.get("frameworks") or {})]
+    if not have:
+        raise RocmError(f"compat/rocm.yaml has no release with {framework}")
+    return max(have, key=lambda r: tuple(int(x) for x in re.findall(r"\d+", r)))
+
+
 def named_image(fw, name, rocm, framework):
     """The layers of a named image, parent first: [(name, layer)] following `extends`."""
     images = fw.get("images") or {}
@@ -166,9 +186,11 @@ def _override(builds, value):
     return {"requirement": value}, value
 
 
-def select(matrix, framework, rocm, gfx, base=None, overrides=None, image=None, base_has_framework=False):
+def select(matrix, framework, rocm, gfx, base=None, overrides=None, image=None, base_has_framework=False,
+           python=None):
     """{component: (label, entry or None)}, the extras, and whether a run verified this selection.
-    base_has_framework: the base already holds the framework (resolve looks inside the base)."""
+    base_has_framework: the base already holds the framework (resolve looks inside the base); python:
+    the build's Python (X.Y), checked against the image's."""
     table = COMPONENTS[framework]
     fw = defaults(matrix, framework, rocm)
     images = fw.get("images") or {}
@@ -192,6 +214,11 @@ def select(matrix, framework, rocm, gfx, base=None, overrides=None, image=None, 
     layers = [] if shipped else [fw, fw.get(gfx) or {}]
     for _, layer in (named_image(fw, image, rocm, framework) if image else []):
         layers += [layer, layer.get(gfx) or {}]
+    # An image's wheels are built for one Python: a build on another cannot install them.
+    want_py = next((str(l["python"]) for l in reversed(layers) if l.get("python")), None)
+    if python and want_py and str(python) != want_py:
+        raise RocmError(f"IMAGE={image} is built for Python {want_py}, but this build has Python {python}: "
+                        f"pass --build-arg PYTHON_VERSION={want_py} (on a plain OS)")
     comps = matrix.get("components") or {}
     chosen, notes = {}, []
     merged = {}
@@ -430,6 +457,14 @@ def check(matrix, root=MAD):
             if entry.get("index") and entry["index"] not in indexes:
                 problems.append(f"{comp} {key}: index {entry['index']} is not in compat/rocm.yaml indexes")
     images = {fw: set() for fw in DOCKERFILES}
+    where_name, where_base = {}, {}
+    for rocm, rel in (matrix.get("releases") or {}).items():
+        for fw, d in (rel.get("frameworks") or {}).items():
+            for n, layer in (d.get("images") or {}).items():
+                for key, seen, label in ((n, where_name, "image"), *(((b, where_base, "base") for b in _names((layer or {}).get("base"))))):
+                    if (fw, key) in seen and seen[(fw, key)] != rocm:
+                        problems.append(f"{fw} {label} {key} is in releases {seen[(fw, key)]} and {rocm}: one release each")
+                    seen[(fw, key)] = rocm
     for rocm, rel in (matrix.get("releases") or {}).items():
         for fw, d in (rel.get("frameworks") or {}).items():
             if fw not in DOCKERFILES:
@@ -456,7 +491,10 @@ def check(matrix, root=MAD):
     # passes one), and each declares a build argument per component.
     for fw, path in DOCKERFILES.items():
         args = df_args[fw]
-        rocm = args.get("ROCM") or "10.0"
+        rocm = args.get("ROCM") or release_for(matrix, fw, base=dockerfile_base(args, GPUS[0]))
+        if not rocm:
+            problems.append(f"{path}: no release in compat/rocm.yaml has its default base {dockerfile_base(args, GPUS[0])}")
+            continue
         try:
             rel = defaults(matrix, fw, rocm)
         except RocmError as e:
@@ -507,7 +545,10 @@ def check(matrix, root=MAD):
         args = card.get("docker_build_arg") or {}
         if card.get("dockercontext") != ".":
             problems.append(f"{where}: needs \"dockercontext\": \".\" (the build reads compat/rocm.yaml)")
-        rocm = args.get("ROCM") or df_args[fw].get("ROCM") or "10.0"
+        rocm = (args.get("ROCM") or df_args[fw].get("ROCM")
+                or release_for(matrix, fw, base=args.get("BASE_DOCKER") or dockerfile_base(df_args[fw], GPUS[0]),
+                               image=args.get("IMAGE"))
+                or latest_release(matrix, fw))
         skips = card.get("skip_gpu_arch") or []
         skips = {s.strip() for s in (skips.split(",") if isinstance(skips, str) else skips)}
         for gfx in GPUS:
@@ -578,18 +619,43 @@ def _find(lines, path):
     return i
 
 
-def add_image(text, rocm, name, base, index_name, index_url, metadata, framework="vllm", aiter_metadata=None):
-    """compat/rocm.yaml's text with a new named image of `framework`: its base, its index, and the
-    versions its wheel pins (the ROCm SDK as the image before it has it), and those its AITER wheel pins."""
+def _ensure_release(text, rocm, framework):
+    """compat/rocm.yaml's text with an (empty) `images:` for `framework` under release `rocm`, added
+    after the last release when the release is new."""
+    lines = text.splitlines()
+    try:
+        _find(lines, ["releases", f'"{rocm}"', "frameworks", framework, "images"])
+        return text
+    except StopIteration:
+        pass
+    i = _find(lines, ["releases"])
+    try:
+        r = _find(lines, ["releases", f'"{rocm}"'])
+    except StopIteration:
+        at = _block_end(lines, i)
+        lines[at:at] = [f'  "{rocm}":', "    frameworks:", f"      {framework}:", "        images:"]
+        return "\n".join(lines) + "\n"
+    raise RocmError(f"release {rocm} exists without {framework} images: add them by hand")
+
+
+def add_image(text, rocm, name, base, index_name, index_url, metadata, framework="vllm", aiter_metadata=None,
+              rocm_sdk=None, python=None):
+    """compat/rocm.yaml's text with a new named image of `framework` under release `rocm` (added when
+    new): its base, its index, its Python, and the versions its wheel pins, those its AITER wheel pins,
+    and the ROCm SDK (given, else as the image before it in the release has it)."""
     import yaml
+    matrix = yaml.safe_load(text)
+    for r, rel in (matrix.get("releases") or {}).items():
+        if name in ((((rel or {}).get("frameworks") or {}).get(framework) or {}).get("images") or {}):
+            raise RocmError(f"release {r} already has {framework} image {name}")
+    text = _ensure_release(text, rocm, framework)
     matrix = yaml.safe_load(text)
     fw = defaults(matrix, framework, rocm)
     images = fw.get("images") or {}
-    if name in images:
-        raise RocmError(f"release {rocm} already has {framework} image {name}")
-    if not images:
-        raise RocmError(f"release {rocm} has no {framework} image to take the ROCm SDK from")
-    before = (images[list(images)[-1]] or {}).get("wheels") or {}
+    if not rocm_sdk and not images:
+        raise RocmError(f"release {rocm} is new: give its ROCm SDK version (--rocm-sdk)")
+    before = {"rocm-sdk": {"version": rocm_sdk, "index": "therock_stable"}} if rocm_sdk else \
+        (images[list(images)[-1]] or {}).get("wheels") or {}
     pins = wheel_pins(metadata)
     aiter = wheel_pins(aiter_metadata) if aiter_metadata else {}
     if aiter and aiter.get("amd-aiter") != pins.get("amd-aiter"):
@@ -599,7 +665,9 @@ def add_image(text, rocm, name, base, index_name, index_url, metadata, framework
     i = _find(out, ["releases", f'"{rocm}"', "frameworks", framework, "images"])
     at = _block_end(out, i)
     pad = " " * (len(out[i]) - len(out[i].lstrip()) + 2)
-    block = [f"{pad}{name}:", f"{pad}  base: {base}", f"{pad}  index: {index_name}", f"{pad}  wheels:"]
+    block = [f"{pad}{name}:", f"{pad}  base: {base}", f"{pad}  index: {index_name}"]
+    block += [f'{pad}  python: "{python}"'] if python else []
+    block += [f"{pad}  wheels:"]
     if "rocm-sdk" in before:
         w = before["rocm-sdk"]
         block.append(f"{pad}    rocm-sdk: " + (f"{{version: {w['version']}, index: {w['index']}}}" if isinstance(w, dict) else str(w)))
@@ -680,7 +748,7 @@ def main(argv=None):
     s = sub.add_parser("resolve")
     s.add_argument("--matrix", default=MATRIX)
     s.add_argument("--framework", required=True, choices=sorted(COMPONENTS))
-    s.add_argument("--rocm", required=True)
+    s.add_argument("--rocm", default="", help="the ROCm release (default: the one recording IMAGE or the base)")
     s.add_argument("--gfx", default="")
     s.add_argument("--image", default="", help="a named image of the release (compat/rocm.yaml)")
     s.add_argument("--base", default="")
@@ -694,6 +762,8 @@ def main(argv=None):
     for k in ("rocm", "name", "base", "index-name", "index-url", "metadata"):
         s.add_argument(f"--{k}", required=True)
     s.add_argument("--aiter-metadata", default="", help="METADATA of the AITER wheel vLLM pins (its FlyDSL)")
+    s.add_argument("--rocm-sdk", default="", help="the ROCm SDK version (needed for a new release)")
+    s.add_argument("--python", default="", help="the Python its wheels are built for (X.Y)")
     s = sub.add_parser("verify", help="(at the end of a build) whether the image holds what was verified")
     s.add_argument("--out", required=True)
     s = sub.add_parser("contents")
@@ -705,8 +775,11 @@ def main(argv=None):
     try:
         if a.cmd == "resolve":
             overrides = dict(x.split("=", 1) for x in a.set)
-            sel = select(_yaml(a.matrix), a.framework, a.rocm, a.gfx, a.base or None, overrides, a.image or None,
-                         base_has_framework=a.framework in contents())
+            matrix = _yaml(a.matrix)
+            rocm = a.rocm or release_for(matrix, a.framework, base=a.base, image=a.image) \
+                or latest_release(matrix, a.framework)
+            sel = select(matrix, a.framework, rocm, a.gfx, a.base or None, overrides, a.image or None,
+                         base_has_framework=a.framework in contents(), python="%d.%d" % sys.version_info[:2])
             write(sel, a.out)
             print(env_text(sel), end="")
         elif a.cmd == "check":
@@ -727,7 +800,8 @@ def main(argv=None):
             if a.aiter_metadata:
                 with open(a.aiter_metadata) as f:
                     aiter_meta = f.read()
-            text = add_image(text, a.rocm, a.name, a.base, a.index_name, a.index_url, meta, a.framework, aiter_meta)
+            text = add_image(text, a.rocm, a.name, a.base, a.index_name, a.index_url, meta, a.framework, aiter_meta,
+                             rocm_sdk=a.rocm_sdk or None, python=a.python or None)
             with open(a.matrix, "w") as f:
                 f.write(text)
             print(f"rocm.py add-image: {a.name} on release {a.rocm} (not verified until its contents are recorded)")
