@@ -1,0 +1,610 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ravgupta <ravgupta@amd.com>
+Date: Thu, 10 Dec 2026 16:39:20 -0800
+Subject: [PATCH 11/25] [ROCm][Attention] octave3_mla with decode context
+ parallelism
+
+Under DCP, octave3_mla now takes the packed-row branch of forward_mqa that
+fp8_ds_mla uses: the top-k is merged across ranks (score-only indexer) or
+filtered to this rank's slots, and each rank attends its packed rows and
+returns an LSE for the DCP merge. Before, octave3_mla fell through to
+_forward_dcp, whose Triton path returns no LSE.
+
+- The sparse Triton prefill (ragged) and split-K decode kernels gain an
+  optional natural-log LSE output.
+- Decode tokens use split-K over their ~topk/dcp local rows; prefill tokens
+  read their requests' rank-local rows expanded to BF16 once through AITER's
+  sparse MLA when that pays (_octave3_prefill_rows takes the rank-local
+  position count and the filtered indices).
+- tests/kernels/attention/test_rocm_octave3_mla_dcp.py: two rank shards of
+  each token's selection, merged by LSE, equal attention over all rows.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: ravgupta <ravgupta@amd.com>
+---
+ .../attention/test_rocm_octave3_mla_dcp.py    |  98 +++++++++
+ .../backends/mla/rocm_aiter_mla_sparse.py     | 188 ++++++++++++++++--
+ .../v1/attention/ops/rocm_aiter_mla_sparse.py |  34 ++++
+ 3 files changed, 300 insertions(+), 20 deletions(-)
+ create mode 100644 tests/kernels/attention/test_rocm_octave3_mla_dcp.py
+
+diff --git a/tests/kernels/attention/test_rocm_octave3_mla_dcp.py b/tests/kernels/attention/test_rocm_octave3_mla_dcp.py
+new file mode 100644
+index 00000000..2145862a
+--- /dev/null
++++ b/tests/kernels/attention/test_rocm_octave3_mla_dcp.py
+@@ -0,0 +1,98 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""octave3_mla under decode context parallelism: each rank attends its share
++of a token's top-k packed rows and returns an LSE; merging the per-rank
++(output, LSE) pairs must equal attention over all the selected rows."""
++
++import pytest
++import torch
++
++from vllm.platforms import current_platform
++
++pytestmark = pytest.mark.skipif(
++    not current_platform.is_rocm(), reason="octave3_mla kernels are ROCm-only"
++)
++
++LATENT, ROPE, HEADS, BLOCK, NBLK, TOPK = 512, 64, 16, 64, 8, 96
++HEAD = LATENT + ROPE
++
++
++def _merge(outs, lses):
++    lse = torch.stack(lses)
++    w = torch.exp(lse - lse.max(0).values)
++    return (torch.stack(outs).float() * w[..., None]).sum(0) / w.sum(0)[..., None]
++
++
++@pytest.mark.parametrize("kernel", ["prefill_ragged", "decode_split_k"])
++def test_octave3_rank_shards_merge_to_full_attention(kernel):
++    from vllm.v1.attention.ops.octave_mla import row_bytes
++    from vllm.v1.attention.ops.octave_mla.read import expand_octave3_rows
++    from vllm.v1.attention.ops.octave_mla.store import store_octave3_mla
++    from vllm.v1.attention.ops.rocm_aiter_mla_sparse import (
++        _rocm_sparse_attn_prefill_ragged_triton,
++        rocm_sparse_attn_decode_bf16,
++    )
++
++    torch.manual_seed(0)
++    dev = "cuda"
++    num_slots = NBLK * BLOCK
++    cache = torch.zeros(NBLK, BLOCK, row_bytes(HEAD), dtype=torch.uint8, device=dev)
++    slots = torch.arange(num_slots, device=dev)
++    kv_c = torch.randn(num_slots, LATENT, device=dev, dtype=torch.bfloat16)
++    k_pe = torch.randn(num_slots, ROPE, device=dev, dtype=torch.bfloat16)
++    store_octave3_mla(kv_c, slots, cache, k_pe)
++    flat = cache.view(num_slots, -1)
++    rows = expand_octave3_rows(flat, slots, HEAD).float()
++
++    num_tokens = 3
++    q = torch.randn(num_tokens, HEADS, HEAD, device=dev, dtype=torch.bfloat16)
++    scale = HEAD**-0.5
++    sel = torch.stack([torch.randperm(num_slots, device=dev)[:TOPK] for _ in range(3)])
++
++    ref = torch.softmax(q.float() @ rows[sel].transpose(1, 2) * scale, -1)
++    ref = ref @ rows[sel][..., :LATENT]
++
++    outs, lses = [], []
++    # Two "ranks", each owning an uneven share of every token's selection.
++    for shard in (sel[:, :37], sel[:, 37:]):
++        idx = shard.reshape(-1).to(torch.int32)
++        indptr = torch.arange(num_tokens + 1, device=dev, dtype=torch.int32)
++        indptr *= shard.shape[1]
++        out = torch.empty(num_tokens, HEADS, LATENT, device=dev, dtype=torch.bfloat16)
++        lse = torch.empty(num_tokens, HEADS, device=dev, dtype=torch.float32)
++        if kernel == "prefill_ragged":
++            _rocm_sparse_attn_prefill_ragged_triton(
++                q=q,
++                kv=flat,
++                indices=idx,
++                indptr=indptr,
++                scale=scale,
++                attn_sink=None,
++                nope_head_dim=LATENT,
++                rope_head_dim=ROPE,
++                out=out,
++                packed_kv=2,
++                lse=lse,
++            )
++        else:
++            rocm_sparse_attn_decode_bf16(
++                q=q,
++                kv=flat.unsqueeze(1),
++                scale=scale,
++                head_dim=HEAD,
++                nope_head_dim=LATENT,
++                rope_head_dim=ROPE,
++                attn_sink=None,
++                output=out,
++                ragged_indices=idx,
++                ragged_indptr=indptr,
++                num_splits=4,
++                kv_cache_dtype="octave3_mla",
++                lse=lse,
++            )
++        outs.append(out)
++        lses.append(lse)
++
++    merged = _merge(outs, lses)
++    err = ((merged - ref).abs().max() / ref.abs().max()).item()
++    assert err < 2e-2, f"max rel err {err:.3e}"
+diff --git a/vllm/v1/attention/backends/mla/rocm_aiter_mla_sparse.py b/vllm/v1/attention/backends/mla/rocm_aiter_mla_sparse.py
+index 6ade3ef4..70903c66 100644
+--- a/vllm/v1/attention/backends/mla/rocm_aiter_mla_sparse.py
++++ b/vllm/v1/attention/backends/mla/rocm_aiter_mla_sparse.py
+@@ -62,6 +62,7 @@ from vllm.v1.attention.ops.mxfp4_mla.store import store_mxfp4_mla
+ from vllm.v1.attention.ops.octave_mla import row_bytes as octave3_row_bytes
+ from vllm.v1.attention.ops.octave_mla.store import store_octave3_mla
+ from vllm.v1.attention.ops.rocm_aiter_mla_sparse import (
++    _rocm_sparse_attn_prefill_ragged_triton,
+     build_ragged_indices_from_dense,
+     rocm_sparse_attn_decode_bf16,
+     rocm_sparse_attn_prefill,
+@@ -661,10 +662,10 @@ def compact_topk_to_ragged(
+     )
+ 
+ 
+-# Packed latent KV dtypes: name -> (row_bytes(latent), store(kv_c, slots, cache)).
+-# Slot -> expanded-row map shared by every layer (they run one at a time); one
+-# extra entry absorbs out-of-range slots.
+-_OCTAVE3_SLOT_MAPS: dict[tuple[torch.device, int], torch.Tensor] = {}
++# Slot -> expanded-row map shared by the layers of a stream (they run one at a
++# time; micro-batches on other streams get their own); one extra entry absorbs
++# out-of-range slots.
++_OCTAVE3_SLOT_MAPS: dict[tuple[torch.device, int, int], torch.Tensor] = {}
+ # Expand a prefill step's requests to BF16 once from one prefill token per this
+ # many context tokens: each query reads topk rows for every head.
+ _OCTAVE3_EXPAND_ROWS_PER_TOKEN = 256
+@@ -673,6 +674,12 @@ _OCTAVE3_EXPAND_ROWS_PER_TOKEN = 256
+ _OCTAVE3_EXPAND_MAX_ROWS = 1 << 20
+ 
+ 
++def _octave3_prefill_len(md: "ROCMAiterMLASparseMetadata") -> int:
++    """Longest prefill sequence of the step (the batch's longest when the
++    metadata did not compute it)."""
++    return md.prefill_max_seq_len or md.max_seq_len
++
++
+ def _octave3_expand_pays(prefill_tokens: int, rows: int) -> bool:
+     return (
+         prefill_tokens * _OCTAVE3_EXPAND_ROWS_PER_TOKEN >= rows
+@@ -685,6 +692,8 @@ def _octave3_prefill_rows(
+     md: "ROCMAiterMLASparseMetadata",
+     head_size: int,
+     block_stride_rows: int,
++    num_positions: int | None = None,
++    indices: torch.Tensor | None = None,
+ ) -> tuple[torch.Tensor, torch.Tensor]:
+     """BF16 rows of the step's prefill requests and the ragged indices remapped
+     to them: ([rows, 1, head_size], indices). Only the prefill tokens' entries of
+@@ -695,14 +704,18 @@ def _octave3_prefill_rows(
+     bs = md.block_size
+     # Every position below the step's longest sequence, per prefill request:
+     # flat row block * block_stride_rows + offset (flat_kv_row_view).
+-    # At least 16 rows: Triton specializes a row count of 1 to a constant,
+-    # which AITER's gluon sparse MLA cannot take.
+-    pos = torch.arange(max(md.max_seq_len, 16), device=kv.device)
++    # Under DCP the block table holds rank-local positions. At least 16 rows:
++    # Triton specializes a row count of 1 to a constant, which AITER's gluon
++    # sparse MLA cannot take.
++    pos = torch.arange(
++        max(_octave3_prefill_len(md) if num_positions is None else num_positions, 16),
++        device=kv.device,
++    )
+     table = md.block_table[md.num_decodes : md.num_decodes + md.num_prefills]
+     page = (pos // bs).clamp(max=table.shape[1] - 1)
+     slots = (table.long()[:, page] * block_stride_rows + pos % bs).reshape(-1)
+     rows = expand_octave3_rows(kv.view(num_slots, -1), slots, head_size)
+-    key = (kv.device, num_slots)
++    key = (kv.device, num_slots, torch.cuda.current_stream(kv.device).cuda_stream)
+     slot_map = _OCTAVE3_SLOT_MAPS.get(key)
+     if slot_map is None:
+         slot_map = _OCTAVE3_SLOT_MAPS[key] = torch.empty(
+@@ -713,12 +726,22 @@ def _octave3_prefill_rows(
+     slot_map[torch.where(in_range, slots, num_slots)] = torch.arange(
+         slots.shape[0], dtype=torch.int32, device=kv.device
+     )
+-    idx = md.paged_kv_indices
++    idx = md.paged_kv_indices if indices is None else indices
+     assert idx is not None
+     remapped = torch.where(idx >= 0, slot_map[idx.clamp(0, num_slots - 1)], -1)
+     return rows.view(-1, 1, head_size), remapped
+ 
+ 
++def _dcp_local_positions(seq_len: int, dcp: int, interleave: int) -> int:
++    """Rank-local positions covering `seq_len` tokens dealt to `dcp` ranks in
++    groups of `interleave`."""
++    return -(-seq_len // (dcp * interleave)) * interleave
++
++
++# Packed-row KV dtypes whose DCP attends the merged top-k through forward_mqa's
++# packed-row branch instead of _forward_dcp.
++_PACKED_ROW_DCP_DTYPES = ("fp8_ds_mla", "octave3_mla")
++
+ _PACKED_LATENT_DTYPES = {
+     "mxfp4_mla": (mxfp4_row_bytes, store_mxfp4_mla),
+     "octave3_mla": (octave3_row_bytes, store_octave3_mla),
+@@ -1502,12 +1525,13 @@ class ROCMAiterMLASparseImpl(SparseMLACommonImpl[ROCMAiterMLASparseMetadata]):
+         if (
+             self.dcp_world_size > 1
+             and self.dcp_scores is not None
+-            and self.kv_cache_dtype != "fp8_ds_mla"
++            and self.kv_cache_dtype not in _PACKED_ROW_DCP_DTYPES
+         ):
+             # Score-only DCP decode leaves rank-local top-k indices, which
+-            # only the fp8_ds_mla DCP branch of forward_mqa consumes.
++            # only the packed-row DCP branch of forward_mqa consumes.
+             raise NotImplementedError(
+-                "ROCm sparse DCP with indexer dcp_scores requires fp8_ds_mla"
++                "ROCm sparse DCP with indexer dcp_scores requires fp8_ds_mla "
++                "or octave3_mla"
+             )
+         self.index_epoch: int = _index_epoch(
+             self.topk_indices_buffer, self.owns_indexer
+@@ -1572,7 +1596,8 @@ class ROCMAiterMLASparseImpl(SparseMLACommonImpl[ROCMAiterMLASparseMetadata]):
+             raise ValueError(reason)
+ 
+         # ShardQ queries carry every rank's heads; only Triton takes any count.
+-        # octave3_mla is validated with head-sharded prefill only.
++        # octave3_mla is validated with head-sharded prefill only (the check
++        # below would also exclude it; this keeps it explicit).
+         self.use_shardq = (
+             self.use_shardq
+             and kv_cache_dtype != "octave3_mla"
+@@ -1686,6 +1711,7 @@ class ROCMAiterMLASparseImpl(SparseMLACommonImpl[ROCMAiterMLASparseMetadata]):
+         kv_indices: torch.Tensor | None = None,
+         num_heads: int | None = None,
+         need_lse: bool = False,
++        block_stride_rows: int | None = None,
+     ) -> tuple[torch.Tensor, torch.Tensor | None]:
+         num_tokens = q.shape[0]
+         # DCP may hand in the query heads of its whole group.
+@@ -1785,9 +1811,11 @@ class ROCMAiterMLASparseImpl(SparseMLACommonImpl[ROCMAiterMLASparseMetadata]):
+                 expand = (
+                     self.kv_cache_dtype == "octave3_mla"
+                     and attn_metadata.num_prefills > 0
++                    and block_stride_rows is not None
+                     and _octave3_expand_pays(
+                         num_tokens - nd,
+-                        attn_metadata.num_prefills * attn_metadata.max_seq_len,
++                        attn_metadata.num_prefills
++                        * _octave3_prefill_len(attn_metadata),
+                     )
+                     and not torch.cuda.is_current_stream_capturing()
+                     and kv_indices is attn_metadata.paged_kv_indices
+@@ -1804,11 +1832,12 @@ class ROCMAiterMLASparseImpl(SparseMLACommonImpl[ROCMAiterMLASparseMetadata]):
+                     )
+                 ]
+                 if expand:
++                    assert block_stride_rows is not None
+                     rows, remapped = _octave3_prefill_rows(
+                         kv,
+                         attn_metadata,
+                         self.kv_lora_rank + self.qk_rope_head_dim,
+-                        self._block_stride_rows,
++                        block_stride_rows,
+                     )
+                     parts.append((nd, num_tokens, rows, "auto", remapped))
+                 for lo, hi, part_kv, part_dtype, part_indices in parts:
+@@ -2074,7 +2103,6 @@ class ROCMAiterMLASparseImpl(SparseMLACommonImpl[ROCMAiterMLASparseMetadata]):
+         kv_c_and_k_pe_cache, block_stride_rows = flat_kv_row_view(
+             kv_c_and_k_pe_cache, attn_metadata.block_size
+         )
+-        self._block_stride_rows = block_stride_rows
+         if fp8_attention and not fp8_ds_mla_cache:
+             kv_c_and_k_pe_cache = kv_c_and_k_pe_cache.view(current_platform.fp8_dtype())
+             if q.dtype != current_platform.fp8_dtype():
+@@ -2082,9 +2110,12 @@ class ROCMAiterMLASparseImpl(SparseMLACommonImpl[ROCMAiterMLASparseMetadata]):
+                 q, _ = ops.scaled_fp8_quant(q.view(q.shape[0], -1), layer._q_scale)
+                 q = q.view(original_q_shape)
+ 
+-        # Plain 576-wide rows take the LSE-merge DCP path; packed fp8_ds_mla
+-        # rows take the aiter Triton DCP branch below.
+-        if self.dcp_world_size > 1 and not fp8_ds_mla_cache:
++        # Plain 576-wide rows take the LSE-merge DCP path; packed fp8_ds_mla and
++        # octave3_mla rows take the packed-row DCP branch below.
++        if (
++            self.dcp_world_size > 1
++            and self.kv_cache_dtype not in _PACKED_ROW_DCP_DTYPES
++        ):
+             return self._forward_dcp(
+                 layer,
+                 q,
+@@ -2149,6 +2180,16 @@ class ROCMAiterMLASparseImpl(SparseMLACommonImpl[ROCMAiterMLASparseMetadata]):
+                         * attn_metadata.topk_tokens
+                     )
+                     packed = cast(torch.Tensor, indices).flatten()
++            if self.kv_cache_dtype == "octave3_mla":
++                return self._forward_octave3_dcp(
++                    q,
++                    kv_c_and_k_pe_cache,
++                    attn_metadata,
++                    indptr,
++                    packed,
++                    compact,
++                    block_stride_rows,
++                )
+             output = torch.empty(
+                 (q.shape[0], q.shape[1], self.kv_lora_rank),
+                 dtype=attn_metadata.attn_out_dtype,
+@@ -2237,9 +2278,116 @@ class ROCMAiterMLASparseImpl(SparseMLACommonImpl[ROCMAiterMLASparseMetadata]):
+             return output, None
+         mla_padded_q = AiterMLAHelper.get_mla_padded_q(self.num_heads, q)
+         return self._forward_mla(
+-            layer, mla_padded_q, kv_c_and_k_pe_cache.unsqueeze(1), attn_metadata
++            layer,
++            mla_padded_q,
++            kv_c_and_k_pe_cache.unsqueeze(1),
++            attn_metadata,
++            block_stride_rows=block_stride_rows,
+         )
+ 
++    def _forward_octave3_dcp(
++        self,
++        q: torch.Tensor,
++        kv_rows: torch.Tensor,
++        attn_metadata: ROCMAiterMLASparseMetadata,
++        indptr: torch.Tensor,
++        indices: torch.Tensor,
++        compact: bool,
++        block_stride_rows: int,
++    ) -> tuple[torch.Tensor, torch.Tensor]:
++        """Attend this rank's packed octave3 rows of each token's top-k and
++        return the LSE for the DCP merge."""
++        num_tokens = q.shape[0]
++        nd = attn_metadata.num_decode_tokens
++        output = torch.empty(
++            (num_tokens, q.shape[1], self.kv_lora_rank),
++            dtype=attn_metadata.attn_out_dtype,
++            device=q.device,
++        )
++        lse = torch.empty(
++            (num_tokens, q.shape[1]), dtype=torch.float32, device=q.device
++        )
++        # Prefill tokens attend over their requests' rank-local rows expanded
++        # to BF16 once, through AITER's sparse MLA.
++        local_positions = _dcp_local_positions(
++            _octave3_prefill_len(attn_metadata),
++            self.dcp_world_size,
++            attn_metadata.cp_kv_cache_interleave_size,
++        )
++        expand = (
++            attn_metadata.num_prefills > 0
++            and nd < num_tokens
++            and not compact
++            and _octave3_expand_pays(
++                num_tokens - nd, attn_metadata.num_prefills * local_positions
++            )
++            and not torch.cuda.is_current_stream_capturing()
++        )
++        # Decode tokens hold ~topk / dcp local rows each: split-K to ~256
++        # programs keeps one program per query and head block from walking
++        # them serially.
++        splits = 1
++        if nd > 0:
++            want = 256 // (nd * triton.cdiv(q.shape[1], 16))
++            while splits * 2 <= min(want, 8):
++                splits *= 2
++        lo = 0
++        if splits > 1:
++            rocm_sparse_attn_decode_bf16(
++                q=q[:nd],
++                kv=kv_rows.unsqueeze(1),
++                scale=self.scale,
++                head_dim=q.shape[-1],
++                nope_head_dim=self.kv_lora_rank,
++                rope_head_dim=self.qk_rope_head_dim,
++                attn_sink=None,
++                output=output[:nd],
++                ragged_indices=indices,
++                ragged_indptr=indptr[: nd + 1],
++                num_splits=splits,
++                kv_cache_dtype="octave3_mla",
++                lse=lse[:nd],
++            )
++            lo = nd
++        hi = nd if expand else num_tokens
++        if hi > lo:
++            _rocm_sparse_attn_prefill_ragged_triton(
++                q=q[lo:hi],
++                kv=kv_rows,
++                indices=indices,
++                indptr=indptr[lo : hi + 1],
++                scale=self.scale,
++                attn_sink=None,
++                nope_head_dim=self.kv_lora_rank,
++                rope_head_dim=self.qk_rope_head_dim,
++                out=output[lo:hi],
++                packed_kv=2,
++                lse=lse[lo:hi],
++            )
++        if expand:
++            topk = attn_metadata.topk_tokens
++            rows, remapped = _octave3_prefill_rows(
++                kv_rows,
++                attn_metadata,
++                self.kv_lora_rank + self.qk_rope_head_dim,
++                block_stride_rows,
++                num_positions=local_positions,
++                indices=indices[nd * topk : num_tokens * topk],
++            )
++            lse[nd:] = rocm_aiter_ops.triton_sparse_mla_fwd(
++                q[nd:],
++                rows.view(-1, 1, 1, q.shape[-1]),
++                output[nd:],
++                self.scale,
++                indptr[: num_tokens - nd + 1],
++                remapped,
++                kv_lora_rank=self.kv_lora_rank,
++                qk_rope_head_dim=self.qk_rope_head_dim,
++                has_invalid=True,
++                return_lse=True,
++            )
++        return output, lse
++
+     def _attend_selected(
+         self,
+         layer: AttentionLayer,
+diff --git a/vllm/v1/attention/ops/rocm_aiter_mla_sparse.py b/vllm/v1/attention/ops/rocm_aiter_mla_sparse.py
+index ea3da165..2b64c2f6 100644
+--- a/vllm/v1/attention/ops/rocm_aiter_mla_sparse.py
++++ b/vllm/v1/attention/ops/rocm_aiter_mla_sparse.py
+@@ -2743,6 +2743,7 @@ def _sparse_attn_prefill_ragged_kernel(
+     kv_indptr_ptr,
+     attn_sink_ptr,
+     out_ptr,
++    lse_ptr,
+     q_stride_t,
+     q_stride_h,
+     q_stride_d,
+@@ -2751,11 +2752,13 @@ def _sparse_attn_prefill_ragged_kernel(
+     out_stride_t,
+     out_stride_h,
+     out_stride_d,
++    lse_stride_t,
+     num_heads,
+     head_dim,
+     num_kv,
+     scale,
+     HAS_ATTN_SINK: tl.constexpr,
++    HAS_LSE: tl.constexpr,
+     PACKED_KV: tl.constexpr,
+     ROPE_D: tl.constexpr,
+     OUT_DV: tl.constexpr,
+@@ -2868,6 +2871,11 @@ def _sparse_attn_prefill_ragged_kernel(
+     else:
+         denom = tl.maximum(l_i, 1.0e-30)
+         out = tl.where(l_i[:, None] > 0.0, acc / denom[:, None], 0.0)
++    if HAS_LSE:
++        # Natural-log LSE of the scaled scores (-inf for no keys), for the
++        # context-parallel merge; no sinks on this path.
++        lse = tl.where(l_i > 0.0, m_i + tl.log(tl.maximum(l_i, 1.0e-30)), float("-inf"))
++        tl.store(lse_ptr + query_idx * lse_stride_t + head_offsets, lse, mask=head_mask)
+ 
+     tl.store(
+         out_ptr
+@@ -4038,6 +4046,9 @@ def _sparse_attn_decode_reduce_kernel(
+     NOPE: tl.constexpr,
+     HALF: tl.constexpr,
+     QUANT_OUT: tl.constexpr,
++    lse_ptr=None,
++    lse_stride0=0,
++    HAS_LSE: tl.constexpr = False,
+ ):
+     query_idx = tl.program_id(0)
+     pid_h = tl.program_id(1)
+@@ -4137,6 +4148,13 @@ def _sparse_attn_decode_reduce_kernel(
+         acc += w_s[:, None] * acc_s
+ 
+     out = tl.where(l_final[:, None] > 0.0, acc / denom[:, None], 0.0)
++    if HAS_LSE:
++        # Natural-log LSE for the context-parallel merge (no sinks there).
++        tl.store(
++            lse_ptr + query_idx * lse_stride0 + head_offsets,
++            tl.where(l_final > 0.0, m_final + tl.log(denom), float("-inf")),
++            mask=head_mask,
++        )
+ 
+     if FUSE_INV_ROPE:
+         # Inverse GPT-J RoPE on the trailing rope lanes, straight out of the
+@@ -4192,12 +4210,14 @@ def _rocm_sparse_attn_prefill_ragged_triton(
+     rope_head_dim: int,
+     out: torch.Tensor | None = None,
+     packed_kv: int = 0,
++    lse: torch.Tensor | None = None,
+ ) -> torch.Tensor:
+     assert q.ndim == 3, f"expected q=[sq,h,d], got {q.shape}"
+     assert kv.ndim == 2, f"expected kv=[skv,d], got {kv.shape}"
+     assert indices.ndim == 1, f"expected indices=[nnz], got {indices.shape}"
+     assert indptr.ndim == 1, f"expected indptr=[sq+1], got {indptr.shape}"
+     assert not q.is_cpu and not kv.is_cpu and not indices.is_cpu and not indptr.is_cpu
++    assert lse is None or (attn_sink is None and lse.stride(1) == 1)
+ 
+     indices = _as_int32_contiguous_1d(indices)
+     indptr = _as_int32_contiguous_1d(indptr)
+@@ -4240,6 +4260,7 @@ def _rocm_sparse_attn_prefill_ragged_triton(
+         indptr,
+         attn_sink,
+         out,
++        lse if lse is not None else attn_sink,
+         q.stride(0),
+         q.stride(1),
+         q.stride(2),
+@@ -4248,11 +4269,13 @@ def _rocm_sparse_attn_prefill_ragged_triton(
+         out.stride(0),
+         out.stride(1),
+         out.stride(2),
++        lse.stride(0) if lse is not None else 0,
+         num_heads,
+         head_dim,
+         kv.shape[0],
+         float(scale),
+         HAS_ATTN_SINK=has_attn_sink,
++        HAS_LSE=lse is not None,
+         PACKED_KV=packed_kv,
+         ROPE_D=rope_d,
+         OUT_DV=out.shape[-1],
+@@ -4571,6 +4594,7 @@ def _rocm_sparse_attn_decode_ragged_bf16_triton(
+     num_splits: int,
+     out: torch.Tensor | None = None,
+     packed_kv: int = 0,
++    lse: torch.Tensor | None = None,
+ ) -> torch.Tensor:
+     """Split-K decode over an bf16 ragged KV cache.
+ 
+@@ -4589,6 +4613,8 @@ def _rocm_sparse_attn_decode_ragged_bf16_triton(
+         num_splits: Number of KV splits per query.
+         out: Optional destination with `d` trailing elements.
+         packed_kv: `kv` holds packed rows instead of bf16 (`packed_kv_code`).
++        lse: Optional `[sq, h]` fp32 destination for the natural-log LSE of
++            the scaled scores, for a context-parallel merge (no sinks).
+ 
+     Returns:
+         The attention output, `out` when provided.
+@@ -4624,6 +4650,7 @@ def _rocm_sparse_attn_decode_ragged_bf16_triton(
+     assert out.shape[-1] == head_dim or (
+         packed_kv and out.shape[-1] == nope_head_dim
+     ), f"expected out trailing dim {head_dim}, got {out.shape[-1]}"
++    assert lse is None or (not has_attn_sink and lse.stride(1) == 1)
+ 
+     block_h = _SPARSE_DECODE_BF16_BLOCK_H
+     # Packed rows tile only the latent; their rope dims are a separate term.
+@@ -4708,6 +4735,9 @@ def _rocm_sparse_attn_decode_ragged_bf16_triton(
+         NOPE=nope_head_dim,
+         HALF=rope_head_dim // 2,
+         QUANT_OUT=False,
++        lse_ptr=lse,
++        lse_stride0=lse.stride(0) if lse is not None else 0,
++        HAS_LSE=lse is not None,
+         num_warps=4,
+     )
+     return out
+@@ -5241,6 +5271,7 @@ def rocm_sparse_attn_decode_bf16(
+     ragged_indptr: torch.Tensor,
+     num_splits: int,
+     kv_cache_dtype: str = "auto",
++    lse: torch.Tensor | None = None,
+ ) -> None:
+     """Run split-K sparse attention over decode rows using an unquantized KV cache.
+ 
+@@ -5258,6 +5289,8 @@ def rocm_sparse_attn_decode_bf16(
+         num_splits: KV splits per query, from
+             `rocm_sparse_decode_bf16_num_splits`.
+         kv_cache_dtype: packed latent dtypes read `kv` as packed rows.
++        lse: Optional `[sq, h]` fp32 destination for the natural-log LSE of
++            the scaled scores, for a context-parallel merge (no sinks).
+ 
+     """
+     assert kv.ndim == 3 and kv.shape[1] == 1, (
+@@ -5295,6 +5328,7 @@ def rocm_sparse_attn_decode_bf16(
+         num_splits=num_splits,
+         out=out,
+         packed_kv=packed,
++        lse=lse,
+     )
+     if not direct:
+         output.copy_(out[..., : output.shape[-1]])
