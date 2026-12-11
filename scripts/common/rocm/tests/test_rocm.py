@@ -277,8 +277,9 @@ class ANewRelease(unittest.TestCase):
             R.add_image(read(R.MATRIX), *args, aiter_metadata=aiter)
         text = R.add_image(read(R.MATRIX), *args, aiter_metadata=aiter, rocm_sdk="10.1.0", python="3.14")
         m = __import__("yaml").safe_load(text)
-        self.assertEqual(sorted(m["releases"]), ["10.0", "10.1"])
-        self.assertEqual(m["releases"]["10.0"], M["releases"]["10.0"])                   # 10.0 unchanged
+        self.assertEqual(set(m["releases"]) - set(M["releases"]), {"10.1"})              # 10.1 added
+        for rocm, rel in M["releases"].items():                                          # the others unchanged
+            self.assertEqual(m["releases"][rocm], rel)
         image = m["releases"]["10.1"]["frameworks"]["vllm"]["images"]["vllm-0.35"]
         self.assertEqual((image["python"], image["wheels"]["rocm-sdk"]), ("3.14", {"version": "10.1.0", "index": "therock_stable"}))
         self.assertEqual(image["wheels"]["flydsl"], {"version": "0.5.3", "index": "pypi"})
