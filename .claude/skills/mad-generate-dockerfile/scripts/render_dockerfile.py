@@ -60,11 +60,14 @@ def make_env():
         import jinja2
     except ImportError:
         sys.exit("ERROR: jinja2 is not installed. Install it with: pip install jinja2")
-    env = jinja2.Environment(
+    # Autoescape is off on purpose: the output is a Dockerfile, not HTML, and
+    # escaping would corrupt it. Quoting is handled where values are spliced.
+    env = jinja2.Environment(  # nosec B701
         loader=jinja2.FileSystemLoader(TEMPLATES_DIR),
         trim_blocks=True,
         lstrip_blocks=True,
         keep_trailing_newline=True,
+        autoescape=False,
     )
     # Values spliced into RUN lines must be shell-quoted, or a spec like
     # "foo>=2" is parsed as a redirection and ";" can inject commands.
