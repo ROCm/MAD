@@ -69,9 +69,10 @@ RUN if command -v "python${PYTHON_VERSION}" >/dev/null 2>&1; then echo "Python $
     update-alternatives --install /usr/bin/python3 python3 "/usr/bin/python${PYTHON_VERSION}" 1; \
     curl -sS https://bootstrap.pypa.io/get-pip.py | PIP_CONSTRAINT= "python${PYTHON_VERSION}"
 
-# Where the ROCm SDK wheels put ROCm, when the base sets none (a base with its own ROCm keeps its own).
-ENV ROCM_PATH=${ROCM_PATH:-/usr/local/lib/python3.12/dist-packages/_rocm_sdk_devel} \
-    ROCM_HOME=${ROCM_HOME:-/usr/local/lib/python3.12/dist-packages/_rocm_sdk_devel} \
+# Where the ROCm SDK wheels put ROCm, when the base sets none (a base with its own ROCm keeps its own;
+# ROCM_HOME follows ROCM_PATH, as torch's does when a base sets only ROCM_PATH).
+ENV ROCM_PATH=${ROCM_PATH:-/usr/local/lib/python3.12/dist-packages/_rocm_sdk_devel}
+ENV ROCM_HOME=${ROCM_HOME:-$ROCM_PATH} \
     LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-/usr/local/lib/python3.12/dist-packages/_rocm_sdk_devel/lib:/usr/local/lib/python3.12/dist-packages/_rocm_sdk_core/lib}
 
 # What to install: the release's defaults, the named image (IMAGE), then the
@@ -146,7 +147,8 @@ RUN if ! grep -q '_COMMIT=' /opt/mad/rocm.env; then echo "nothing built from sou
     apt-get install -y --no-install-recommends ca-certificates curl git jq wget libatomic1 libgomp1 \
       build-essential cmake ninja-build ccache libssl-dev pkg-config
 
-# AITER: a wheel (unless the base has this version), or a commit built for this GPU.
+# AITER: a wheel (unless the base has this version), or a commit built for this GPU. A commit build keeps
+# the stack's Triton (AITER's setup would remove it for its own, which --no-deps never installs).
 RUN . /opt/mad/rocm.env; \
     if [ -n "${AITER_URL:-}" ]; then \
       pip uninstall -y amd_aiter amd-aiter aiter 2>/dev/null || true; \
@@ -159,7 +161,8 @@ RUN . /opt/mad/rocm.env; \
       git checkout --detach "$AITER_COMMIT" || { git fetch -q origin "$AITER_COMMIT" && git checkout --detach FETCH_HEAD; }; \
       git submodule update --init --recursive; \
       pip uninstall -y amd_aiter amd-aiter aiter 2>/dev/null || true; \
-      PYTORCH_ROCM_ARCH="$MAD_SYSTEM_GPU_ARCHITECTURE" GPU_ARCHS="$MAD_SYSTEM_GPU_ARCHITECTURE" pip install --no-build-isolation --no-deps -v .; \
+      AITER_USE_SYSTEM_TRITON=1 PYTORCH_ROCM_ARCH="$MAD_SYSTEM_GPU_ARCHITECTURE" GPU_ARCHS="$MAD_SYSTEM_GPU_ARCHITECTURE" \
+        pip install --no-build-isolation --no-deps -v .; \
       cd / && rm -rf /tmp/aiter; \
     else echo "AITER: the base's"; exit 0; fi; \
     rm -rf /opt/vllm_cache/aiter_jit /root/.aiter
