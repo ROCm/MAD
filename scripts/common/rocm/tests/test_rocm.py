@@ -263,6 +263,40 @@ class ANewRelease(unittest.TestCase):
             R.add_image(read(R.MATRIX), REL, "vllm-0.35", base, "x", "y", self.META,
                         aiter_metadata=aiter.replace("0.1.30", "0.1.29"))
 
+    def test_a_release_on_a_new_rocm_goes_into_its_own_release(self):
+        """vLLM 0.35 is built on ROCm 10.1 and Python 3.14: it is recorded under release 10.1 (made for
+        it), and the images on 10.0 stay where they are."""
+        meta = ("Name: vllm\nVersion: 0.35.0+rocm101\nRequires-Dist: amd-aiter==0.1.30.post2\n"
+                "Requires-Dist: flash_attn==2.8.4\nRequires-Dist: torch==2.13.0+rocm10.1.0\n"
+                "Requires-Dist: torchvision==0.28.0+rocm10.1.0\nRequires-Dist: torchaudio==2.11.0.3+rocm10.1.0\n"
+                "Requires-Dist: triton==3.8.0+git669b31ac.rocm10.1.0\n")
+        aiter = "Name: amd-aiter\nVersion: 0.1.30.post2\nRequires-Dist: flydsl==0.5.3\n"
+        base = "vllm/vllm-openai-rocm:v0.35.0@sha256:6735b43d690efc66934ccd55485913b68350de626b832b07cd27f53763256ea7"
+        args = ("10.1", "vllm-0.35", base, "vllm-0.35.0-rocm101", "https://wheels.vllm.ai/rocm/0.35.0/rocm101/", meta)
+        with self.assertRaisesRegex(R.RocmError, "release 10.1 is new: give its ROCm SDK"):
+            R.add_image(read(R.MATRIX), *args, aiter_metadata=aiter)
+        text = R.add_image(read(R.MATRIX), *args, aiter_metadata=aiter, rocm_sdk="10.1.0", python="3.14")
+        m = __import__("yaml").safe_load(text)
+        self.assertEqual(sorted(m["releases"]), ["10.0", "10.1"])
+        self.assertEqual(m["releases"]["10.0"], M["releases"]["10.0"])                   # 10.0 unchanged
+        image = m["releases"]["10.1"]["frameworks"]["vllm"]["images"]["vllm-0.35"]
+        self.assertEqual((image["python"], image["wheels"]["rocm-sdk"]), ("3.14", {"version": "10.1.0", "index": "therock_stable"}))
+        self.assertEqual(image["wheels"]["flydsl"], {"version": "0.5.3", "index": "pypi"})
+        self.assertEqual(R.check(m), [])
+        # The build finds the release from the base (or IMAGE); the others stay on 10.0.
+        self.assertEqual(R.release_for(m, "vllm", base="vllm/vllm-openai-rocm:v0.35.0"), "10.1")
+        self.assertEqual(R.release_for(m, "vllm", image="vllm-0.35"), "10.1")
+        self.assertEqual(R.release_for(m, "vllm", base=V34), "10.0")
+        self.assertIsNone(R.release_for(m, "vllm", base="ubuntu:22.04"))
+        sel = R.select(m, "vllm", "10.1", "", base="vllm/vllm-openai-rocm:v0.35.0", python="3.14")
+        self.assertEqual((sel["image"], values(sel)["TORCH_VERSION"]), ("vllm-0.35", "2.13.0+rocm10.1.0"))
+        # Its wheels on a plain OS need its Python.
+        with self.assertRaisesRegex(R.RocmError, "Python 3.14, but this build has Python 3.12: pass --build-arg PYTHON_VERSION=3.14"):
+            R.select(m, "vllm", "10.1", "gfx942", base="ubuntu:22.04", image="vllm-0.35", python="3.12")
+        R.select(m, "vllm", "10.1", "gfx942", base="ubuntu:22.04", image="vllm-0.35", python="3.14")
+        with self.assertRaisesRegex(R.RocmError, "already has vllm image vllm-0.35"):  # once, in one release
+            R.add_image(text, "10.0", "vllm-0.35", base, "x", "y", meta)
+
     def test_its_contents_as_a_verified_entry(self):
         entry = R.verified_entry(REL, "vllm", "vllm-0.35", "b@sha256:0", "the image",
                                  {"python": "3.12", "torch": "2.13.0+rocm10.0.0", "vllm": "0.35.0+rocm100"})
@@ -287,8 +321,9 @@ class TheCheck(TempDir):
                     json.dump(cards if d == "vllm" else [], f)
         if dockerfile_edit:
             path = os.path.join(root, R.DOCKERFILES["vllm"])
+            text = dockerfile_edit(read(path))                  # read before opening for writing empties it
             with open(path, "w") as f:
-                f.write(dockerfile_edit(read(path)))
+                f.write(text)
         return root
 
     def problems(self, **card):
@@ -336,6 +371,8 @@ class TheCheck(TempDir):
 
     def test_the_dockerfile_default_base_is_the_releases(self):
         root = self.root(dockerfile_edit=lambda t: t.replace("BASE_DOCKER=vllm/vllm-openai-rocm:v0.33.0@", "BASE_DOCKER=vllm/vllm-openai-rocm:v0.32.0@", 1))
+        self.assertTrue(any("no release in compat/rocm.yaml has its default base" in x for x in R.check(M, root=root)))
+        root = self.root(dockerfile_edit=lambda t: t.replace("v0.33.0@sha256:4", "v0.33.0@sha256:5", 1))   # another digest
         self.assertTrue(any("default base for gfx942" in x for x in R.check(M, root=root)))
 
     def test_every_base_is_pinned_by_digest_and_one_per_image(self):
