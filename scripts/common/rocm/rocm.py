@@ -69,6 +69,7 @@ COMPONENTS = {
         "triton": ("TRITON", ("requirement", "url")),
         "flash-attn": ("FLASH_ATTN", ("requirement", "url")),
         "amd-aiter": ("AITER", ("source", "url", "requirement")),
+        "flydsl": ("FLYDSL", ("requirement", "url")),
         "vllm": ("VLLM", ("source", "url", "requirement")),
     },
     "vllm_disagg": {
@@ -570,6 +571,9 @@ def check(matrix, root=MAD):
 # The packages a vLLM wheel pins, by component (the ROCm SDK is torch's, kept from the image before).
 PINNED = {"torch": "torch", "torchvision": "torchvision", "torchaudio": "torchaudio", "triton": "triton",
           "flash-attn": "flash-attn", "amd-aiter": "amd-aiter"}
+# The packages AITER's wheel pins (FlyDSL: AITER is built against one version and checks it), and the
+# index each comes from.
+AITER_PINNED = {"flydsl": ("flydsl", "pypi")}
 # What a verified entry records, by the distribution that holds it.
 CONTENTS = {"rocm-sdk": ("rocm",), "torch": ("torch",), "triton": ("triton",), "flash-attn": ("flash-attn", "flash_attn"),
             "amd-aiter": ("amd-aiter", "amd_aiter"), "amd-mori": ("amd-mori", "amd_mori", "mori"), "flydsl": ("flydsl",),
@@ -616,9 +620,9 @@ def _find(lines, path):
     return i
 
 
-def add_image(text, rocm, name, base, index_name, index_url, metadata, framework="vllm"):
+def add_image(text, rocm, name, base, index_name, index_url, metadata, framework="vllm", aiter_metadata=None):
     """compat/rocm.yaml's text with a new named image of `framework`: its base, its index, and the
-    versions its wheel pins (the ROCm SDK as the image before it has it)."""
+    versions its wheel pins (the ROCm SDK as the image before it has it), and those its AITER wheel pins."""
     import yaml
     matrix = yaml.safe_load(text)
     fw = defaults(matrix, framework, rocm)
@@ -629,6 +633,9 @@ def add_image(text, rocm, name, base, index_name, index_url, metadata, framework
         raise RocmError(f"release {rocm} has no {framework} image to take the ROCm SDK from")
     before = (images[list(images)[-1]] or {}).get("wheels") or {}
     pins = wheel_pins(metadata)
+    aiter = wheel_pins(aiter_metadata) if aiter_metadata else {}
+    if aiter and aiter.get("amd-aiter") != pins.get("amd-aiter"):
+        raise RocmError(f"the AITER wheel is {aiter.get('amd-aiter')}, but vLLM pins amd-aiter {pins.get('amd-aiter')}")
     lines = text.splitlines()
     out = list(lines)
     i = _find(out, ["releases", f'"{rocm}"', "frameworks", framework, "images"])
@@ -642,6 +649,8 @@ def add_image(text, rocm, name, base, index_name, index_url, metadata, framework
         version = pins.get(_norm(PINNED.get(comp, comp)))
         if version and (comp in PINNED or comp == framework):
             block.append(f"{pad}    {comp}: {version}")
+        elif comp in AITER_PINNED and aiter.get(_norm(AITER_PINNED[comp][0])):
+            block.append(f"{pad}    {comp}: {{version: {aiter[_norm(AITER_PINNED[comp][0])]}, index: {AITER_PINNED[comp][1]}}}")
     out[at:at] = block
     if index_name not in (matrix.get("indexes") or {}):
         i = _find(out, ["indexes"])
@@ -726,6 +735,7 @@ def main(argv=None):
     s.add_argument("--framework", default="vllm", choices=sorted(COMPONENTS))
     for k in ("rocm", "name", "base", "index-name", "index-url", "metadata"):
         s.add_argument(f"--{k}", required=True)
+    s.add_argument("--aiter-metadata", default="", help="METADATA of the AITER wheel vLLM pins (its FlyDSL)")
     s = sub.add_parser("verify", help="(at the end of a build) whether the image holds what was verified")
     s.add_argument("--out", required=True)
     s = sub.add_parser("contents")
@@ -755,7 +765,11 @@ def main(argv=None):
                 text = f.read()
             with open(a.metadata) as f:
                 meta = f.read()
-            text = add_image(text, a.rocm, a.name, a.base, a.index_name, a.index_url, meta, a.framework)
+            aiter_meta = None
+            if a.aiter_metadata:
+                with open(a.aiter_metadata) as f:
+                    aiter_meta = f.read()
+            text = add_image(text, a.rocm, a.name, a.base, a.index_name, a.index_url, meta, a.framework, aiter_meta)
             with open(a.matrix, "w") as f:
                 f.write(text)
             print(f"rocm.py add-image: {a.name} on release {a.rocm} (not verified until its contents are recorded)")

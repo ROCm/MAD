@@ -59,6 +59,7 @@
 
 indexes:
   therock_stable: https://stable.repo.amd.com/rocm/whl-next/
+  pypi: https://pypi.org/simple/  # FlyDSL (the version AITER pins)
   vllm-0.33.0-rocm100: https://wheels.vllm.ai/rocm/0.33.0/rocm100/
   vllm-0.34.0-rocm100: https://wheels.vllm.ai/rocm/0.34.0/rocm100/
 
@@ -187,6 +188,7 @@ releases:
               triton: 3.8.0+git669b31ac
               flash-attn: 2.8.3
               amd-aiter: 0.1.26
+              flydsl: {version: 0.4.0, index: pypi}
               vllm: 0.33.0+rocm100
           vllm-0.34:
             base: vllm/vllm-openai-rocm:v0.34.0@sha256:3cb773d23f063afa86291ef75773cdd486154ddea94c213300f4ed7cc42b7af1
@@ -199,6 +201,7 @@ releases:
               triton: 3.8.0+git669b31ac
               flash-attn: 2.8.3
               amd-aiter: 0.1.28.post1
+              flydsl: {version: 0.4.2, index: pypi}
               vllm: 0.34.0+rocm100
 
 components:
