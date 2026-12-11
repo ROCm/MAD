@@ -60,16 +60,16 @@ def make_env():
         import jinja2
     except ImportError:
         sys.exit("ERROR: jinja2 is not installed. Install it with: pip install jinja2")
-    # Jinja autoescape stays off (the default) on purpose: the output is a
-    # Dockerfile, not HTML, and escaping would corrupt it. Quoting is handled
-    # where values are spliced. Bandit B701 flags the default, so it is
-    # suppressed here. Do not set autoescape=False explicitly: CodeQL
-    # (py/jinja2/autoescape-false) flags that and ignores nosec.
-    env = jinja2.Environment(  # nosec B701
+    # Autoescape is chosen per template by file extension: templates here are
+    # Dockerfiles (.jinja), so it stays off and escaping never touches them.
+    # A bare Environment() or autoescape=False is flagged by CodeQL
+    # (py/jinja2/autoescape-false), which ignores nosec.
+    env = jinja2.Environment(
         loader=jinja2.FileSystemLoader(TEMPLATES_DIR),
         trim_blocks=True,
         lstrip_blocks=True,
         keep_trailing_newline=True,
+        autoescape=jinja2.select_autoescape(enabled_extensions=("html", "htm", "xml")),
     )
     # Values spliced into RUN lines must be shell-quoted, or a spec like
     # "foo>=2" is parsed as a redirection and ";" can inject commands.
