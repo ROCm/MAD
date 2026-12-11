@@ -124,7 +124,7 @@
       {% for step in steps %}
       <div class="step">
         <span class="label">{{ loop.index }}. {{ step.title }}</span>
-        <pre{% if step.build_config_code is defined %} data-build-config-code="{{ step.build_config_code }}"{% endif %}>{{ step.code }}</pre>
+        <pre{% if step.build_config_code is defined %} data-build-config-code="{{ step.build_config_code }}"{% endif %}{% if step.build_config_codes is defined %} data-build-config-codes='{{ step.build_config_codes | tojson }}'{% endif %}>{{ step.code }}</pre>
         {% if step.note is defined %}<p class="note">{{ step.note }}</p>{% endif %}
       </div>
       {% endfor %}
@@ -415,6 +415,15 @@
           command = command.split("<build-config:" + fieldName + ">").join(BUILD_CONFIGS[ev.target.value][fieldIndex]);
         });
         commandBox.textContent = command;
+      });
+
+      // A uni-docker command keeps, in data-build-config-codes, one command per build configuration in
+      // the order of the drop-down list (unidocker_steps in tools/dashboard/recipes.py), because a
+      // docker_build_arg without a value in a build configuration is not displayed; the command of
+      // the row picked in the drop-down list is displayed.
+
+      document.querySelectorAll("[data-build-config-codes]").forEach(function (commandBox) {
+        commandBox.textContent = JSON.parse(commandBox.dataset.buildConfigCodes)[ev.target.value - 1];
       });
     });
     {% endif %}

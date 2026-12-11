@@ -109,18 +109,21 @@ UNI_DOCKER_STATIC_DOCKER_ARGS = {
     "PIP_PREREQS_EXTRA": "<placeholder>",
 }
 
-# Titles of the two uni-docker steps, in display order; both steps show the same command.
+# Titles of the uni-docker steps, in display order; every step shows the same command.
 
-UNI_DOCKER_STEP_TITLES = (
-    "Run (uni-docker option 1: jsonlib additional-context file, exact tag-token match)",
-    "Run (uni-docker option 2: fully formed madengine command)",
-)
+UNI_DOCKER_STEP_TITLES = ("Run (uni-docker option 2: fully formed madengine command)",)
 
 # Build configuration field (text box label) mapped to the key path, inside the --additional-context
-# value of the uni-docker `madengine run` command, that takes the value of that field.
+# value of the uni-docker `madengine run` command, that takes the value of that field. A key path
+# keeps the value of the context where the build configuration has no value for its field, and a
+# key path left with no value, or with a <placeholder>, is not displayed in the command.
 
 MAP_BUILD_CONFIG_FIELD_TO_UNIDOCKER = {
     "base": ("docker_build_arg", "BASE_DOCKER"),
+    "component_release_url_therock": ("docker_build_arg", "COMPONENT_RELEASE_URL_THEROCK"),
+    "component_release_url_legacy": ("docker_build_arg", "COMPONENT_RELEASE_URL_LEGACY"),
+    "pip_prereqs_extra": ("docker_build_arg", "PIP_PREREQS_EXTRA"),
+    "component_repos": ("docker_build_arg", "COMPONENT_REPOS"),
 }
 
 # Build configuration field (text box label) mapped to the `docker build` command line argument
@@ -512,7 +515,9 @@ def unidocker_steps(row, ref=None, repo=DEFAULT_REPO, build_configs=None):
 
     The recipe holds the "Get MAD and madengine" step and one step per UNI_DOCKER_STEP_TITLES title.
     With CONFIG_ENABLE_DYN_CMD_IMAGE_SPEC = 1 and a build configuration on the recipe page, the
-    MAP_BUILD_CONFIG_FIELD_TO_UNIDOCKER fields of the uni-docker steps follow the build configuration.
+    MAP_BUILD_CONFIG_FIELD_TO_UNIDOCKER fields of the uni-docker steps follow the build configuration:
+    each key path takes the value of its field, or keeps the value of the context where the build
+    configuration has none, and is displayed only when that value is neither empty nor a <placeholder>.
 
     Input:
         row: snapshot row of the model, dict
@@ -532,8 +537,8 @@ def unidocker_steps(row, ref=None, repo=DEFAULT_REPO, build_configs=None):
             title: step title, which the recipe page numbers, str
             code: command that the step shows, str
             note: remark under the command; only on the uni-docker steps, str
-            build_config_code: `code` with a BUILD_CONFIG_TOKEN in place of every value that a build
-                configuration fills; only on a step that follows the build configuration, str
+            build_config_codes: command of the step for each build configuration, in the order of
+                build_configs[1:]; only on a step that follows the build configuration, list of str
     """
     tag = row["name"]
     follows_build_config = bool(CONFIG_ENABLE_DYN_CMD_IMAGE_SPEC and build_configs)
@@ -553,30 +558,48 @@ def unidocker_steps(row, ref=None, repo=DEFAULT_REPO, build_configs=None):
         uni_docker_context, uni_docker_context_source = customize_uni_docker_cmd(
             row, *resolve_uni_docker_additional_context(tag))
 
-    # Each MAP_BUILD_CONFIG_FIELD_TO_UNIDOCKER field puts its token at its key path in a copy
-    # of the context, so the context that the row or the jsonlib file holds stays as read.
+    # One context is laid out per build configuration of the recipe page. A
+    # MAP_BUILD_CONFIG_FIELD_TO_UNIDOCKER field puts the value of the build configuration at its key
+    # path, or keeps the value of the context where the build configuration has none; a key path
+    # whose value is then empty or a <placeholder> is left out, so the command does not display it.
+    # Every change goes into a copy, so the context that the row or the jsonlib file holds stays as read.
 
-    if follows_build_config:
+    displayed_contexts = []
+    for build_config in (build_configs[1:] if follows_build_config else []):
+        build_config_values = dict(zip(build_configs[0], build_config))
+        displayed_context = uni_docker_context
         for field_name, (context_section_name, context_key) in MAP_BUILD_CONFIG_FIELD_TO_UNIDOCKER.items():
-            context_section = dict(uni_docker_context.get(context_section_name) or {})
-            context_section[context_key] = BUILD_CONFIG_TOKEN.format(field_name)
-            uni_docker_context = dict(uni_docker_context, **{context_section_name: context_section})
-    uni_docker_context_json = json.dumps(uni_docker_context, separators=(",", ":"))
-    uni_docker_command = f"export MAD_SECRETS_HFTOKEN=<your-hf-token>   {HF_TOKEN_NOTE}\n" + continued(
-        f"madengine run --tags {tag}",
-        ["--live-output", "--additional-context " + shlex.quote(uni_docker_context_json)])
+            context_section = dict(displayed_context.get(context_section_name) or {})
+            field_value = build_config_values.get(field_name) or context_section.get(context_key) or ""
+            if placeholder(str(field_value)) or not field_value:
+                context_section.pop(context_key, None)
+            else:
+                context_section[context_key] = field_value
+            displayed_context = dict(displayed_context, **{context_section_name: context_section})
+        displayed_contexts.append(displayed_context)
 
-    # Both uni-docker steps carry the same fully resolved command and note; only the
-    # step title tells the two options apart.
+    # A recipe page without a build configuration displays the context as resolved, in one command.
+
+    uni_docker_commands = []
+    for displayed_context in displayed_contexts or [uni_docker_context]:
+        displayed_context_json = json.dumps(displayed_context, separators=(",", ":"))
+        uni_docker_commands.append(f"export MAD_SECRETS_HFTOKEN=<your-hf-token>   {HF_TOKEN_NOTE}\n" + continued(
+            f"madengine run --tags {tag}",
+            ["--live-output", "--additional-context " + shlex.quote(displayed_context_json)]))
+
+    # Every uni-docker step carries the same commands and note; the command of the first build
+    # configuration, which the drop-down list starts on, is the command the step displays first.
 
     for uni_docker_step_title in UNI_DOCKER_STEP_TITLES:
         steps.append({
             "title": uni_docker_step_title,
-            "build_config_code" if follows_build_config else "code": uni_docker_command,
+            "code": uni_docker_commands[0],
             "note": "All uni-docker parameters are resolved in recipe generation; "
                     f"additional context is {uni_docker_context_source}.",
         })
-    return fill_build_config_code(steps, build_configs)
+        if follows_build_config:
+            steps[-1]["build_config_codes"] = uni_docker_commands
+    return steps
 
 
 # --------------------------------------------------------------------------- docker
