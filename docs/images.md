@@ -23,7 +23,7 @@ build arguments    BASE_DOCKER, IMAGE, MAD_SYSTEM_GPU_ARCHITECTURE, and one per 
 ```
 
 **The Dockerfile says how; the yaml says what.** One `RUN` per component (Python, the ROCm SDK, torch,
-torchvision and torchaudio, Triton, FlashAttention, AITER, vLLM). Each step reads its values (which
+torchvision and torchaudio, Triton, FlashAttention, AITER, FlyDSL, vLLM). Each step reads its values (which
 wheel, from which index, which version) from plain shell variables, and skips the component when the
 base already has that version.
 
@@ -64,7 +64,7 @@ which stack to install from its wheels.
 | the default stack | `docker build -f docker/vllm.ubuntu.amd.Dockerfile -t mad/vllm .` | the Dockerfile's default base; nothing installs |
 | vLLM 0.34 | `... --build-arg BASE_DOCKER=vllm/vllm-openai-rocm:v0.34.0` | that image; nothing installs |
 | vLLM 0.34 from its wheels | `... --build-arg BASE_DOCKER=ubuntu:22.04 --build-arg IMAGE=vllm-0.34 --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942` | Python and every wheel install |
-| another AITER on either | add `--build-arg AITER=amd-aiter==<version>` | only the AITER step installs |
+| another AITER on either | add `--build-arg AITER=git+https://github.com/ROCm/aiter.git@<commit> --build-arg FLYDSL=flydsl==<the version it pins>` (and `MAD_SYSTEM_GPU_ARCHITECTURE`) | only the AITER and FlyDSL steps install |
 | a vLLM image `rocm.yaml` does not record (a nightly, an older release) | `... --build-arg BASE_DOCKER=vllm/vllm-openai-rocm:<tag>` | that image as it ships; nothing installs; NOT VERIFIED |
 
 Two combinations stop the build with the fix: `IMAGE=vllm-0.34` on another stack's image (it would mix
@@ -131,7 +131,9 @@ The entries before it stay as they are, so the last releases stay buildable. The
 **Try a component by hand, editing nothing.** A build argument replaces one component for one build: a
 pip requirement (`AITER=amd-aiter==<version>`), a wheel URL, `git+<repo>@<commit>` (built by that
 component's step, for `MAD_SYSTEM_GPU_ARCHITECTURE`), a build key from `components`, or `none`. It
-builds and says `NOT VERIFIED`.
+builds and says `NOT VERIFIED`. Components tied together move together: AITER pins the FlyDSL it is built
+for, so another AITER takes its FlyDSL too (`FLYDSL=flydsl==<version>`); the build stops at the FlyDSL
+step, naming the version, when they disagree.
 
 **A build that installs differently.** Change the component's step in the Dockerfile, where everyone
 reads it. A new component is a new step, a build argument, and a line in `rocm.py`'s `COMPONENTS`
