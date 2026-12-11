@@ -31,7 +31,6 @@ from typing import Dict, List, Optional
 
 SKILL_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 TEMPLATES_DIR = os.path.join(SKILL_DIR, "framework_templates")
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(SKILL_DIR)))
 TEMPLATE_SUFFIX = "_base.Dockerfile.jinja"
 
 # The maintained Dockerfile each template is modeled on. Its base image is the
@@ -61,11 +60,16 @@ def make_env():
         import jinja2
     except ImportError:
         sys.exit("ERROR: jinja2 is not installed. Install it with: pip install jinja2")
+    # Autoescape is chosen per template by file extension: templates here are
+    # Dockerfiles (.jinja), so it stays off and escaping never touches them.
+    # A bare Environment() or autoescape=False is flagged by CodeQL
+    # (py/jinja2/autoescape-false), which ignores nosec.
     env = jinja2.Environment(
         loader=jinja2.FileSystemLoader(TEMPLATES_DIR),
         trim_blocks=True,
         lstrip_blocks=True,
         keep_trailing_newline=True,
+        autoescape=jinja2.select_autoescape(enabled_extensions=("html", "htm", "xml")),
     )
     # Values spliced into RUN lines must be shell-quoted, or a spec like
     # "foo>=2" is parsed as a redirection and ";" can inject commands.
@@ -80,9 +84,23 @@ def template_variables(env, framework: str) -> List[str]:
     return sorted(jinja2.meta.find_undeclared_variables(env.parse(source)))
 
 
+def repo_root() -> str:
+    """The MAD checkout to read reference Dockerfiles from.
+
+    The directory the skill is run from comes first, so the answer does not
+    depend on where the skill is installed. When that directory has no
+    `docker/`, fall back to the checkout this script sits in
+    (`<root>/.claude/skills/<skill>/scripts`).
+    """
+    here = os.getcwd()
+    if os.path.isdir(os.path.join(here, "docker")):
+        return here
+    return os.path.dirname(os.path.dirname(os.path.dirname(SKILL_DIR)))
+
+
 def reference_base_image(framework: str) -> Optional[str]:
     """Return the base image of the framework's reference Dockerfile, or None."""
-    path = os.path.join(REPO_ROOT, REFERENCE_DOCKERFILES.get(framework, ""))
+    path = os.path.join(repo_root(), REFERENCE_DOCKERFILES.get(framework, ""))
     try:
         with open(path) as f:
             for line in f:

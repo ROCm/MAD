@@ -43,6 +43,7 @@ import argparse
 import functools
 import itertools
 import sys
+import tempfile
 import subprocess
 import concurrent.futures
 from typing import List, Dict
@@ -801,7 +802,7 @@ def _warmup_command(model, config):
         "async def send_one(session, model, inp):\n"
         "    global failed\n"
         "    words = ' '.join(random.choices(VOCAB, k=max(1, inp // 4)))\n"
-        "    payload = {'model': model, 'prompt': words, 'max_tokens': 1, 'temperature': 0, 'stream': False}\n"
+        "    payload = {'model': model, 'prompt': words, 'max_tokens': 2, 'temperature': 0, 'stream': False}\n"
         "    try:\n"
         "        async with session.post('http://localhost:8000/v1/completions', json=payload,\n"
         "                                timeout=aiohttp.ClientTimeout(total=600)) as r:\n"
@@ -834,12 +835,12 @@ def _warmup_command(model, config):
 
 
 def _warmup(model, config):
-    """Send 1×concurrency prefill-only requests (OSL=1) to trigger Triton JIT compilation."""
+    """Send 1×concurrency warmup requests (OSL=2) to trigger Triton JIT and decode compilation."""
     concurrency = int(config['max_concurrency'])
     inp = int(config['inp'])
     num_warmups = concurrency
-    print(f"Warmup: sending {num_warmups} prefill-only requests "
-          f"(ISL={inp}, OSL=1, concurrency={concurrency})...")
+    print(f"Warmup: sending {num_warmups} requests "
+          f"(ISL={inp}, OSL=2, concurrency={concurrency})...")
     argv = shlex.split(_warmup_command(model, config))
     argv[0] = sys.executable
     result = subprocess.run(argv, check=False)
@@ -1208,7 +1209,7 @@ def run_serving_profile(model, config):
     os.makedirs(profile_dir, exist_ok=True)
     rtl_trace_path = os.path.join(profile_dir, "rtl_trace.db")
 
-    server_cmd = (
+    sglang_cmd = (
         "python -m sglang.launch_server "
         f"--model-path {model} "
         f"--dtype {config['dtype']} "
@@ -1227,8 +1228,33 @@ def run_serving_profile(model, config):
     # `sglang.launch_server` that `rtl trace` launches. See scripts/sglang/profiling/.
     profiling_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "profiling")
     roctx_env = f"PYTHONPATH={profiling_dir}${{PYTHONPATH:+:$PYTHONPATH}} SGLANG_ROCTX_PHASE_MARKERS=1"
-    rtl_env = f"{roctx_env} rtl trace --mode full -o {rtl_trace_path}"
-    server_cmd = f"{env} {rtl_env} {server_cmd} {extra_args}".strip()
+    sglang_cmd = f"{sglang_cmd} {extra_args}".strip()
+
+    marker_socket = os.path.join(tempfile.mkdtemp(prefix="roctx_"), f"marker_{os.getpid()}.sock")
+    marker_ready = f"{marker_socket}.ready"
+    inner_env = f"ROCTX_MARKER_SOCKET={marker_socket} {env} {roctx_env}"
+
+    marker_daemon_script = os.path.join(profiling_dir, "roctx_marker_daemon.py")
+    inner_script = os.path.join(profile_dir, "_rtl_inner.sh")
+    q_ready = shlex.quote(marker_ready)
+    q_daemon = shlex.quote(marker_daemon_script)
+    with open(inner_script, "w") as f:
+        f.write("#!/bin/bash\n")
+        f.write(f"rm -f {q_ready}\n")
+        f.write(f"{inner_env} python3 {q_daemon} &\n")
+        f.write("DAEMON_PID=$!\n")
+        f.write(f"for i in $(seq 1 60); do [ -f {q_ready} ] && break; sleep 1; done\n")
+        f.write(f"if [ ! -f {q_ready} ]; then echo 'ERROR: roctx marker daemon did not start after 60s' >&2; kill $DAEMON_PID 2>/dev/null; exit 1; fi\n")
+        f.write(f"{inner_env} {sglang_cmd}\n")
+        f.write("SGLANG_RC=$?\n")
+        f.write("kill $DAEMON_PID 2>/dev/null; wait $DAEMON_PID 2>/dev/null\n")
+        f.write("exit $SGLANG_RC\n")
+    server_cmd = f"rtl trace --mode full -o {shlex.quote(rtl_trace_path)} -- bash {shlex.quote(inner_script)}"
+
+    os.environ["ROCTX_MARKER_SOCKET"] = marker_socket
+    sys.path.insert(0, profiling_dir)
+    from roctx_marker_client import roctx_mark
+
     config["cmd"] = server_cmd
 
     print("=" * 60)
@@ -1241,6 +1267,10 @@ def run_serving_profile(model, config):
             print("Server failed to start for profiling run")
             return [config]
         print(f"Server at {server.pid} ready for profiling", flush=True)
+
+        _warmup(model, config)
+        if not roctx_mark("WARMUP_END"):
+            raise RuntimeError("WARMUP_END marker not sent — aborting profile run")
 
         bench_cmd = (
             "python -m sglang.bench_serving "

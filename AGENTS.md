@@ -28,10 +28,24 @@ has a skill in `.claude/skills/`, linked into `.agents/skills/` for Codex
 | `mad-generate-dockerfile` | explicit only | Render a Dockerfile from a framework template |
 | `mad-report` | automatic | Summarize or compare benchmark results (read-only) |
 | `mad-validate-model` | automatic | GPU-free lint of every registry, its files, and the output contract |
+| `mad-debug-numeric` | automatic | Numeric Doctor: capture the op behind a NaN, Inf or wrong value, package a reproducer, root-cause and fix it |
+| `mad-validate-examples` | automatic | Numeric Doctor: run its examples and compare each result with the expected card |
 
 Explicit-only skills build, run, or write files, so agents never pick them on
 their own: invoke them as `/<name>` (Claude Code, Cursor) or `$<name>` (Codex).
 `.claude/README.md` describes how the skills are shared across the three tools.
+
+The two Numeric Doctor skills are the exception: they run GPU jobs but stay
+automatic, so a plain request such as `debug <script> with numeric doctor` or
+`validate numeric doctor` reaches them; by name they are `/mad-debug-numeric <script>` and
+`/mad-validate-examples` (Codex: `$mad-debug-numeric`, `$mad-validate-examples`). They ask one question before the first
+job (how to run the model) and take a default for every other setting; they
+stop to confirm only when the planned work exceeds 8 node-hours or spans
+several nodes. They live in
+`tools/numeric-doctor/` (linked into `.claude/skills/` and `.agents/skills/` under the `mad-` names; the
+folders `skills/debug-numeric` and `skills/validate-examples` keep the names upstream uses),
+use neither madengine nor a `models.json` entry, and keep their output under
+`tools/numeric-doctor/artifacts/`. See `tools/numeric-doctor/README.md`.
 
 ### Running madengine from an agent
 
