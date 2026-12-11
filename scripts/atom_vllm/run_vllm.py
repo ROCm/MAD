@@ -270,9 +270,15 @@ def parse_args():
                         )
     parser.add_argument('--profile',
                             action='store_true',
-                            help='Profile workload',
+                            help='Profile workload using RTL (rocm-trace-lite)',
+                        )
+    parser.add_argument('--torch-profiler',
+                            action='store_true',
+                            help='Profile workload using torch profiler',
                         )
     args = parser.parse_args()
+    if args.profile and args.torch_profiler:
+        parser.error("--profile and --torch-profiler are mutually exclusive. Choose one profiling method.")
     return args
 
 def expand_configs(args, configs: List[Dict]):
@@ -402,7 +408,7 @@ def run_throughput(model, config):
 
 
 # ---------------------------------------------------------------------------
-# Serving helpers (shared by run_serving and run_serving_profile)
+# Serving helpers (shared by run_serving, run_serving_torch_profile, and run_serving_rtl_profile)
 # ---------------------------------------------------------------------------
 
 def _kill_server(server):
@@ -618,14 +624,79 @@ def run_serving(model, config):
         _kill_server(server)
 
 
-def run_serving_profile(model, config):
-    """Single-pass profiling for the serving benchmark.
+def run_serving_torch_profile(model, config):
+    """Single-pass profiling for the serving benchmark using torch profiler.
+
+    Runs `vllm serve` with torch.profiler enabled, producing JSON trace files.
+    Traces go to traces/ so run.sh can move them to MAD_OUTPUT_TRACE_DIR.
+    """
+    if not config.get("num_prompts"):
+        config["num_prompts"] = str(min(5, 10 * int(config["max_concurrency"])))
+
+    trace_dir = os.path.abspath("traces")
+    os.makedirs(trace_dir, exist_ok=True)
+
+    env = config.pop('env', "")
+    extra_args = config.pop('extra_args', "")
+    bench_args = config.pop('bench_args', {})
+
+    print("=" * 60)
+    print(f"  TORCH PROFILE (atom_vllm): traces -> {trace_dir}")
+    print("=" * 60)
+
+    watchdog_env = "TORCH_NCCL_HEARTBEAT_TIMEOUT_SEC=1800 TORCH_NCCL_ENABLE_MONITORING=1"
+    combined_env = f"{watchdog_env} {env}"
+
+    profiler_config = f'{{"profiler": "torch", "torch_profiler_dir": "{trace_dir}"}}'
+    profiler_flags = f"--profiler-config '{profiler_config}'"
+
+    warmup_flags = (
+        "" if "--compilation-config" in (extra_args or "")
+        else "--compilation-config '{\"cudagraph_num_of_warmups\": 3}'"
+    )
+
+    combined_flags = f"{profiler_flags} {warmup_flags}".strip()
+    server_cmd = _build_server_cmd(model, config, combined_env, extra_args, extra_flags=combined_flags)
+
+    print(server_cmd)
+    server = subprocess.Popen(server_cmd, shell=True)
+
+    try:
+        if not _wait_for_server(server, timeout=5400):
+            print("Server failed to start for torch profiling run")
+            return [config]
+        print(f"Server at {server.pid} ready for torch profiling", flush=True)
+
+        bench_cmd = _build_bench_serve_cmd(
+            model, config, bench_args,
+            extra_flags="--profile",
+        )
+        print(bench_cmd)
+        subprocess.run(bench_cmd, shell=True, check=True)
+
+        # Allow the server to flush trace buffers to disk before teardown
+        time.sleep(3)
+    finally:
+        _kill_server(server)
+
+    traces = []
+    for root, _, files in os.walk(trace_dir):
+        traces.extend(files)
+    print(f"Traces captured ({len(traces)} files): {traces[:5]}", flush=True)
+
+    result = {"performance": "N/A", "metric": "torch_profile", "unit": "trace", **config}
+    result["cmd"] = server_cmd
+    result["trace_dir"] = trace_dir
+    return [result]
+
+
+def run_serving_rtl_profile(model, config):
+    """Single-pass profiling for the serving benchmark using RTL.
 
     Runs `vllm serve` under rocm-trace-lite (`rtl trace --mode full`) with roctx prefill/decode/mixed
     phase markers (scripts/vllm/profiling/), producing rtl_trace.db (GPU kernels + per-pass markers),
     then aggregates it into ./profile/kernel_summary_payload.json for the client-perf-hub
-    uploader. The earlier torch.compile / PyTorch-profiler pass is gone: the per-pass
-    prefill/decode/mixed annotations now live directly in the rtl trace as roctx markers.
+    uploader.
     """
     if not config.get("num_prompts"):
         config["num_prompts"] = str(min(5, 10 * int(config["max_concurrency"])))
@@ -1012,10 +1083,16 @@ def main():
             elif benchmark == "throughput":
                 results = run_throughput(model, config)
             elif benchmark == "serving":
-                if not args.profile:
-                    results = run_serving(model, config)
+                profile_type = config.pop("profile_type", "rtl")
+                if args.torch_profiler:
+                    profile_type = "torch_trace"
+                is_profile = args.profile or args.torch_profiler
+                if is_profile and profile_type == "torch_trace":
+                    results = run_serving_torch_profile(model, config)
+                elif is_profile:
+                    results = run_serving_rtl_profile(model, config)
                 else:
-                    results = run_serving_profile(model, config)
+                    results = run_serving(model, config)
             elif benchmark == "accuracy":
                 results = run_accuracy(model, config)
             else:
