@@ -568,15 +568,25 @@ def oob_steps(row, sku, ref=None, repo=DEFAULT_REPO):
     if data["omitted"]:
         server_note += (f" The card's config has {data['omitted']} more server "
                         f"setup{'s' if data['omitted'] > 1 else ''}, not shown here.")
-    benchmark = "\n\n".join(oob.format_command(c) for c in data["bench_cmds"])
+    warmups = data.get("warmup_cmds") or []
+    commands = []
+    for index, cmd in enumerate(data["bench_cmds"]):
+        if index < len(warmups) and warmups[index]:
+            commands.append(oob.format_command(warmups[index]))
+        commands.append(oob.format_command(cmd))
+    benchmark = "\n\n".join(commands)
+    bench_note = (f"Results are saved as {', '.join(data['result_filenames'])} in /myworkspace, which is the "
+                  "directory you started the container from.")
+    if any(warmups):
+        bench_note += (" The command before each benchmark is the warmup MAD runs first, so compilation "
+                       "is not part of the measured time.")
     steps += [
         {"title": "Start the model server", "code": oob.format_command(data["server_cmd"]), "note": server_note},
         {"title": "Run the benchmark",
          "code": ("# In a second terminal, open a shell in the running container:\n"
                   f"docker exec -it {OOB_CONTAINER} bash\n\n"
                   "# Then, in that shell:\n" + benchmark),
-         "note": f"Results are saved as {', '.join(data['result_filenames'])} in /myworkspace, which is the "
-                 "directory you started the container from."},
+         "note": bench_note},
     ]
     return steps
 

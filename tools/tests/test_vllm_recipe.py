@@ -8,6 +8,7 @@
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -135,6 +136,27 @@ class TestPlanServing(unittest.TestCase):
 
         self.assertEqual(config, SERVING_CONFIG)
 
+    def test_warmup_command_is_what_a_real_run_executes(self):
+        config = dict(SERVING_CONFIG, warmup=True)
+
+        plan = run_vllm.plan_serving(REPO, config)
+
+        self.assertEqual(config, dict(SERVING_CONFIG, warmup=True))
+        argv = shlex.split(plan["warmup_cmd"])
+        self.assertEqual(argv[:2], ["python3", "-c"])
+        self.assertIn("range(4)", argv[2])
+        seen = []
+
+        def fake_run(cmd, *args, **kwargs):
+            seen.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0)
+
+        with patch.object(subprocess, "run", fake_run):
+            run_vllm._warmup(REPO, config)
+
+        self.assertEqual(seen[0][0], sys.executable)
+        self.assertEqual(seen[0][1:], argv[1:])
+
 
 CONFIG_YAML = """\
 - benchmark: serving
@@ -240,6 +262,14 @@ class RecipeMode(InTempDir):
         self.assertEqual(entry["benchmark"], "accuracy")
         self.assertIn("serving", entry["reason"])
         self.assertNotIn("server_cmd", entry)
+
+    def test_warmup_is_in_the_recipe_only_when_the_run_warms_up(self):
+        self.assertNotIn("warmup_cmd", self._recipe()[0])
+
+        argv = shlex.split(self._recipe("--warmup")[0]["warmup_cmd"])
+
+        self.assertEqual(argv[:2], ["python3", "-c"])
+        self.assertIn("range(1)", argv[2])  # the first expanded config's concurrency
 
     def test_profile_cannot_be_combined_with_recipe(self):
         with self.assertRaises(SystemExit) as raised:

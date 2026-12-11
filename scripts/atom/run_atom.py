@@ -34,6 +34,7 @@ import shutil
 import signal
 import argparse
 import itertools
+import shlex
 import subprocess
 import time
 from typing import List, Dict
@@ -487,13 +488,15 @@ def _wait_for_server(server, port=8000, timeout=5400, poll_interval=30):
     print("Timed out waiting for server to start", flush=True)
     return False
 
-def _warmup(model, config):
-    """Send 1×concurrency prefill-only requests (OSL=1) to trigger Triton JIT compilation."""
+def _warmup_command(model, config):
+    """The ``python3 -c`` command a warmup run executes.
+
+    ``python3`` is what a person runs inside the container. ``_warmup`` runs the
+    same script with this process's interpreter.
+    """
     concurrency = int(config['max_concurrency'])
     inp = int(config['inp'])
     num_warmups = concurrency
-    print(f"Warmup: sending {num_warmups} prefill-only requests "
-          f"(ISL={inp}, OSL=1, concurrency={concurrency})...")
     warmup_script = (
         "import asyncio, aiohttp, random, string, sys, time\n"
         "VOCAB = [c + d for c in string.ascii_lowercase for d in string.ascii_lowercase]\n"
@@ -530,7 +533,19 @@ def _warmup(model, config):
         f"            print(f'Warmup complete: {num_warmups} requests in {{elapsed:.1f}}s', flush=True)\n"
         "asyncio.run(main())\n"
     )
-    result = subprocess.run([sys.executable, "-c", warmup_script], check=False)
+    return shlex.join(["python3", "-c", warmup_script])
+
+
+def _warmup(model, config):
+    """Send 1×concurrency prefill-only requests (OSL=1) to trigger Triton JIT compilation."""
+    concurrency = int(config['max_concurrency'])
+    inp = int(config['inp'])
+    num_warmups = concurrency
+    print(f"Warmup: sending {num_warmups} prefill-only requests "
+          f"(ISL={inp}, OSL=1, concurrency={concurrency})...")
+    argv = shlex.split(_warmup_command(model, config))
+    argv[0] = sys.executable
+    result = subprocess.run(argv, check=False)
     if result.returncode != 0:
         print("WARNING: Warmup subprocess failed — proceeding with benchmark anyway")
 
@@ -541,7 +556,8 @@ def plan_serving(model, config):
     Shared by `run_serving` and `--recipe`, so a recipe cannot drift from a real
     run. `config` is not modified; its `env` and `extra_args` are dicts.
 
-    Returns a dict with `num_prompts`, `output_json`, `server_cmd` and `bench_cmd`.
+    Returns a dict with `num_prompts`, `output_json`, `server_cmd` and `bench_cmd`,
+    and `warmup_cmd` when the config asks for a warmup.
     """
     # num_prompts = multiplier * max_concurrency; multiplier from perf.yaml bench_serving (default 10)
     multiplier = int((config.get("bench_serving", {}) or {}).get("num_prompts_multiplier") or 10)
@@ -596,12 +612,15 @@ def plan_serving(model, config):
         else:
             bench_args_str += f"{k} {v} "
     bench_cmd = f"{bench_cmd} {bench_args_str}".strip()
-    return {
+    plan = {
         "num_prompts": num_prompts,
         "output_json": output_json,
         "server_cmd": server_cmd,
         "bench_cmd": bench_cmd,
     }
+    if config.get("warmup"):
+        plan["warmup_cmd"] = _warmup_command(model, config)
+    return plan
 
 
 def run_serving(model, config):
@@ -866,6 +885,8 @@ def build_recipe(args, configs):
         }
         adjust_glm_batched_tokens(planned)
         apply_optional_dcp(planned, args.dcp)
+        if getattr(args, "warmup", False):
+            planned["warmup"] = True
         plan = plan_serving(repo, planned)
         recipes.append({
             **entry,
@@ -876,6 +897,7 @@ def build_recipe(args, configs):
             "env": planned["env"],
             "server_cmd": plan["server_cmd"],
             "bench_cmd": plan["bench_cmd"],
+            **({"warmup_cmd": plan["warmup_cmd"]} if "warmup_cmd" in plan else {}),
             "result_filename": plan["output_json"],
         })
     return recipes

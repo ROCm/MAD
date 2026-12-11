@@ -649,19 +649,15 @@ def _build_server_cmd(model, config, env="", extra_args="", extra_flags=""):
     return f"{env} {cmd} {extra_args}".strip()
 
 
-def _warmup(model, config):
-    """Send 1×concurrency prefill-only requests (OSL=1) to trigger Triton JIT compilation.
+def _warmup_command(model, config):
+    """The ``python3 -c`` command a warmup run executes.
 
-    Modeled after InferenceX's warmup phase: exercise the full prefill path at
-    the benchmark's ISL and concurrency so that all Triton kernels are compiled
-    before measurement begins. OSL=1 keeps each request fast (prefill-dominated)
-    while naturally scaling warmup time with workload complexity.
+    ``python3`` is what a person runs inside the container. ``_warmup`` runs the
+    same script with this process's interpreter.
     """
     concurrency = int(config['max_concurrency'])
     inp = int(config['inp'])
     num_warmups = concurrency
-    print(f"Warmup: sending {num_warmups} prefill-only requests "
-          f"(ISL={inp}, OSL=1, concurrency={concurrency})...")
     warmup_script = (
         "import asyncio, aiohttp, random, string, sys, time\n"
         "VOCAB = [c + d for c in string.ascii_lowercase for d in string.ascii_lowercase]\n"
@@ -698,7 +694,25 @@ def _warmup(model, config):
         f"            print(f'Warmup complete: {num_warmups} requests in {{elapsed:.1f}}s', flush=True)\n"
         "asyncio.run(main())\n"
     )
-    result = subprocess.run([sys.executable, "-c", warmup_script], check=False)
+    return shlex.join(["python3", "-c", warmup_script])
+
+
+def _warmup(model, config):
+    """Send 1×concurrency prefill-only requests (OSL=1) to trigger Triton JIT compilation.
+
+    Modeled after InferenceX's warmup phase: exercise the full prefill path at
+    the benchmark's ISL and concurrency so that all Triton kernels are compiled
+    before measurement begins. OSL=1 keeps each request fast (prefill-dominated)
+    while naturally scaling warmup time with workload complexity.
+    """
+    concurrency = int(config['max_concurrency'])
+    inp = int(config['inp'])
+    num_warmups = concurrency
+    print(f"Warmup: sending {num_warmups} prefill-only requests "
+          f"(ISL={inp}, OSL=1, concurrency={concurrency})...")
+    argv = shlex.split(_warmup_command(model, config))
+    argv[0] = sys.executable
+    result = subprocess.run(argv, check=False)
     if result.returncode != 0:
         print("WARNING: Warmup subprocess failed — proceeding with benchmark anyway")
 
@@ -736,7 +750,8 @@ def plan_serving(model, config):
     Shared by `run_serving` and `--recipe`, so a recipe cannot drift from a real
     run. `config` is not modified.
 
-    Returns a dict with `num_prompts`, `output_json`, `server_cmd` and `bench_cmd`.
+    Returns a dict with `num_prompts`, `output_json`, `server_cmd` and `bench_cmd`,
+    and `warmup_cmd` when the config asks for a warmup.
     """
     # by default use num_prompts = 10 * max_concurrency if not specified
     num_prompts = config.get("num_prompts") or str(10 * int(config["max_concurrency"]))
@@ -751,12 +766,15 @@ def plan_serving(model, config):
         model, planned, config.get('bench_args', {}),
         extra_flags=f"--save-result --result-filename {output_json}",
     )
-    return {
+    plan = {
         "num_prompts": num_prompts,
         "output_json": output_json,
         "server_cmd": server_cmd,
         "bench_cmd": bench_cmd,
     }
+    if config.get("warmup"):
+        plan["warmup_cmd"] = _warmup_command(model, config)
+    return plan
 
 
 def run_serving(model, config):
@@ -1175,6 +1193,8 @@ def build_recipe(args, configs):
             "env": " ".join(f"{k}={v}" for k, v in env_vars.items()),
             "extra_args": _extra_args_to_str(extra_args),
         }
+        if getattr(args, "warmup", False):
+            planned["warmup"] = True
         plan = plan_serving(repo, planned)
         recipes.append({
             **entry,
@@ -1185,6 +1205,7 @@ def build_recipe(args, configs):
             "env": env_vars,
             "server_cmd": plan["server_cmd"],
             "bench_cmd": plan["bench_cmd"],
+            **({"warmup_cmd": plan["warmup_cmd"]} if "warmup_cmd" in plan else {}),
             "result_filename": plan["output_json"],
         })
     return recipes

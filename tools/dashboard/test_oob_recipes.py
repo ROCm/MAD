@@ -185,6 +185,21 @@ class TestOobSteps:
         )
         assert "Qwen3-Next_serving_1_1024_1024_10_1.json" in step["note"]
 
+    def test_the_warmup_is_shown_before_each_benchmark(self):
+        step = self.by_title(
+            self.steps(
+                bench_cmds=["vllm bench serve --max-concurrency 1", "vllm bench serve --max-concurrency 8"],
+                warmup_cmds=["python3 -c 'print(1)'", "python3 -c 'print(8)'"],
+                result_filenames=["a.json", "b.json"],
+            )
+        )["Run the benchmark"]
+
+        code = step["code"]
+        assert code.index("print(1)") < code.index("--max-concurrency 1")
+        assert code.index("--max-concurrency 1") < code.index("print(8)")
+        assert code.index("print(8)") < code.index("--max-concurrency 8")
+        assert "warmup MAD runs first" in step["note"]
+
     def test_several_benchmarks_on_one_server_run_one_after_another(self):
         step = self.by_title(
             self.steps(

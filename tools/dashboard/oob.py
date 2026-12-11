@@ -250,6 +250,21 @@ def _failure(result):
     return (result.stderr or result.stdout or "").strip()[-300:]
 
 
+def _recipe_warms_up(args):
+    """Whether the card's run warms up before measuring.
+
+    ``scripts/*/run.sh`` warms up unless the card passes ``--no-warmup``. The last
+    of ``--warmup`` and ``--no-warmup`` wins, as it does in the shell.
+    """
+    warmup = True
+    for token in shlex.split(args or ""):
+        if token == "--warmup":
+            warmup = True
+        elif token == "--no-warmup":
+            warmup = False
+    return warmup
+
+
 def _serving_commands(row, isa, repo_root, warnings, run):
     """The server command and the benchmark commands that run against that one server."""
     card = parse_card_args(row["run"]["args"])
@@ -259,6 +274,8 @@ def _serving_commands(row, isa, repo_root, warnings, run):
         "--config", card["config"], "--model", card["model_repo"],
         "--benchmark", infer_benchmark(row["name"]),
     ]
+    if _recipe_warms_up(row["run"]["args"]):
+        argv.append("--warmup")
     env = {**os.environ, "MAD_SYSTEM_GPU_ARCHITECTURE": isa}
     with tempfile.TemporaryDirectory() as tmp:
         out = os.path.join(tmp, "recipe.json")
@@ -271,12 +288,16 @@ def _serving_commands(row, isa, repo_root, warnings, run):
     if not entries:
         return None
     same_server = [e for e in entries if e["server_cmd"] == entries[0]["server_cmd"]]
-    return {
+    recorded = {
         "server_cmd": entries[0]["server_cmd"],
         "bench_cmds": [e["bench_cmd"] for e in same_server],
         "result_filenames": [e["result_filename"] for e in same_server],
         "omitted": len({e["server_cmd"] for e in entries}) - 1,
     }
+    warmups = [e.get("warmup_cmd") for e in same_server]
+    if any(warmups):
+        recorded["warmup_cmds"] = warmups
+    return recorded
 
 
 def _docker_commands(names, isa, product, repo_root, warnings, run):

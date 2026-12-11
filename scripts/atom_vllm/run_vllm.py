@@ -261,6 +261,11 @@ def parse_args():
                             action='store_true',
                             help='Disable auto-merge of sibling perf.yaml into --config',
                         )
+    parser.add_argument('--warmup',
+                            action='store_true',
+                            help='Enable pre-benchmark warmup: sends 1×concurrency requests with '
+                                 'OSL=1 to trigger Triton JIT compilation before measurement',
+                        )
     parser.add_argument('--profile',
                             action='store_true',
                             help='Profile workload',
@@ -499,7 +504,8 @@ def plan_serving(model, config):
     Shared by `run_serving` and `--recipe`, so a recipe cannot drift from a real
     run. `config` is not modified.
 
-    Returns a dict with `num_prompts`, `output_json`, `server_cmd` and `bench_cmd`.
+    Returns a dict with `num_prompts`, `output_json`, `server_cmd` and `bench_cmd`,
+    and `warmup_cmd` when the config asks for a warmup.
     """
     # by default use num_prompts = 10 * max_concurrency if not specified
     num_prompts = config.get("num_prompts") or str(10 * int(config["max_concurrency"]))
@@ -514,12 +520,83 @@ def plan_serving(model, config):
         model, planned, config.get('bench_args', {}),
         extra_flags=f"--save-result --result-filename {output_json}",
     )
-    return {
+    plan = {
         "num_prompts": num_prompts,
         "output_json": output_json,
         "server_cmd": server_cmd,
         "bench_cmd": bench_cmd,
     }
+    if config.get("warmup"):
+        plan["warmup_cmd"] = _warmup_command(model, config)
+    return plan
+
+
+def _warmup_command(model, config):
+    """The ``python3 -c`` command a warmup run executes.
+
+    ``python3`` is what a person runs inside the container. ``_warmup`` runs the
+    same script with this process's interpreter.
+    """
+    concurrency = int(config['max_concurrency'])
+    inp = int(config['inp'])
+    num_warmups = concurrency
+    warmup_script = (
+        "import asyncio, aiohttp, random, string, sys, time\n"
+        "VOCAB = [c + d for c in string.ascii_lowercase for d in string.ascii_lowercase]\n"
+        "failed = 0\n"
+        "async def send_one(session, model, inp):\n"
+        "    global failed\n"
+        "    words = ' '.join(random.choices(VOCAB, k=max(1, inp // 4)))\n"
+        "    payload = {'model': model, 'prompt': words, 'max_tokens': 2, 'temperature': 0, 'stream': False}\n"
+        "    try:\n"
+        "        async with session.post('http://localhost:8000/v1/completions', json=payload,\n"
+        "                                timeout=aiohttp.ClientTimeout(total=600)) as r:\n"
+        "            if r.status != 200:\n"
+        "                failed += 1\n"
+        "                body = await r.text()\n"
+        "                print(f'Warmup request failed (HTTP {r.status}): {body[:200]}', flush=True)\n"
+        "            else:\n"
+        "                await r.read()\n"
+        "    except Exception as e:\n"
+        "        failed += 1\n"
+        "        print(f'Warmup request exception: {e}', flush=True)\n"
+        "async def main():\n"
+        f"    conn = aiohttp.TCPConnector(limit={concurrency})\n"
+        "    async with aiohttp.ClientSession(connector=conn) as session:\n"
+        "        start = time.time()\n"
+        f"        tasks = [asyncio.create_task(send_one(session, '{model}', {inp})) for _ in range({num_warmups})]\n"
+        "        await asyncio.gather(*tasks, return_exceptions=True)\n"
+        f"        elapsed = time.time()-start\n"
+        f"        if failed == {num_warmups}:\n"
+        f"            print(f'WARNING: All {num_warmups} warmup requests failed — benchmark may measure cold performance', flush=True)\n"
+        f"            sys.exit(1)\n"
+        f"        elif failed > 0:\n"
+        f"            print(f'Warmup done with {{failed}}/{num_warmups} failures in {{elapsed:.1f}}s', flush=True)\n"
+        f"        else:\n"
+        f"            print(f'Warmup complete: {num_warmups} requests in {{elapsed:.1f}}s', flush=True)\n"
+        "asyncio.run(main())\n"
+    )
+    return shlex.join(["python3", "-c", warmup_script])
+
+
+def _warmup(model, config):
+    """Send 1×concurrency warmup requests (OSL=2) to trigger Triton JIT compilation.
+
+    Exercise both prefill and decode paths at the benchmark's ISL and concurrency
+    so that all Triton kernels and graph captures are compiled before measurement
+    begins. OSL=2 triggers one decode step in addition to prefill, keeping each
+    request fast while naturally scaling warmup time with workload complexity.
+    """
+    concurrency = int(config['max_concurrency'])
+    inp = int(config['inp'])
+    num_warmups = concurrency
+    print(f"Warmup: sending {num_warmups} requests "
+          f"(ISL={inp}, OSL=2, concurrency={concurrency})...")
+    argv = shlex.split(_warmup_command(model, config))
+    argv[0] = sys.executable
+    result = subprocess.run(argv, check=False)
+    if result.returncode != 0:
+        print("WARNING: Warmup subprocess failed — proceeding with benchmark anyway")
 
 
 def run_serving(model, config):
@@ -547,6 +624,10 @@ def run_serving(model, config):
             return [config]
         else:
             print(f"Server at {server.pid} contacted successfully", flush=True)
+
+        # warmup
+        if config.pop('warmup', False):
+            _warmup(model, config)
 
         # run benchmark
         config.pop('bench_args', None)  # bench-only; keep it out of the CSV row
@@ -727,6 +808,8 @@ def build_recipe(args, configs):
             "env": " ".join(f"{k}={v}" for k, v in env_vars.items()),
             "extra_args": "".join(_format_cli_arg(k, v) for k, v in extra_args.items()),
         }
+        if getattr(args, "warmup", False):
+            planned["warmup"] = True
         plan = plan_serving(repo, planned)
         recipes.append({
             **entry,
@@ -736,6 +819,7 @@ def build_recipe(args, configs):
             "env": env_vars,
             "server_cmd": plan["server_cmd"],
             "bench_cmd": plan["bench_cmd"],
+            **({"warmup_cmd": plan["warmup_cmd"]} if "warmup_cmd" in plan else {}),
             "result_filename": plan["output_json"],
         })
     return recipes
@@ -996,6 +1080,9 @@ def main():
             config["env"] = env_vars_str
             config["extra_args"] = extra_args_str
             
+            if getattr(args, 'warmup', False):
+                config["warmup"] = True
+
             # run benchmark
             results = []
             benchmark = config["benchmark"]

@@ -382,6 +382,7 @@ class TestExtract:
         assert argv[argv.index("--config") + 1] == "configs/extended.yaml"
         assert argv[argv.index("--model") + 1] == "Qwen/Qwen3-Next"
         assert argv[argv.index("--benchmark") + 1] == "all"
+        assert "--warmup" in argv  # run.sh warms up unless the card says --no-warmup
 
     def test_madengine_is_asked_once_per_isa_for_all_cards(self, mad_tree):
         tools = FakeTools()
@@ -405,6 +406,30 @@ class TestExtract:
             contexts.append(ctx["docker_env_vars"]["MAD_SYSTEM_GPU_ARCHITECTURE"])
             assert "--dry-run" in argv
         assert sorted(contexts) == ["gfx942", "gfx950"]
+
+    def test_a_card_that_opts_out_does_not_warm_up(self, mad_tree):
+        row = make_row()
+        row["run"]["args"] += " --no-warmup"
+        tools = FakeTools()
+
+        oob.extract([row], str(mad_tree), [], run=tools)
+
+        assert "--warmup" not in tools.vllm_calls()[0]["argv"]
+
+    def test_warmup_commands_stay_with_their_benchmarks(self, mad_tree):
+        first = {**SERVE_ENTRY, "warmup_cmd": "python3 -c 'print(1)'"}
+        second = {
+            **first,
+            "bench_cmd": "vllm bench serve --max-concurrency 8",
+            "warmup_cmd": "python3 -c 'print(8)'",
+            "result_filename": "b.json",
+        }
+
+        got = oob.extract([make_row()], str(mad_tree), [], run=FakeTools(recipe=[first, second]))
+
+        recorded = got["vllm/pyt_vllm_qwen3-next"]["gfx942"]
+        assert recorded["warmup_cmds"] == [first["warmup_cmd"], second["warmup_cmd"]]
+        assert recorded["bench_cmds"] == [first["bench_cmd"], second["bench_cmd"]]
 
     def test_the_mad_tree_stays_clean(self, mad_tree):
         before = sorted(p.relative_to(mad_tree).as_posix() for p in mad_tree.rglob("*"))

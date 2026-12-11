@@ -785,13 +785,15 @@ def read_last_json_line(path: str):
     return json.loads(lines[-1])
 
 
-def _warmup(model, config):
-    """Send 1×concurrency prefill-only requests (OSL=1) to trigger Triton JIT compilation."""
+def _warmup_command(model, config):
+    """The ``python3 -c`` command a warmup run executes.
+
+    ``python3`` is what a person runs inside the container. ``_warmup`` runs the
+    same script with this process's interpreter.
+    """
     concurrency = int(config['max_concurrency'])
     inp = int(config['inp'])
     num_warmups = concurrency
-    print(f"Warmup: sending {num_warmups} prefill-only requests "
-          f"(ISL={inp}, OSL=1, concurrency={concurrency})...")
     warmup_script = (
         "import asyncio, aiohttp, random, string, sys, time\n"
         "VOCAB = [c + d for c in string.ascii_lowercase for d in string.ascii_lowercase]\n"
@@ -828,7 +830,19 @@ def _warmup(model, config):
         f"            print(f'Warmup complete: {num_warmups} requests in {{elapsed:.1f}}s', flush=True)\n"
         "asyncio.run(main())\n"
     )
-    result = subprocess.run([sys.executable, "-c", warmup_script], check=False)
+    return shlex.join(["python3", "-c", warmup_script])
+
+
+def _warmup(model, config):
+    """Send 1×concurrency prefill-only requests (OSL=1) to trigger Triton JIT compilation."""
+    concurrency = int(config['max_concurrency'])
+    inp = int(config['inp'])
+    num_warmups = concurrency
+    print(f"Warmup: sending {num_warmups} prefill-only requests "
+          f"(ISL={inp}, OSL=1, concurrency={concurrency})...")
+    argv = shlex.split(_warmup_command(model, config))
+    argv[0] = sys.executable
+    result = subprocess.run(argv, check=False)
     if result.returncode != 0:
         print("WARNING: Warmup subprocess failed — proceeding with benchmark anyway")
 
@@ -841,7 +855,8 @@ def plan_serving(model, config, tokenizer_arg=None):
     `tokenizer_arg` is the `--tokenizer-path` fragment; None looks it up from the
     model's files (which may reach the Hub), '' leaves it out.
 
-    Returns a dict with `num_prompts`, `output_json`, `server_cmd` and `bench_cmd`.
+    Returns a dict with `num_prompts`, `output_json`, `server_cmd` and `bench_cmd`,
+    and `warmup_cmd` when the config asks for a warmup.
     """
     # by default use num_prompts = 10 * max_concurrency if not specified
     num_prompts = config.get("num_prompts") or str(10 * int(config["max_concurrency"]))
@@ -886,12 +901,15 @@ def plan_serving(model, config, tokenizer_arg=None):
         else:
             bench_args_str += f"{k} {v} "
     bench_cmd = f"{bench_cmd} {bench_args_str}".strip()
-    return {
+    plan = {
         "num_prompts": num_prompts,
         "output_json": output_json,
         "server_cmd": server_cmd,
         "bench_cmd": bench_cmd,
     }
+    if config.get("warmup"):
+        plan["warmup_cmd"] = _warmup_command(model, config)
+    return plan
 
 
 def run_serving(model, config):
@@ -2032,6 +2050,8 @@ def build_recipe(args, configs):
             "env": " ".join(FIXED_ENV_VARS + [f"{k}={v}" for k, v in env_vars.items()]),
             "extra_args": extra_args_str,
         }
+        if getattr(args, "warmup", False):
+            planned["warmup"] = True
         plan = plan_serving(repo, planned, tokenizer_arg="")
         recipes.append({
             **entry,
@@ -2042,6 +2062,7 @@ def build_recipe(args, configs):
             "env": {k.split("=", 1)[0]: k.split("=", 1)[1] for k in FIXED_ENV_VARS} | env_vars,
             "server_cmd": plan["server_cmd"],
             "bench_cmd": plan["bench_cmd"],
+            **({"warmup_cmd": plan["warmup_cmd"]} if "warmup_cmd" in plan else {}),
             "result_filename": plan["output_json"],
         })
     return recipes
