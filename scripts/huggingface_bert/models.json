@@ -1,7 +1,7 @@
 [
     {
         "name": "pyt_huggingface_bert",
-        "dockerfile": "../../docker/pyt_huggingface",
+        "dockerfile": "../../docker/global_univ2",
         "scripts": "run.sh",
         "url": "https://github.com/huggingface/transformers",
         "n_gpus": "-1",

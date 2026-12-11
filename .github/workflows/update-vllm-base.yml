@@ -18,7 +18,7 @@ jobs:
   check-and-update:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: develop
 
@@ -72,11 +72,11 @@ jobs:
           echo "tag=$LATEST" >> "$GITHUB_OUTPUT"
           echo "Latest stable tag: $LATEST"
 
-      - name: Get current pinned tag from Dockerfile
+      - name: Get current pinned tag (the vLLM Dockerfile's default base, release 10.0's in compat/rocm.yaml)
         id: current
         run: |
-          CURRENT=$(grep -oP 'vllm/vllm-openai-rocm:\Kv[0-9]+\.[0-9]+\.[0-9]+' \
-            docker/pyt_vllm.ubuntu.amd.Dockerfile | head -1)
+          CURRENT=$(grep -oP '^ARG BASE_DOCKER=vllm/vllm-openai-rocm:\Kv[0-9]+\.[0-9]+\.[0-9]+' \
+            docker/vllm.ubuntu.amd.Dockerfile | head -1)
           if [[ -z "$CURRENT" ]]; then
             echo "::error::Could not parse current vLLM tag from Dockerfile"
             exit 1
@@ -126,10 +126,40 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git checkout -b "$BRANCH"
 
+          # The new tag's digest: bases are pinned by digest.
+          DIGEST=$(curl -sf "https://hub.docker.com/v2/repositories/vllm/vllm-openai-rocm/tags/${NEW_TAG}" | jq -r '.digest // empty')
+          if [[ "$DIGEST" != sha256:* ]]; then
+            echo "::error::Could not read the digest of vllm/vllm-openai-rocm:${NEW_TAG}"
+            exit 1
+          fi
+          NEW_BASE="vllm/vllm-openai-rocm:${NEW_TAG}@${DIGEST}"
+
+          # The default stack is the Dockerfile's default base: it moves to the new release image (whose
+          # entry is added below). The entries of the releases before it stay as they are.
+          sed -i -E "s|^ARG BASE_DOCKER=vllm/vllm-openai-rocm:${OLD_TAG}@sha256:[0-9a-f]+$|ARG BASE_DOCKER=${NEW_BASE}|" \
+            docker/vllm.ubuntu.amd.Dockerfile
+          # The template the skills render from.
           sed -i "s|vllm/vllm-openai-rocm:${OLD_TAG}|vllm/vllm-openai-rocm:${NEW_TAG}|" \
             docker/pyt_vllm.ubuntu.amd.Dockerfile
 
-          git add docker/pyt_vllm.ubuntu.amd.Dockerfile
+          # The new release as an entry of compat/rocm.yaml (vllm-X.Y): its image, its index, and the
+          # versions its vLLM wheel pins.
+          pip install -q pyyaml
+          VER="${NEW_TAG#v}"
+          NAME="vllm-${VER%.0}"
+          INDEX_URL="https://wheels.vllm.ai/rocm/${VER}/rocm100/"
+          WHEELS=$(mktemp -d)
+          # (the runner's Python 3.12 on x86_64 matches the wheel; only its METADATA is read)
+          pip download -q --no-deps --only-binary :all: --index-url "$INDEX_URL" -d "$WHEELS" "vllm==${VER}+rocm100"
+          python3 -c 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); sys.stdout.write(z.read(next(n for n in z.namelist() if n.endswith(".dist-info/METADATA"))).decode())' \
+            "$WHEELS"/vllm-*.whl > "$WHEELS/METADATA"
+          python3 scripts/common/rocm/rocm.py add-image --rocm 10.0 --name "$NAME" --base "$NEW_BASE" \
+            --index-name "vllm-${VER}-rocm100" --index-url "$INDEX_URL" --metadata "$WHEELS/METADATA"
+
+          # The Dockerfile, the release and the cards still agree.
+          python3 scripts/common/rocm/rocm.py check
+
+          git add compat/rocm.yaml docker/vllm.ubuntu.amd.Dockerfile docker/pyt_vllm.ubuntu.amd.Dockerfile
           git commit -m "chore: bump vLLM ROCm base image ${OLD_TAG} -> ${NEW_TAG}"
           git push origin "$BRANCH" --force
 
@@ -143,11 +173,18 @@ jobs:
           - **Image:** vllm/vllm-openai-rocm
           - **Previous:** ${OLD_TAG}
           - **New:** ${NEW_TAG}
-          - **Dockerfile:** docker/pyt_vllm.ubuntu.amd.Dockerfile
+          - **New base:** ${NEW_BASE}
 
           ### What this changes
 
-          Updates the default BASE_DOCKER ARG in docker/pyt_vllm.ubuntu.amd.Dockerfile.
+          Adds the new release to compat/rocm.yaml as \`${NAME}\`: its image, and the wheels it is
+          made of (the versions its vLLM wheel pins, from ${INDEX_URL}). The entries before it stay as
+          they are. It also moves the default BASE_DOCKER of docker/vllm.ubuntu.amd.Dockerfile (the
+          default stack, what the vLLM cards build) and the template docker/pyt_vllm.ubuntu.amd.Dockerfile
+          to the new image.
+
+          Until its contents are recorded in compat/rocm.yaml \`verified\`, the image builds NOT
+          VERIFIED. If the new image is on another ROCm release, move it to that release instead.
 
           ### What this does NOT change
 
@@ -160,6 +197,9 @@ jobs:
 
           - [ ] Run serving benchmarks against this image on key models
           - [ ] Verify no regressions in throughput or latency
+          - [ ] Build it (the default now) and add its verified entry: in the image,
+                \`python3 /opt/mad/rocm.py contents --rocm 10.0 --image ${NAME} --base ${NEW_BASE}\`
+                prints it
           - [ ] Update perf.yaml model-specific overrides if appropriate
           PREOF
 
