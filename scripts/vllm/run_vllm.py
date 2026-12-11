@@ -43,6 +43,12 @@ import shlex
 import tempfile
 from typing import List, Dict
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'common'))
+from arch_utils import (
+    current_arch, apply_arch_overrides, _overlay,
+    _ARCH_FAMILY, ARCH_OVERRIDES_KEY, resolve_perf_path,
+)
+
 # Import vllm-specific accuracy runner
 from accuracy_runner_vllm import run_accuracy_vllm
 
@@ -417,12 +423,13 @@ def parse_args():
 def expand_configs(args, configs: List[Dict]):
     # Apply architecture specific overrides to config
     cfgs = []
-    arch = os.environ.get('MAD_SYSTEM_GPU_ARCHITECTURE', 'unknown')
+    arch = current_arch()
     for config in configs:
         cfg = config.copy()
         # pop all architecture specific overrides from config
         arch_overrides = cfg.pop('arch_overrides', {})
-        if arch_override := arch_overrides.get(arch, {}):
+        arch_override = arch_overrides.get(arch) or arch_overrides.get(_ARCH_FAMILY.get(arch, '')) or {}
+        if arch_override:
             print(f"Detected {arch} architecture, applying override {arch_override} to config {cfg}")
             cfg.update(arch_override)
         cfgs.append(cfg)
@@ -855,21 +862,6 @@ def _cli_flag_value(extra_args, flag):
         if token.startswith(flag + "="):
             return token.split("=", 1)[1]
     return None
-
-
-@functools.lru_cache(maxsize=1)
-def _detect_arch():
-    try:
-        out = subprocess.run(['rocm_agent_enumerator'], capture_output=True,
-                             text=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        return ''
-    targets = [t for t in out.stdout.split() if t.startswith('gfx') and t != 'gfx000']
-    return targets[0] if targets else ''
-
-
-def current_arch():
-    return os.environ.get('MAD_SYSTEM_GPU_ARCHITECTURE') or _detect_arch() or 'unknown'
 
 
 def _agentic_precision(config, extra_args):

@@ -37,13 +37,18 @@ import psutil
 import shutil
 import signal
 import argparse
-import functools
 import itertools
 import sys
 import tempfile
 import subprocess
 import concurrent.futures
 from typing import List, Dict
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'common'))
+from arch_utils import (
+    current_arch, apply_arch_overrides, _overlay,
+    _ARCH_FAMILY, ARCH_OVERRIDES_KEY, resolve_perf_path,
+)
 
 # Import sglang-specific accuracy runner
 from accuracy_runner_sglang import run_accuracy_sglang
@@ -147,85 +152,9 @@ def _fill_missing(base, overrides):
     return out
 
 
-# ---------------------------------------------------------------------------
-# Architecture-specific overrides.
-#
-# A perf.yaml entry or a base config entry may carry an `arch_overrides` block
-# keyed by the GPU architecture madengine reports in
-# MAD_SYSTEM_GPU_ARCHITECTURE (`gfx950`, `gfx1250`, ...). The matching section
-# is overlaid onto the entry's common settings, so one entry can serve machines
-# whose tuned recipes genuinely conflict: DeepSeek-V4-Pro needs
-# SGLANG_HACK_FLASHMLA_BACKEND=unified_kv_triton on gfx950 and =triton on
-# gfx1250, which a single flat dict cannot express.
-# ---------------------------------------------------------------------------
-
-ARCH_OVERRIDES_KEY = 'arch_overrides'
 # Dict-valued sections are merged key-by-key; every other key is replaced whole
 # (`tp`, `inp`, ... are scalars, so replacing is what you want there).
 ARCH_MERGE_SECTIONS = ('env', 'extra_args', 'bench_args')
-
-
-@functools.lru_cache(maxsize=1)
-def _detect_arch():
-    """Ask ROCm for the local gfx target; '' when it cannot be determined."""
-    try:
-        out = subprocess.run(['rocm_agent_enumerator'], capture_output=True,
-                             text=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        return ''
-    # gfx000 is the CPU agent and is always listed; ignore it.
-    targets = [t for t in out.stdout.split() if t.startswith('gfx') and t != 'gfx000']
-    return targets[0] if targets else ''
-
-
-def current_arch():
-    """GPU architecture for this host, e.g. 'gfx950'; 'unknown' if undetermined.
-
-    madengine exports MAD_SYSTEM_GPU_ARCHITECTURE, but these scripts are also
-    run by hand, so fall back to probing ROCm directly rather than silently
-    matching no arch_overrides block and dropping the tuning.
-    """
-    return os.environ.get('MAD_SYSTEM_GPU_ARCHITECTURE') or _detect_arch() or 'unknown'
-
-
-def _overlay(common, override):
-    """Return `common` with `override` applied on top — override wins.
-
-    This is the inverse of `_fill_missing`: inside one entry the
-    architecture-specific block is the more specific statement, so it takes
-    precedence over the common block. A null (YAML `~`) value deletes the key,
-    which is the only way to say "do not pass this flag on this arch" — a
-    `false` value still renders as a bare flag downstream. Inputs are not
-    mutated.
-    """
-    out = dict(common or {})
-    for k, v in (override or {}).items():
-        if v is None:
-            out.pop(k, None)
-        else:
-            out[k] = v
-    return out
-
-
-def apply_arch_overrides(entry, arch):
-    """Resolve `entry`'s `arch_overrides` block against `arch`.
-
-    Returns `(resolved_entry, applied)` where `applied` maps each touched
-    section to the keys it contributed, for logging. `arch_overrides` is always
-    stripped, so nothing downstream has to know about it even when no section
-    matched. Inputs are not mutated.
-    """
-    resolved = dict(entry or {})
-    sections = resolved.pop(ARCH_OVERRIDES_KEY, None) or {}
-    applied = {}
-    for key, value in (sections.get(arch) or {}).items():
-        if key in ARCH_MERGE_SECTIONS:
-            resolved[key] = _overlay(resolved.get(key) or {}, value)
-            applied[key] = sorted(value or {})
-        else:
-            resolved[key] = value
-            applied[key] = value
-    return resolved, applied
 
 
 def deep_merge_evaluations(base_evals, model_evals):
@@ -2003,7 +1932,7 @@ def main():
     # is never modified; the in-memory merged configs are what actually run.
     if not args.no_perf_merge:
         config_dir = os.path.dirname(os.path.abspath(args.config))
-        perf_path = args.perf or os.path.join(config_dir, 'perf.yaml')
+        perf_path = resolve_perf_path(config_dir, args.perf)
         perf_output = args.perf_output or os.path.join(config_dir, 'perf_config.yaml')
 
         if os.path.abspath(perf_output) == os.path.abspath(args.config):
