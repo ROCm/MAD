@@ -100,6 +100,12 @@ BUILD_CONFIG_RENAMED_FIELDS = {"docker": "base"}
 
 BUILD_CONFIG_IGNORED_FIELDS = ("image", "contents")
 
+# Field that gather_build_configs adds after the fields of the compat/rocm.yaml `verified:` entries:
+# the first BUILD_CONFIG_COMMIT_LENGTH characters of the last commit of the MAD checkout.
+
+BUILD_CONFIG_COMMIT_FIELD = "commit6"
+BUILD_CONFIG_COMMIT_LENGTH = 6
+
 # docker_build_arg values the uni-docker command shows when no jsonlib file matches the model.
 
 UNI_DOCKER_STATIC_DOCKER_ARGS = {
@@ -294,11 +300,12 @@ def gather_build_configs(repo_root=None, model_rows=None):
     for every model card of that directory, or a comma separated list of model card names for the
     recipe pages of those model cards. An entry of the latest format has no `scope`; its `framework`
     is the scripts/ directory then. A `docker` field is gathered as `base` (BUILD_CONFIG_RENAMED_FIELDS)
-    and the BUILD_CONFIG_IGNORED_FIELDS fields are left out.
+    and the BUILD_CONFIG_IGNORED_FIELDS fields are left out. Every build configuration ends with the
+    BUILD_CONFIG_COMMIT_FIELD field, which no entry carries: the last commit of the MAD checkout.
 
     Input:
-        repo_root: MAD checkout that holds compat/rocm.yaml; the checkout of this module when not
-            given, str
+        repo_root: MAD checkout that holds compat/rocm.yaml and whose last commit fills
+            BUILD_CONFIG_COMMIT_FIELD; the checkout of this module when not given, str
         model_rows: snapshot rows of the model cards of one recipe page; every `verified:` entry is
             gathered when not given, list of dict
             registry: directory of the model card under scripts/, compared with `scope`, or with
@@ -310,9 +317,10 @@ def gather_build_configs(repo_root=None, model_rows=None):
         build_configs: field names, then one build configuration per displayed `verified:` entry;
             empty when compat/rocm.yaml is missing or no entry is displayed, list of list of str
             build_configs[0]: field names found inside the {} of all entries, in first-seen order
-                (framework, tag, scope, gfx, base, evidence, rocm)
+                (framework, tag, scope, gfx, base, evidence, rocm), then BUILD_CONFIG_COMMIT_FIELD (commit6)
             build_configs[1:]: values of one displayed entry each, in the field order of
-                build_configs[0]; "" where the entry does not have the field
+                build_configs[0]; "" where the entry does not have the field, and the first
+                BUILD_CONFIG_COMMIT_LENGTH characters of the last commit of the MAD checkout last
     """
     import collect  # collect imports this module through oob, so it cannot be imported at the top
 
@@ -359,8 +367,14 @@ def gather_build_configs(repo_root=None, model_rows=None):
                 entry_tag.strip() for entry_tag in str(verified_entry.get("tag") or BUILD_CONFIG_TAG_ALL).split(","))]
     if not displayed_entries:
         return []
-    return [field_names] + [[str(verified_entry.get(field_name, "")) for field_name in field_names]
-                            for verified_entry in displayed_entries]
+
+    # BUILD_CONFIG_COMMIT_FIELD comes after the fields of the entries and holds the same value in every
+    # build configuration: the last commit of the MAD checkout, cut to BUILD_CONFIG_COMMIT_LENGTH characters.
+
+    last_commit = collect.git_commit(repo_root or collect.REPO_ROOT)[:BUILD_CONFIG_COMMIT_LENGTH]
+    return [field_names + [BUILD_CONFIG_COMMIT_FIELD]] + [
+        [str(verified_entry.get(field_name, "")) for field_name in field_names] + [last_commit]
+        for verified_entry in displayed_entries]
 
 
 def fill_build_config_code(steps, build_configs):

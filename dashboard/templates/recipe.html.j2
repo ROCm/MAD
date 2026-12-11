@@ -219,12 +219,13 @@
          field name (build_configs[0]); the text boxes start on the first build configuration, and the
          script at the end of this template rewrites them when another option is picked. build_configs
          keeps every field: BUILD_CONFIG_OPTION_FIELDS limits an option to
-         <idx>_<base>, BUILD_CONFIG_HIDDEN_FIELDS names the fields that
+         <idx>_<commit6>, whose <idx> tells the options apart because <commit6> is the same in every
+         build configuration, BUILD_CONFIG_HIDDEN_FIELDS names the fields that
          deliberately get no text box, and BUILD_CONFIG_FIRST_LINE_FIELDS names the fields whose text
          box comes first, alone on its line and three times as wide; the other text boxes follow on
          the next line in the order of build_configs[0]. #}
 
-      {% set BUILD_CONFIG_OPTION_FIELDS = ["base"] %}
+      {% set BUILD_CONFIG_OPTION_FIELDS = ["commit6"] %}
       {% set BUILD_CONFIG_HIDDEN_FIELDS = ["evidence"] %}
       {% set BUILD_CONFIG_FIRST_LINE_FIELDS = ["base"] %}
       {% set text_box_field_names = (BUILD_CONFIG_FIRST_LINE_FIELDS | select("in", build_configs[0]) | list) + (build_configs[0] | reject("in", BUILD_CONFIG_FIRST_LINE_FIELDS) | list) %}
