@@ -1,0 +1,51 @@
+From 13b316625f6588cd5bafe840c7d0f0f7e1c75757 Mon Sep 17 00:00:00 2001
+From: ravgupta <ravgupta@amd.com>
+Date: Thu, 10 Dec 2026 15:04:07 -0800
+Subject: [PATCH 09/23] [ROCm][Attention] Sparse MLA: bf16 query for fp8_ds_mla
+ on the AMD DeepSeek-V3.2 path
+
+The AMD DeepseekV32MLAAttention quantizes the MQA query to fp8 for every
+quantized KV cache, but ROCM_AITER_MLA_SPARSE reads fp8_ds_mla through
+aiter's Triton sparse_mla_fwd, which takes a bf16 query only, so serving
+GLM-5.3 with --kv-cache-dtype fp8_ds_mla raised NotImplementedError
+("fp8_ds_mla sparse MLA requires a bf16 query").
+
+The backend now reports supports_quant_query_input=False for fp8_ds_mla,
+and the layer quantizes q only when the backend accepts it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ vllm/models/deepseek_v32/amd/rocm.py                    | 5 ++++-
+ vllm/v1/attention/backends/mla/rocm_aiter_mla_sparse.py | 3 +++
+ 2 files changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/vllm/models/deepseek_v32/amd/rocm.py b/vllm/models/deepseek_v32/amd/rocm.py
+index d6940030..9374b3e6 100644
+--- a/vllm/models/deepseek_v32/amd/rocm.py
++++ b/vllm/models/deepseek_v32/amd/rocm.py
+@@ -73,7 +73,10 @@ class DeepseekV32MLAAttention(DeepseekV32Attention):
+                 topk_indices_buffer,
+                 skip_k_cache_insert=not self.use_pcp,
+             )
+-        self._fp8_kv = is_quantized_kv_cache(self.kv_cache_dtype)
++        # fp8 query only where the backend takes one (fp8_ds_mla needs bf16 q).
++        self._fp8_kv = is_quantized_kv_cache(self.kv_cache_dtype) and getattr(
++            self.impl, "supports_quant_query_input", True
++        )
+         self._fp8_kv_needs_view = self._fp8_kv and self.kv_cache_dtype != "fp8_ds_mla"
+ 
+     def forward(  # type: ignore[override]
+diff --git a/vllm/v1/attention/backends/mla/rocm_aiter_mla_sparse.py b/vllm/v1/attention/backends/mla/rocm_aiter_mla_sparse.py
+index ab6969cc..7f53c628 100644
+--- a/vllm/v1/attention/backends/mla/rocm_aiter_mla_sparse.py
++++ b/vllm/v1/attention/backends/mla/rocm_aiter_mla_sparse.py
+@@ -1396,6 +1396,9 @@ class ROCMAiterMLASparseImpl(SparseMLACommonImpl[ROCMAiterMLASparseMetadata]):
+         if self.dcp_world_size > 1 and self.kv_cache_dtype == "mxfp4_mla":
+             raise NotImplementedError("ROCm sparse DCP does not support mxfp4_mla")
+         if self.kv_cache_dtype == "fp8_ds_mla":
++            # aiter's sparse_mla_fwd reads fp8_ds_mla with a bf16 query only,
++            # so the layer must not quantize q for it.
++            self.supports_quant_query_input = False
+             # The fp8_ds_mla branch of forward_mqa routes to aiter's Triton
+             # sparse_mla_fwd, which reads the fp8_dsv32_mla layout on gfx950
+             # and, in gfx942's native fnuz, on gfx942.

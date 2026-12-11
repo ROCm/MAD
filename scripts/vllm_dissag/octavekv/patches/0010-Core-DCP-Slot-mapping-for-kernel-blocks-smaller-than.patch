@@ -1,0 +1,136 @@
+From b7404d293edc63594109c945802120471579cfb5 Mon Sep 17 00:00:00 2001
+From: ravgupta <ravgupta@amd.com>
+Date: Thu, 10 Dec 2026 15:04:07 -0800
+Subject: [PATCH 10/23] [Core][DCP] Slot mapping for kernel blocks smaller than
+ the CP interleave
+
+With context parallelism, tokens are dealt to ranks in groups of
+cp_kv_cache_interleave_size, and each rank stores its tokens densely in
+position order. The slot-mapping kernel derived ownership and local
+positions per virtual block (kv_block_size * cp_size), which is correct only
+when the kernel block size is a multiple of the interleave. Sparse MLA uses
+flat 1-token kernel blocks, so with interleave 4 (needed by the DSA indexer
+cache) tokens were assigned to the wrong rank and slot.
+
+Compute ownership and local positions from the interleave alone:
+owner = (pos // I) % cp, local = pos // (I * cp) * I + pos % I. For kernel
+block sizes divisible by I this equals the old formula. Drop the matching
+BLOCK_SIZE % interleave assert in triton_filter_and_convert_dcp_index.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../v1/attention/test_dcp_index_interleave.py | 53 +++++++++++++++++++
+ .../v1/attention/backends/mla/sparse_utils.py | 10 ++--
+ vllm/v1/worker/gpu/block_table.py             | 18 +++----
+ 3 files changed, 65 insertions(+), 16 deletions(-)
+ create mode 100644 tests/v1/attention/test_dcp_index_interleave.py
+
+diff --git a/tests/v1/attention/test_dcp_index_interleave.py b/tests/v1/attention/test_dcp_index_interleave.py
+new file mode 100644
+index 00000000..4934ac09
+--- /dev/null
++++ b/tests/v1/attention/test_dcp_index_interleave.py
+@@ -0,0 +1,53 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++import pytest
++import torch
++
++from vllm.platforms import current_platform
++from vllm.v1.attention.backends.mla.sparse_utils import (
++    triton_filter_and_convert_dcp_index,
++)
++
++pytestmark = pytest.mark.skipif(
++    not current_platform.is_cuda_alike(), reason="Triton kernel needs a GPU"
++)
++
++
++@pytest.mark.parametrize(
++    "block_size,interleave,dcp",
++    [(1, 4, 8), (2, 4, 4), (4, 4, 8), (16, 4, 8), (4, 1, 8), (1, 1, 8)],
++)
++def test_dcp_index_owner_and_local_slot(block_size, interleave, dcp):
++    """Kernel block sizes smaller than the interleave (sparse MLA's flat
++    1-token blocks) must map each token to its owner rank's dense slot."""
++    torch.manual_seed(0)
++    reqs, topk, max_len, tokens = 3, 256, 5000, 7
++    stride = block_size + (3 if block_size > 1 else 0)
++    num_blocks = -(-(-(-max_len // (interleave * dcp)) * interleave) // block_size)
++    table = (
++        torch.randperm(reqs * num_blocks * 2, device="cuda")[: reqs * num_blocks]
++        .view(reqs, num_blocks)
++        .int()
++    )
++    req = torch.randint(0, reqs, (tokens,), device="cuda", dtype=torch.int32)
++    tok = torch.randint(0, max_len, (tokens, topk), device="cuda", dtype=torch.int32)
++    tok[:, :5] = -1
++    t = tok.long()
++    local = t // (interleave * dcp) * interleave + t % interleave
++    page = (local // block_size).clamp(0, num_blocks - 1)
++    slot = table.long()[req.long()[:, None], page] * stride + local % block_size
++    for rank in range(dcp):
++        out = triton_filter_and_convert_dcp_index(
++            req,
++            table,
++            tok,
++            dcp,
++            rank,
++            interleave,
++            BLOCK_SIZE=block_size,
++            BLOCK_STRIDE_ROWS=stride,
++            NUM_TOPK_TOKENS=topk,
++            compact_valid_to_front=False,
++        )
++        owned = (t >= 0) & (t // interleave % dcp == rank)
++        torch.testing.assert_close(out.long(), torch.where(owned, slot, -1))
+diff --git a/vllm/v1/attention/backends/mla/sparse_utils.py b/vllm/v1/attention/backends/mla/sparse_utils.py
+index 3b282a46..033b37f0 100644
+--- a/vllm/v1/attention/backends/mla/sparse_utils.py
++++ b/vllm/v1/attention/backends/mla/sparse_utils.py
+@@ -723,13 +723,9 @@ def triton_filter_and_convert_dcp_index(
+     """
+     assert dcp_size >= 1
+     assert 0 <= dcp_rank < dcp_size
+-    # Interleave groups must align to KV blocks (globally enforced by
+-    # VllmConfig: block_size % cp_kv_cache_interleave_size == 0); assert the
+-    # local invariant so local_idx // BLOCK_SIZE never straddles a group.
+-    assert BLOCK_SIZE % cp_kv_cache_interleave_size == 0, (
+-        f"BLOCK_SIZE ({BLOCK_SIZE}) must be divisible by "
+-        f"cp_kv_cache_interleave_size ({cp_kv_cache_interleave_size})."
+-    )
++    # A rank's tokens are dense in its local position order (the slot mapping
++    # uses the same de-interleave), so any kernel BLOCK_SIZE works, including
++    # one smaller than the interleave (flat 1-token kernel blocks).
+     assert req_id.dtype == torch.int32
+     assert block_table.dtype == torch.int32
+     assert token_indices.dtype == torch.int32
+diff --git a/vllm/v1/worker/gpu/block_table.py b/vllm/v1/worker/gpu/block_table.py
+index 56f4855a..7b40643d 100644
+--- a/vllm/v1/worker/gpu/block_table.py
++++ b/vllm/v1/worker/gpu/block_table.py
+@@ -400,15 +400,15 @@ def _compute_slot_mappings_kernel(
+             local_positions = positions
+             is_local = True
+         else:
+-            # Context parallelism is used.
+-            virtual_block_size = kv_block_size * CP_SIZE
+-            virtual_block_indices = positions // virtual_block_size
+-            virtual_block_offsets = positions % virtual_block_size
+-            is_local = virtual_block_offsets // CP_INTERLEAVE % CP_SIZE == cp_rank
+-            rounds = virtual_block_offsets // (CP_INTERLEAVE * CP_SIZE)
+-            remainder = virtual_block_offsets % CP_INTERLEAVE
+-            local_offsets = rounds * CP_INTERLEAVE + remainder
+-            local_positions = virtual_block_indices * kv_block_size + local_offsets
++            # Context parallelism is used: tokens are dealt to ranks in groups
++            # of CP_INTERLEAVE; a rank's tokens are stored densely in order.
++            # This holds for any kernel block size (also one smaller than the
++            # interleave, e.g. sparse MLA's flat 1-token kernel blocks).
++            is_local = positions // CP_INTERLEAVE % CP_SIZE == cp_rank
++            local_positions = (
++                positions // (CP_INTERLEAVE * CP_SIZE) * CP_INTERLEAVE
++                + positions % CP_INTERLEAVE
++            )
+             local_positions = tl.where(sharded, local_positions, positions)
+             is_local = ~sharded | is_local
+ 

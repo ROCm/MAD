@@ -1,0 +1,198 @@
+From 8a270697be82d5374d177cc9dec26e91229716b7 Mon Sep 17 00:00:00 2001
+From: ravgupta <ravgupta@amd.com>
+Date: Thu, 10 Dec 2026 15:01:46 -0800
+Subject: [PATCH 01/23] [ROCm] Octave KV: enable gfx950 (CDNA4) on the CDNA3
+ MFMA kernels
+
+gfx950 runs the gfx942 MFMA decode and prefix-prefill kernels unchanged
+(same wave64 MFMA shapes plus sdot4). Build the Octave sources for gfx950,
+dispatch the CDNA tier on gfx942 and gfx950, and select ROCM_OCTAVE and
+its LBHNC layout on CDNA4 as on CDNA3.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ CMakeLists.txt                                 | 6 +++---
+ csrc/attention/octave_arch.cuh                 | 2 +-
+ csrc/attention/octave_attn.cu                  | 8 +++++---
+ csrc/attention/octave_decode_mfma_cdna.cu      | 3 ++-
+ csrc/attention/octave_decode_wmma_rdna3.cu     | 2 +-
+ csrc/attention/octave_prefill_cdna.cu          | 3 ++-
+ csrc/attention/octave_prefill_rdna3.cu         | 5 +++--
+ tests/kernels/attention/test_rocm_octave.py    | 7 ++++---
+ vllm/v1/attention/backends/rocm_octave_attn.py | 8 ++++----
+ 9 files changed, 25 insertions(+), 19 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index fcfd0fb7..35573bb0 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -379,10 +379,10 @@ endif()
+ 
+ if(VLLM_GPU_LANG STREQUAL "HIP")
+   set(VLLM_EXT_SRC)
+-  # Octave KV cache (store, decode, rotation, prefill): only built for the
+-  # validated architectures, gfx1100 (RDNA3), gfx1151 (RDNA3.5) and gfx942 (MI300).
++  # Octave KV cache (store, decode, rotation, prefill): only built for
++  # gfx1100 (RDNA3), gfx1151 (RDNA3.5), gfx942 (MI300) and gfx950 (MI355).
+   set(VLLM_OCTAVE_KV OFF)
+-  if(VLLM_GPU_ARCHES MATCHES "gfx942|gfx1100|gfx1151")
++  if(VLLM_GPU_ARCHES MATCHES "gfx942|gfx950|gfx1100|gfx1151")
+     set(VLLM_OCTAVE_KV ON)
+     list(APPEND VLLM_EXT_SRC
+       "csrc/attention/octave_torch_bindings.cpp"
+diff --git a/csrc/attention/octave_arch.cuh b/csrc/attention/octave_arch.cuh
+index 9df46f9d..91d5cc71 100644
+--- a/csrc/attention/octave_arch.cuh
++++ b/csrc/attention/octave_arch.cuh
+@@ -36,7 +36,7 @@ inline bool is_wmma_arch(const std::string& arch) {
+ __device__ __forceinline__ int dot4_i8(int a, int b, int c) {
+ #if defined(__GFX11__) || defined(__GFX12__)
+   return __builtin_amdgcn_sudot4(true, a, true, b, c, false);
+-#elif defined(__gfx942__)
++#elif defined(__gfx942__) || defined(__gfx950__)
+   return __builtin_amdgcn_sdot4(a, b, c, false);
+ #else
+   #pragma unroll
+diff --git a/csrc/attention/octave_attn.cu b/csrc/attention/octave_attn.cu
+index 2bd10760..274d6264 100644
+--- a/csrc/attention/octave_attn.cu
++++ b/csrc/attention/octave_attn.cu
+@@ -971,9 +971,11 @@ bool octave_reduce_mfma(torch::Tensor out, torch::Tensor mid_o,
+ static void launch_reduce(torch::Tensor out, torch::Tensor mid_o,
+                           torch::Tensor v_signs, int num_splits,
+                           cudaStream_t stream) {
+-  static const bool cdna3 =
+-      std::string(at::cuda::getCurrentDeviceProperties()->gcnArchName)
+-          .rfind("gfx942", 0) == 0;
++  static const bool cdna3 = [] {
++    const std::string name =
++        at::cuda::getCurrentDeviceProperties()->gcnArchName;
++    return name.rfind("gfx942", 0) == 0 || name.rfind("gfx950", 0) == 0;
++  }();
+   if (cdna3 && octave_reduce_mfma(out, mid_o, v_signs, num_splits, stream))
+     return;
+   dim3 grid(out.size(0), out.size(1));
+diff --git a/csrc/attention/octave_decode_mfma_cdna.cu b/csrc/attention/octave_decode_mfma_cdna.cu
+index 07f89960..90ff69c1 100644
+--- a/csrc/attention/octave_decode_mfma_cdna.cu
++++ b/csrc/attention/octave_decode_mfma_cdna.cu
+@@ -27,7 +27,8 @@
+ 
+   #include "octave_format.cuh"
+ 
+-  #if defined(__HIP_DEVICE_COMPILE__) && !defined(__gfx942__)
++  #if defined(__HIP_DEVICE_COMPILE__) && !defined(__gfx942__) && \
++      !defined(__gfx950__)
+     #define OCTAVE_MFMA_STUB
+   #endif
+ 
+diff --git a/csrc/attention/octave_decode_wmma_rdna3.cu b/csrc/attention/octave_decode_wmma_rdna3.cu
+index d7669d8f..704b5c6c 100644
+--- a/csrc/attention/octave_decode_wmma_rdna3.cu
++++ b/csrc/attention/octave_decode_wmma_rdna3.cu
+@@ -621,7 +621,7 @@ int octave_decode_wmma(torch::Tensor query, torch::Tensor cache,
+     const std::string name =
+         at::cuda::getCurrentDeviceProperties()->gcnArchName;
+     if (octave::is_wmma_arch(name)) return 0;
+-    if (name.rfind("gfx942", 0) == 0) return 1;
++    if (name.rfind("gfx942", 0) == 0 || name.rfind("gfx950", 0) == 0) return 1;
+     return -1;
+   }();
+   if (arch == 1)
+diff --git a/csrc/attention/octave_prefill_cdna.cu b/csrc/attention/octave_prefill_cdna.cu
+index d1638219..dbe44f64 100644
+--- a/csrc/attention/octave_prefill_cdna.cu
++++ b/csrc/attention/octave_prefill_cdna.cu
+@@ -30,7 +30,8 @@
+ 
+   #include "octave_format.cuh"
+ 
+-  #if defined(__HIP_DEVICE_COMPILE__) && !defined(__gfx942__)
++  #if defined(__HIP_DEVICE_COMPILE__) && !defined(__gfx942__) && \
++      !defined(__gfx950__)
+     #define OCTAVE_CDNA_STUB
+   #endif
+ 
+diff --git a/csrc/attention/octave_prefill_rdna3.cu b/csrc/attention/octave_prefill_rdna3.cu
+index 33d3d7d7..673b1a75 100644
+--- a/csrc/attention/octave_prefill_rdna3.cu
++++ b/csrc/attention/octave_prefill_rdna3.cu
+@@ -745,10 +745,11 @@ void octave_prefill(torch::Tensor out, torch::Tensor q, torch::Tensor k,
+     const std::string name =
+         at::cuda::getCurrentDeviceProperties()->gcnArchName;
+     if (octave::is_wmma_arch(name)) return 0;
+-    if (name.rfind("gfx942", 0) == 0) return 1;
++    if (name.rfind("gfx942", 0) == 0 || name.rfind("gfx950", 0) == 0) return 1;
+     return -1;
+   }();
+-  TORCH_CHECK(arch >= 0, "octave_prefill: gfx1100, gfx1151 or gfx942 only");
++  TORCH_CHECK(arch >= 0,
++              "octave_prefill: gfx1100, gfx1151, gfx942 or gfx950 only");
+   const int num_seqs = seq_lens.size(0);
+   if (num_seqs == 0 || q.size(0) == 0) return;
+   const at::cuda::OptionalCUDAGuard guard(device_of(q));
+diff --git a/tests/kernels/attention/test_rocm_octave.py b/tests/kernels/attention/test_rocm_octave.py
+index c46ef092..54a7c56a 100644
+--- a/tests/kernels/attention/test_rocm_octave.py
++++ b/tests/kernels/attention/test_rocm_octave.py
+@@ -29,13 +29,14 @@ def _arch() -> str | None:
+         return "rdna4"
+     if 3 <= rdna < 4:  # RDNA3 and RDNA3.5 share the WMMA tier
+         return "rdna3"
+-    return "cdna3" if get_cdna_version() == 3 else None
++    # gfx950 (CDNA4) runs the CDNA3 MFMA kernels.
++    return "cdna3" if get_cdna_version() in (3, 4) else None
+ 
+ 
+ ARCH = _arch()
+ pytestmark = pytest.mark.skipif(
+     ARCH is None or (ARCH != "rdna4" and not hasattr(torch.ops._C, "octave_decode")),
+-    reason="Octave kernels need RDNA3, RDNA4 or CDNA3",
++    reason="Octave kernels need RDNA3, RDNA4, CDNA3 or CDNA4",
+ )
+ 
+ HEAD, ROPE, BLOCK = 256, 64, 16
+@@ -183,7 +184,7 @@ def test_kernels_have_no_scratch():
+             if not target.startswith("hip"):
+                 continue
+             arch = target.split("--")[-1].split(":")[0]
+-            if arch.startswith("gfx11") or arch == "gfx942":
++            if arch.startswith("gfx11") or arch in ("gfx942", "gfx950"):
+                 keep = "octave"
+             elif arch.startswith("gfx12"):
+                 keep = "octave_rdna4"
+diff --git a/vllm/v1/attention/backends/rocm_octave_attn.py b/vllm/v1/attention/backends/rocm_octave_attn.py
+index a2835dfb..3ceecd29 100644
+--- a/vllm/v1/attention/backends/rocm_octave_attn.py
++++ b/vllm/v1/attention/backends/rocm_octave_attn.py
+@@ -59,10 +59,10 @@ def _kernel_tier() -> str:
+ 
+     if 3 <= get_rdna_version() < 4:
+         return "wmma"
+-    if get_cdna_version() == 3:
++    if get_cdna_version() in (3, 4):
+         return "mfma"
+     raise NotImplementedError(
+-        "ROCM_OCTAVE supports RDNA3 and CDNA3 only; "
++        "ROCM_OCTAVE supports RDNA3, CDNA3 and CDNA4 only; "
+         "see the architecture contract in docs/design/rocm_octave.md"
+     )
+ 
+@@ -137,7 +137,7 @@ class RocmOctaveAttentionBackend(AttentionBackend):
+ 
+         # DeviceCapability is unreliable on ROCm; use the gcnArchName.
+         return current_platform.is_rocm() and (
+-            3 <= get_rdna_version() < 4 or get_cdna_version() == 3 or _on_rdna4()
++            3 <= get_rdna_version() < 4 or get_cdna_version() in (3, 4) or _on_rdna4()
+         )
+ 
+     @classmethod
+@@ -155,7 +155,7 @@ class RocmOctaveAttentionBackend(AttentionBackend):
+         if current_platform.is_rocm():
+             from vllm.platforms.rocm import get_cdna_version
+ 
+-            if get_cdna_version() == 3:
++            if get_cdna_version() in (3, 4):
+                 return (KVCacheLayout.LBHNC,)
+         return (KVCacheLayout.LBHNC, KVCacheLayout.LBNHC)
+ 

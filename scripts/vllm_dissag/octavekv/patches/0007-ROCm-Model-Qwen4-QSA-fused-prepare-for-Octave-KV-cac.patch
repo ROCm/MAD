@@ -1,0 +1,92 @@
+From cad9a0fe84f3816d9b77e64cff4ec15dd8c4de78 Mon Sep 17 00:00:00 2001
+From: ravgupta <ravgupta@amd.com>
+Date: Thu, 10 Dec 2026 15:02:06 -0800
+Subject: [PATCH 07/23] [ROCm][Model] Qwen4 QSA: fused prepare for Octave KV
+ caches
+
+The fused QSA prepare (QK-norm, RoPE, gate and the K/V cache write in the
+indexer's launch) was off for Octave caches because it writes bf16/fp8 rows.
+The unfused path it fell back to is dozens of small eager kernels per QSA
+layer, and under --monokernel's split plan the QSA prepare runs uncompiled
+inside the FULL graph: 700 kernels per token vs 128 with a bf16 cache.
+
+For an Octave cache the fused prepare now writes its K/V to a per-step bf16
+staging buffer (one row per token) and the backend's writer packs them into
+the cache and the exact-window tables, as do_kv_cache_update did before.
+
+Qwen4-35B-A3B, MI355X, octave_k3v3, MTP1 + monokernel, 10k/1k: c1 TPOT
+3.47 -> 2.22 ms (bf16 KV: 1.82), c64 2935 -> 3172 tok/s, c128 4469 -> 4612;
+GSM8K 0.8832 -> 0.8863, NIAH (3 seeds) 8.7 -> 9.3. Octave kernel tests
+108 passed / 53 skipped.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ vllm/models/qwen4_exp/amd/qsa.py         |  3 ---
+ vllm/models/qwen4_exp/amd/qsa_indexer.py | 25 ++++++++++++++++++++++--
+ 2 files changed, 23 insertions(+), 5 deletions(-)
+
+diff --git a/vllm/models/qwen4_exp/amd/qsa.py b/vllm/models/qwen4_exp/amd/qsa.py
+index cd70c0e7..0a78f595 100644
+--- a/vllm/models/qwen4_exp/amd/qsa.py
++++ b/vllm/models/qwen4_exp/amd/qsa.py
+@@ -642,13 +642,10 @@ class Qwen4ExpQSAAttention(Qwen3NextAttention, AttentionLayerBase):
+             quant_config=quant_config,
+             prefix=f"{prefix}.indexer",
+         )
+-        # The fused prepare writes bf16 or platform-fp8 K/V; an Octave cache
+-        # is packed by do_kv_cache_update instead.
+         self.use_fused_qsa_prepare = (
+             self.attn_output_gate
+             and self.indexer.use_fused_pre_indexer
+             and self.head_dim & (self.head_dim - 1) == 0
+-            and self.kv_cache_dtype not in _OCTAVE_CACHE_DTYPES
+         )
+         max_tokens = vllm_config.scheduler_config.max_num_batched_tokens
+         self.register_buffer(
+diff --git a/vllm/models/qwen4_exp/amd/qsa_indexer.py b/vllm/models/qwen4_exp/amd/qsa_indexer.py
+index 8b63cb87..747274d4 100644
+--- a/vllm/models/qwen4_exp/amd/qsa_indexer.py
++++ b/vllm/models/qwen4_exp/amd/qsa_indexer.py
+@@ -309,7 +309,18 @@ class QSAIndexer(nn.Module):
+             dtype=self.indexer_dtype,
+         )
+         main_kv_cache = attn.kv_cache.transpose(1, 2)
+-        if attn.kv_cache_dtype in ("fp8", "fp8_e4m3"):
++        main_slots = slot_mapping[:num_tokens]
++        packed = attn.impl.octave_fmt is not None
++        if packed:
++            # An Octave cache is packed by the backend's writer: stage the
++            # normalized, rotated K/V one row per token, then pack them.
++            main_kv_cache = qkv.new_empty(
++                num_tokens, 1, attn.num_kv_heads, 2 * attn.head_dim
++            )
++            main_slots = torch.arange(
++                num_tokens, device=qkv.device, dtype=slot_mapping.dtype
++            )
++        elif attn.kv_cache_dtype in ("fp8", "fp8_e4m3"):
+             # Reinterpret the uint8 cache in the platform's native fp8 flavor,
+             # matching the C++ cache-update op and the attention backend's
+             # read-side views.
+@@ -344,11 +355,21 @@ class QSAIndexer(nn.Module):
+             main_k_norm_weight=attn.k_norm.weight,
+             main_eps=attn.q_norm.variance_epsilon,
+             main_kv_cache=main_kv_cache,
+-            main_slot_mapping=slot_mapping[:num_tokens],
++            main_slot_mapping=main_slots,
+             main_k_scale=attn._k_scale_float,
+             main_v_scale=attn._v_scale_float,
+             main_gate_out=None if gate_out is None else gate_out[:num_tokens],
+         )
++        if packed:
++            staged = main_kv_cache[:, 0]
++            attn.impl.do_kv_cache_update(
++                attn,
++                staged[..., : attn.head_dim],
++                staged[..., attn.head_dim :],
++                attn.kv_cache,
++                slot_mapping[:num_tokens],
++                positions=raw_metadata.logical_positions,
++            )
+         return q, main_outputs
+ 
+     def _select(
