@@ -14,7 +14,7 @@ Site layout written to --out (develop at the root, each frozen release under <ve
 Usage (from anywhere; needs madengine, pyyaml, jinja2):
     python3 tools/dashboard/build.py --out _site
     python3 tools/dashboard/build.py --out _site_internal --internal   # adds dashboard/roadmap.internal.yaml
-    python3 tools/dashboard/build.py --freeze v26.10                   # writes dashboard/releases/v26.10.json
+    python3 tools/dashboard/build.py --freeze v26.12                   # writes dashboard/releases/v26.12.json
 
 Options:
     --strict             fail when the snapshot has warnings (unknown ROCm version, missing Primus checkout, ...)

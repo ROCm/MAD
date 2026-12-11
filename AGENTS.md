@@ -271,7 +271,7 @@ python3 -m pytest -q tools/dashboard                  # unit tests, no network
 python3 tools/dashboard/build.py --out _site --offline   # no GitHub or registry calls
 python3 tools/dashboard/build.py --list-pages         # page slugs for priority.yaml
 python3 tools/dashboard/build.py --roadmap-report     # labeled issues already landed, unlabeled model PRs
-python3 tools/dashboard/build.py --freeze v26.10      # write dashboard/releases/v26.10.json
+python3 tools/dashboard/build.py --freeze v26.12      # write dashboard/releases/v26.12.json
 ```
 
 - `build.py` deletes `--out` before writing. It refuses the repo, your home

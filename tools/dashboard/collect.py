@@ -138,7 +138,7 @@ def load_status(path=STATUS_PATH, internal_roadmap_path=None, priority_path=None
         if not isinstance(status[key], kind):
             raise ValueError(f"{path}: '{key}' must be a {kind.__name__}")
     if not status["release"]:
-        raise ValueError(f"{path}: 'release' is required (e.g. v26.10)")
+        raise ValueError(f"{path}: 'release' is required (e.g. v26.12)")
     version_key(status["release"])
     import recipes  # the manual per-node recipes live there
     for registry, entry in status["frameworks"].items():
@@ -176,7 +176,7 @@ def version_key(version):
     """'v26.10' -> (26, 10), so releases sort numerically rather than as strings."""
     m = re.fullmatch(r"v(\d+)\.(\d+)", version)
     if not m:
-        raise ValueError(f"release version must look like v26.10, got {version!r}")
+        raise ValueError(f"release version must look like v26.12, got {version!r}")
     return int(m.group(1)), int(m.group(2))
 
 

@@ -9,10 +9,10 @@
 # dashboard/roadmap.internal.yaml (gitignored, used only by `build.py --internal`).
 #
 # Build:   python3 tools/dashboard/build.py --out _site
-# Release: python3 tools/dashboard/build.py --freeze v26.10   (then commit dashboard/releases/)
+# Release: python3 tools/dashboard/build.py --freeze v26.12   (then commit dashboard/releases/)
 
 # Release this snapshot rolls up to (YY.MM, same convention as the docker tags).
-release: v26.10
+release: v26.12
 
 # Registry directory (scripts/<dir>) -> how it is shown. Order here is display order.
 # workload: inference | training | microbenchmark.
