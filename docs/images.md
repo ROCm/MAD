@@ -118,14 +118,19 @@ edit one. `rocm.py check` fails when an entry's `contents` disagree with its ima
 
 ## A new vLLM release
 
-`.github/workflows/update-vllm-base.yml` opens a PR when vLLM publishes a newer ROCm release image:
+`.github/workflows/update-vllm-base.yml` opens a PR when vLLM publishes a newer ROCm release image.
+It reads what the release is made of from upstream (`.github/scripts/vllm_release.py`): the image's
+digest, the ROCm it is built on (the folder of vLLM's wheel index: `rocm101` is 10.1), its Python
+(the wheel's tag), the versions its vLLM wheel pins, the FlyDSL its AITER pins, and the ROCm SDK
+(torch's), checking each is on its index. `rocm.py add-image` then writes the entry (`vllm-X.Y`)
+under that ROCm's release, adding the release when it is the first image on that ROCm.
 
-1. it adds the release as an entry (`vllm-X.Y`): its image, its index, and the versions its vLLM
-   wheel pins (`rocm.py add-image`);
-2. it moves the Dockerfile's default base to it (the default stack).
-
-The entries before it stay as they are, so the last releases stay buildable. The new one builds
-`NOT VERIFIED` until its `verified` entry is added.
+Not every vLLM release is built on every ROCm: each image is under the one it is built on, and the
+build finds it from the base (`--build-arg BASE_DOCKER=vllm/vllm-openai-rocm:v0.35.0` builds release
+10.1's `vllm-0.35`). The entries before it stay as they are, so the last releases stay buildable. The
+new one builds `NOT VERIFIED` until its `verified` entry is added; the Dockerfile's default base
+moves to it only then. Its wheels on a plain OS need its Python: `--build-arg PYTHON_VERSION=3.14`
+(the build says so).
 
 ## Change what an image holds
 

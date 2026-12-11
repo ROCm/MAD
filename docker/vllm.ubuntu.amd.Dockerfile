@@ -44,7 +44,8 @@ ARG BASE_DOCKER=vllm/vllm-openai-rocm:v0.33.0@sha256:4fcd39b758b660c4e9c345c021e
 
 FROM ${BASE_DOCKER}
 ARG BASE_DOCKER
-ARG ROCM=10.0
+# The ROCm release in compat/rocm.yaml: by default the one that records the base (or IMAGE).
+ARG ROCM=
 ARG MAD_SYSTEM_GPU_ARCHITECTURE=
 ARG IMAGE=
 # Overrides, one per component: a build key from compat/rocm.yaml, a pip requirement (a pinned wheel),
@@ -59,8 +60,11 @@ USER root
 
 # Python, when the base has none (a plain OS base: the stack then comes from the wheels below), as the
 # vLLM release images install it, and the system packages the stack needs at run time there: a C compiler
-# (torch's compiler builds Triton's kernel launchers; it brings libgomp) and libnuma.
-RUN if command -v "python${PYTHON_VERSION}" >/dev/null 2>&1; then echo "Python ${PYTHON_VERSION}: the base's"; exit 0; fi; \
+# (torch's compiler builds Triton's kernel launchers; it brings libgomp) and libnuma. A base whose Python
+# holds vLLM keeps its Python, whatever its version. PYTHON_VERSION: the one the image's wheels are built
+# for (compat/rocm.yaml `python`; the build says so when it differs).
+RUN if python3 -c 'import vllm' >/dev/null 2>&1; then echo "Python $(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])'): the base's, with vLLM"; exit 0; fi; \
+    if command -v "python${PYTHON_VERSION}" >/dev/null 2>&1; then echo "Python ${PYTHON_VERSION}: the base's"; exit 0; fi; \
     apt-get update -y; \
     apt-get install -y software-properties-common curl git; \
     add-apt-repository -y ppa:deadsnakes/ppa; \
@@ -72,9 +76,9 @@ RUN if command -v "python${PYTHON_VERSION}" >/dev/null 2>&1; then echo "Python $
 
 # Where the ROCm SDK wheels put ROCm, when the base sets none (a base with its own ROCm keeps its own;
 # ROCM_HOME follows ROCM_PATH, as torch's does when a base sets only ROCM_PATH).
-ENV ROCM_PATH=${ROCM_PATH:-/usr/local/lib/python3.12/dist-packages/_rocm_sdk_devel}
+ENV ROCM_PATH=${ROCM_PATH:-/usr/local/lib/python${PYTHON_VERSION}/dist-packages/_rocm_sdk_devel}
 ENV ROCM_HOME=${ROCM_HOME:-$ROCM_PATH} \
-    LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-/usr/local/lib/python3.12/dist-packages/_rocm_sdk_devel/lib:/usr/local/lib/python3.12/dist-packages/_rocm_sdk_core/lib}
+    LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-/usr/local/lib/python${PYTHON_VERSION}/dist-packages/_rocm_sdk_devel/lib:/usr/local/lib/python${PYTHON_VERSION}/dist-packages/_rocm_sdk_core/lib}
 
 # What to install: the release's defaults, the named image (IMAGE), then the
 # build arguments above, as plain variables in /opt/mad/rocm.env (TORCH_REQUIREMENT, TORCH_INDEX,
