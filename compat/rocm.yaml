@@ -155,7 +155,8 @@ releases:
         # One entry per vLLM release: the docker image vLLM ships (its base), and the wheels it is made
         # of, at the versions it holds. Built on its own image, nothing installs (the release image as it
         # ships); built on a plain OS, the wheels install. The Dockerfile's default base names the
-        # default stack; the weekly workflow adds the next release and moves it.
+        # default stack. The workflow adds each new vLLM release under the ROCm release it is built on
+        # (a new release section for a new ROCm); the default base moves once a release is verified.
         images:
           vllm-0.33:
             base: vllm/vllm-openai-rocm:v0.33.0@sha256:4fcd39b758b660c4e9c345c021e2ea8f0ccdb31e3c32507d676cc3005ae83fba
