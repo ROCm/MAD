@@ -134,6 +134,7 @@ Required fields: `name`, `dockerfile`, `scripts`, `n_gpus`, `owner`, `tags`,
 | `name` | Unique across all registries. Convention: `{framework}_{project}_{workload}`, e.g. `pyt_vllm_deepseek-r1` |
 | `url` | Git repo cloned into the container; `""` if none |
 | `dockerfile` | Path prefix relative to the registry dir; engine appends `.ubuntu.amd.Dockerfile`, e.g. `../../docker/pyt_vllm` → `docker/pyt_vllm.ubuntu.amd.Dockerfile` |
+| `image_spec` | madengine only: an image madengine composes from `compat/rocm.yaml` in place of a `dockerfile`. MAD's own cards use `dockerfile`; the validator still checks an `image_spec` if a card has one |
 | `scripts` | Run script relative to the registry dir, e.g. `run.sh` |
 | `n_gpus` | String. `"-1"` = all available |
 | `tags` | List; `--tags` matches any tag OR the name |
@@ -166,6 +167,11 @@ Use the `mad-add-model` skill, which walks through these steps and validates the
    ```
    Reuse an existing `docker/*.Dockerfile` of the same stack when possible rather
    than inventing a new base.
+   vLLM and SGLang distributed-inference cards are the exception: they build
+   `docker/vllm` or `docker/sglang` (targets `vllm-di`, `sglang-di`). Never add a
+   per-model DI Dockerfile; put what the model needs in its recipe's `image:` block
+   in `models.yaml`, name it in the card (`docker_build_arg` `MODEL`), and run
+   `python3 scripts/common/rocm/rocm.py check`. See `docs/images.md`.
 4. **Script** `scripts/<dir>/run.sh` that runs the workload and ends by echoing
    the `performance: <value> <unit>` line. Everything it calls must live in
    `scripts/<dir>/`.
