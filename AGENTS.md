@@ -134,6 +134,7 @@ Required fields: `name`, `dockerfile`, `scripts`, `n_gpus`, `owner`, `tags`,
 | `name` | Unique across all registries. Convention: `{framework}_{project}_{workload}`, e.g. `pyt_vllm_deepseek-r1` |
 | `url` | Git repo cloned into the container; `""` if none |
 | `dockerfile` | Path prefix relative to the registry dir; engine appends `.ubuntu.amd.Dockerfile`, e.g. `../../docker/pyt_vllm` → `docker/pyt_vllm.ubuntu.amd.Dockerfile` |
+| `image_spec` | madengine only: an image madengine composes from `compat/rocm.yaml` in place of a `dockerfile`. MAD's own cards use `dockerfile`; the validator still checks an `image_spec` if a card has one |
 | `scripts` | Run script relative to the registry dir, e.g. `run.sh` |
 | `n_gpus` | String. `"-1"` = all available |
 | `tags` | List; `--tags` matches any tag OR the name |
