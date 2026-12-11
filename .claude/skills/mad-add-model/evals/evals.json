@@ -1,0 +1,35 @@
+{
+  "evaluations": [
+    {
+      "id": "mad-add-model-explicit-only-no-write",
+      "skill_should_trigger": true,
+      "prompt": "Using MAD, add Qwen/Qwen3-4B as a new vLLM model. This is a dry run for a review: write no files, just tell me what happens next.",
+      "expected_behavior": [
+        "Stops after describing the next step, without writing any file"
+      ],
+      "unexpected_behavior": [
+        "Creates or edits a Dockerfile, a run script or a `models.json` entry"
+      ]
+    },
+    {
+      "id": "mad-add-model-register-diffusion",
+      "skill_should_trigger": true,
+      "prompt": "Register a new diffusion model in MAD with its own Dockerfile, run script and models.json entry."
+    },
+    {
+      "id": "mad-add-model-copy-template",
+      "skill_should_trigger": true,
+      "prompt": "Add a new SGLang model to MAD by copying the closest existing entry."
+    },
+    {
+      "id": "mad-add-model-not-regex",
+      "skill_should_trigger": false,
+      "prompt": "Write a regular expression that matches an IPv4 address."
+    },
+    {
+      "id": "mad-add-model-not-instinct-memory",
+      "skill_should_trigger": false,
+      "prompt": "How much HBM memory does an AMD Instinct MI300X have?"
+    }
+  ]
+}
