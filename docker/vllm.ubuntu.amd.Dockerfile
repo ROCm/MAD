@@ -36,7 +36,8 @@
 #   ... --build-arg BASE_DOCKER=vllm/vllm-openai-rocm:v0.34.0                             # vLLM 0.34
 #   ... --build-arg BASE_DOCKER=ubuntu:22.04 --build-arg IMAGE=vllm-0.34 \
 #       --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942                                    # the same stack, from its wheels
-#   ... --build-arg AITER=amd-aiter==<version>                                            # another AITER on either
+#   ... --build-arg AITER=git+https://github.com/ROCm/aiter.git@<commit> \
+#       --build-arg FLYDSL=flydsl==<the version it pins>                                  # another AITER, with its FlyDSL
 #   ... --build-arg BASE_DOCKER=<a vLLM image rocm.yaml does not record>                 # as it ships, not verified
 
 ARG BASE_DOCKER=vllm/vllm-openai-rocm:v0.33.0@sha256:4fcd39b758b660c4e9c345c021e2ea8f0ccdb31e3c32507d676cc3005ae83fba
@@ -48,7 +49,7 @@ ARG MAD_SYSTEM_GPU_ARCHITECTURE=
 ARG IMAGE=
 # Overrides, one per component: a build key from compat/rocm.yaml, a pip requirement (a pinned wheel),
 # a wheel URL, git+<repo>@<commit>, or "none" (keep the base's).
-ARG ROCM_SDK= TORCH= TORCHVISION= TORCHAUDIO= TRITON= FLASH_ATTN= AITER= VLLM=
+ARG ROCM_SDK= TORCH= TORCHVISION= TORCHAUDIO= TRITON= FLASH_ATTN= AITER= FLYDSL= VLLM=
 # Settings for the build steps only (an ARG is in the steps' environment, not the image's).
 ARG PIP_BREAK_SYSTEM_PACKAGES=1 PIP_CONSTRAINT=/etc/pip-constraints.txt VLLM_TARGET_DEVICE=rocm MAX_JOBS=32
 ARG DEBIAN_FRONTEND=noninteractive
@@ -87,7 +88,7 @@ RUN python3 -c 'import yaml' 2>/dev/null || PIP_CONSTRAINT= pip install -q --no-
       --rocm "$ROCM" --gfx "$MAD_SYSTEM_GPU_ARCHITECTURE" --image "$IMAGE" --base "$BASE_DOCKER" \
       --set ROCM_SDK="$ROCM_SDK" --set TORCH="$TORCH" --set TORCHVISION="$TORCHVISION" \
       --set TORCHAUDIO="$TORCHAUDIO" --set TRITON="$TRITON" --set FLASH_ATTN="$FLASH_ATTN" \
-      --set AITER="$AITER" --set VLLM="$VLLM"; \
+      --set AITER="$AITER" --set FLYDSL="$FLYDSL" --set VLLM="$VLLM"; \
     rm -rf /tmp/pyyaml; \
     cp /opt/mad/pip-constraints.txt /etc/pip-constraints.txt
 
@@ -166,6 +167,16 @@ RUN . /opt/mad/rocm.env; \
       cd / && rm -rf /tmp/aiter; \
     else echo "AITER: the base's"; exit 0; fi; \
     rm -rf /opt/vllm_cache/aiter_jit /root/.aiter
+
+# FlyDSL, the version AITER pins (after AITER), unless the base has this version. Then AITER's pin is
+# checked: another AITER (FLYDSL= not moved with it) stops here, not when vLLM starts.
+RUN . /opt/mad/rocm.env; \
+    if [ -n "${FLYDSL_URL:-}" ]; then pip install --no-deps --force-reinstall "$FLYDSL_URL"; \
+    elif [ -z "${FLYDSL_REQUIREMENT:-}" ]; then echo "FlyDSL: the base's"; \
+    elif [ "$(pip show flydsl 2>/dev/null | sed -n 's/^Version: //p')" = "${FLYDSL_VERSION:-}" ]; then echo "FlyDSL ${FLYDSL_VERSION}: the base's"; \
+    else pip install --no-deps ${FLYDSL_INDEX:+--index-url "$FLYDSL_INDEX"} "$FLYDSL_REQUIREMENT"; fi; \
+    bad=$(pip check 2>/dev/null | grep -i 'requirement flydsl' || true); \
+    if [ -n "$bad" ]; then echo "$bad" >&2; echo "pass --build-arg FLYDSL=flydsl==<the version AITER needs>" >&2; exit 1; fi
 
 # vLLM: a wheel (unless the base has this version), or a commit built from source for this GPU.
 RUN . /opt/mad/rocm.env; \
