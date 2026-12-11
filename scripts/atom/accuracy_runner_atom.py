@@ -46,16 +46,43 @@ import glob
 import json
 import shutil
 import subprocess
-from typing import Dict, List, Any, Callable
+from typing import Dict, List, Any, Callable, Optional
 
 
-def run_lm_eval(model: str, config: Dict[str, Any], eval_config: Dict[str, Any]) -> List[Dict[str, Any]]:
+DEFAULT_SERVER_PORT = 8000
+
+
+def server_port(args_input, default: Optional[int] = DEFAULT_SERVER_PORT) -> Optional[int]:
+    """Port the server listens on: the `--port` of its extra args, else `default`.
+
+    `args_input` is the extra-args dict of the config, or the same arguments already converted to a string. A recipe may
+    set `--port` (several recipes use 8100), so the readiness wait and the evaluation must use it and not a fixed
+    8000. As on the command line, the last `--port` wins; an unusable value gives `default` (the server reports it).
+    """
+    import re
+
+    if isinstance(args_input, dict):
+        value = args_input.get("--port")
+        text = None if value is None or isinstance(value, bool) else str(value)
+    elif isinstance(args_input, str):
+        found = re.findall(r"(?:^|\s)--port(?:=|\s+)(\S+)", args_input)
+        text = found[-1] if found else None
+    else:
+        text = None
+    if text is not None and text.isdigit() and 0 < int(text) < 65536:
+        return int(text)
+    return default
+
+
+def run_lm_eval(model: str, config: Dict[str, Any], eval_config: Dict[str, Any],
+                port: int = DEFAULT_SERVER_PORT) -> List[Dict[str, Any]]:
     """Run lm_eval framework evaluation.
 
     Args:
         model: Model path or name
         config: Main configuration dict
         eval_config: Evaluation-specific configuration
+        port: Port the server listens on (the default `base_url` of an evaluation that sets none)
 
     Returns:
         List of result dicts containing performance metrics
@@ -69,7 +96,7 @@ def run_lm_eval(model: str, config: Dict[str, Any], eval_config: Dict[str, Any])
     max_gen_toks = eval_config.get("max_gen_toks", 2048)
     limit = eval_config.get("limit")
     lm_eval_model = eval_config.get("lm_eval_model", "local-completions")
-    base_url = eval_config.get("base_url", "http://localhost:8000/v1/completions")
+    base_url = eval_config.get("base_url", f"http://localhost:{port}/v1/completions")
 
     # Build model_args
     model_args = {
@@ -254,13 +281,16 @@ def run_accuracy_atom(
     server_cmd = f"{env_str} {server_cmd} {extra_args_str}".strip()
     config["cmd"] = server_cmd
 
+    # The server listens where the recipe's extra args say (default 8000): wait and evaluate there
+    port = server_port(extra_args_dict)
+
     # Start server
     print(server_cmd, flush=True)
     server = subprocess.Popen(server_cmd, shell=True)
 
     try:
         # Wait for server to start
-        server_ready = wait_for_server_fn(server)
+        server_ready = wait_for_server_fn(server, port=port)
 
         if server_ready:
             print(f"Server at {server.pid} contacted successfully", flush=True)
@@ -290,7 +320,7 @@ def run_accuracy_atom(
 
             # Dispatch to appropriate framework
             if framework == "lm_eval":
-                results = run_lm_eval(model, config, eval_config)
+                results = run_lm_eval(model, config, eval_config, port)
             elif framework == "compute_clip_score":
                 results = run_compute_clip_score(model, config, eval_config)
             elif framework == "vbench":
