@@ -571,3 +571,51 @@ Kimi-K3.1-Pro-gfx942-dspark:
   decode:
     tp: "--tensor-parallel-size 8 --max-num-seqs 128 --no-enable-prefix-caching"
     dp: ""
+
+# ============================ MiniMax-M3 family on gfx950 (MI355X) ============================
+# The checkpoints ship their routed experts as NVFP4 (MiniMax-M3.1-Flash: compressed-tensors, trained with
+# NVFP4 QAT; nvidia/MiniMax-M3-NVFP4: ModelOpt MIXED_PRECISION). Both legs keep the shipped NVFP4 experts
+# and run them on AITER moe_nvfp4: the e2m1 codes and E4M3 block-16 scales are decoded exactly in registers
+# and multiplied on the f16 MFMA with bf16->f16 activations (not quantized). So there is NO
+# --quantization-config.moe on either leg, and shared-expert fusion stays off (moe_nvfp4 does not fuse it).
+# Dense / attention / shared-expert weights are MXFP8 and run natively.
+# Do NOT set VLLM_KV_CACHE_LAYOUT=BLHNC: with MoRIIO it corrupts the transferred KV of these sparse-attention
+# models above the 2,048-token sparse window (and poisons the decode prefix cache); MoRIIO picks LBHNC itself.
+MiniMax-M3.1-Flash-NVFP4-gfx950:
+  env: &minimax_nvfp4_gfx950_env
+    VLLM_HTTP_TIMEOUT_KEEP_ALIVE: "120"
+    VLLM_ROCM_USE_AITER: "1"
+    VLLM_ROCM_USE_AITER_FUSION_SHARED_EXPERTS: "0"  # aiter moe_nvfp4 has no fused shared experts
+    VLLM_ENGINE_READY_TIMEOUT_S: "3600"
+    MORI_GPU_ARCHS: "gfx950"
+    IO_TP_SIZE: "4"                         # TP4 per worker: 4 KV heads, so TP8 duplicates the KV cache
+    PREFILL_CUDAGRAPH_MODE: "NONE"
+    DECODE_CUDAGRAPH_MODE: "FULL_AND_PIECEWISE"
+    CUDAGRAPH_CAPTURE_SIZES: "1 2 4 8 16 32 64 128"  # <= decode --max-num-seqs
+    # MoRIIO over RDMA registers the whole KV pool through dma-buf on hosts without GPU peer memory, which
+    # costs device memory outside PyTorch roughly proportional to the pool: 0.9 runs both legs out of memory
+    # under load; 0.6 is validated (TP4: prefill 1.74M, decode 3.34M KV tokens).
+    GPU_MEMORY_UTILIZATION: "0.6"
+  base_flags: "--block-size 128 --kv-cache-dtype fp8 --disable-hybrid-kv-cache-manager --reasoning-parser minimax_m3 --tool-call-parser minimax_m3 --enable-auto-tool-choice --max-model-len 131072"
+  tp_flags: ""
+  prefill:
+    tp: "--max-num-batched-tokens 32768"
+    dp: ""
+  decode:
+    tp: "--max-num-seqs 128"
+    dp: ""
+
+MiniMax-M3-NVFP4-gfx950:
+  # nvidia/MiniMax-M3-NVFP4 (ModelOpt): same native NVFP4 path; M3 additionally runs Triton attention and
+  # non-breakable CUDA graphs (vLLM MiniMax-M3 ROCm recipe).
+  env:
+    <<: *minimax_nvfp4_gfx950_env
+    VLLM_USE_BREAKABLE_CUDAGRAPH: "0"
+  base_flags: "--block-size 128 --kv-cache-dtype fp8 --disable-hybrid-kv-cache-manager --attention-backend TRITON_ATTN --reasoning-parser minimax_m3 --tool-call-parser minimax_m3 --enable-auto-tool-choice --max-model-len 131072"
+  tp_flags: ""
+  prefill:
+    tp: "--max-num-batched-tokens 32768"
+    dp: ""
+  decode:
+    tp: "--max-num-seqs 128"
+    dp: ""

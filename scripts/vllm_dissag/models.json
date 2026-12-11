@@ -1029,5 +1029,114 @@
             "AGENTIC_WORKLOAD": "conformance_256k"
         },
         "args": "-N 3 -n 3"
+    },
+    {
+        "name": "pyt_vllm_disagg_moriio_minimax-m3.1-flash-nvfp4_gfx950",
+        "dockerfile": "../../docker/vllm_disagg_inference.minimaxm3.gfx950",
+        "scripts": "run_xPyD_models.slurm",
+        "url": "",
+        "data": "huggingface",
+        "n_gpus": "-1",
+        "owner": "mad.support@amd.com",
+        "training_precision": "",
+        "tags": [
+            "pyt",
+            "vllm",
+            "vllm_disagg",
+            "moriio",
+            "inference",
+            "nvfp4",
+            "gfx950",
+            "mi355x"
+        ],
+        "timeout": -1,
+        "distributed": {
+            "launcher": "slurm_multi",
+            "nnodes": 2
+        },
+        "env_vars": {
+            "DOCKER_IMAGE_NAME": "<supply-your-image>",
+            "MODEL_NAME": "MiniMax-M3.1-Flash-NVFP4-gfx950",
+            "MODEL_WEIGHTS_NAME": "MiniMax-M3.1-Flash",
+            "xP": "1",
+            "yD": "1",
+            "CONNECTOR": "moriio",
+            "WIDE_EP": "0",
+            "BENCHMARK_COMBINATIONS": "1024/1024 8192/1024"
+        },
+        "args": "-N 2 -n 2"
+    },
+    {
+        "name": "pyt_vllm_disagg_moriio_minimax-m3.1-flash-nvfp4_gfx950_1p2d",
+        "dockerfile": "../../docker/vllm_disagg_inference.minimaxm3.gfx950",
+        "scripts": "run_xPyD_models.slurm",
+        "url": "",
+        "data": "huggingface",
+        "n_gpus": "-1",
+        "owner": "mad.support@amd.com",
+        "training_precision": "",
+        "tags": [
+            "pyt",
+            "vllm",
+            "vllm_disagg",
+            "moriio",
+            "inference",
+            "nvfp4",
+            "gfx950",
+            "mi355x",
+            "1p2d"
+        ],
+        "timeout": -1,
+        "distributed": {
+            "launcher": "slurm_multi",
+            "nnodes": 3
+        },
+        "env_vars": {
+            "DOCKER_IMAGE_NAME": "<supply-your-image>",
+            "MODEL_NAME": "MiniMax-M3.1-Flash-NVFP4-gfx950",
+            "MODEL_WEIGHTS_NAME": "MiniMax-M3.1-Flash",
+            "xP": "1",
+            "yD": "2",
+            "CONNECTOR": "moriio",
+            "WIDE_EP": "0",
+            "BENCHMARK_COMBINATIONS": "1024/1024 8192/1024"
+        },
+        "args": "-N 3 -n 3"
+    },
+    {
+        "name": "pyt_vllm_disagg_moriio_minimax-m3-nvfp4_gfx950",
+        "dockerfile": "../../docker/vllm_disagg_inference.minimaxm3.gfx950",
+        "scripts": "run_xPyD_models.slurm",
+        "url": "",
+        "data": "huggingface",
+        "n_gpus": "-1",
+        "owner": "mad.support@amd.com",
+        "training_precision": "",
+        "tags": [
+            "pyt",
+            "vllm",
+            "vllm_disagg",
+            "moriio",
+            "inference",
+            "nvfp4",
+            "gfx950",
+            "mi355x"
+        ],
+        "timeout": -1,
+        "distributed": {
+            "launcher": "slurm_multi",
+            "nnodes": 2
+        },
+        "env_vars": {
+            "DOCKER_IMAGE_NAME": "<supply-your-image>",
+            "MODEL_NAME": "MiniMax-M3-NVFP4-gfx950",
+            "MODEL_WEIGHTS_NAME": "MiniMax-M3-NVFP4",
+            "xP": "1",
+            "yD": "1",
+            "CONNECTOR": "moriio",
+            "WIDE_EP": "0",
+            "BENCHMARK_COMBINATIONS": "1024/1024 8192/1024"
+        },
+        "args": "-N 2 -n 2"
     }
 ]

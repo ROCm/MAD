@@ -256,6 +256,34 @@ for _m in Kimi-K3.1-Pro-gfx942 Kimi-K3.1-Pro-gfx942-dspark; do
   done
 done
 
+# MiniMax-M3(.1) NVFP4 on gfx950 runs moriio + TP4; both legs keep the checkpoint NVFP4 experts
+# (native AITER moe_nvfp4), so neither leg may carry an online --quantization-config.
+echo ""
+echo "=== MiniMax-M3.1-Flash / M3 NVFP4 (gfx950): TP4 both legs, native NVFP4 experts ==="
+_argv_mm() { # model role(0=prefill,1=decode) -> one argv element per line
+  env -i PATH="$PATH" HOME="$HOME" NIXL_COOKBOOK_PATH="$DIR" DRY_RUN=1 NODE_RANK="$2" xP=1 yD=1 \
+    CONNECTOR=moriio WIDE_EP=0 MODEL_NAME="$1" MODEL_PATH=/m/MiniMax \
+    MASTER_ADDR=10.0.0.1 IPADDRS=10.0.0.1,10.0.0.2 GPUS_PER_NODE=8 SLURM_JOB_ID=ASSERT \
+    PROXY_TYPE=vllm_router ROUTER_PORT=30000 bash "$DIR/vllm_disagg.sh" 2>/dev/null \
+    | awk '/^===DRYRUN/{f=1;next} /^===END===/{f=0} f' | tr ' ' '\n'
+}
+for _m in MiniMax-M3.1-Flash-NVFP4-gfx950 MiniMax-M3-NVFP4-gfx950; do
+  for _r in 0 1; do
+    _l=prefill; [[ $_r == 1 ]] && _l=decode
+    K="$(_argv_mm "$_m" "$_r")"
+    _eq "$(grep -A1 -x -- '--tensor-parallel-size' <<<"$K" | tail -1)" 4 "$_m $_l: TP4"
+    _count "$K" "--tensor-parallel-size" 1 "$_m $_l: exactly one --tensor-parallel-size"
+    _hasnot "$K" '--quantization-config' "$_m $_l: no online MoE re-quantization (native NVFP4)"
+    _eq "$(grep -A1 -x -- '--block-size' <<<"$K" | tail -1)" 128 "$_m $_l: block size 128"
+    _eq "$(grep -A1 -x -- '--kv-cache-dtype' <<<"$K" | tail -1)" fp8 "$_m $_l: fp8 KV cache"
+    _has "$K" '--disable-hybrid-kv-cache-manager' "$_m $_l: hybrid KV cache manager off"
+    _eq "$(grep -A1 -x -- '--reasoning-parser' <<<"$K" | tail -1)" minimax_m3 "$_m $_l: minimax_m3 reasoning parser"
+    if [[ $_m == MiniMax-M3-NVFP4-gfx950 ]]; then
+      _eq "$(grep -A1 -x -- '--attention-backend' <<<"$K" | tail -1)" TRITON_ATTN "$_m $_l: Triton attention"
+    fi
+  done
+done
+
 # The slurm probes <root>/$MODEL_WEIGHTS_NAME (default MODEL_NAME). Run its real probe block
 # with srun stubbed to "find" only the directory FOUND on every node.
 echo ""
@@ -285,7 +313,7 @@ print(sorted({(c["env_vars"]["MODEL_NAME"], c["env_vars"]["MODEL_WEIGHTS_NAME"])
               for c in json.load(open(sys.argv[1])) if "MODEL_WEIGHTS_NAME" in c.get("env_vars", {})}))
 PY
 )"
-_eq "$_CARDS_WN" "[('GLM-5.3-Flash-FP8-gfx942', 'GLM-5.3-Flash-FP8'), ('GLM-5.3-Flash-MXFP4-gfx942', 'GLM-5.3-Flash-MXFP4'), ('Kimi-K3.1-Pro-gfx942', 'Kimi-K3.1-Pro'), ('Kimi-K3.1-Pro-gfx942-dspark', 'Kimi-K3.1-Pro')]" "models.json: only the GLM-5.3 and Kimi-K3.1 gfx942 cards set MODEL_WEIGHTS_NAME"
+_eq "$_CARDS_WN" "[('GLM-5.3-Flash-FP8-gfx942', 'GLM-5.3-Flash-FP8'), ('GLM-5.3-Flash-MXFP4-gfx942', 'GLM-5.3-Flash-MXFP4'), ('Kimi-K3.1-Pro-gfx942', 'Kimi-K3.1-Pro'), ('Kimi-K3.1-Pro-gfx942-dspark', 'Kimi-K3.1-Pro'), ('MiniMax-M3-NVFP4-gfx950', 'MiniMax-M3-NVFP4'), ('MiniMax-M3.1-Flash-NVFP4-gfx950', 'MiniMax-M3.1-Flash')]" "models.json: only the GLM-5.3, Kimi-K3.1 and MiniMax NVFP4 cards set MODEL_WEIGHTS_NAME"
 _CARDS_MISS="$(python3 - "$DIR/models.json" <<'PY'
 import json, sys
 print(len([c for c in json.load(open(sys.argv[1]))
