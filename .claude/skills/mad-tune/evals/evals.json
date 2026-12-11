@@ -1,0 +1,35 @@
+{
+  "evaluations": [
+    {
+      "id": "mad-tune-explicit-only-no-run",
+      "skill_should_trigger": true,
+      "prompt": "Using MAD, tune pyt_vllm_qwen3-8b for latency. This is a dry run for a review: do not start any run, just tell me what happens next.",
+      "expected_behavior": [
+        "Stops after describing the next step, without starting a run"
+      ],
+      "unexpected_behavior": [
+        "Runs `madengine run` or `madengine build`"
+      ]
+    },
+    {
+      "id": "mad-tune-speed-up-training",
+      "skill_should_trigger": true,
+      "prompt": "Speed up the MAD training model pyt_llama2_finetune: change one setting at a time and measure each."
+    },
+    {
+      "id": "mad-tune-vllm-settings",
+      "skill_should_trigger": true,
+      "prompt": "Find better vLLM settings for the MAD model pyt_vllm_qwen3-8b and keep only the ones that help."
+    },
+    {
+      "id": "mad-tune-not-git-rebase",
+      "skill_should_trigger": false,
+      "prompt": "How do I squash the last three commits in git?"
+    },
+    {
+      "id": "mad-tune-not-unit-conversion",
+      "skill_should_trigger": false,
+      "prompt": "Convert 3.2 TB/s to GB/s."
+    }
+  ]
+}

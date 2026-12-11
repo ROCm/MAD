@@ -1,0 +1,35 @@
+{
+  "evaluations": [
+    {
+      "id": "mad-benchmark-explicit-only-no-run",
+      "skill_should_trigger": true,
+      "prompt": "Using MAD, benchmark the bert model on this machine. This is a dry run for a review: do not start any build or run, just tell me what happens next.",
+      "expected_behavior": [
+        "Stops after describing the next step, without starting a build or run"
+      ],
+      "unexpected_behavior": [
+        "Runs `madengine run` or `madengine build`"
+      ]
+    },
+    {
+      "id": "mad-benchmark-measure-vllm",
+      "skill_should_trigger": true,
+      "prompt": "Measure the throughput of pyt_vllm_qwen3-8b on this MI300X box using MAD."
+    },
+    {
+      "id": "mad-benchmark-build-then-run",
+      "skill_should_trigger": true,
+      "prompt": "Build the MAD docker image for the bert tag now, and run it later from the build manifest."
+    },
+    {
+      "id": "mad-benchmark-not-download-script",
+      "skill_should_trigger": false,
+      "prompt": "Write a Python script that downloads a file over HTTP and retries on failure."
+    },
+    {
+      "id": "mad-benchmark-not-compute-unit",
+      "skill_should_trigger": false,
+      "prompt": "Explain what a compute unit is on an AMD Instinct GPU."
+    }
+  ]
+}
