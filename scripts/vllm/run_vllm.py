@@ -204,6 +204,11 @@ def find_parallelism_override(overrides, cfg):
 
 def deep_merge_evaluations(base_evals, model_evals):
     """Index-based merge: model evals override into corresponding base evals."""
+    if any(e.get('suite') for e in base_evals):
+        # an accuracy suite sets its own keys; model overrides are written for the default task, except
+        # trust_remote_code, which belongs to the model (the suite's own value wins)
+        carried = {'trust_remote_code': e['trust_remote_code'] for e in model_evals if 'trust_remote_code' in e}
+        return [{**carried, **e} for e in base_evals]
     merged = []
     for i, model_eval in enumerate(model_evals):
         if i < len(base_evals):

@@ -36,7 +36,12 @@ Schema:
 - Each acc.yaml entry contains: model (space-separated), evaluations list
 - Each evaluation contains: framework field
 - lm_eval supports: task, num_fewshot, apply_chat_template, base_url,
-  lm_eval_model, num_concurrent, max_gen_toks, limit
+  lm_eval_model, num_concurrent, max_gen_toks, limit,
+  model_args (lm_eval --model_args, override the runner's), gen_kwargs (--gen_kwargs); scalar values
+- suite (set by the caller): the evaluation is part of an accuracy suite — acc.yaml model-level evaluations
+  are not merged into it (except trust_remote_code), a failed lm_eval run does not stop the remaining tasks,
+  metric names carry the task
+- acc.yaml model entry: eval_model_args (lm_eval --model_args for every evaluation)
 - compute_clip_score supports: prompt, height, width, num_inference_steps,
   guidance_scale, seed, clip_score_threshold, num_frames (video only)
 - Default framework based on hf_pipeline_tag:
@@ -47,8 +52,10 @@ Schema:
 import os
 import glob
 import json
+import shlex
 import shutil
 import subprocess
+import urllib.request
 import signal
 import time
 try:
@@ -60,13 +67,20 @@ from typing import Dict, List, Any
 CLIP_SCORE_THRESHOLD = 0.25
 
 
-def run_lm_eval(model: str, config: Dict[str, Any], eval_config: Dict[str, Any]) -> List[Dict[str, Any]]:
+# Prompt room kept when an answer budget is capped to the server's context length (Qwen3's 40960 context is
+# 32768 answer + 8192 prompt tokens); half the context when that is less
+PROMPT_RESERVE = 8192
+
+
+def run_lm_eval(model: str, config: Dict[str, Any], eval_config: Dict[str, Any],
+                context_length: int = 0) -> List[Dict[str, Any]]:
     """Run lm_eval framework evaluation.
 
     Args:
         model: Model path or name
         config: Main configuration dict
         eval_config: Evaluation-specific configuration
+        context_length: the server's context length (0: unknown); caps max_gen_toks in model_args and gen_kwargs
 
     Returns:
         List of result dicts containing performance metrics
@@ -95,13 +109,26 @@ def run_lm_eval(model: str, config: Dict[str, Any], eval_config: Dict[str, Any])
     if lm_eval_model == "local-completions":
         model_args["tokenized_requests"] = False
 
+    # Extra lm_eval model args: the acc.yaml model entry's eval_model_args, then the evaluation's own
+    model_args.update(config.get("eval_model_args") or {})
+    model_args.update(eval_config.get("model_args") or {})
+    gen_kwargs = dict(eval_config.get("gen_kwargs") or {})
+    if context_length:
+        # prompt + answer must fit the context or the server rejects the request: cap the budgets passed here
+        # (model_args, gen_kwargs)
+        cap = max(context_length // 2, context_length - PROMPT_RESERVE)
+        for budget in (model_args, gen_kwargs):
+            if str(budget.get("max_gen_toks", "")).isdigit() and int(budget["max_gen_toks"]) > cap:
+                print(f"max_gen_toks {budget['max_gen_toks']} -> {cap} (context length {context_length})", flush=True)
+                budget["max_gen_toks"] = cap
+
     model_args_str = ",".join([f"{k}={v}" for k, v in model_args.items()])
 
     # Build base command
     bench_cmd = (
         "lm_eval "
         f"--model {lm_eval_model} "
-        f"--model_args {model_args_str} "
+        f"--model_args {shlex.quote(model_args_str)} "
         f"--tasks {task} "
         f"--num_fewshot {num_fewshot} "
         f"--output_path ./tmp "
@@ -114,20 +141,33 @@ def run_lm_eval(model: str, config: Dict[str, Any], eval_config: Dict[str, Any])
         bench_cmd += "--apply_chat_template "
     if trust_remote_code:
         bench_cmd += "--trust_remote_code "
+    # gen_kwargs override the task's own generation_kwargs (e.g. a task-level max_gen_toks)
+    if gen_kwargs:
+        gen_kwargs_str = ",".join(f"{k}={v}" for k, v in gen_kwargs.items())
+        bench_cmd += f"--gen_kwargs {shlex.quote(gen_kwargs_str)} "
 
     # Run lm_eval
     config["cmd"] = f"{config.get('cmd', '')};{bench_cmd}".strip(";")
     print(bench_cmd)
-    subprocess.run(bench_cmd, shell=True, check=True)
+    shutil.rmtree("./tmp", ignore_errors=True)  # output left by an earlier task must not be read as this one's
+    error_metric = f"{task}:error" if eval_config.get("suite") else "error"  # a suite's error rows name the task
+    try:
+        subprocess.run(bench_cmd, shell=True, check=True)
+    except subprocess.CalledProcessError as e:
+        if not eval_config.get("suite"):
+            raise
+        # A suite continues with its remaining tasks; the failure is visible in the CSV
+        print(f"ERROR: lm_eval failed with exit code {e.returncode}")
+        return [{**config, "performance": "fail", "metric": error_metric, "unit": "lm_eval_failed"}]
 
     # Find output file
     output_files = glob.glob("./tmp/*/*.json")
     if len(output_files) == 0:
         print("ERROR: No output files found after lm_eval completed")
-        return [{**config, "performance": "fail", "metric": "error", "unit": "no_output_file"}]
+        return [{**config, "performance": "fail", "metric": error_metric, "unit": "no_output_file"}]
     elif len(output_files) > 1:
         print(f"ERROR: Multiple output files found: {output_files}")
-        return [{**config, "performance": "fail", "metric": "error", "unit": "multiple_output_files"}]
+        return [{**config, "performance": "fail", "metric": error_metric, "unit": "multiple_output_files"}]
 
     # Replace / with _ in model name for file path
     model_name = config['model'].replace('/', '_')
@@ -150,11 +190,14 @@ def run_lm_eval(model: str, config: Dict[str, Any], eval_config: Dict[str, Any])
                 if isinstance(metric_value, (int, float)) and not metric_key.endswith('_stderr'):
                     results.append({
                         "performance": metric_value,
-                        "metric": metric_key,
+                        "metric": f"{task}:{metric_key}" if eval_config.get("suite") else metric_key,
                         "unit": "score",
                         **config
                     })
 
+    if not results:
+        print("ERROR: No results extracted from lm_eval output")
+        return [{**config, "performance": "fail", "metric": error_metric, "unit": "no_metrics_extracted"}]
     return results
 
 
@@ -680,6 +723,12 @@ def run_accuracy_sglang(model: str, config: Dict[str, Any], wait_for_server_fn, 
             print("ERROR: Server failed to start within timeout", flush=True)
             return [{**config, "performance": "fail", "metric": "error", "unit": "server_start_timeout"}]
         print(f"Server at {server.pid} contacted successfully", flush=True)
+        context_length = 0
+        try:  # the server's context length, to keep every lm_eval request within it
+            with urllib.request.urlopen("http://localhost:8000/v1/models", timeout=30) as r:
+                context_length = int(json.load(r)["data"][0]["max_model_len"])
+        except Exception as e:
+            print(f"WARNING: no context length from /v1/models ({e!r}); answer budgets not capped", flush=True)
 
         all_results = []
 
@@ -695,7 +744,7 @@ def run_accuracy_sglang(model: str, config: Dict[str, Any], wait_for_server_fn, 
 
             # Dispatch to appropriate framework
             if framework == "lm_eval":
-                results = run_lm_eval(model, config, eval_config)
+                results = run_lm_eval(model, config, eval_config, context_length)
             elif framework == "vbench":
                 results = run_vbench(model, config, eval_config)
             else:
