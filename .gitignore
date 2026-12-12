@@ -77,6 +77,7 @@ venv.bak/
 !.claude/skills/*/evals/files/**
 *.log
 *.out
+*.err
 *.html
 
 # Primus checkout for JAX/MaxText discovery + image build. Use either:
