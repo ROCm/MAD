@@ -173,6 +173,14 @@ elif [[ -n "${MAD_SECRETS_HFTOKEN:-}" ]]; then
   export HF_TOKEN="$MAD_SECRETS_HFTOKEN"
 fi
 
+# Llama-4-Scout: after a complete run every rank segfaults at process exit, in ROCr's
+# teardown (hsa_shut_down -> GpuAgent::~GpuAgent -> AqlQueue::~AqlQueue), which turns a
+# good run into a failed one. PRIMUS_EXIT_FAST=1 makes Primus call os._exit(0) after its
+# own cleanup, skipping that teardown. A value the deployment sets still wins.
+case "$(basename "$EXP" .yaml)" in
+  llama4_17B16E-*) export PRIMUS_EXIT_FAST="${PRIMUS_EXIT_FAST:-1}" ;;
+esac
+
 # Deployment knobs, set through context.docker_env_vars. Unset means whatever the config
 # ships. They go after every other override because Primus builds the override map as a
 # dict, so the last occurrence of a key wins.

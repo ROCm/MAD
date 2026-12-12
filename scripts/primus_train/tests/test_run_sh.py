@@ -25,6 +25,7 @@ printf '%s\\n' "$@" > "$STUB_ARGS"
 printf 'NCCL_DEBUG_FILE=%s\\n' "${NCCL_DEBUG_FILE-<unset>}" > "$STUB_ENV"
 printf 'NCCL_DEBUG=%s\\n' "${NCCL_DEBUG-<unset>}" >> "$STUB_ENV"
 printf 'PWD=%s\\n' "$PWD" >> "$STUB_ENV"
+printf 'PRIMUS_EXIT_FAST=%s\\n' "${PRIMUS_EXIT_FAST-<unset>}" >> "$STUB_ENV"
 log=""
 prev=""
 for a in "$@"; do
@@ -428,6 +429,18 @@ def test_rccl_log_dir_turns_the_log_on(tmp_path, env, expected):
 def test_nccl_debug_is_left_alone_without_rccl_log_dir(tmp_path):
     _, env, _, _ = run(tmp_path, {})
     assert env["NCCL_DEBUG"] == "<unset>"
+
+
+@pytest.mark.parametrize("name, env, expected", [
+    ("llama4_17B16E-BF16-pretrain", {}, "1"),
+    ("llama4_17B16E-FP8-pretrain", {}, "1"),
+    ("llama4_17B16E-BF16-pretrain", {"PRIMUS_EXIT_FAST": "0"}, "0"),  # the deployment wins
+    ("llama4_17B128E-BF16-pretrain", {}, "<unset>"),
+    ("toy-BF16-pretrain", {}, "<unset>"),
+])
+def test_exit_fast_defaults_on_for_scout_only(tmp_path, name, env, expected):
+    _, cli_env, _, _ = run(tmp_path, {}, env=env, name=name)
+    assert cli_env["PRIMUS_EXIT_FAST"] == expected
 
 
 def test_unwritable_rccl_log_dir_keeps_stdout(tmp_path):
