@@ -275,7 +275,15 @@ for _m in MiniMax-M3.1-Flash-NVFP4-gfx950 MiniMax-M3-NVFP4-gfx950; do
     _count "$K" "--tensor-parallel-size" 1 "$_m $_l: exactly one --tensor-parallel-size"
     _hasnot "$K" '--quantization-config' "$_m $_l: no online MoE re-quantization (native NVFP4)"
     _eq "$(grep -A1 -x -- '--block-size' <<<"$K" | tail -1)" 128 "$_m $_l: block size 128"
-    _eq "$(grep -A1 -x -- '--kv-cache-dtype' <<<"$K" | tail -1)" fp8 "$_m $_l: fp8 KV cache"
+    if [[ $_m == MiniMax-M3-NVFP4-gfx950 ]]; then
+      _eq "$(grep -A1 -x -- '--kv-cache-dtype' <<<"$K" | tail -1)" fp8 "$_m $_l: fp8 KV cache (TRITON_ATTN)"
+    else
+      _eq "$(grep -A1 -x -- '--kv-cache-dtype' <<<"$K" | tail -1)" nvfp4 "$_m $_l: NVFP4 KV cache"
+      _has "$K" '--attention-config' "$_m $_l: NVFP4 indexer cache"
+    fi
+    if [[ $_r == 0 ]]; then
+      _eq "$(grep -A1 -x -- '--max-num-batched-tokens' <<<"$K" | tail -1)" 16384 "$_m $_l: 16384-token prefill chunks (SP prefill)"
+    fi
     _has "$K" '--disable-hybrid-kv-cache-manager' "$_m $_l: hybrid KV cache manager off"
     _eq "$(grep -A1 -x -- '--reasoning-parser' <<<"$K" | tail -1)" minimax_m3 "$_m $_l: minimax_m3 reasoning parser"
     if [[ $_m == MiniMax-M3-NVFP4-gfx950 ]]; then

@@ -9,11 +9,12 @@
 #   base    rocm/vllm-dev:nightly-aiter-93e1cb6-vllm-a7969e71 (digest below)
 #           = vLLM a7969e711d compiled for gfx950, AITER 93e1cb6 (contains aiter.ops.moe_nvfp4,
 #             ROCm/aiter#7606), MoRI and FlyDSL as shipped in that nightly
-#   vLLM    raviguptaamd/vllm  minimax-nvfp4-gfx950 @ e2cac8ce3d = a7969e711d +
+#   vLLM    raviguptaamd/vllm  minimax-nvfp4-native @ a7a7f73264 = a7969e711d +
 #             1c8776bda2 [ROCm][MiniMax-M3] Serve NVFP4 routed experts on AITER moe_nvfp4
 #                        (vllm-project/vllm#67793 rebased onto a7969e711d)
 #             e2cac8ce3d [ROCm][MiniMax-M3] Serve ModelOpt NVFP4 routed experts on AITER moe_nvfp4
-#           Both commits are Python-only on top of the base's exact vLLM commit, so the fork's changed
+#             a7a7f73264 [ROCm][MiniMax-M3] Glue fused decode and SP prefill for NVFP4 routed experts
+#           All commits are Python-only on top of the base's exact vLLM commit, so the fork's changed
 #           vllm/ sources are installed over the base build (the build asserts the base commit and that
 #           no compiled sources changed).
 #   router  vllm/vllm-router binary (digest below)
@@ -38,7 +39,7 @@ WORKDIR /app
 # 1. vLLM: the fork branch's Python changes over the base's identical vLLM commit.
 # -----------------------------------------------------------------------------
 ARG VLLM_REPO=https://github.com/raviguptaamd/vllm.git
-ARG VLLM_REF=e2cac8ce3d3a4687965bc19bd31b1428d3dc12a5
+ARG VLLM_REF=a7a7f732640ea7248b4dbbe7fee7e28a199ca8ea
 ARG VLLM_BASE_REF=a7969e711d0c399ab6e652d833873969d54ad5e4
 RUN set -eu; \
     command -v git >/dev/null || { apt-get update && apt-get install -y --no-install-recommends git ca-certificates; }; \
@@ -69,7 +70,9 @@ RUN set -eu; \
     grep -q "def nvfp4_moe_tensors" "$SP/models/minimax_m3/amd/nvfp4_experts.py"; \
     grep -q "ModelOptNvFp4FusedMoE: MiniMaxM3ModelOptNvFp4HipMoEMethod" "$SP/models/minimax_m3/amd/nvfp4_experts.py"; \
     grep -q "is_checkpoint_nvfp4_moe(self.experts)" "$SP/models/minimax_m3/amd/model.py"; \
-    echo "native NVFP4 MoE path present (compressed-tensors + ModelOpt)"
+    grep -q "class NvFp4GlueMoe" "$SP/models/minimax_m3/amd/nvfp4_experts.py"; \
+    grep -q 'sp_input", "fp4") == "bf16"' "$SP/models/minimax_m3/amd/glue/sp.py"; \
+    echo "native NVFP4 MoE path present (compressed-tensors + ModelOpt; glue fused decode + SP prefill)"
 
 # -----------------------------------------------------------------------------
 # 3. vllm-router (PD proxy used by the harness).
@@ -87,6 +90,6 @@ RUN mkdir -p /opt/vllm_cache && rm -rf /root/.mori && mkdir -p /root/.mori
 
 LABEL org.opencontainers.image.title="minimax-m3-nvfp4-disagg-gfx950" \
       org.opencontainers.image.description="MiniMax-M3.1-Flash / MiniMax-M3 native NVFP4 disaggregated serving, gfx950 (MI355X), vLLM + MoRIIO + vllm-router" \
-      minimax.vllm="raviguptaamd/vllm@e2cac8ce3d3a (minimax-nvfp4-gfx950)" \
+      minimax.vllm="raviguptaamd/vllm@a7a7f732640e (minimax-nvfp4-native)" \
       minimax.base="rocm/vllm-dev:nightly-aiter-93e1cb6-vllm-a7969e71"
 RUN echo "BASE=${BASE_IMAGE}" >> /app/versions.txt && cat /app/versions.txt

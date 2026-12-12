@@ -217,15 +217,18 @@ can reach.
 - the f16 MFMA takes bf16→f16 activations (activations are not quantized)
 - no `--quantization-config.moe` is passed, so nothing is re-quantized
 - attention, dense layers and the shared expert stay MXFP8 (native on gfx950)
+- the MiniMax glue runs its fused decode op and SP prefill on these experts (bf16 rows into `moe_nvfp4`)
+- Flash uses the NVFP4 KV cache + NVFP4 indexer cache (2.4× the KV of FP8); M3 keeps FP8 KV (Triton attention)
 
 **Why not convert to MXFP4.** NVFP4 block scales are not powers of two, so NVFP4 → MXFP4 is a second 4-bit quantization (≈ 11% added weight error vs ≈ 2% for MXFP8).
 
 ### Image
 `docker/vllm_disagg_inference.minimaxm3.gfx950.ubuntu.amd.Dockerfile`:
 - base `rocm/vllm-dev:nightly-aiter-93e1cb6-vllm-a7969e71` (pinned digest; vLLM a7969e711d, AITER with `moe_nvfp4`)
-- plus the Python-only commits of `raviguptaamd/vllm@minimax-nvfp4-gfx950` (e2cac8ce3d):
+- plus the Python-only commits of `raviguptaamd/vllm@minimax-nvfp4-native` (a7a7f73264):
   - vllm-project/vllm#67793, rebased: native NVFP4 MoE on AITER
   - ModelOpt NVFP4 experts on the same kernel
+  - MiniMax glue fused decode and SP prefill for NVFP4 experts
 - plus the `vllm-router` binary
 
 The build checks that the base vLLM commit matches and that the fork changed no compiled sources, and it verifies the NVFP4 path.
@@ -242,7 +245,8 @@ docker run --rm --device /dev/kfd --device /dev/dri --group-add video <image> \
 # 1P/1D (2 nodes); weights at <root>/MiniMax-M3.1-Flash (MODEL_WEIGHTS_NAME)
 DOCKER_IMAGE_NAME=<image> MODEL_NAME=MiniMax-M3.1-Flash-NVFP4-gfx950 MODEL_WEIGHTS_NAME=MiniMax-M3.1-Flash \
   CONNECTOR=moriio WIDE_EP=0 xP=1 yD=1 sbatch -N 2 -n 2 run_xPyD_models.slurm
-# 1P/2D for decode-bound (short-prompt) traffic: yD=2, -N 3 -n 3. For long prompts prefer xP=2.
+# Long prompts (~100K) are prefill-bound: 2P/1D (xP=2, -N 3 -n 3) doubles 1P/1D throughput and cuts TTFT ~3x.
+# 1P/2D for decode-bound (short-prompt) traffic: yD=2, -N 3 -n 3.
 # M3: MODEL_NAME=MiniMax-M3-NVFP4-gfx950 MODEL_WEIGHTS_NAME=MiniMax-M3-NVFP4
 ```
 
@@ -253,7 +257,19 @@ DOCKER_IMAGE_NAME=<image> MODEL_NAME=MiniMax-M3.1-Flash-NVFP4-gfx950 MODEL_WEIGH
 - **RDMA is rail-matched:** rank i ↔ rank i, so prefill and decode both use GPUs 0–3.
 - **Clusters whose docker authz rejects `--privileged`:** set `DOCKER_PRIVILEGED=0`.
 
-### Validated results (MI355X, vLLM a7969e711d + fork, TP4, FP8 KV)
+### Validated results: native NVFP4 recipe (this card: glue + SP, NVFP4 KV for Flash, prefill chunks 16384, gmu 0.6, prefix caching off)
+
+| Flash | Users | Total tok/s | TTFT med | TPOT med |
+|---|---|---|---|---|
+| 1P/1D (8 GPUs), 100K in / 1K out | 8 / 16 / 32 | 30,897 / 34,266 / 34,921 | 17.6 / 40.5 / 86.2 s | 5.1 ms |
+| 1P/1D (8 GPUs), 8K in / 1K out | 8 / 16 / 32 | 10,000 / 15,587 / 24,316 | 0.32 / 0.32 / 0.57 s | 6.5 / 8.2 / 10.1 ms |
+| 2P/1D (12 GPUs), 100K in / 1K out | 8 / 16 / 32 | 54,395 / 66,265 / 68,174 | 5.2 / 16.4 / 38.8 s | 6.2–6.4 ms |
+| M3 1P/1D (8 GPUs, FP8 KV), 8K in / 1K out | 8 / 16 / 32 | 9,604 / 15,073 / 23,378 | 0.35–0.56 s | 6.7 / 8.4 / 10.3 ms |
+
+- GSM8K through the router: Flash 95.75 (1P/1D), 95.45 (2P/1D); M3 95.38. All paired-equal to the single engine.
+- NIAH (~100K tokens, 8 concurrent users): 100% for every configuration.
+
+### Earlier validation (MI355X, vLLM a7969e711d + fork, TP4, FP8 KV)
 
 | | Native NVFP4 (this card) | AMD Quark MXFP4 |
 |---|---|---|
