@@ -88,8 +88,8 @@ echo "CONFIG=$CONFIG"
 echo "BENCHMARK=$BENCHMARK"
 echo "=hyper params end="
 
-# install lm-eval for accuracy testing
-pip install -qqq lm-eval[api] hf-transfer
+# install lm-eval for accuracy testing (ifeval/math extras; >=0.4.13: think_end_token on chat completions)
+pip install -qqq "lm-eval[api,ifeval,math]>=0.4.13" hf-transfer
 
 # In older SGLang images (e.g. v0.5.10.post1, before upstream commit a392ae8879)
 # the metrics code has an unguarded comparison. When the server reports
