@@ -271,7 +271,7 @@
 
 ## MiMo-V2.6-Pro (AITER + fp8 KV + tool-call/reasoning parsers)
 - model: XiaomiMiMo/MiMo-V2.6-Pro-MOPD XiaomiMiMo/MiMo-V2.6-Pro-RL
-  docker_base: vllm/vllm-openai-rocm:v0.34.0
+  docker_base: rocm/pytorch-private:vllm-openai-rocm-v0.34.0-aiter-120426
   extra_args:
     --trust-remote-code: True
     --max-model-len: auto
