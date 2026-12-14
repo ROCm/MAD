@@ -6,18 +6,19 @@
 # activations not quantized); no online re-quantization.
 #
 # Components (all pinned):
-#   base    rocm/vllm-dev:nightly-aiter-93e1cb6-vllm-a7969e71 (digest below)
-#           = vLLM a7969e711d compiled for gfx950, AITER 93e1cb6 (contains aiter.ops.moe_nvfp4,
+#   base    vllm/vllm-openai-rocm nightly (digest below)
+#           = vLLM 44d15cc43d compiled for gfx950, AITER 0.1.31.post1 (contains aiter.ops.moe_nvfp4,
 #             ROCm/aiter#7606), MoRI and FlyDSL as shipped in that nightly
-#   vLLM    raviguptaamd/vllm  minimax-nvfp4-native @ d1ccb6111b = a7969e711d +
-#             1c8776bda2 [ROCm][MiniMax-M3] Serve NVFP4 routed experts on AITER moe_nvfp4
-#                        (vllm-project/vllm#67793 rebased onto a7969e711d)
-#             e2cac8ce3d [ROCm][MiniMax-M3] Serve ModelOpt NVFP4 routed experts on AITER moe_nvfp4
-#             a7a7f73264 [ROCm][MiniMax-M3] Glue fused decode and SP prefill for NVFP4 routed experts
-#             d1ccb6111b [ROCm][MiniMax-M3] Apply pre-commit formatting to the NVFP4 experts module
-#           All commits are Python-only on top of the base's exact vLLM commit, so the fork's changed
-#           vllm/ sources are installed over the base build (the build asserts the base commit and that
-#           no compiled sources changed).
+#   vLLM    raviguptaamd/vllm  aiter-nvfp4-w4a16 @ cc7d343f53 = 44d15cc43d +
+#             3cf8f0ce13 [ROCm][MoE] NVFP4 MoE on AITER moe_nvfp4 (W4A16, gfx950) via the NVFP4 oracle
+#                        (vllm-project/vllm#73444, cherry-picked unchanged)
+#             cc7d343f53 [ROCm][MiniMax-M3] NVFP4 W4A16 experts: ModelOpt NVFP4 moe.activation null,
+#                        glue SP prefill
+#           The experts run on NvFp4MoeBackend.AITER when the cards pass
+#           --quantization-config.moe.activation null (W4A16; the default would be per-token NVFP4 W4A4
+#           emulation). All commits are Python / tests / docs only on top of the base's exact vLLM commit,
+#           so the fork's changed vllm/ sources are installed over the base build (the build asserts the
+#           base commit and that no compiled sources changed).
 #   router  vllm/vllm-router binary (digest below)
 #
 # Self-contained (no COPY of local files); build from the repository root:
@@ -27,7 +28,7 @@
 # =============================================================================
 
 ARG ROUTER_IMAGE=vllm/vllm-router@sha256:a658297ef1aac9f9d1be2b90015f0ac6a2de02f8fe1973a7ab7f3f66607976ea
-ARG BASE_IMAGE=rocm/vllm-dev:nightly-aiter-93e1cb6-vllm-a7969e71@sha256:37495f904d8147e87a5e7b693ac28bbb933cc92bae0f77aae0b100b8cf16b083
+ARG BASE_IMAGE=vllm/vllm-openai-rocm:nightly@sha256:ea5b6b6861252c8fc048353626b7df3809ecea01918f60ba8caec72014d1adac
 FROM ${ROUTER_IMAGE} AS router
 FROM ${BASE_IMAGE}
 ARG BASE_IMAGE
@@ -40,8 +41,8 @@ WORKDIR /app
 # 1. vLLM: the fork branch's Python changes over the base's identical vLLM commit.
 # -----------------------------------------------------------------------------
 ARG VLLM_REPO=https://github.com/raviguptaamd/vllm.git
-ARG VLLM_REF=d1ccb6111b5d136a4bdd3ee50172303e03ac0a07
-ARG VLLM_BASE_REF=a7969e711d0c399ab6e652d833873969d54ad5e4
+ARG VLLM_REF=cc7d343f53dfc0525121c06fce6a0860db04af7b
+ARG VLLM_BASE_REF=44d15cc43dd72c1ef9eca8e37ff08704897eb7b8
 RUN set -eu; \
     command -v git >/dev/null || { apt-get update && apt-get install -y --no-install-recommends git ca-certificates; }; \
     SP=$(python3 -c "import vllm,os;print(os.path.dirname(os.path.dirname(vllm.__file__)))"); \
@@ -53,12 +54,12 @@ RUN set -eu; \
     git merge-base --is-ancestor "${VLLM_BASE_REF}" HEAD; \
     CHANGED=$(git diff --name-only "${VLLM_BASE_REF}" HEAD); \
     echo "$CHANGED"; \
-    echo "$CHANGED" | grep -vE '^(vllm/.*\.py|tests/.*|\.buildkite/.*)$' && { echo "fork changes non-Python sources"; exit 1; } || true; \
+    echo "$CHANGED" | grep -vE '^(vllm/.*\.py|tests/.*|docs/.*\.md|\.buildkite/.*)$' && { echo "fork changes non-Python sources"; exit 1; } || true; \
     for f in $(echo "$CHANGED" | grep -E '^vllm/.*\.py$'); do install -D -m 644 "$f" "$SP/$f"; done; \
     python3 -m py_compile $(echo "$CHANGED" | grep -E '^vllm/.*\.py$' | sed "s|^|$SP/|"); \
     echo "VLLM=${VLLM_REPO}@$(git rev-parse HEAD) over base ${VLLM_BASE_REF}" >> /app/versions.txt; \
-    mkdir -p /app/vllm-tests/models/minimax_m3; \
-    cp tests/models/minimax_m3/test_nvfp4_experts_layouts.py /app/vllm-tests/models/minimax_m3/; \
+    mkdir -p /app/vllm-tests/quantization; \
+    cp tests/quantization/test_gfx950_moe.py /app/vllm-tests/quantization/; \
     rm -rf /tmp/vllm-src
 
 # -----------------------------------------------------------------------------
@@ -68,12 +69,11 @@ RUN set -eu; \
     python3 -c "import importlib.util as u, sys; sys.exit(0 if u.find_spec('aiter.ops.moe_nvfp4') else 1)" \
       || { echo "AITER lacks moe_nvfp4 (ROCm/aiter#7606)"; exit 1; }; \
     SP=$(python3 -c "import vllm,os;print(os.path.dirname(vllm.__file__))"); \
-    grep -q "def nvfp4_moe_tensors" "$SP/models/minimax_m3/amd/nvfp4_experts.py"; \
-    grep -q "ModelOptNvFp4FusedMoE: MiniMaxM3ModelOptNvFp4HipMoEMethod" "$SP/models/minimax_m3/amd/nvfp4_experts.py"; \
-    grep -q "is_checkpoint_nvfp4_moe(self.experts)" "$SP/models/minimax_m3/amd/model.py"; \
-    grep -q "class NvFp4GlueMoe" "$SP/models/minimax_m3/amd/nvfp4_experts.py"; \
-    grep -q 'sp_input", "fp4") == "bf16"' "$SP/models/minimax_m3/amd/glue/sp.py"; \
-    echo "native NVFP4 MoE path present (compressed-tensors + ModelOpt; glue fused decode + SP prefill)"
+    grep -q "class AiterNvFp4Experts" "$SP/model_executor/layers/fused_moe/experts/aiter_nvfp4_moe.py"; \
+    grep -q '"aiter": NvFp4MoeBackend.AITER' "$SP/model_executor/layers/fused_moe/oracle/nvfp4.py"; \
+    grep -q "moe_activation_unquantized" "$SP/model_executor/layers/quantization/modelopt.py"; \
+    grep -q 'sp_input", None) == "bf16"' "$SP/models/minimax_m3/amd/glue/sp.py"; \
+    echo "native NVFP4 MoE path present (NvFp4MoeBackend.AITER; ModelOpt MXFP8 + NVFP4 checkpoints; glue fused decode + SP prefill)"
 
 # -----------------------------------------------------------------------------
 # 3. vllm-router (PD proxy used by the harness).
@@ -91,6 +91,6 @@ RUN mkdir -p /opt/vllm_cache && rm -rf /root/.mori && mkdir -p /root/.mori
 
 LABEL org.opencontainers.image.title="minimax-m3-nvfp4-disagg-gfx950" \
       org.opencontainers.image.description="MiniMax-M3.1-Flash / MiniMax-M3 native NVFP4 disaggregated serving, gfx950 (MI355X), vLLM + MoRIIO + vllm-router" \
-      minimax.vllm="raviguptaamd/vllm@d1ccb6111b5d (minimax-nvfp4-native)" \
-      minimax.base="rocm/vllm-dev:nightly-aiter-93e1cb6-vllm-a7969e71"
+      minimax.vllm="raviguptaamd/vllm@cc7d343f53df (aiter-nvfp4-w4a16 = vllm-project/vllm#73444 + follow-up)" \
+      minimax.base="vllm/vllm-openai-rocm:nightly (vLLM 44d15cc43d)"
 RUN echo "BASE=${BASE_IMAGE}" >> /app/versions.txt && cat /app/versions.txt

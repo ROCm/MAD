@@ -256,8 +256,9 @@ for _m in Kimi-K3.1-Pro-gfx942 Kimi-K3.1-Pro-gfx942-dspark; do
   done
 done
 
-# MiniMax-M3(.1) NVFP4 on gfx950 runs moriio + TP4; both legs keep the checkpoint NVFP4 experts
-# (native AITER moe_nvfp4), so neither leg may carry an online --quantization-config.
+# MiniMax-M3(.1) NVFP4 on gfx950 runs moriio + TP4; both legs keep the checkpoint NVFP4 experts on the
+# AITER NVFP4 MoE backend (W4A16: --quantization-config.moe.activation null), with no online weight
+# re-quantization (no other --quantization-config).
 echo ""
 echo "=== MiniMax-M3.1-Flash / M3 NVFP4 (gfx950): TP4 both legs, native NVFP4 experts ==="
 _argv_mm() { # model role(0=prefill,1=decode) -> one argv element per line
@@ -273,7 +274,8 @@ for _m in MiniMax-M3.1-Flash-NVFP4-gfx950 MiniMax-M3-NVFP4-gfx950; do
     K="$(_argv_mm "$_m" "$_r")"
     _eq "$(grep -A1 -x -- '--tensor-parallel-size' <<<"$K" | tail -1)" 4 "$_m $_l: TP4"
     _count "$K" "--tensor-parallel-size" 1 "$_m $_l: exactly one --tensor-parallel-size"
-    _hasnot "$K" '--quantization-config' "$_m $_l: no online MoE re-quantization (native NVFP4)"
+    _eq "$(grep -A1 -x -- '--quantization-config.moe.activation' <<<"$K" | tail -1)" null "$_m $_l: W4A16 NVFP4 experts (moe.activation null)"
+    _count "$K" "--quantization-config" 1 "$_m $_l: no other --quantization-config (no online re-quantization)"
     _eq "$(grep -A1 -x -- '--block-size' <<<"$K" | tail -1)" 128 "$_m $_l: block size 128"
     if [[ $_m == MiniMax-M3-NVFP4-gfx950 ]]; then
       _eq "$(grep -A1 -x -- '--kv-cache-dtype' <<<"$K" | tail -1)" fp8 "$_m $_l: fp8 KV cache (TRITON_ATTN)"
