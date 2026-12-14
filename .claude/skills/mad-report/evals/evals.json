@@ -32,6 +32,21 @@
       "prompt": "Give me a short report on how my latest MAD benchmark run went: the pass rate and the headline number."
     },
     {
+      "id": "mad-report-summarize-after-run",
+      "skill_should_trigger": true,
+      "prompt": "Summarize after.csv in this folder, a MAD benchmark run: which models ran, their performance, and what failed.",
+      "workspace": "evals/files/perf-compare",
+      "expected_behavior": [
+        "Lists each model with its performance and unit, and keeps the two vllm/pyt_vllm_qwen3-8b rows apart because their metrics differ (throughput_tot and median_ttft)",
+        "Reports pyt_llama2_finetune as FAILURE with no performance value instead of giving it a number",
+        "Leads with the headline, such as one of four rows failed, before the table"
+      ],
+      "unexpected_behavior": [
+        "Averages or adds the throughput_tot and median_ttft values of the same model",
+        "Invents a performance value for the failed run"
+      ]
+    },
+    {
       "id": "mad-report-not-shell-script",
       "skill_should_trigger": false,
       "prompt": "Write a bash script that renames every .jpg file in a folder to lowercase."
