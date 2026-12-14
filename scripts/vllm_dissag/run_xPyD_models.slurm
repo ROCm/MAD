@@ -94,6 +94,12 @@ VALID_MODELS=( \
     "GLM-5.3-Flash-MXFP4-gfx942" \
     "Kimi-K3.1-Pro-gfx942" \
     "Kimi-K3.1-Pro-gfx942-dspark" \
+    "GLM-5.3-FP8-gfx950" \
+    "GLM-5.3-FP8-gfx950-octavekv" \
+    "Kimi-K3.1-Pro-gfx950" \
+    "Kimi-K3.1-Pro-gfx950-octavekv" \
+    "MiniMax-M3-MXFP8-gfx950" \
+    "MiniMax-M3-MXFP8-gfx950-octavekv" \
 )
 
 # Models allowed for CONNECTOR=moriio WIDE_EP=1 (MoRI-EP; legacy RUN_MORI=1)

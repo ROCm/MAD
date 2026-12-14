@@ -1,0 +1,30 @@
+From a7a282ffc009696da8446cefe9a67fcc1629ebda Mon Sep 17 00:00:00 2001
+From: ravgupta <ravgupta@amd.com>
+Date: Sat, 12 Dec 2026 00:03:15 -0800
+Subject: [PATCH 23/23] [Doc] Octave KV: octave3_mla with decode context
+ parallelism
+
+Note how octave3_mla shards and merges under --decode-context-parallel-size
+and the interleave GLM-5.3 needs.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ docs/design/rocm_octave.md | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/docs/design/rocm_octave.md b/docs/design/rocm_octave.md
+index a69ced07..69e7d7d3 100644
+--- a/docs/design/rocm_octave.md
++++ b/docs/design/rocm_octave.md
+@@ -215,6 +215,11 @@ applies an inverse rotation. The DSA indexer cache stays in its stock format.
+   values.
+ - Decode: the sparse-MLA Triton decode reads packed rows directly.
+ 
++With decode context parallelism (`--decode-context-parallel-size`), each rank
++stores and attends its own interleaved shard of every request's tokens and the
++partial outputs are merged by log-sum-exp; GLM-5.3 needs
++`--cp-kv-cache-interleave-size 4` because its indexer cache is whole-block.
++
+ Accuracy matches `fp8_ds_mla` on GLM-5.3 and Kimi-K3.1 (GSM8K within run-to-run
+ spread; RULER-style needle retrieval 100% at 8k-967k tokens), with 2.2x (GLM-5.3)
+ and 1.8x (Kimi-K3.1) the KV tokens on the same memory. Throughput gains appear
