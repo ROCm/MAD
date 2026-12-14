@@ -268,11 +268,19 @@ DOCKER_IMAGE_NAME=<image> MODEL_NAME=MiniMax-M3.1-Flash-NVFP4-gfx950 MODEL_WEIGH
 - GSM8K through the router: Flash 95.75 (1P/1D), 95.45 (2P/1D); M3 95.38. All paired-equal to the single engine.
 - NIAH (~100K tokens, 8 concurrent users): 100% for every configuration.
 
-### Upstream-backend image (vLLM 44d15cc43d + #73444 + follow-up), single engine TP4, FP8 KV
+### This card's image (vLLM 44d15cc43d + #73444 + follow-up), Flash, NVFP4 KV, prefix caching off
 
-- GSM8K: Flash 95.98 (paired vs the fork image p = 0.57); M3 94.62 (p = 0.43); 295 vLLM unit tests pass on MI355X.
-- Layer level (E=128, top-4, H=6144, I=768, CUDA graphs): AITER W4A16 15 / 42 / 168 / 471 µs at M = 1 / 8 / 128 / 2048 vs the per-token NVFP4 W4A4 emulation default 124 / 252 / 730 / 1073 µs (2.3–8.1×).
-- The P/D tables above were measured with the previous fork image; the backend, kernels and glue paths are the same.
+| Flash | Users | Total tok/s | TPOT med |
+|---|---|---|---|
+| 1P/1D (8 GPUs), 100K in / 1K out | 8 / 32 | 33,047 / 35,040 | 5.1 ms |
+| 1P/1D (8 GPUs), 8K in / 1K out | 8 / 32 | 9,941 / 24,405 | — |
+| single engine TP4 (4 GPUs), 100K in / 1K out | 8 / 32 | 26,636 / 31,327 | — |
+| single engine TP4 (4 GPUs), 8K in / 1K out | 8 / 32 | 8,738 / 16,898 | — |
+
+- GSM8K through the 1P/1D router: 95.83 (paired vs the fork-image 1P/1D p = 0.85).
+- Single engine TP4, FP8 KV: Flash 95.98 (p = 0.57), M3 94.62 (p = 0.43). 295 vLLM unit tests pass on MI355X.
+- Layer level (E=128, top-4, H=6144, I=768, CUDA graphs): AITER W4A16 15 / 42 / 168 / 471 µs at M = 1 / 8 / 128 / 2048, vs the per-token NVFP4 W4A4 emulation default at 124 / 252 / 730 / 1073 µs (2.3–8.1×).
+- The validated-results table above (16 users, 2P/1D, M3) was measured with the previous fork image, which has the same backend, kernels and glue paths. Where this image ran the same rows, it matches or beats it: within 1% everywhere, except +7% at 100K with 8 users.
 
 ### Earlier validation (MI355X, vLLM a7969e711d + fork, TP4, FP8 KV)
 
