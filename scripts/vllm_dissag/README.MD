@@ -222,6 +222,8 @@ can reach.
 
 **Why not convert to MXFP4.** NVFP4 block scales are not powers of two, so NVFP4 → MXFP4 is a second 4-bit quantization (≈ 11% added weight error vs ≈ 2% for MXFP8).
 
+**Full report:** [docs/MiniMax-NVFP4-MI355X.md](docs/MiniMax-NVFP4-MI355X.md) has the theory, kernel, architecture, all accuracy and performance results, the comparison with Quark MXFP4, and lessons learned.
+
 ### Image
 `docker/vllm_disagg_inference.minimaxm3.gfx950.ubuntu.amd.Dockerfile`:
 - base `vllm/vllm-openai-rocm:nightly` (pinned digest; vLLM 44d15cc43d, AITER 0.1.31.post1 with `moe_nvfp4`)
