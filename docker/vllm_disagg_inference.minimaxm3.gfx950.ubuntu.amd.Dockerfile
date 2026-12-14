@@ -9,11 +9,12 @@
 #   base    rocm/vllm-dev:nightly-aiter-93e1cb6-vllm-a7969e71 (digest below)
 #           = vLLM a7969e711d compiled for gfx950, AITER 93e1cb6 (contains aiter.ops.moe_nvfp4,
 #             ROCm/aiter#7606), MoRI and FlyDSL as shipped in that nightly
-#   vLLM    raviguptaamd/vllm  minimax-nvfp4-native @ a7a7f73264 = a7969e711d +
+#   vLLM    raviguptaamd/vllm  minimax-nvfp4-native @ d1ccb6111b = a7969e711d +
 #             1c8776bda2 [ROCm][MiniMax-M3] Serve NVFP4 routed experts on AITER moe_nvfp4
 #                        (vllm-project/vllm#67793 rebased onto a7969e711d)
 #             e2cac8ce3d [ROCm][MiniMax-M3] Serve ModelOpt NVFP4 routed experts on AITER moe_nvfp4
 #             a7a7f73264 [ROCm][MiniMax-M3] Glue fused decode and SP prefill for NVFP4 routed experts
+#             d1ccb6111b [ROCm][MiniMax-M3] Apply pre-commit formatting to the NVFP4 experts module
 #           All commits are Python-only on top of the base's exact vLLM commit, so the fork's changed
 #           vllm/ sources are installed over the base build (the build asserts the base commit and that
 #           no compiled sources changed).
@@ -39,7 +40,7 @@ WORKDIR /app
 # 1. vLLM: the fork branch's Python changes over the base's identical vLLM commit.
 # -----------------------------------------------------------------------------
 ARG VLLM_REPO=https://github.com/raviguptaamd/vllm.git
-ARG VLLM_REF=a7a7f732640ea7248b4dbbe7fee7e28a199ca8ea
+ARG VLLM_REF=d1ccb6111b5d136a4bdd3ee50172303e03ac0a07
 ARG VLLM_BASE_REF=a7969e711d0c399ab6e652d833873969d54ad5e4
 RUN set -eu; \
     command -v git >/dev/null || { apt-get update && apt-get install -y --no-install-recommends git ca-certificates; }; \
@@ -90,6 +91,6 @@ RUN mkdir -p /opt/vllm_cache && rm -rf /root/.mori && mkdir -p /root/.mori
 
 LABEL org.opencontainers.image.title="minimax-m3-nvfp4-disagg-gfx950" \
       org.opencontainers.image.description="MiniMax-M3.1-Flash / MiniMax-M3 native NVFP4 disaggregated serving, gfx950 (MI355X), vLLM + MoRIIO + vllm-router" \
-      minimax.vllm="raviguptaamd/vllm@a7a7f732640e (minimax-nvfp4-native)" \
+      minimax.vllm="raviguptaamd/vllm@d1ccb6111b5d (minimax-nvfp4-native)" \
       minimax.base="rocm/vllm-dev:nightly-aiter-93e1cb6-vllm-a7969e71"
 RUN echo "BASE=${BASE_IMAGE}" >> /app/versions.txt && cat /app/versions.txt

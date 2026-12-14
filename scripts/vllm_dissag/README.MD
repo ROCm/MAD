@@ -225,7 +225,7 @@ can reach.
 ### Image
 `docker/vllm_disagg_inference.minimaxm3.gfx950.ubuntu.amd.Dockerfile`:
 - base `rocm/vllm-dev:nightly-aiter-93e1cb6-vllm-a7969e71` (pinned digest; vLLM a7969e711d, AITER with `moe_nvfp4`)
-- plus the Python-only commits of `raviguptaamd/vllm@minimax-nvfp4-native` (a7a7f73264):
+- plus the Python-only commits of `raviguptaamd/vllm@minimax-nvfp4-native` (d1ccb6111b):
   - vllm-project/vllm#67793, rebased: native NVFP4 MoE on AITER
   - ModelOpt NVFP4 experts on the same kernel
   - MiniMax glue fused decode and SP prefill for NVFP4 experts
