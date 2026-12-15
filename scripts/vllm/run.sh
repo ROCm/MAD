@@ -44,7 +44,7 @@ while [[ "$#" -gt 0 ]]; do
         --output_csv) OUTPUT_CSV="$2"; shift ;;
         --perf) PERF_ARGS="$PERF_ARGS --perf $2"; shift ;;
         --perf-output) PERF_ARGS="$PERF_ARGS --perf-output $2"; shift ;;
-        --no-perf-merge) PERF_ARGS="$PERF_ARGS --no-perf-merge"; shift ;;
+        --no-perf-merge) PERF_ARGS="$PERF_ARGS --no-perf-merge" ;;
         --dcp) DCP_ARGS="--dcp $2"; shift ;;
         --profile) PROFILE=true ;;
         --warmup) WARMUP=true ;;

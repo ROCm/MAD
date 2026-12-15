@@ -8,6 +8,7 @@ value rocm.py writes, and name no model. No docker, no network.
 import copy
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -22,7 +23,12 @@ M = R._yaml(R.MATRIX)
 REL = "10.0"
 V33 = "vllm/vllm-openai-rocm:v0.33.0@sha256:4fcd39b758b660c4e9c345c021e2ea8f0ccdb31e3c32507d676cc3005ae83fba"
 V34 = "vllm/vllm-openai-rocm:v0.34.0@sha256:3cb773d23f063afa86291ef75773cdd486154ddea94c213300f4ed7cc42b7af1"
-WHEELS = ["amd-aiter", "flash-attn", "flydsl", "rocm-sdk", "torch", "torchaudio", "torchvision", "triton", "vllm"]
+WHEELS = ["amd-aiter", "amdsmi", "flash-attn", "flydsl", "mooncake", "rocm-sdk", "tilelang", "torch", "torch-c-dlpack-ext", "torchaudio", "torchvision", "triton", "vllm"]
+
+
+def url_of(image, package):
+    """The url of a package among an image's wheels."""
+    return next(w["url"] for w in image["wheels"] if w["package"] == package)
 
 
 def builds(sel):
@@ -55,20 +61,33 @@ class Selection(unittest.TestCase):
             self.assertEqual(sel["verified"]["image"], image)                    # confirmed at the end of the build
             self.assertIn("checked at the end", R.status(sel))
 
-    def test_each_image_is_its_wheels_from_its_index(self):
+    def test_each_wheel_is_its_exact_files(self):
+        """No index: each step installs its packages' recorded urls, the version read from its own
+        package's file name, a device wheel for each GPU the image's files support."""
         for image, aiter, vllm in (("vllm-0.33", "0.1.26", "0.33.0"), ("vllm-0.34", "0.1.28.post1", "0.34.0")):
+            img = M["releases"][REL]["frameworks"]["vllm"]["images"][image]
             v = values(R.select(M, "vllm", REL, "", image=image))
-            self.assertEqual((v["AITER_REQUIREMENT"], v["VLLM_VERSION"]), (f"amd-aiter=={aiter}", vllm + "+rocm100"))
-            self.assertEqual(v["VLLM_INDEX"], f"https://wheels.vllm.ai/rocm/{vllm}/rocm100/")
-            self.assertEqual(v["ROCM_SDK_REQUIREMENT"], "rocm==10.0.0")          # the ROCm SDK's own index
-            self.assertEqual(v["ROCM_SDK_INDEX"], "https://stable.repo.amd.com/rocm/whl-next/")
+            self.assertEqual((v["AITER_VERSION"], v["VLLM_VERSION"]), (aiter, vllm + "+rocm100"))
+            self.assertEqual(v["VLLM_FILES"], url_of(img, "vllm"))
+            sdk = v["ROCM_SDK_FILES"].split()
+            self.assertEqual(sdk[0], url_of(img, "rocm"))
+            self.assertEqual(len([u for u in sdk if "rocm_sdk_device_" in u]), 9)
+            torch = v["TORCH_FILES"].split()                                     # gfx1100 needs its family's too
+            self.assertTrue(any("amd_torch_device_gfx1100-" in u for u in torch) and any("amd_torch_device_gfx110x-" in u for u in torch))
+            self.assertEqual(sum(len(v[k].split()) for k in v if k.endswith("_FILES")), len(img["wheels"]))
+            self.assertFalse([k for k in v if k.endswith(("_INDEX", "_REQUIREMENT"))])
+
 
     def test_the_wheels_on_a_plain_os(self):
+        """On a base of its release (ubuntu:22.04), for a GPU it supports: its wheels install, verified."""
         sel = R.select(M, "vllm", REL, "gfx942", image="vllm-0.34", base="ubuntu:22.04")
         self.assertEqual(sorted(builds(sel)), WHEELS)
-        self.assertEqual(sel["verified"]["base"], "ubuntu:22.04")                # recorded on gfx942
-        self.assertNotIn("amd-mori", sel["verified"]["contents"])                # no wheel of this stack
-        self.assertIsNone(R.select(M, "vllm", REL, "gfx950", image="vllm-0.34", base="ubuntu:22.04")["verified"])
+        self.assertEqual(sel["verified"]["image"], "vllm-0.34")
+        self.assertNotIn("amd-mori", sel["expect"])                              # in the release image only
+        self.assertEqual((sel["expect"]["python"], sel["expect"]["flydsl"]), ("3.12", "0.4.2"))
+        for gfx in ("gfx950", "gfx90a"):                                         # supported GPUs
+            self.assertIsNotNone(R.select(M, "vllm", REL, gfx, image="vllm-0.34", base="ubuntu:22.04")["verified"])
+        self.assertIsNone(R.select(M, "vllm", REL, "gfx1250", image="vllm-0.34", base="ubuntu:22.04")["verified"])
         self.assertIsNone(R.select(M, "vllm", REL, "gfx942", image="vllm-0.34", base="ubuntu:24.04")["verified"])
 
     def test_another_stacks_image_is_refused(self):
@@ -105,7 +124,6 @@ class Selection(unittest.TestCase):
                                                                 "FLYDSL": "flydsl==0.5.5"})
         v = values(sel)
         self.assertEqual((v["AITER_COMMIT"], v["FLYDSL_VERSION"]), ("1a2b3c4d", "0.5.5"))
-        self.assertNotIn("FLYDSL_INDEX", v)                                       # PyPI, pip's default
         self.assertIn(("flydsl", "0.5.5"), R._pins(sel))                         # and constrains every later install
         self.assertTrue(R.status(sel).startswith("NOT VERIFIED"))
         self.assertIn("FLYDSL=flydsl==0.5.5 (build argument)", sel["overridden"])
@@ -114,7 +132,6 @@ class Selection(unittest.TestCase):
         sel = R.select(M, "vllm", REL, "", base=V34, overrides={"AITER": "amd-aiter==0.1.29"})
         v = values(sel)
         self.assertEqual((v["AITER_PACKAGE"], v["AITER_VERSION"]), ("amd-aiter", "0.1.29"))
-        self.assertNotIn("AITER_INDEX", v)                                       # PyPI, unless the key names one
         self.assertEqual(v["VLLM_VERSION"], "0.34.0+rocm100")                    # the rest is the image's
         self.assertIsNone(sel["verified"])
         self.assertIn(("amd-aiter", "0.1.29"), R._pins(sel))
@@ -180,7 +197,8 @@ class Selection(unittest.TestCase):
             with self.subTest(**{k: str(v) for k, v in kw.items()}), self.assertRaises(R.RocmError):
                 R.select(M, "vllm", rocm, gfx, base=V33, **kw)
         m = copy.deepcopy(M)
-        m["releases"][REL]["frameworks"]["vllm"]["images"]["vllm-0.34"]["wheels"]["lmcache"] = "1.0"
+        m["releases"][REL]["frameworks"]["vllm"]["images"]["vllm-0.34"]["wheels"].append(
+            {"package": "lmcache", "version": "1.0", "ties": [], "url": "https://x/lmcache-1.0-py3-none-any.whl"})
         with self.assertRaises(R.RocmError):                                     # no step for it
             R.select(m, "vllm", REL, "", image="vllm-0.34")
 
@@ -191,119 +209,184 @@ class TheValues(TempDir):
         sel = R.select(M, "vllm", REL, "", image="vllm-0.34")
         R.write(sel, out)
         env = os.path.join(out, "rocm.env")
-        r = subprocess.run(["bash", "-c", f'. {env}; echo "$TORCH_REQUIREMENT|$TORCH_INDEX|$VLLM_PACKAGE|$VLLM_VERSION"'],
+        r = subprocess.run(["bash", "-c", f'. {env}; echo "$TORCH_FILES|$VLLM_PACKAGE|$VLLM_VERSION"'],
                            capture_output=True, text=True, check=True)
-        self.assertEqual(r.stdout.strip(), "torch==2.13.0+rocm10.0.0|https://wheels.vllm.ai/rocm/0.34.0/rocm100/|vllm|0.34.0+rocm100")
+        torch, package, version = r.stdout.strip().split("|")
+        self.assertTrue(torch.split()[0].endswith("torch-2.13.0%2Brocm10.0.0-cp312-cp312-manylinux_2_34_x86_64.whl"))
+        self.assertIn("amd_torch_device_gfx950-2.13.0", torch)                  # each supported GPU's
+        self.assertEqual((package, version), ("vllm", "0.34.0+rocm100"))
         # Every pinned wheel constrains every later install, so no dependency swaps one.
         constraints = read(os.path.join(out, "pip-constraints.txt")).split()
         self.assertIn("torch==2.13.0+rocm10.0.0", constraints)
         self.assertIn("triton==3.8.0+git669b31ac", constraints)
         self.assertEqual(len(constraints), len(WHEELS))
+        # Every exact file on the page pip reads, so a wheel requiring another of the stack gets its file.
+        page = read(os.path.join(out, "wheels.html"))
+        files = [u for _, (_, e) in sel["components"].items() if e and e.get("files") for u in e["files"]]
+        self.assertEqual(page.count("<a href="), len(files))
+        self.assertIn(f'<a href="{torch.split()[0]}">', page)
         self.assertEqual(subprocess.run(["bash", "-n", os.path.join(out, "checks.sh")]).returncode, 0)
 
     def test_verified_at_the_end_by_what_the_image_holds(self):
         out = self.tmp()
         sel = R.select(M, "vllm", REL, "", base=V34.split("@")[0])               # by tag
         R.write(sel, out)
-        held = dict(sel["verified"]["contents"])
+        held = dict(sel["expect"])
         real = R.contents
         self.addCleanup(setattr, R, "contents", real)
         R.contents = lambda: held
-        self.assertTrue(R.verify(out).startswith("VERIFIED: the vLLM 0.34.0 release image"))
-        self.assertIn("# VERIFIED: the vLLM 0.34.0", read(os.path.join(out, "rocm.env")))
+        self.assertTrue(R.verify(out).startswith("VERIFIED: release image: pyt_vllm_qwen3-8b"))
+        self.assertTrue(R.status(sel).startswith("VERIFIED if the image holds its stack"))
+        self.assertIn("# VERIFIED: release image: pyt_vllm_qwen3-8b", read(os.path.join(out, "rocm.env")))
         held["amd-aiter"] = "0.1.30"                                             # the tag now holds another AITER
         line = R.verify(out)
-        self.assertTrue(line.startswith("NOT VERIFIED") and "amd-aiter 0.1.30 (verified: 0.1.28.post1)" in line, line)
+        self.assertTrue(line.startswith("NOT VERIFIED") and "amd-aiter 0.1.30 (its stack: 0.1.28.post1)" in line, line)
         self.assertIn("# NOT VERIFIED", read(os.path.join(out, "rocm.env")))
 
 
-class ANewRelease(unittest.TestCase):
-    META = ("Name: vllm\nVersion: 0.35.0+rocm100\nRequires-Dist: amd-aiter==0.1.30\nRequires-Dist: flash_attn==2.8.3\n"
-            "Requires-Dist: torch==2.13.0+rocm10.0.0\nRequires-Dist: torchaudio==2.11.0+rocm10.0.0\n"
-            "Requires-Dist: torchvision==0.28.0+rocm10.0.0\nRequires-Dist: triton==3.8.0+git669b31ac\n"
-            "Requires-Dist: torch[device-gfx942]\nRequires-Dist: numpy>=2\nRequires-Dist: pyyaml; extra == \"x\"\n")
+def before_0_35():
+    """compat/rocm.yaml as it was before vLLM 0.35 (release 10.1) was recorded: what adding it starts from."""
+    text = read(R.MATRIX)
+    if '  "10.1":' in text:
+        lines = text.splitlines(keepends=True)
+        a = next(i for i, l in enumerate(lines) if l.startswith('  "10.1":'))
+        b = next((i for i in range(a + 1, len(lines))                           # the next release or section
+                  if lines[i].strip() and not lines[i].startswith("   ")), len(lines))
+        while b > a and (not lines[b - 1].strip() or lines[b - 1].lstrip().startswith("#")):
+            b -= 1                                                               # its comments are the next one's
+        text = "".join(lines[:a] + lines[b:])
+    text = re.sub(r'  - \{rocm: "10\.1".*?\}\n', "", text, flags=re.S)                # and its verified entries
+    m = __import__("yaml").safe_load(text)
+    assert "10.1" not in m["releases"]
+    return text
 
-    def test_the_versions_its_wheel_pins(self):
-        pins = R.wheel_pins(self.META)
-        self.assertEqual(pins["vllm"], "0.35.0+rocm100")
-        self.assertEqual(pins["flash-attn"], "2.8.3")
-        self.assertNotIn("numpy", pins)                                          # a range is no pin
+
+class ANewRelease(unittest.TestCase):
+    def image(self, image):
+        return M["releases"][REL]["frameworks"]["vllm"]["images"].get(image) or \
+            M["releases"]["10.1"]["frameworks"]["vllm"]["images"][image]
+
+    def wheels(self, image, **swap):
+        """An image's wheels, with the entry of each package in swap updated."""
+        return [dict(w, **swap.get(w["package"].replace("-", "_"), {})) for w in self.image(image)["wheels"]]
 
     def test_added_as_an_image_that_is_not_verified(self):
-        base = "vllm/vllm-openai-rocm:v0.35.0@sha256:0"
-        text = R.add_image(read(R.MATRIX), REL, "vllm-0.35", base, "vllm-0.35.0-rocm100",
-                           "https://wheels.vllm.ai/rocm/0.35.0/rocm100/", self.META)
+        """add-image writes the base and the wheels (one exact url per package); the new image builds,
+        not verified; the others stay as they were."""
+        base = "vllm/vllm-openai-rocm:v0.36.0@sha256:0"
+        wheels = self.wheels("vllm-0.34", vllm={"version": "0.36.0+rocm100",
+                             "url": "https://wheels.vllm.ai/rocm/abc/rocm100-wheels/vllm-0.36.0%2Brocm100-cp312-cp312-manylinux_2_34_x86_64.whl"})
+        text = R.add_image(before_0_35(), REL, "vllm-0.36", base, "3.12", wheels)
         m = __import__("yaml").safe_load(text)
-        sel = R.select(m, "vllm", REL, "", image="vllm-0.35")
-        self.assertEqual(sel["base"], base)
-        self.assertIsNone(sel["verified"])
-        v = values(sel)
-        self.assertEqual((v["AITER_VERSION"], v["VLLM_VERSION"], v["ROCM_SDK_VERSION"]), ("0.1.30", "0.35.0+rocm100", "10.0.0"))
-        self.assertEqual(v["VLLM_INDEX"], "https://wheels.vllm.ai/rocm/0.35.0/rocm100/")
+        self.assertEqual(m["releases"][REL]["frameworks"]["vllm"]["images"]["vllm-0.36"],
+                         {"base": base, "python": "3.12", "wheels": wheels})
+        sel = R.select(m, "vllm", REL, "", image="vllm-0.36")
+        self.assertEqual((sel["base"], sel["verified"], values(sel)["VLLM_VERSION"]), (base, None, "0.36.0+rocm100"))
         self.assertEqual(R.check(m), [])
-        for name, image in M["releases"][REL]["frameworks"]["vllm"]["images"].items():   # the others unchanged
+        before = __import__("yaml").safe_load(before_0_35())
+        for name, image in before["releases"][REL]["frameworks"]["vllm"]["images"].items():   # the others unchanged
             self.assertEqual(m["releases"][REL]["frameworks"]["vllm"]["images"][name], image)
-        with self.assertRaises(R.RocmError):
-            R.add_image(text, REL, "vllm-0.35", base, "x", "y", self.META)
-
-    def test_flydsl_as_its_aiter_wheel_pins_it(self):
-        """FlyDSL is not pinned by vLLM's wheel but by AITER's: added from AITER's METADATA, from PyPI."""
-        base = "vllm/vllm-openai-rocm:v0.35.0@sha256:0"
-        aiter = "Name: amd-aiter\nVersion: 0.1.30\nRequires-Dist: flydsl==0.5.3\nRequires-Dist: einops\n"
-        text = R.add_image(read(R.MATRIX), REL, "vllm-0.35", base, "vllm-0.35.0-rocm100",
-                           "https://wheels.vllm.ai/rocm/0.35.0/rocm100/", self.META, aiter_metadata=aiter)
-        m = __import__("yaml").safe_load(text)
-        v = values(R.select(m, "vllm", REL, "", image="vllm-0.35"))
-        self.assertEqual((v["FLYDSL_VERSION"], v["FLYDSL_INDEX"]), ("0.5.3", "https://pypi.org/simple/"))
-        self.assertEqual(R.check(m), [])
-        without = __import__("yaml").safe_load(R.add_image(read(R.MATRIX), REL, "vllm-0.35", base, "vllm-0.35.0-rocm100",
-                                                           "https://wheels.vllm.ai/rocm/0.35.0/rocm100/", self.META))
-        self.assertNotIn("flydsl", without["releases"][REL]["frameworks"]["vllm"]["images"]["vllm-0.35"]["wheels"])
-        with self.assertRaisesRegex(R.RocmError, "AITER wheel is 0.1.29"):        # another AITER than vLLM pins
-            R.add_image(read(R.MATRIX), REL, "vllm-0.35", base, "x", "y", self.META,
-                        aiter_metadata=aiter.replace("0.1.30", "0.1.29"))
+        with self.assertRaisesRegex(R.RocmError, "already has vllm image vllm-0.36"):
+            R.add_image(text, REL, "vllm-0.36", base, "3.12", wheels)
+        torch = url_of(self.image("vllm-0.34"), "torch")
+        for bad, why in ((wheels + ["torch==2.13.0"], "an entry is {package, version, ties, url}"),
+                         (wheels + [{"package": "lmcache", "version": "1.0", "ties": [], "url": "https://x/lmcache-1.0-py3-none-any.whl"}],
+                          "lmcache: no step of the vllm Dockerfile installs it"),
+                         (self.wheels("vllm-0.34", torch={"url": torch.replace("cp312", "cp314")}), "is not for Python 3.12"),
+                         (self.wheels("vllm-0.34", torch={"version": "2.12.0+rocm10.0.0"}), r"is not version 2\.12\.0\+rocm10\.0\.0"),
+                         (self.wheels("vllm-0.34", flash_attn={"ties": ["lmcache"]}), "ties to lmcache, which is not a package of the image")):
+            with self.assertRaisesRegex(R.RocmError, why):
+                R.add_image(before_0_35(), REL, "vllm-0.36", base, "3.12", bad)
 
     def test_a_release_on_a_new_rocm_goes_into_its_own_release(self):
-        """vLLM 0.35 is built on ROCm 10.1 and Python 3.14: it is recorded under release 10.1 (made for
-        it), and the images on 10.0 stay where they are."""
-        meta = ("Name: vllm\nVersion: 0.35.0+rocm101\nRequires-Dist: amd-aiter==0.1.30.post2\n"
-                "Requires-Dist: flash_attn==2.8.4\nRequires-Dist: torch==2.13.0+rocm10.1.0\n"
-                "Requires-Dist: torchvision==0.28.0+rocm10.1.0\nRequires-Dist: torchaudio==2.11.0.3+rocm10.1.0\n"
-                "Requires-Dist: triton==3.8.0+git669b31ac.rocm10.1.0\n")
-        aiter = "Name: amd-aiter\nVersion: 0.1.30.post2\nRequires-Dist: flydsl==0.5.3\n"
+        """vLLM 0.35 is built on ROCm 10.1 and Python 3.14 (its files say so): it is recorded under release
+        10.1 (made for it, no bases yet), and the images on 10.0 stay where they are."""
         base = "vllm/vllm-openai-rocm:v0.35.0@sha256:6735b43d690efc66934ccd55485913b68350de626b832b07cd27f53763256ea7"
-        args = ("10.1", "vllm-0.35", base, "vllm-0.35.0-rocm101", "https://wheels.vllm.ai/rocm/0.35.0/rocm101/", meta)
-        with self.assertRaisesRegex(R.RocmError, "release 10.1 is new: give its ROCm SDK"):
-            R.add_image(read(R.MATRIX), *args, aiter_metadata=aiter)
-        text = R.add_image(read(R.MATRIX), *args, aiter_metadata=aiter, rocm_sdk="10.1.0", python="3.14")
+        wheels = self.wheels("vllm-0.35")
+        with self.assertRaisesRegex(R.RocmError, "the ROCm SDK is 10.1.0, not release 10.0"):
+            R.add_image(before_0_35(), REL, "vllm-0.35", base, "3.14", wheels)    # not on 10.0
+        text = R.add_image(before_0_35(), "10.1", "vllm-0.35", base, "3.14", wheels)
         m = __import__("yaml").safe_load(text)
-        self.assertEqual(set(m["releases"]) - set(M["releases"]), {"10.1"})              # 10.1 added
-        for rocm, rel in M["releases"].items():                                          # the others unchanged
+        before = __import__("yaml").safe_load(before_0_35())
+        self.assertEqual(set(m["releases"]) - set(before["releases"]), {"10.1"})
+        for rocm, rel in before["releases"].items():                            # the others unchanged
             self.assertEqual(m["releases"][rocm], rel)
-        image = m["releases"]["10.1"]["frameworks"]["vllm"]["images"]["vllm-0.35"]
-        self.assertEqual((image["python"], image["wheels"]["rocm-sdk"]), ("3.14", {"version": "10.1.0", "index": "therock_stable"}))
-        self.assertEqual(image["wheels"]["flydsl"], {"version": "0.5.3", "index": "pypi"})
+        self.assertEqual(m["releases"]["10.1"]["bases"], [])
+        py, gpus, rocm = R.supports([m["releases"]["10.1"]["frameworks"]["vllm"]["images"]["vllm-0.35"]])
+        self.assertEqual((py, len(gpus), rocm), ("3.14", 9, "10.1"))
         self.assertEqual(R.check(m), [])
-        # The build finds the release from the base (or IMAGE); the others stay on 10.0.
         self.assertEqual(R.release_for(m, "vllm", base="vllm/vllm-openai-rocm:v0.35.0"), "10.1")
         self.assertEqual(R.release_for(m, "vllm", image="vllm-0.35"), "10.1")
         self.assertEqual(R.release_for(m, "vllm", base=V34), "10.0")
         self.assertIsNone(R.release_for(m, "vllm", base="ubuntu:22.04"))
         sel = R.select(m, "vllm", "10.1", "", base="vllm/vllm-openai-rocm:v0.35.0", python="3.14")
         self.assertEqual((sel["image"], values(sel)["TORCH_VERSION"]), ("vllm-0.35", "2.13.0+rocm10.1.0"))
-        # Its wheels on a plain OS need its Python.
         with self.assertRaisesRegex(R.RocmError, "Python 3.14, but this build has Python 3.12: pass --build-arg PYTHON_VERSION=3.14"):
             R.select(m, "vllm", "10.1", "gfx942", base="ubuntu:22.04", image="vllm-0.35", python="3.12")
-        R.select(m, "vllm", "10.1", "gfx942", base="ubuntu:22.04", image="vllm-0.35", python="3.14")
-        with self.assertRaisesRegex(R.RocmError, "already has vllm image vllm-0.35"):  # once, in one release
-            R.add_image(text, "10.0", "vllm-0.35", base, "x", "y", meta)
 
-    def test_its_contents_as_a_verified_entry(self):
-        entry = R.verified_entry(REL, "vllm", "vllm-0.35", "b@sha256:0", "the image",
-                                 {"python": "3.12", "torch": "2.13.0+rocm10.0.0", "vllm": "0.35.0+rocm100"})
-        v = __import__("yaml").safe_load(entry)[0]
-        self.assertEqual(v["contents"], {"python": "3.12", "torch": "2.13.0+rocm10.0.0", "vllm": "0.35.0+rocm100"})
-        self.assertEqual((v["image"], v["base"], v["rocm"]), ("vllm-0.35", "b@sha256:0", "10.0"))
+    def test_its_stack_read_from_the_image_gives_its_entry(self):
+        """`rocm.py stack` in an image: an entry naming only what differs (no stack copied), or what differs
+        from the image's stack."""
+        y = __import__("yaml")
+        v = y.safe_load(R.verified_entry(REL, "vllm", "vllm-0.34", "a run"))[0]
+        self.assertEqual(v, {"rocm": "10.0", "framework": "vllm", "image": "vllm-0.34", "evidence": "a run"})
+        own = R.stack(M, "vllm", REL, "vllm-0.34")
+        self.assertEqual((own["python"], own["torch"], own["amdsmi"]), ("3.12", "2.13.0+rocm10.0.0", "27.0.0+6b0e43f3"))
+        self.assertEqual(R.stack_check(M, "vllm", "vllm-0.34", held=dict(own)), ("10.0", []))
+        self.assertEqual(R.stack_check(M, "vllm", "vllm-0.34", base="ubuntu:22.04", held=dict(own))[1], [])
+        self.assertEqual(R.stack_check(M, "vllm", "vllm-0.34", base="ubuntu:24.04", held=dict(own))[1],
+                         ["built on ubuntu:24.04, which release 10.0 does not list (bases: ubuntu:22.04)"])
+        _, diff = R.stack_check(M, "vllm", "vllm-0.34", held=dict(own, flydsl="0.5.5"))
+        self.assertEqual(diff, ["flydsl 0.5.5 (its stack: 0.4.2)"])
+        with self.assertRaisesRegex(R.RocmError, "no release in compat/rocm.yaml has vllm image vllm-9"):
+            R.stack_check(M, "vllm", "vllm-9")
+
+
+class TheWheels(unittest.TestCase):
+    """Every wheel of an image has its exact files; what ties them is checked offline (each file its
+    version, the image's Python, the release's ROCm) and by rocm.py links over the network."""
+
+    def image(self):
+        return copy.deepcopy(M["releases"][REL]["frameworks"]["vllm"]["images"]["vllm-0.34"])
+
+    def test_the_recorded_files_agree_offline(self):
+        img = lambda: copy.deepcopy(M["releases"][REL]["frameworks"]["vllm"]["images"]["vllm-0.34"])
+        self.assertEqual(R.image_ties(REL, img()), [])
+        i = img(); i["wheels"] = [dict(w, url=w["url"].replace("cp312", "cp314")) if w["package"] == "vllm" else w for w in i["wheels"]]
+        self.assertIn("is not for Python 3.12", " ".join(R.image_ties(REL, i)))
+        i = img(); i["wheels"] = [w for w in i["wheels"] if w["package"] != "torch"]
+        self.assertIn("torch's own package (torch) is missing", " ".join(R.image_ties(REL, i)))  # its device wheels alone
+        i = img(); i["wheels"].append(next(w for w in i["wheels"] if w["package"] == "triton"))
+        self.assertIn("triton twice", " ".join(R.image_ties(REL, i)))
+        self.assertIn("the ROCm SDK is 10.0.0, not release 10.1", " ".join(R.image_ties("10.1", img())))
+        self.assertIn("torch 2.13.0+rocm10.0.0 is not built for ROCm 10.1", " ".join(R.image_ties("10.1", img())))
+
+
+    def test_links_say_exactly_what_is_broken(self):
+        """A file that is not there, and a wheel that pins another version than the image has, each name
+        the image, the package and the url."""
+        m = copy.deepcopy(M)
+        img = m["releases"][REL]["frameworks"]["vllm"]["images"]["vllm-0.34"]
+        broken = url_of(img, "rocm-sdk-device-gfx950")
+        head, meta = R._head, R._remote_metadata
+        self.addCleanup(setattr, R, "_head", head)
+        self.addCleanup(setattr, R, "_remote_metadata", meta)
+        R._head = lambda url: (404, url) if url == broken else (200, url)
+        pins = {"/vllm-": "Requires-Dist: torch==2.13.0+rocm10.0.0\nRequires-Dist: amd-aiter==0.1.29\n",
+                "/torch-": "Requires-Dist: rocm[libraries]==10.0.0\nRequires-Dist: amd-torch-device-gfx950 == 2.13.0; extra == \"x\"\n",
+                "/amd_aiter-": "Requires-Dist: flydsl==0.4.2\n"}
+        R._remote_metadata = lambda url: next(v for k, v in pins.items() if k in url)
+        rows = R.links(m, image="vllm-0.34")
+        bad = [r for r in rows if not r[3].startswith("ok")]
+        self.assertEqual(bad, [("vllm-0.34", "amd-aiter", "vllm pins amd-aiter==0.1.29", "MISMATCH: the image has 0.1.28.post1",
+                                url_of(img, "vllm")),
+                               ("vllm-0.34", "rocm-sdk-device-gfx950", "10.0.0", "BROKEN (404)", broken)])
+        self.assertEqual(sorted(r[4] for r in rows if " pins " not in r[2]), sorted(w["url"] for w in img["wheels"]))   # every url, once
+        self.assertIn(("vllm-0.34", "rocm", "torch pins rocm==10.0.0", "ok", url_of(img, "torch")), rows)
+        # A pin its ties leave out: the entry does not say what the file is tied to.
+        next(w for w in img["wheels"] if w["package"] == "torch")["ties"] = ["triton"]
+        self.assertIn(("vllm-0.34", "rocm", "torch pins rocm==10.0.0", "NOT A TIE: torch pins rocm, but its ties leave out rocm",
+                       url_of(img, "torch")), R.links(m, image="vllm-0.34"))
 
 
 class TheCheck(TempDir):
@@ -342,15 +425,24 @@ class TheCheck(TempDir):
         self.assertEqual(self.problems(docker_build_arg={"BASE_DOCKER": V34}), [])
         self.assertEqual(self.problems(docker_build_arg={"IMAGE": "vllm-0.34", "BASE_DOCKER": V34}), [])
 
-    def test_a_wheel_without_its_index_is_reported(self):
+    def test_a_wheel_that_is_no_exact_file_is_reported(self):
         m = copy.deepcopy(M)
-        m["releases"][REL]["frameworks"]["vllm"]["images"]["vllm-0.34"]["index"] = "nowhere"
-        self.assertTrue(any("index nowhere is not in compat/rocm.yaml indexes" in x for x in R.check(m)))
+        m["releases"][REL]["frameworks"]["vllm"]["images"]["vllm-0.34"]["wheels"].append("torch==2.13.0")
+        self.assertTrue(any("an entry is {package, version, ties, url}" in x for x in R.check(m)))
 
-    def test_what_an_image_holds_agrees_with_what_it_lists(self):
-        m = copy.deepcopy(M)
-        next(v for v in m["verified"] if v.get("image") == "vllm-0.34")["contents"]["amd-aiter"] = "0.1.99"
-        self.assertTrue(any("contents amd-aiter 0.1.99, but the image lists 0.1.28.post1" in x for x in R.check(m)))
+
+    def test_one_entry_per_image(self):
+        """An entry is the image and the evidence: what it supports (Python, GPUs, its release's bases) and
+        holds (its stack) is the image's. A second entry for an image, or a field of the image's, is refused."""
+        entry = lambda **k: dict({"rocm": "10.0", "framework": "vllm", "image": "vllm-0.34", "evidence": "x"}, **k)
+        def problems(*extra):
+            m = copy.deepcopy(M)
+            m["verified"] = [v for v in m["verified"] if v["image"] != "vllm-0.34"] + list(extra)
+            return " ".join(R.check(m))
+        self.assertEqual(problems(entry()), "")
+        self.assertIn("two entries; one, with every run in its evidence", problems(entry(), entry(evidence="y")))
+        for field in ({"gfx": ["gfx942"]}, {"base": "ubuntu:22.04"}, {"python": "3.12"}, {"contents": {}}):
+            self.assertIn("an entry has exactly evidence, framework, image, rocm", problems(entry(**field)))
 
     def test_one_image_per_base(self):
         m = copy.deepcopy(M)
@@ -416,9 +508,7 @@ class TheDockerfiles(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, (fw, i, r.stderr, run[:200]))
 
     def test_each_value_rocm_py_writes_is_read_by_a_step(self):
-        names = {"source": ("REPO", "COMMIT"), "url": ("URL",), "requirement": ("REQUIREMENT",)}
-        indexed = {c for rel in M["releases"].values() for d in (rel.get("frameworks") or {}).values()
-                   for img in (d.get("images") or {}).values() for c in (img.get("wheels") or {})}
+        names = {"source": ("REPO", "COMMIT"), "url": ("URL",), "requirement": ("REQUIREMENT",), "files": ("FILES", "VERSION")}
         for fw, table in R.COMPONENTS.items():
             code = self.code(fw)
             for comp, (prefix, forms) in table.items():
@@ -426,9 +516,6 @@ class TheDockerfiles(unittest.TestCase):
                 for form in forms:
                     for n in names[form]:
                         self.assertRegex(code, rf"\$\{{?{prefix}_{n}\b", (fw, comp, form))
-                if comp in indexed:                                              # a wheel from an index: its
-                    for n in ("INDEX", "VERSION"):                               # index, and the version a
-                        self.assertRegex(code, rf"\$\{{?{prefix}_{n}\b", (fw, comp, n))   # skip compares
 
     def test_the_image_is_set_up_as_the_cards_expect(self):
         for fw in R.DOCKERFILES:
@@ -449,8 +536,8 @@ class TheDockerfiles(unittest.TestCase):
         installs nothing."""
         code = self.code("vllm")
         for comp, (prefix, forms) in R.COMPONENTS["vllm"].items():
-            if "requirement" in forms:
-                self.assertRegex(code, rf'pip show [^|]*\| sed -n [^)]*\)" = "\$\{{{prefix}_VERSION', comp)
+            if "files" in forms:
+                self.assertRegex(code, rf'pip show [^|]*\| sed -n [^)]*\)" = "\$\{{?{prefix}_VERSION', comp)
 
 
 if __name__ == "__main__":
