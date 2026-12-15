@@ -21,6 +21,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: develop
+          persist-credentials: false
 
       - name: Get latest stable vLLM ROCm tag from DockerHub
         id: latest
