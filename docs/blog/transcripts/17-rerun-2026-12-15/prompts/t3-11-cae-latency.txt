@@ -1,0 +1,3 @@
+/mad-benchmark pyt_fam_cae_fastwam_latency
+
+Mount the weights the same way as the latency run. Report the performance line. It is milliseconds, lower is better.

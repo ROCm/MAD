@@ -1,0 +1,3 @@
+/mad-benchmark pyt_fam_fastwam_rollout
+
+Mount the weights the same way as the latency run. It is one trial of four tasks for eager and for GEAK at 2 steps. Report the eight episode lines.

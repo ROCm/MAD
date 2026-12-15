@@ -1,0 +1,12 @@
+The workflow ended with `status: "error"` at the profile step, so GEAK did not run and the budget of 1 was not spent. This time the baseline passed, but the warm-up run before the dispatch profile hit a GPU out-of-memory error.
+
+- **GEAK verdict:** none. GEAK `kernel_workflow` never ran.
+- **Kernel test:** none. It runs inside GEAK.
+- **Four-sample latency gate:** none. Only the baseline half exists, with 2 clean samples of 25.8435 and 24.7009 ms. Their median is 25.2722 ms, with a 4.5% spread. No patched runs were made.
+- **Patched tree kept:** no. No patch was produced.
+
+**Why it stopped:** the warm-up run (`opt_warm-30`) failed with `torch.OutOfMemoryError` in `fastwam.runtime.create_fastwam`. GPU 0 had 0 bytes free, with only 11 GiB allocated by the run itself. The agent saw all 8 GPUs at about 96% VRAM allocated with no run of its own active. Its guess is that another process or tenant is holding the memory. The log is `/home/ysha/MAD/.mad-runs/opt_warm-30/log`.
+
+**The GPUs looked idle just before launch.** I ran `rocm-smi --showmemuse` first, and it showed 0% VRAM on every GPU I saw (the output was cut off after GPU 6). The baseline then ran fine, so the memory was taken sometime during the run. Something else on the host is grabbing the GPUs intermittently. This host also has many long-running containers. A `docker ps` showed about 10 of them, including vLLM images up for 10 days to 5 weeks. I haven't checked which, if any, use the GPUs. I haven't stopped anything.
+
+Re-running now would likely hit the same failure. Before another attempt, find what takes the GPUs: watch `rocm-smi` and `docker stats` while nothing of mine is running, or ask whoever shares this node. Another attempt would redo the baseline and spend the GEAK budget only if the profile step then passes. I won't re-launch until you say so.

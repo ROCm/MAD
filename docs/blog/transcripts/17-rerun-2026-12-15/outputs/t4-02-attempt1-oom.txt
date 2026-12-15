@@ -1,0 +1,14 @@
+The workflow stopped with `status: "error"` and the reason "baseline did not produce 2 clean samples". GEAK never ran, and the budget of 1 does not appear to have been spent.
+
+- **GEAK verdict:** none. The workflow stopped at the baseline step, before `kernel_workflow` was launched.
+- **Kernel test:** none, for the same reason.
+- **Four-sample latency gate:** none. The result shows `baseline: {n: 0, median: null}`, so the baseline produced zero clean samples. No patched runs were made.
+- **Patched tree kept:** no. No patch exists.
+
+This time it got past the setup checks that blocked the last run.
+
+**Why the baseline failed:** the result doesn't say. The whole run took about 71 seconds. That is far shorter than two clean `pyt_fam_fastwam_geak` runs would take, since an earlier run of this tag took about 1.4 minutes. So the baseline runs probably failed early, but I haven't confirmed that. The per-agent detail is in the journal at `/home/ysha/.claude/projects/-home-ysha-MAD/6674e47a-834f-4273-bf29-83b0c69f5bc5/subagents/workflows/wf_f8dbd314-745/journal.jsonl`. I haven't read it.
+
+**SHA mismatch:** the result shows that `geakHome` is still `/home/ysha/.mad-optimize/GEAK-fa86fd1`, and its clone command checks out `f7b34a2d`. The directory name suggests it holds the older `fa86fd1` checkout. I haven't checked which commit it holds. The failure was at the baseline, not on the SHA, so this may not have caused it.
+
+Reading the journal to find the baseline failure is the next step. I won't re-launch the workflow until you say so, since a retry may spend the GEAK budget.

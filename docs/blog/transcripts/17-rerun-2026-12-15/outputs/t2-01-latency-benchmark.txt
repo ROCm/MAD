@@ -1,0 +1,21 @@
+The benchmark run succeeded. These are the four arm medians for `pyt_fam/pyt_fam_fastwam_latency`, in ms (lower is better):
+
+| Arm | Median (ms) |
+|---|---|
+| eager | 224.8177 |
+| compile | 88.4321 |
+| geak | 24.8893 |
+| geak@2 | 9.9148 |
+
+- **Resolved model:** `madengine discover` returned one model, `pyt_fam/pyt_fam_fastwam_latency`. It uses 1 GPU, has a 28800 s timeout, and its multiple-results file is `perf_fam_latency.csv`. The default args are `--mode interleaved --rounds 3`.
+- **Host:** the run was on 8 AMD GPUs (gfx950).
+- **Command:**
+  ```
+  bash .claude/skills/mad-common/mad-run.sh start fastwam-lat-1 -- madengine run --tags pyt_fam_fastwam_latency --live-output --additional-context '{"docker_mounts":{"/myworkspace/fam_cache":"/home/ysha/MAD/fam_cache"},"docker_env_vars":{"FAM_CACHE":"/myworkspace/fam_cache"}}'
+  ```
+- **Env vars:** none to export on the host. `FAM_CACHE=/myworkspace/fam_cache` is set inside the container through `docker_env_vars`.
+- **Not profiled:** no profiler was attached, so these are clean benchmark numbers.
+- **Results:**
+  - The per-arm table is `/home/ysha/MAD/perf_fam_latency.csv`.
+  - `/home/ysha/MAD/perf.csv` has one SUCCESS row per arm (the compile, geak and geak@2 rows were confirmed).
+  - The run log is `/home/ysha/MAD/.mad-runs/fastwam-lat-1/log`.

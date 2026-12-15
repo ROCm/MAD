@@ -1,0 +1,7 @@
+The validator passed, with no errors or warnings. The pass line is:
+
+> ✅ All validation checks passed!
+
+The last line of the output was `Validated 1 model(s) from 23 models.json file(s)`. Nothing matched wrongly and no typo slipped through.
+
+I ran only the GPU-free validator. I did not build an image or start a GPU job.

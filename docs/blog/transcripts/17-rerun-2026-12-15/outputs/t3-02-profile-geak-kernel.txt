@@ -1,0 +1,38 @@
+Both profiled runs succeeded, but the PC-sampling result is for the wrong kernel. It sampled `triton_mm`, not `_fw_skmm_kernel`, so I can't give you stall reasons for `_fw_skmm_kernel`.
+
+**Setup**
+- Tag `pyt_fam_fastwam_geak` resolves to `pyt_fam/pyt_fam_fastwam_geak` (args `--mode arm --arm geak`, 1 GPU). The host has 8 MI350X (gfx950).
+- The task text says "after the warm dispatch rank above", but no earlier warm or dispatch run reached me. I could not list `/var/tmp/mad-kernel` from this session. I used fresh run directories and did not warm the cache, so these runs did not reuse a warmed code-object cache.
+- Env vars: the model needs no HF token. I mounted `/home/ysha/MAD/fam_cache` at `/myworkspace/fam_cache` and set `FAM_CACHE=/myworkspace/fam_cache`.
+
+**Counters run** (`fw-counters-1`, `rocprofv3_compute` via the `kernel-tools.py context --mode counters --group compute --kernel _fw_skmm_kernel` output)
+- The command was `madengine run --tags pyt_fam_fastwam_geak --live-output --additional-context '<context output>'`, started through `mad-run.sh`.
+- Run directory `/var/tmp/mad-kernel/fw-counters-1`. Card at `/var/tmp/mad-kernel/fw-counters-1/kernel_card.json`.
+- Bound: **bandwidth**. The card's reason is "28.6% of peak bandwidth against 2.3% of peak MFMA".
+- Percent of peak bandwidth: **28.55%** (2.284 TB/s of the 8.0 TB/s spec-sheet peak).
+- Percent of peak MFMA: **2.27%** (52.27 TFLOPS of the 2306.9 TFLOPS bf16 spec-sheet peak).
+- Arithmetic intensity is 22.88 flops/byte against a ridge of 288.4.
+- Dispatches and time: 58,680 dispatches profiled, 4.28 µs each, 251,150 µs in total. The card has no share-of-GPU-time field, and I did not compute one.
+- Registers and LDS: VGPR 92, AGPR 4, SGPR 32, LDS 0 bytes, scratch 0. The card has no occupancy figure.
+- Wave-cycle stall: wait share is 0.763 of wave cycles, with no LDS bank conflicts.
+- Instruction mix per wave: VALU 73.7, LDS 66.7, SALU 32.3, MFMA 26.7, VMEM read 26.7, VMEM write 2.0.
+- The card gives a bound but names no lever. From `kernel-analysis.md`, the bandwidth lever would apply, but I did not look it up.
+
+**PC-sampling run** (`fw-pcs-1`, `rocprofv3_pc_sampling`)
+- It succeeded, with output at `/var/tmp/mad-kernel/fw-pcs-1/kernel_pc_samples.json`.
+- `pcsample` summarized `triton_mm` (890,283 samples), not `_fw_skmm_kernel`. `_fw_skmm_kernel` had 82,521 samples, about 9% of the total.
+- The `triton_mm` samples are probably autotuning candidates from a cold compile, which is what the warm step would have avoided. I did not rerun, so I can't confirm that.
+- Stall reasons for `triton_mm` (they do not describe `_fw_skmm_kernel`):
+
+| Stall reason | Share |
+|---|---|
+| `WAITCNT` | 40.2% |
+| `ARBITER_WIN_EX_STALL` | 20.0% |
+| `BARRIER_WAIT` | 13.4% |
+| `ARBITER_NOT_WIN` | 13.0% |
+| `OTHER_WAIT` | 12.0% |
+
+- The issued share was 0.12. The hot instructions were `s_waitcnt vmcnt(0)` at 14.6% and `s_barrier` at 13.8%.
+- To get `_fw_skmm_kernel` stall reasons, first warm the cache with `kernel-tools.py context --mode warm` and rerun PC sampling in that directory. Then `pcsample` should pick the right kernel. Say if you want me to do that.
+
+The performance lines from these runs are evidence, not scores. The counters run printed 143.35, 145.61, 142.41, 165.13 and 163.80 ms, and the PC-sampling run printed 96.97 ms.

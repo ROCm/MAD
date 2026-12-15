@@ -1,0 +1,5 @@
+Run the mad-benchmark-sweep workflow. Use the Workflow tool. scriptPath is .claude/workflows/mad-benchmark-sweep.js. args must be a JSON object, not a string:
+
+{"tags":["pyt_fam_fastwam_eager","pyt_fam_fastwam_compile","pyt_fam_fastwam_geak","pyt_fam_fastwam_geak2"],"execute":true,"additionalContext":{"docker_mounts":{"/myworkspace/fam_cache":"/home/ysha/MAD/fam_cache"},"docker_env_vars":{"FAM_CACHE":"/myworkspace/fam_cache"}}}
+
+Replace /home/ysha/MAD/fam_cache with the directory that holds the weights. This runs four cells, one at a time, on a GPU. Quote each performance line. Lower milliseconds are better.

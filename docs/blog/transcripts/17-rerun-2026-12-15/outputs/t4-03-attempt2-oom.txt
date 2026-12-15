@@ -1,0 +1,12 @@
+The workflow ended with `status: "error"` at the baseline step, so the budget of 1 was not spent. The baseline failed because the GPUs were out of memory, and I have not confirmed what is holding the memory.
+
+- **GEAK verdict:** none. GEAK `kernel_workflow` never ran.
+- **Kernel test:** none. It runs inside GEAK.
+- **Four-sample latency gate:** none. The result shows `baseline: {n: 0}`, and no patched runs were made.
+- **Patched tree kept:** no. No patch was produced.
+
+**Why the baseline failed:** the baseline agent's first run (`opt_base_r1-100`) failed while loading the model with a CUDA out-of-memory error on GPU 0, "0 bytes is free". Afterwards `rocm-smi` showed all 8 GPUs at 97-98% VRAM allocated. The agent's note about the containers on the host was cut off in the output, so I don't know what it concluded. Something is holding the memory on every GPU, most likely processes or containers left over from earlier runs in this session. I haven't looked at what.
+
+**Next step:** free the GPUs before re-running, or the same failure will repeat. I'd start with read-only checks (`rocm-smi`, `docker ps`) to see what holds the memory. I haven't run them. I won't stop any containers or processes without your say-so, because some may be yours or another session's.
+
+The earlier `geak_eval` blocker is gone: I checked and the directory no longer exists. This run failed before reaching GEAK, so I can't say whether that issue is fully cleared.

@@ -1,0 +1,5 @@
+Run the mad-optimize workflow. Use the Workflow tool. scriptPath is /home/ysha/.mad-optimize/mad-optimize-geak-main.js (a copy of .claude/workflows/mad-optimize.js with only GEAK_SHA changed to the latest GEAK main, f7b34a2d). args must be a JSON object, not a string:
+
+{"tag":"pyt_fam_fastwam_geak","smokeTag":"pyt_fam_fastwam_geak2_smoke","budget":1,"repeats":2,"execute":true,"geakHome":"/home/ysha/.mad-optimize/GEAK-fa86fd1","additionalContext":{"docker_mounts":{"/myworkspace/fam_cache":"/home/ysha/MAD/fam_cache"},"docker_env_vars":{"FAM_CACHE":"/myworkspace/fam_cache"}}}
+
+Spend the budget of 1. Report the GEAK verdict, the kernel test, the four-sample latency gate, and whether the patched tree was kept.

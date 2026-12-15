@@ -1,0 +1,3 @@
+/mad-report
+
+Compare the eager smoke with the GEAK-at-2-steps smoke from the runs you just finished. Higher success_rate is better. Do not compare them with milliseconds.

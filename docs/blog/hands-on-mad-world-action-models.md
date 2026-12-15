@@ -2,7 +2,7 @@
 
 This post runs MAD on one workload: FastWAM, a world action model, on the LIBERO robot benchmark. Every run is a container on one AMD Instinct MI350X (gfx950). The path is the one a user actually takes: register the model, benchmark it, profile it from the operator down to one kernel, try a change, and decide whether to keep it.
 
-The fast kernels come from [`faster-action-models`](https://rocm.blogs.amd.com/artificial-intelligence/faster-action-models/README.html), which ships a GEAK-optimized kernel tree for FastWAM. MAD did not write those kernels. MAD measured them, explained where the time goes, and tested four further changes.
+The fast kernels come from [`faster-action-models`](https://rocm.blogs.amd.com/artificial-intelligence/faster-action-models/README.html), which ships a GEAK-optimized kernel tree for FastWAM. MAD did not write those kernels. MAD measured them, explained where the time goes, and tested four further changes. The numbers come from one rerun on one GPU unless the text says otherwise; [Setup](#9-setup) has the details.
 
 ## Key takeaways
 
@@ -10,27 +10,47 @@ The fast kernels come from [`faster-action-models`](https://rocm.blogs.amd.com/a
 - **The warm profile names the real hotspot.** A cold trace says `triton_mm` is 66% of kernel time, but that is `torch.compile` autotuning. After a warm cache, the top kernel is `_fw_skmm_kernel` at 14.8%. Its kernel card says it is bandwidth-bound, and a rocprofv3 thread trace shows that both of its compiled variants spend most of their cycles waiting on global loads.
 - **The keep rule refuses kernel-only wins.** Two budget-1 GEAK edits make the split-K multiply about 4% faster on its own kernel test, but four model samples a side put both within 0.6% of the shipped tree, inside the noise. `mad-optimize` keeps the shipped tree. That is "not kept," not a measured regression. TunableOp is not kept either. Pinning the eager arm to its GPU's NUMA-local CPU cores made it 3.6% faster in both comparisons and cleared the rule in one.
 - **A 40-task smoke stays in the same range as the published evaluation.** GEAK at 2 steps solved 40 of 40 tasks and eager solved 37 of 40, one trial each. The published MI355X evaluation, a mean of 11 full LIBERO runs, is 96.86% for GEAK and 97.00% at 2 steps. The smoke is consistent with that range. It is not that evaluation.
-- **The prompts that reproduce each section are collected in the appendix.** Four of them stay in the text, at the step where the prompt itself is the lesson. Paste them into Claude Code from the MAD repo root.
 
-## How to read this post
+Every prompt that reproduces a section is in the [companion appendix](hands-on-mad-world-action-models-appendix.md), which also holds the longer evidence. Two prompts stay in this post, where the prompt is the lesson.
 
-The result comes first, then the tool that produced it, then the profiling and the keep-or-drop decision. The appendix holds the prompts.
+## 1. MAD's agent layer in one page
 
-A skill that builds, runs, or writes files starts with a slash command: `/mad-add-model`, `/mad-benchmark`, `/mad-profile`, or `/mad-tune`. A plain sentence does not start one. `/mad-validate-model` and `/mad-report` are read-only.
+MAD has three layers. A **skill** is a procedure. An **agent** carries it out. A **workflow** fans it out across models or candidates. The post uses all three on one model, so here is the whole set first.
 
-The three workflows, `mad-benchmark-sweep`, `mad-tune-search`, and `mad-optimize`, are not slash commands. They start through Claude Code's Workflow tool, with a JSON object as `args`, and they only plan unless `execute` is `true`. Claude Code asks you to approve a workflow before it runs. A headless `claude -p` session cannot answer that prompt, so pass it `--allowedTools Workflow`. GPU runs go through `mad-run.sh`, which queues runs so two jobs never share a GPU.
+| Skill | Starts | What it does | Used in |
+|---|---|---|---|
+| `mad-add-model` | explicit | Guided model addition: registry entry, Dockerfile, run script, validation | section 3 |
+| `mad-generate-dockerfile` | explicit | Render a Dockerfile from a framework template | not used |
+| `mad-validate-model` | automatic | GPU-free lint of every registry, its files, and the output contract | section 3 |
+| `mad-benchmark` | explicit | Build and run a madengine benchmark | sections 4, 7 |
+| `mad-report` | automatic | Summarize or compare results; read-only | sections 4, 7 |
+| `mad-profile` | explicit | Profile at the operator, dispatch, kernel, assembly, PC-sampling, or thread-trace depth | section 5 |
+| `mad-tune` | explicit | Measure-change-measure tuning loop | section 6 |
+| `primus-projection` | explicit | Projected memory fit and tokens/s for a Primus training tag | not used |
+| `mad-debug-numeric` | automatic | Numeric Doctor: find the op behind a NaN, Inf, or wrong value | section 8 |
+| `mad-validate-examples` | automatic | Numeric Doctor: run its examples and compare each with its expected card | section 8 |
 
-Every prompt mounts the model weights from a host directory. Replace `<host-weights-dir>` with that directory.
+**Explicit or automatic.** A skill that builds, runs, or writes files is explicit: you start it with `/name` in Claude Code and Cursor, or `$name` in Codex, and a plain sentence does not. The read-only skills are automatic. The two Numeric Doctor skills run GPU jobs and stay automatic anyway, so a plain request reaches them. They ask one question before the first job.
 
-**How the numbers were measured.** The numbers come from one rerun, unless the text says otherwise. The latency table, the pinning comparisons, and the GEAK model gate ran one at a time on GPU 0, with no other job on the node, and only the pinned runs used `docker_cpus`. The profiles, kernel cards, smokes, rollouts, and TunableOp ran at the same time on separate GPUs, each pinned to its GPU's NUMA-local cores. Transcript 16 in `docs/blog/transcripts/` lists every run.
+**Agents.** `mad-benchmark` and `mad-profile` run in `mad-benchmark-runner`, `mad-tune` in `mad-tuner`, and `mad-report` in `mad-perf-analyst`. The last is read-only: it never starts a GPU job, and it never compares a millisecond with a success rate.
 
-## 1. The workload
+**Workflows.** There are three, and they are Claude Code only:
+
+- `mad-benchmark-sweep` runs a matrix of models.
+- `mad-tune-search` profiles one model and measures candidate settings.
+- `mad-optimize` hands the top kernel to GEAK. It is the only one that may come back with a different kernel tree.
+
+`mad-tune-search` and `mad-optimize` keep a change only when a measurement clears a gate. A workflow is not a slash command. It starts through Claude Code's Workflow tool with a JSON object as `args`, and it only plans unless `execute` is `true`. Claude Code asks you to approve a workflow before it runs, and a headless `claude -p` session cannot answer that prompt, so pass it `--allowedTools Workflow`. In Cursor and Codex, pass several tags to `/mad-benchmark` instead. GPU runs go through `mad-run.sh`, which queues runs so two jobs never share a GPU.
+
+**What each skill ships.** Every `mad-*` skill folder holds its `SKILL.md`, a `skill-card.md` (description, owner, license), `evals/evals.json`, and `evals/machine.yml` (the operating system it needs). The evals list prompts the skill should and should not take, and for some, the behavior to expect: a request to profile a model "as a dry run" must not start `madengine run`. These are the files the AMD skills catalog asks of a federated skill. The MAD skills are [submitted to it](https://github.com/amd/skills/pull/378), and the pull request is open at the time of writing. `tools/validation/skill_validator.py` lints the skills, agents, and Codex links in CI.
+
+![From mad-add-model, the sweep splits into the one-session latency path and the four cells. Both paths reach mad-report. The dashed arrow is the one-session result reaching the report directly. mad-tune-search also continues to mad-optimize.](figures/mad-flow.svg)
+
+## 2. The workload
 
 FastWAM predicts how the scene may evolve with a video model, then denoises a chunk of robot actions conditioned on that prediction. The two models share attention. At inference the predicted video is not displayed.
 
 ![A VLA maps observations to an action. A WAM predicts the scene, then selects the action. FastWAM is the lower path.](figures/vla-vs-wam.svg)
-
-![FastWAM's video DiT and action DiT share attention. The action chunk is 32 by 7. The video prediction is not displayed.](figures/dual-dit.svg)
 
 The post compares four latency arms:
 
@@ -39,65 +59,7 @@ The post compares four latency arms:
 - **GEAK**: the GEAK kernel tree shipped with `faster-action-models`, at 10 denoising steps.
 - **GEAK at 2 steps**: the same tree with fewer denoising steps. A 40-task smoke checks that episodes still finish.
 
-## 2. The latency ladder
-
-This table is a reproduction of the GEAK tree that [`faster-action-models`](https://rocm.blogs.amd.com/artificial-intelligence/faster-action-models/README.html) already ships, run on one MI350X. It is not a new optimization. The cited numbers come from one container that times all four arms in three interleaved rounds, with nothing else running on the node. Spread is `(max − min) / median`.
-
-| arm | denoising steps | rounds (ms) | median (ms) | spread | vs eager |
-|---|---:|---|---:|---:|---:|
-| eager | 10 | 218.486, 225.903, 227.042 | 225.90 | 3.79% | 1.00× |
-| compile | 10 | 88.426, 90.262, 94.789 | 90.26 | 7.05% | 2.50× |
-| GEAK | 10 | 24.722, 24.848, 24.980 | 24.85 | 1.04% | 9.09× |
-| GEAK at 2 steps | 2 | 9.952, 9.990, 10.041 | 9.99 | 0.89% | 22.61× |
-
-![One session. The dot is the median of three rounds and the bar is min to max. Eager is near 226 ms, so the two GEAK arms sit close to the axis.](figures/latency-ladder.svg)
-
-![Times faster than eager on the same MI350X: compile 2.50×, GEAK 9.09×, GEAK at 2 steps 22.61×.](figures/latency-ratio.svg)
-
-Two later runs of the same container, on the same GPU with nothing else on the node, agree with the cited medians. Eager and both GEAK arms stay within 2%. Compile, whose rounds spread the most, moved by up to 4.3%:
-
-| arm | cited median (ms) | later run 1 (ms) | later run 2 (ms) |
-|---|---:|---:|---:|
-| eager | 225.90 | 226.91 | 224.45 |
-| compile | 90.26 | 88.26 | 94.18 |
-| GEAK | 24.85 | 24.53 | 24.86 |
-| GEAK at 2 steps | 9.99 | 9.99 | 9.81 |
-
-On this GPU, GEAK is 3.63× faster than `torch.compile`. The published MI355X comparison is in the same band: `torch.compile` is 1.6–2.6× over eager, and the shipped GEAK tree is 3.7× faster than that compiled path. The published absolute times, on an MI355X, are 222.55 ms eager, 24.17 ms GEAK, and 9.59 ms at 2 steps. The MI350X medians above sit next to those figures. The two machines are not the same measurement, and the post does not treat the small gap between them as a result.
-
-That speedup belongs to the kernel tree `faster-action-models` ships. The published write-up attributes it to HIP graph replay, wider projections, less dispatch and data movement, and a fixed-shape VAE, not to one kernel edit. MAD's part is a measurement anyone can repeat.
-
-Before any of those cells spend GPU time, the sweep can be planned. Plan mode prints one command per cell and runs nothing: 4 cells planned, 0 ran. A bad tag fails there too. Adding the unregistered `pyt_fam_dit4dit` gives that cell `error: No models found corresponding to the given tag`, and the other four stay planned.
-
-**Prompt: plan the sweep, then read the table**
-
-```text
-Run the mad-benchmark-sweep workflow. Use the Workflow tool. scriptPath is .claude/workflows/mad-benchmark-sweep.js. args must be a JSON object, not a string:
-
-{"tags":["pyt_fam_fastwam_eager","pyt_fam_fastwam_compile","pyt_fam_fastwam_geak","pyt_fam_fastwam_geak2"],"execute":false,"additionalContext":{"docker_mounts":{"/myworkspace/fam_cache":"<host-weights-dir>"},"docker_env_vars":{"FAM_CACHE":"/myworkspace/fam_cache"}}}
-
-Replace <host-weights-dir> with the directory that holds the weights. Do not run madengine run. Quote the four cell commands and the headline. Expect 4 cells planned and 0 ran.
-```
-
-**Prompt: report the four medians**
-
-```text
-/mad-report
-
-Use the multiple-results output of the pyt_fam_fastwam_latency run you just finished. Lower milliseconds are better. Report the four medians and the ratio of each to the eager median. Do not compare them with a success rate.
-```
-
-## 3. Skills, agents, and workflows
-
-A **skill** is the procedure: `mad-add-model`, `mad-benchmark`, `mad-profile`, `mad-tune`, `mad-report`.
-
-An **agent** carries the procedure out. `mad-benchmark` and `mad-profile` run in `mad-benchmark-runner`. `mad-tune` runs in `mad-tuner`. `mad-report` runs in `mad-perf-analyst`, which is read-only: it never starts a GPU job, and it never compares a millisecond with a success rate.
-
-A **workflow** fans the procedure out. `mad-benchmark-sweep` runs a matrix of models. `mad-tune-search` profiles a model and measures candidate settings. `mad-optimize` hands the top kernel to GEAK and is the only one that may come back with a different kernel tree. Those two keep a change only when the measurement clears a gate.
-
-![From mad-add-model, the sweep splits into the one-session latency path and the four cells. Both paths reach mad-report. The dashed arrow is the one-session result reaching the report directly. mad-tune-search also continues to mad-optimize.](figures/mad-flow.svg)
-
-## 4. Register the model
+## 3. Register and validate the model
 
 Every FastWAM arm is one entry in `scripts/pyt_fam/models.json`, and all of them share one image and one run script. The image clones `AMD-AGI/faster-action-models` at a fixed commit. FastWAM's own launchers start a container, but madengine has already started one, so the run script calls the in-image Python entry points directly. It ends by printing one `performance: <value> <unit>` line, which madengine records. Latency is in `ms`, lower is better. Accuracy is `success_rate`, higher is better.
 
@@ -125,11 +87,48 @@ $ python3 tools/validation/model_config_validator.py --model pyt_fam_fastwam_lat
 ✅ All validation checks passed!
 ```
 
-## 5. Where eager spends its time
+## 4. The latency ladder
 
-`/mad-profile` runs one depth per run. On the eager arm, the operator depth asks which kinds of PyTorch operations take the GPU time. It uses a 2-second profiler window after a 25-second warm-up:
+This table is a reproduction of the GEAK tree that `faster-action-models` already ships, run on one MI350X. It is not a new optimization. The cited numbers come from one container that times all four arms in three interleaved rounds, with nothing else running on the node. Spread is `(max − min) / median`.
+
+| arm | denoising steps | rounds (ms) | median (ms) | spread | vs eager |
+|---|---:|---|---:|---:|---:|
+| eager | 10 | 218.486, 225.903, 227.042 | 225.90 | 3.79% | 1.00× |
+| compile | 10 | 88.426, 90.262, 94.789 | 90.26 | 7.05% | 2.50× |
+| GEAK | 10 | 24.722, 24.848, 24.980 | 24.85 | 1.04% | 9.09× |
+| GEAK at 2 steps | 2 | 9.952, 9.990, 10.041 | 9.99 | 0.89% | 22.61× |
+
+![One session. The dot is the median of three rounds and the bar is min to max. Eager is near 226 ms, so the two GEAK arms sit close to the axis.](figures/latency-ladder.svg)
+
+Two later runs of the same container agree with these medians: eager and both GEAK arms stay within 2%, and compile, whose rounds spread the most, moved by up to 4.3% ([table](hands-on-mad-world-action-models-appendix.md#b-the-latency-ladder-two-later-runs-section-4)). On this GPU, GEAK is 3.63× faster than `torch.compile`, in the same band as the published MI355X comparison. The two machines are not the same measurement, and the post does not treat the small gap between them as a result.
+
+That speedup belongs to the kernel tree `faster-action-models` ships. The published write-up attributes it to HIP graph replay, wider projections, less dispatch and data movement, and a fixed-shape VAE, not to one kernel edit. MAD's part is a measurement anyone can repeat.
+
+Before any of those cells spend GPU time, the sweep can be planned. Plan mode prints one command per cell and runs nothing: 4 cells planned, 0 ran. A bad tag fails there too. Adding the unregistered `pyt_fam_dit4dit` gives that cell `error: No models found corresponding to the given tag`, and the other four stay planned.
+
+**Prompt: plan the sweep, then read the table**
+
+```text
+Run the mad-benchmark-sweep workflow. Use the Workflow tool. scriptPath is .claude/workflows/mad-benchmark-sweep.js. args must be a JSON object, not a string:
+
+{"tags":["pyt_fam_fastwam_eager","pyt_fam_fastwam_compile","pyt_fam_fastwam_geak","pyt_fam_fastwam_geak2"],"execute":false,"additionalContext":{"docker_mounts":{"/myworkspace/fam_cache":"<host-weights-dir>"},"docker_env_vars":{"FAM_CACHE":"/myworkspace/fam_cache"}}}
+
+Replace <host-weights-dir> with the directory that holds the weights. Do not run madengine run. Quote the four cell commands and the headline. Expect 4 cells planned and 0 ran.
+```
+
+Then `/mad-report` reads the multiple-results output of the latency run and reports the four medians. The prompt is in the appendix.
+
+## 5. Profile: from the operator down to one kernel
+
+`/mad-profile` runs one depth per run. The depths in this section go from the operator down to the compiled instructions.
+
+### Operator: where eager spends its time
+
+On the eager arm, the operator depth asks which kinds of PyTorch operations take the GPU time. It uses a 2-second profiler window after a 25-second warm-up:
 
 ![Eager kernel time by category in a 2-second window. Elementwise operations are about half.](figures/operator-mix-undated.svg)
+
+A rerun on 2026-12-15 did not capture this window: the profiler trigger missed it, and the workload ended about 10 seconds after the window. The figure above is from the earlier run. A longer warm-up is the first repair, to be tested on a free GPU before the figure is replaced.
 
 | category | share of kernel time |
 |---|---:|
@@ -141,43 +140,21 @@ $ python3 tools/validation/model_config_validator.py --model pyt_fam_fastwam_lat
 | other | 3.09% |
 | convolution | 2.07% |
 
-The GPU is idle for 67% of that window. Eager mode issues many small kernels, one PyTorch operation at a time, and the GPU waits for the host in between. The dispatch depth agrees: no single kernel takes more than 9.1% of eager GPU time. The top kernel is a hipBLASLt GEMM, followed by a mean reduction, attention, and an elementwise multiply, each near 8%. The latency ladder above is what that wait costs once `torch.compile` or the shipped GEAK tree is used.
+The GPU is idle for 67% of that window. Eager mode issues many small kernels, one PyTorch operation at a time, and the GPU waits for the host in between. The dispatch depth agrees: no single kernel takes more than 9.1% of eager GPU time. The top kernel is a hipBLASLt GEMM, followed by a mean reduction, attention, and an elementwise multiply, each near 8%.
 
-**The top eager kernel, measured inside the model.** The kernel serves two `F.linear` shapes, both bf16 with bias: 32×1024 by 1024×3072, and 32×1024 by 1024×4096. The card is a short run, one warm-up inference and one timed one, 3,000 dispatches across the five counter passes. Its duration is the median of those launches, 7.16 µs, within 1% of the 7.12 µs median of the same kernel in the model's kernel trace. The trace mean is 7.51 µs. The right-hand column replays the kernel outside the model. The replay's median is 7.44 µs, 4% above the in-model card, with the same bound. The script is in the appendix.
+That top GEMM has a kernel card too: bandwidth-bound at 13.2% of peak bandwidth and 1.3% of peak matrix-core throughput, 7.16 µs under counters. A replay of the same two `F.linear` shapes outside the model gives 7.44 µs and the same bound ([table and script](hands-on-mad-world-action-models-appendix.md#c-the-top-eager-gemm-measured-inside-the-model-and-replayed-section-5)). With 32 rows it cannot fill the GPU, so speeding up this one GEMM would not change the picture. Fusing operations and replaying them as graphs, which `torch.compile` and the GEAK tree do, removes the gaps between launches.
 
-| | top eager GEMM, in the model | replayed outside the model |
-|---|---|---|
-| duration under counters | 7.16 µs | 7.44 µs |
-| workgroups per launch | 192 or 256, on 256 compute units | 192 or 256 |
-| achieved bandwidth | 13.2% of peak | 12.8% of peak |
-| achieved matrix-core throughput | 1.3% of peak | 1.2% of peak |
-| bound | bandwidth | bandwidth |
-
-The card's rule labels a kernel latency-bound only when both rows are under 10% of peak, so 13.2% puts this GEMM just on the bandwidth side of that line. With only 32 rows, the multiply cannot fill the GPU: each launch has at most one workgroup per compute unit, and finishes in a few microseconds. Speeding up this one GEMM would not change the picture much. Fusing operations and replaying them as graphs, which `torch.compile` and the GEAK tree do, removes the gaps between launches.
-
-Counter collection on this arm finishes when launches are serialized. Without that, the run stops at the GPU-to-CPU copy at the end of an inference, GPU idle, including with a kernel filter that matches nothing and with `HSA_ENABLE_SDMA=0`. A kernel trace and PC sampling finish, and the GEAK arm finishes under the same counters. A small script reproduces the hang: tens of thousands of tiny launches, then a host wait, under counters. `AMD_SERIALIZE_KERNEL=3` makes the host wait after every launch, and `kernel-tools.py context --serialize` sets it. With that set, the original configuration, 25 warm-up and 40 timed inferences, finished in about 9 minutes. Before the change it ran for more than 30 minutes and wrote no counter file. The root cause, in rocprofiler-sdk or the HSA runtime, is still open. The launch counts are in the appendix.
-
-```text
-python3 .claude/skills/mad-common/kernel-tools.py context --mode counters --group compute --serialize \
-  --kernel '^Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT16x32x512_.*_SK5_' \
-  --run-dir <run-dir> --context '<weights mount>'
-madengine run --tags pyt_fam_fastwam_eager --additional-context-file <run-dir>/context.json
-python3 .claude/skills/mad-common/kernel-tools.py card --run-dir <run-dir>
-```
-
-The same 65-inference run profiled 97,500 dispatches and gave 7.20 µs, 13.1% of peak bandwidth, and 1.3% of peak matrix-core throughput, the short run's numbers. An earlier 65-inference counter run reported a larger matrix-op count on about one dispatch in five. This one did not.
+Counter collection on this arm hangs at the GPU-to-CPU copy at the end of an inference unless launches are serialized. `kernel-tools.py context --serialize` sets `AMD_SERIALIZE_KERNEL=3`, which makes the host wait after every launch. With it, a 25-warm-up, 40-timed-inference run finished in about 9 minutes; before, it ran for more than 30 and wrote no counter file. The root cause, in rocprofiler-sdk or the HSA runtime, is still open ([experiment](hands-on-mad-world-action-models-appendix.md#d-where-the-eager-counter-stall-shows-up-section-5)).
 
 A run under a profiler is slower than a clean run, so its `performance:` line is evidence, not a score. That holds for every profiled run in this post.
 
-## 6. The hotspot in the GEAK tree
+### Dispatch: the GEAK tree's hotspot, and the cold-trace trap
 
 The GEAK arm is already about 9× faster than eager. The next question is which kernel inside it is worth optimizing, and the first answer was wrong.
 
-**The trap: a cold trace.** The first dispatch capture on the GEAK arm, taken before this rerun, put `triton_mm` at 66% of kernel time. That capture started with an empty compile cache. On a cold `torch.compile` run, `triton_mm` is Inductor timing autotune candidates, and those candidates never run again once the cache is warm. GPU utilization over that capture was 5.4%, because it included startup. Optimizing `triton_mm` would have chased compile time, not inference.
+**The trap.** The first dispatch capture on the GEAK arm, taken before this rerun, put `triton_mm` at 66% of kernel time. That capture started with an empty compile cache. On a cold `torch.compile` run, `triton_mm` is Inductor timing autotune candidates, and those candidates never run again once the cache is warm. GPU utilization over that capture was 5.4%, because it included startup. Optimizing `triton_mm` would have chased compile time, not inference.
 
 ![Perfetto timeline of the cold GEAK capture, about 75 seconds. Queue 3 holds the kernels.](figures/perfetto-dispatch-overview.png)
-
-![Perfetto, 50 microseconds of the cold capture. The wide slices are triton_mm autotune candidates.](figures/perfetto-dispatch-zoom.png)
 
 **The fix: warm first, then rank.** `/mad-profile` now runs the model once to fill the compile cache, then takes a rocprofv3 kernel trace and ranks kernels by GPU time. It uses rocprofv3 rather than the lighter `rocm_trace_lite`, because `rocm_trace_lite` does not see kernels replayed from HIP graphs, and the GEAK tree replays many of them. The warm trace recorded about 336,000 kernel launches:
 
@@ -188,15 +165,16 @@ The GEAK arm is already about 9× faster than eager. The next question is which 
 | fused addmm and layer norm | 7.8% | 19,560 | 7.64 µs |
 | `_fw_qrms_attn_kernel` | 7.6% | 19,560 | 7.42 µs |
 | `_fw_attn_kernel` | 7.4% | 23,580 | 6.05 µs |
-| fused addmm and GELU | 7.3% | 19,560 | 7.13 µs |
-| `_fw_pfsk_kernel` | 6.0% | 8,040 | 14.36 µs |
-| fused addmm | 5.4% | 19,560 | 5.31 µs |
 
 ![Top kernels on the GEAK tree after a warm cache. _fw_skmm_kernel is 14.8% of GPU kernel time. The eight bars are the head of the list.](figures/kernel-share.svg)
 
 No kernel dominates. The top one, `_fw_skmm_kernel`, is a split-K matrix multiply: it splits the long inner dimension across workgroups, and a second kernel adds the partial results.
 
-**Why that kernel is slow.** The kernel depth collects hardware counters for that one kernel and reduces them to a kernel card. The card's duration is the median launch time. Under counters that median is 4.32 µs. In the kernel trace, with no counters, the same kernel's median is 4.80 µs and its mean is the 4.85 µs in the table above, so the counter run is 10% faster. The bandwidth and matrix-core rows come from the counter run, so the card uses that run:
+A rerun on 2026-12-15 also captured `at::native FillFunctor<int>` at 9.5–10.4% of GPU time on a warm cache, with about 394,000 dispatches in total. At that share it would rank above the rows below, and this table does not list it. Recheck the table before quoting it again.
+
+### Kernel and assembly: why that kernel is slow
+
+The kernel depth collects hardware counters for that one kernel and reduces them to a kernel card. The card's duration is the median launch time. Under counters that median is 4.32 µs. In the kernel trace, with no counters, the same kernel's median is 4.80 µs and its mean is the 4.85 µs in the table above, so the counter run is 10% faster. The bandwidth and matrix-core rows come from the counter run, so the card uses that run:
 
 | | `_fw_skmm_kernel` |
 |---|---|
@@ -206,11 +184,13 @@ No kernel dominates. The top one, `_fw_skmm_kernel`, is a split-K matrix multipl
 | bound | bandwidth |
 | PC sampling | 67% of samples waiting on memory (`s_waitcnt`) |
 
-![_fw_skmm_kernel reaches 28.3% of peak bandwidth and 2.2% of peak matrix-core throughput.](figures/kernel-bound.svg)
-
 The bandwidth and matrix-core rows are rocprofv3 hardware counters. The wait row is rocprofv3 PC sampling of the running kernel. The assembly listing is a third view: it disassembles the code object that the counter run kept, which is the compiled GPU kernel.
 
-The name `_fw_skmm_kernel` covers two compiled variants, one for each K shape. The counter run measured both: 39,120 launches of the K=3072 variant and 19,560 of the K=4096 variant, a 2:1 split. The card is their launch-weighted average. Its 26.7 matrix instructions per wave is (2 × 24 + 32) / 3, the variants' counts weighted 2:1, rounded to one decimal. The assembly listing has 240 instructions for K=3072 and 289 for K=4096, with 24 and 32 matrix instructions.
+A rerun on 2026-12-15 ran PC sampling without a warm cache first, so it sampled `triton_mm` (the autotuning kernel), not `_fw_skmm_kernel`. The 67% row comes from a warm run. Warm first, then sample.
+
+The name `_fw_skmm_kernel` covers two compiled variants, one for each K shape. The counter run measured both: 39,120 launches of the K=3072 variant and 19,560 of the K=4096 variant, a 2:1 split, and the card is their launch-weighted average. The assembly listing has 240 instructions for K=3072 and 289 for K=4096, with 24 and 32 matrix instructions. A rerun on 2026-12-15 counted 298 and 347 instructions for the same two variants. The cause is not checked yet, so treat these counts as this run's only.
+
+### Thread trace: where each variant's cycles go
 
 A rocprofv3 thread trace (`--att`) shows each variant instruction by instruction. It traced six launches of each on one compute unit, over kernel iterations `[300-305]`, and saved the code object each launch ran. rocprofv3 documents this mode for MI200 and MI300; on gfx950 it completed. Both saved code objects are byte-identical to the Triton builds the assembly listing disassembled. `/mad-profile <tag> thread_trace` runs these flags through the profiler shim, and the table below is that depth's output:
 
@@ -229,17 +209,11 @@ rocprofv3 --kernel-trace --att --att-target-cu 1 \
 
 The `s_waitcnt` instructions that cost the most wait on global loads (`vmcnt`). Both variants spend their time waiting for memory, which matches the PC-sampling row.
 
-The kernel does little arithmetic for each byte it moves: 22.9 FLOP per byte, against a ridge point of 288 on this GPU. It spends most of its time waiting for memory. More matrix-core work would not help. The published 9.2× came from cutting launches and data movement across the model. What is left for a further edit is the same kind of change at a smaller scale: fewer bytes, or folding the split-K combine, which the model runs in `_fw_skpost_kernel`, into the multiply. Retuning the tile of this one kernel cannot repeat the 9×.
+The kernel does little arithmetic for each byte it moves: 22.9 FLOP per byte, against a ridge point of 288 on this GPU. More matrix-core work would not help. The published 9.2× came from cutting launches and data movement across the model. What is left for a further edit is the same kind of change at a smaller scale: fewer bytes, or folding the split-K combine, which the model runs in `_fw_skpost_kernel`, into the multiply. Retuning the tile of this one kernel cannot repeat the 9×.
 
-**Prompt: profile the top kernel**
+The prompts for the kernel and thread-trace depths are in the appendix.
 
-```text
-/mad-profile pyt_fam_fastwam_geak kernel
-
-One run, through mad-run.sh, after the warm dispatch rank above. Collect rocprofv3 counters for _fw_skmm_kernel only, then build the kernel card with kernel-tools.py card. Report the bound, the percent of peak bandwidth, and the percent of peak MFMA. Then run PC sampling and report the top stall reasons. The performance line from a profiled run is evidence, not a score.
-```
-
-## 7. Keeping a change
+## 6. Keep or drop: the gate
 
 A kernel or setting that is faster in isolation does not always make the model faster. MAD's tuning workflows measure the whole model before and after a change, and keep the change only if:
 
@@ -247,18 +221,20 @@ A kernel or setting that is faster in isolation does not always make the model f
 - lower median latency wins, and
 - the improvement beats the larger spread of the two sides and a 1% floor.
 
-`mad-tune-search` walks one model down the solid boxes. TraceLens, rocm-trace-lite, and rocprofv3 each run alone. Assembly reads the compiled kernel the rocprofv3 step kept. It does not launch the GPU again. The thread trace above is the `thread_trace` depth, a separate GPU run. `mad-tune-search` does not climb it. The dashed box is `mad-optimize`, a separate workflow that takes the kernel card and asks GEAK to edit that kernel. A Primus projection step exists too, and it stays off unless `--expect` is set. This post does not use it.
+`mad-tune-search` walks one model down the solid boxes: TraceLens, rocm-trace-lite, and rocprofv3 each run alone, and assembly reads the compiled kernel the rocprofv3 step kept without launching the GPU again. The thread trace above is a separate GPU run that `mad-tune-search` does not climb. The dashed box is `mad-optimize`, a separate workflow that takes the kernel card and asks GEAK to edit that kernel. A Primus projection step exists too, and it stays off unless `--expect` is set. This post does not use it.
 
 ![mad-tune-search: baseline, then TraceLens, rocm-trace-lite, and rocprofv3. Assembly is the compiled kernel that the rocprofv3 run kept. The workflow proposes one lever, measures it cleanly, and keeps a config only when the gate passes. mad-optimize is the separate workflow that hands the kernel card to GEAK.](figures/tune-search.svg)
 
 Three changes went through that rule.
 
-**A GEAK kernel patch (`mad-optimize`, budget 1).** `mad-optimize` hands the top kernel to GEAK with one attempt. GEAK edits the kernel, times the edit on its own kernel test, and commits it only if that test verifies it at least 2% faster. Then the whole model goes through the keep rule. Three budget-1 runs reached GEAK:
+### A GEAK kernel patch (`mad-optimize`, budget 1)
 
-- In its first budget-1 run, GEAK retuned two defaults, the split-K reduction and the tile size for the K=4096 shape. It verified the edit at 1.0378×, the geometric mean of 1.0476× at K=3072 and 1.0282× at K=4096, and committed it.
-- In a later budget-1 run, GEAK tried a different setting, half as many splits and a narrower tile. It verified that one at 1.0142× and dropped it under the 2% bar. A third run tried deeper pipelining and found nothing.
+`mad-optimize` hands the top kernel to GEAK with one attempt. GEAK edits the kernel, times the edit on its own kernel test, and commits it only if that test verifies it at least 2% faster. Then the whole model goes through the keep rule. Three budget-1 runs reached GEAK:
 
-GEAK's kernel test times the shipped kernel and the edit in separate runs. Timed in alternation in one process on a quiet GPU, both edits are real: 1.046× for the first patch and 1.041× for the later edit GEAK dropped, and 1.058× and 1.062× when the weights rotate through more memory than the GPU's 256 MB last-level cache. Then the model ran four times per side under the same keep rule, alternating the shipped tree with each edit. That gate ran outside the workflow, because GEAK had dropped the later edit before `mad-optimize` reached its own gate. The appendix has a `/mad-tune` prompt that repeats it:
+- In its first run, GEAK retuned two defaults, the split-K reduction and the tile size for the K=4096 shape. It verified the edit at 1.0378×, the geometric mean of 1.0476× at K=3072 and 1.0282× at K=4096, and committed it.
+- In a later run, GEAK tried half as many splits and a narrower tile. It verified that one at 1.0142× and dropped it under the 2% bar. A third run tried deeper pipelining and found nothing.
+
+GEAK's kernel test times the shipped kernel and the edit in separate runs. Timed in alternation in one process on a quiet GPU, both edits are real: 1.046× for the first patch and 1.041× for the later edit, and 1.058× and 1.062× when the weights rotate through more memory than the GPU's 256 MB last-level cache. Then the model ran four times per side under the same keep rule, alternating the shipped tree with each edit. That gate ran outside the workflow, because GEAK had dropped the later edit before `mad-optimize` reached its own gate.
 
 ![Both GEAK edits are about 4% faster on the kernel test, timed in alternation. Four GEAK-arm model samples per side put both within 0.6% of the shipped tree, inside the noise, so neither is kept.](figures/optimize-budget-undated.svg)
 
@@ -269,26 +245,28 @@ GEAK's kernel test times the shipped kernel and the edit in separate runs. Timed
 | later edit | GEAK | 24.69 | 24.55 | 0.6% | 5.1% | no |
 | later edit | GEAK at 2 steps | 9.86 | 9.82 | 0.3% | 1.6% | no |
 
-Each entry is the median of four runs. Neither edit moves the model. The kernel test times `fastwam::skmm` as a standalone op: `_fw_skmm_kernel`, then `_fw_skred_kernel` to add the partial results. In the model, 57,376 of the 58,680 skmm calls add their partials inside `_fw_skpost_kernel` instead, and `_fw_skred_kernel` runs 1,304 times, 0.31% of GPU time. The first patch's K=3072 gain came entirely from the `_fw_skred_kernel` setting. The 2-step smoke with the later edit solved all 40 tasks, so its split-K change does not break the arm. It just does not make it faster.
+Each entry is the median of four runs. Neither edit moves the model, and the kernel card says why. The kernel test times `fastwam::skmm` as a standalone op, `_fw_skmm_kernel` then `_fw_skred_kernel`. In the model, 57,376 of the 58,680 skmm calls add their partials inside `_fw_skpost_kernel` instead, and `_fw_skred_kernel` runs 1,304 times, 0.31% of GPU time. The first patch's K=3072 gain came entirely from the `_fw_skred_kernel` setting. And `_fw_skmm_kernel` is 14.8% of GPU kernel time, so even a 6% gain on it is worth under 1%. The 2-step smoke with the later edit solved all 40 tasks, so the change does not break the arm. It just does not make it faster. A by-hand rerun on 2026-12-15 of a split-K setting through environment variables (`FASTWAM_SKRED` and `FASTWAM_SKCFG_*`, four pairs a side) measured 24.58 ms for the baseline and 24.78 ms for the candidate, 0.8% slower. It is not kept either.
 
-The first patch's earlier model samples, two per side, were inconclusive: one patched sample was 35.88 ms, its iterations spreading from 25.64 ms to a 90th percentile of 44.35 ms. The four-sample measurement above shows no slowdown, so that result is "not kept," not a regression.
+An earlier comparison of the first patch, two samples a side, was inconclusive: one patched sample took 35.88 ms. The four-sample measurement shows no slowdown, so that result is "not kept," not a regression. A later attempt has to cut launches or bytes on the model's own path. Another pass over the same tile defaults is the change this gate already refused.
 
-That result also matches the kernel card. `_fw_skmm_kernel` is 14.8% of GPU kernel time, so even a 6% gain on it is worth under 1% of GPU kernel time. A later attempt has to cut launches or bytes on the model's own path, for example by folding the split-K combine that `_fw_skpost_kernel` runs into the multiply. Another pass over the same tile defaults would be the change this gate already refused.
+### A GEMM setting (`mad-tune-search`)
 
-**A GEMM setting (`mad-tune-search`).** In plan mode, `mad-tune-search` proposes one lever from the evidence it finds. In this rerun it found no dispatch rank in its own run directory, proposed fewer denoising steps, and flagged that lever itself: it needs a code change and an accuracy check. The lever measured here is `PYTORCH_TUNABLEOP_ENABLED=1`, which lets PyTorch time rocBLAS and hipBLASLt GEMM solutions and pick the fastest. It changes no tracked file. On the GEAK arm, two clean baseline runs measured 24.50 and 25.23 ms. The tuning run measured 24.81 ms and wrote no results file. Two candidate runs measured 24.87 and 24.52 ms. The candidate median is 0.7% under the baseline median, inside the 2.95% baseline spread, so TunableOp is not kept. The GEAK tree's hot matrix multiplies are its own Triton kernels, which TunableOp does not touch.
+In plan mode, `mad-tune-search` proposes one lever from the evidence it finds. In this rerun it found no dispatch rank in its own run directory, proposed fewer denoising steps, and flagged that lever itself: it needs a code change and an accuracy check. A second plan on 2026-12-15 proposed `FAM_HIP_GRAPH=1` instead. This post did not measure it, and it probably changes nothing, so plan output varies from run to run. The lever measured here is `PYTORCH_TUNABLEOP_ENABLED=1`, which lets PyTorch time rocBLAS and hipBLASLt GEMM solutions and pick the fastest. It changes no tracked file. On the GEAK arm, two clean baseline runs measured 24.50 and 25.23 ms. The tuning run measured 24.81 ms and wrote no results file. Two candidate runs measured 24.87 and 24.52 ms. The candidate median is 0.7% under the baseline median, inside the 2.95% baseline spread, so TunableOp is not kept. A rerun on 2026-12-15 (two baseline and two candidate runs) measured a 24.42 ms baseline median, and a candidate 2.7% slower at 25.07 ms, inside a 3.0% spread. It is still not kept, but the direction differs from this run's 0.7%. The GEAK tree's hot matrix multiplies are its own Triton kernels, which TunableOp does not touch.
 
-One measurement tip from these tuning runs: `madengine run -m <manifest>` reuses profiling tools a previous run saved into the same manifest. Pass `"tools": []` in the additional context for a clean measurement.
+One measurement tip from these runs: `madengine run -m <manifest>` reuses profiling tools a previous run saved into the same manifest. Pass `"tools": []` in the additional context for a clean measurement.
 
-**CPU pinning (`docker_cpus`).** madengine pins a container to CPU cores when the additional context has a `docker_cpus` key. The eager arm waits on the host, so the cores it runs on can matter. On GPU 0, with nothing else on the node, the four-arm run alternated unpinned and pinned to GPU 0's NUMA-local cores, 0–15 and their SMT siblings, two runs each:
+### CPU pinning (`docker_cpus`)
+
+madengine pins a container to CPU cores when the additional context has a `docker_cpus` key. The eager arm waits on the host, so the cores it runs on can matter. On GPU 0, with nothing else on the node, the four-arm run alternated unpinned and pinned to GPU 0's NUMA-local cores, 0–15 and their SMT siblings, two runs each:
 
 | arm | unpinned (ms) | pinned (ms) | gain | noise | kept |
 |---|---|---|---:|---:|---|
-| eager | 226.91, 224.45 | 218.41, 216.62 | 3.6% | 1.1% | yes |
+| eager | 226.91, 224.45 | 218.41, 216.62 | 3.6% | 1.1% | yes, first run only (see below) |
 | compile | 88.26, 94.18 | 86.31, 86.89 | 5.1% | 6.5% | no |
 | GEAK | 24.53, 24.86 | 24.42, 24.84 | 0.3% | 1.7% | no |
 | GEAK at 2 steps | 9.99, 9.81 | 9.84, 9.80 | 0.8% | 1.8% | no |
 
-Each entry is the median of three rounds, and noise is the larger spread of the two sides, with the 1% floor. Pinning clears the rule for eager only. Compile may gain too, but its rounds vary more than the gain. The GEAK tree replays HIP graphs, so it issues few launches from the host, and its arms do not move. An eager-only repeat, three runs a side on a quiet node, measured the same 3.6% gain: 227.54 ms unpinned against 219.28 ms pinned. One unpinned run took 247.16 ms, so that repeat's noise is 9.7% and the gain does not clear the rule there. The three pinned runs spread 0.8%. The latency table above stays unpinned, like the published one.
+Each entry is the median of three rounds, and noise is the larger spread of the two sides, with the 1% floor. In this first run, pinning cleared the rule for eager only. Compile's rounds vary more than its gain, and the GEAK tree replays HIP graphs, so it issues few launches from the host and does not move. An eager-only repeat, three runs a side, measured the same 3.6% gain (227.54 ms unpinned, 219.28 ms pinned), but one unpinned run took 247.16 ms, so that repeat's noise is 9.7% and it does not clear the rule. A second eager repeat in the rerun on 2026-12-15 (two runs a side) did not reproduce the gain: 219.03 ms unpinned and 219.97 ms pinned, 0.4% slower, so it is rejected. Across the eager repeats the pinned gain was 3.6%, 3.6%, and −0.4%. That is not stable enough to recommend, and this post does not recommend pinning. The latency table above stays unpinned, like the published one.
 
 **Prompt: plan the optimization, without spending the budget**
 
@@ -300,9 +278,11 @@ Run the mad-optimize workflow in plan mode. Use the Workflow tool. scriptPath is
 Do not run madengine run. Do not spend the budget. Quote the commands it plans and confirm execute is false.
 ```
 
-To spend the budget, send the same object with `"execute": true`.
+To spend the budget, send the same object with `"execute": true`. The prompts for the tuning search, the TunableOp lever, pinning, and the by-hand GEAK gate are in the appendix.
 
-## 8. A smoke at 2 steps
+A rerun of the execute step on 2026-12-15 did not finish. Other tenants held every GPU at 97–98% VRAM, so the baseline or warm run hit out-of-memory before GEAK ran. An earlier attempt finished its profile phase: `_fw_skmm_kernel` at 12.9–14.5% of GPU time, bandwidth-bound at about 28% of peak. No patch was run, so the GEAK verdicts above stand unchanged.
+
+## 7. A smoke at 2 steps, and a second checkpoint
 
 Fewer denoising steps are only useful if the robot still succeeds. These smokes run one trial of each of 40 LIBERO tasks, 10 per suite. They are a check that a broken kernel did not land, not the published accuracy study. That study reports the mean of 11 full LIBERO runs on an MI355X: 96.86% for the shipped GEAK tree and 97.00% at 2 denoising steps. Higher `success_rate` is better:
 
@@ -313,219 +293,45 @@ Fewer denoising steps are only useful if the robot still succeeds. These smokes 
 
 Eager missed three tasks: one spatial and two long-horizon. GEAK at 2 steps solved all 40. The three earlier eager smokes solved all 40. Three misses in 40 single-trial episodes is consistent with the published 97% at this sample size, and does not measure a difference between the two arms.
 
-`pyt_fam_fastwam_rollout` saves frames from four tasks, one per suite, for both arms. All eight episodes succeeded. The top row is eager, and the bottom row is GEAK at 2 steps:
+`pyt_fam_fastwam_rollout` saves frames from four tasks, one per suite, for both arms. All eight episodes succeeded. The top row is eager, and the bottom row is GEAK at 2 steps. Two of the four are here, and the other two are in the appendix:
 
 ![Spatial: pick up the black bowl next to the ramekin and place it on the plate. Eager on top, GEAK at 2 steps below. Both finished.](figures/rollout-spatial.png)
 
-![Object: pick up the alphabet soup and place it in the basket. Eager on top, GEAK at 2 steps below. Both finished.](figures/rollout-object.png)
-
-![Goal: open the middle drawer of the cabinet. Eager on top, GEAK at 2 steps below. Both finished.](figures/rollout-goal.png)
-
 ![Long: put both the cream cheese box and the butter in the basket. Eager on top, GEAK at 2 steps below. Both finished.](figures/rollout-long.png)
 
-## 9. A second checkpoint: CAE-FastWAM
+**A second checkpoint: CAE-FastWAM.** CAE-FastWAM (`amd/CAE-FastWAM`) is a different checkpoint, so it is its own model, `pyt_fam_cae_fastwam_latency`, not a fifth sweep cell. The run uses the `cae-fastwam` tree at 10 denoising steps with compile enabled. Three runs measured 13.59, 13.59, and 13.61 ms. The published MI355X figure for GEAK plus the Compact Action Expert at 10 steps is 12.82 ms, with 97.28% success over full LIBERO runs. These samples are a latency check on a different GPU. They do not reproduce that success rate. A rerun on 2026-12-15 measured 68.23 ms in one run, about five times these. It was the first use of this checkpoint on the host, so it included a download and probably a cold compile cache. It is one run and is not comparable, so these numbers stay as they are until it is repeated on a warm cache.
 
-CAE-FastWAM (`amd/CAE-FastWAM`) is a different checkpoint, so it is its own model, `pyt_fam_cae_fastwam_latency`, not a fifth sweep cell. The run uses the `cae-fastwam` tree at 10 denoising steps with compile enabled. Three runs measured 13.59, 13.59, and 13.61 ms. The published MI355X figure for GEAK plus the Compact Action Expert at 10 steps is 12.82 ms, with 97.28% success over full LIBERO runs. These samples are a latency check on a different GPU. They do not reproduce that success rate.
+## 8. When the number is wrong, not slow: Numeric Doctor
 
-## Setup
+The keep rule judges speed, and the smoke in section 7 is this post's check that the output is still right. That check is coarse. A kernel edit that produces NaN, Inf, or a plausible but wrong number is a different problem from a slow one, and MAD has a pair of skills for it.
+
+**`mad-debug-numeric`** takes the script that runs your PyTorch model and returns three things: a mini-reproducer (the op that first produced the bad value, replayed without your model), a root cause, and a fix or workaround. The last two are best effort, within a time budget. It covers non-finite values and finite but incorrect ones, in PyTorch-based frameworks, for training and inference, on AMD Instinct MI300X and newer. **`mad-validate-examples`** runs its two shipped examples, a DeepSeek MLA decode that returns wrong numbers and a Qwen3 MoE training run with gradient spikes, and compares each result with an expected card.
+
+Numeric Doctor is self-contained in `tools/numeric-doctor/`. It uses neither madengine nor a `models.json` entry, and it writes under `tools/numeric-doctor/artifacts/`. Because both skills stay automatic, a plain request reaches them:
+
+```text
+debug <path-to-run-script> with numeric doctor
+```
+
+This post did not run it, because no FastWAM run produced a bad number. It would be the next step if a GEAK edit ever failed the smoke or returned non-finite output: hand it the script that runs the model, and keep the kernel patch out of the tree until the root cause is known. Its [README](../../tools/numeric-doctor/README.md) has the setup and the examples.
+
+## 9. Setup
 
 | | |
 |---|---|
 | GPU | AMD Instinct MI350X (gfx950), one per run, on an 8-GPU host |
 | CPU | 2 × AMD EPYC 9575F. The latency table is unpinned. The parallel runs are pinned with `docker_cpus` to the cores on their GPU's NUMA node |
+| MAD | `ROCm/MAD` `develop` at `0bd36fd` (2026-12-14), plus the `pyt_fam` registry (`scripts/pyt_fam`, `docker/pyt_fam`) from the pull request that carries this post. `pyt_fam` is not on `develop` yet |
 | Base image | `rocm/pytorch:rocm7.14_ubuntu24.04_py3.12_pytorch_release_2.11.0`, digest `sha256:a223aee17aef5d21c3b9f63436dd19d27d1c665ec8b2f40011c9546cabae2a80` |
 | PyTorch | `2.11.0+rocm7.14.0` |
 | Model source | `AMD-AGI/faster-action-models` @ `a5fa731` |
 | Weights | released FastWAM and CAE-FastWAM checkpoints, mounted from a host directory at `/myworkspace/fam_cache` |
 | Benchmark | LIBERO in simulation, one trial per task |
 
+**How the numbers were measured.** The latency table, the pinning comparisons, and the GEAK model gate ran one at a time on GPU 0, with no other job on the node, and only the pinned runs used `docker_cpus`. The profiles, kernel cards, smokes, rollouts, and TunableOp ran at the same time on separate GPUs, each pinned to its GPU's NUMA-local cores. Transcript 16 in `docs/blog/transcripts/` lists every run.
+
+**Rerun on 2026-12-15.** The prompts in this post were rerun in one Claude Code 2.1.316 session on MAD `bd4fe04`, which merges upstream `develop` at `0bd36fd`. The host runs madengine 2.4.0, while the pin is 2.3.0. The rerun's `perf.csv` records the base image digest as `227e834…`, not the `a223aee…` above, so the image was pulled again or changed. The node was shared: other tenants' jobs held GPU memory during parts of the rerun, and some runs failed out of memory. Each result above is marked where it differs. Transcript 17 in `docs/blog/transcripts/17-rerun-2026-12-15/` holds the prompts, replies, and logs.
+
 If Docker Hub refuses to pull the base image, build from a local copy with `madengine build --use-image <local tag>`, then run that manifest with `madengine run -m <manifest>`.
 
 Related reading: [Optimizing World Action Models on AMD GPUs](https://rocm.blogs.amd.com/artificial-intelligence/faster-action-models/README.html).
-
-## Appendix: prompts
-
-The sweep plan, the report, the kernel profile, and the mad-optimize plan are in the sections above. The rest are here, in the order of the post. Each one mounts the weights the same way as the latency run unless it says otherwise. The eager counter checks that section 5 summarizes follow the eager profile.
-
-### Explain the three layers
-
-```text
-In the MAD repo, explain how a skill, an agent, and a workflow differ, using mad-benchmark, mad-benchmark-runner, and mad-benchmark-sweep. Then name mad-tune-search and mad-optimize, and say which one is allowed to return a different kernel tree. Do not run anything.
-```
-
-### Validate a registered model
-
-```text
-/mad-validate-model pyt_fam_fastwam_latency
-
-Quote the pass or fail line. Do not build an image and do not start a GPU job.
-```
-
-### Walk add-model up to the duplicate check
-
-```text
-/mad-add-model
-
-The model is already registered. Do not write files and do not create a second entry. Walk the skill against pyt_fam_fastwam_rollout and stop when the duplicate check finds it.
-
-Answers, so you do not have to ask: framework pyt, project fam, workload fastwam_rollout, full name pyt_fam_fastwam_rollout. Repository URL empty. Inference. 1 GPU. Precision empty. Owner mad.support@amd.com. The directory is scripts/pyt_fam, dockerfile is ../../docker/pyt_fam, scripts is run.sh, args are --mode frames, timeout is 14400. Tags are pyt, pyt_fam, inference, fam, fastwam, rollout.
-
-Run madengine discover --tags pyt_fam_fastwam_rollout and quote the model it lists. Then run python3 tools/validation/model_config_validator.py --model pyt_fam_fastwam_rollout and quote the pass or fail line.
-```
-
-### Run the four sweep cells
-
-```text
-Run the mad-benchmark-sweep workflow. Use the Workflow tool. scriptPath is .claude/workflows/mad-benchmark-sweep.js. args must be a JSON object, not a string:
-
-{"tags":["pyt_fam_fastwam_eager","pyt_fam_fastwam_compile","pyt_fam_fastwam_geak","pyt_fam_fastwam_geak2"],"execute":true,"additionalContext":{"docker_mounts":{"/myworkspace/fam_cache":"<host-weights-dir>"},"docker_env_vars":{"FAM_CACHE":"/myworkspace/fam_cache"}}}
-
-Replace <host-weights-dir> with the directory that holds the weights. This runs four cells, one at a time, on a GPU. Quote each performance line. Lower milliseconds are better.
-```
-
-### Benchmark the four arms in one container
-
-```text
-/mad-benchmark pyt_fam_fastwam_latency
-
-Mount the weights: additional-context {"docker_mounts":{"/myworkspace/fam_cache":"<host-weights-dir>"},"docker_env_vars":{"FAM_CACHE":"/myworkspace/fam_cache"}}. The model's multiple-results output has one row per arm, and that is the table to read. Report the four medians in ms. Lower is better.
-```
-
-The GEAK arm of this run can fail in Inductor with `CantSplit: 640 not divisible by 392`. One of the six four-arm runs in the rerun failed that way, after its first round. Run it again if that happens.
-
-### Profile the eager arm
-
-```text
-/mad-profile pyt_fam_fastwam_eager operator
-
-One run, through mad-run.sh. Mount the weights the same way as the latency run. Set TORCH_PROFILE_ITERATIONS=0, TORCH_PROFILE_DURATION_MS=2000, TORCH_PROFILE_WARMUP_S=25, TORCH_PROFILE_WITH_STACKS=0, and TRACELENS_MODE=pytorch. Tools are torch_profiler_dynolog and tracelens. The performance line from this run is evidence, not a score. Report kernel time by category from the TraceLens summary.
-```
-
-```text
-/mad-profile pyt_fam_fastwam_eager dispatch
-
-One run, through mad-run.sh. Mount the weights the same way as the latency run. Warm the code-object cache first, then take a rocprofv3 kernel trace and rank it with kernel-tools.py rank. The performance line is evidence, not a score. Report the kernel-time share from kernel_rank.json.
-```
-
-### Where the eager counter stall shows up
-
-A script that launches N tiny kernels on one stream, then copies a tensor to the CPU, under the same counters and a kernel filter that matches nothing:
-
-| launches | result |
-|---:|---|
-| 1,000 to 10,000 | finishes |
-| 20,000, 30,000, 60,000 | hangs at the host wait, GPU idle |
-| 100,000 | finishes |
-| 300,000 | hangs in its first counter pass |
-
-At 60,000 launches, `AMD_SERIALIZE_KERNEL=3`, `HIP_LAUNCH_BLOCKING=1`, and a `synchronize()` every 1,000 launches finish. One `synchronize()` just before the copy hangs. A kernel trace with no counters finishes. Launch count is not a clean threshold: 100,000 launches finished while 20,000 to 60,000 hung.
-
-### Replay the top eager GEMM
-
-This was the only counter source before serialization. It calls the two `F.linear` shapes in the model's 4:1 ratio and rotates through 80 weight tensors, 512 MB, more than the GPU's 256 MB last-level cache. hipBLASLt picks the same kernel, with an identical name. The first loop warms the GPU. The card averages every launch from both loops.
-
-```python
-# gemm_iso.py
-import torch
-import torch.nn.functional as F
-
-bf = dict(device="cuda", dtype=torch.bfloat16)
-x = torch.randn(32, 1024, **bf)
-w3 = [(torch.randn(3072, 1024, **bf), torch.randn(3072, **bf)) for _ in range(64)]
-w4 = [(torch.randn(4096, 1024, **bf), torch.randn(4096, **bf)) for _ in range(16)]
-
-def step(i):
-    for j in range(4):
-        F.linear(x, *w3[(4 * i + j) % 64])
-    F.linear(x, *w4[i % 16])
-
-for i in range(50):
-    step(i)
-torch.cuda.synchronize()
-for i in range(600):
-    step(i)
-torch.cuda.synchronize()
-```
-
-```text
-rocprofv3 --kernel-trace -i counters.txt \
-  --kernel-include-regex '^Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT16x32x512_.*_SK5_' \
-  -d <run-dir>/rocprof/counters -- python3 gemm_iso.py
-python3 .claude/skills/mad-common/kernel-tools.py card --run-dir <run-dir>
-```
-
-### Rank the warm GEAK dispatch
-
-```text
-/mad-profile pyt_fam_fastwam_geak dispatch
-
-One run, through mad-run.sh. Mount the weights the same way as the latency run. Warm the code-object cache first, then take a rocprofv3 kernel trace and rank it with kernel-tools.py rank. Do not use rocm_trace_lite to name the top kernel: it misses kernels replayed from HIP graphs. The performance line from the traced run is evidence, not a score. Report the kernel-time share from kernel_rank.json.
-```
-
-### Thread-trace the top kernel
-
-```text
-/mad-profile pyt_fam_fastwam_geak thread_trace _fw_skmm_kernel
-
-One run, through mad-run.sh, after the warm dispatch rank. Build the context with kernel-tools.py context --mode thread_trace --kernel '^_fw_skmm_kernel$' --iteration-range '[300-305]', then run kernel-tools.py threadtrace. Report the variants, which saved code object each one matches, and the share of traced cycles in s_waitcnt and in MFMA. The trace is one compute unit. The performance line is evidence, not a score.
-```
-
-### Plan a tuning search
-
-```text
-Run mad-tune-search. Use the Workflow tool. scriptPath is .claude/workflows/mad-tune-search.js. args must be a JSON object:
-
-{"tag":"pyt_fam_fastwam_geak","target":"latency","depth":"dispatch","repeats":2,"candidates":1,"execute":false,"additionalContext":{"docker_mounts":{"/myworkspace/fam_cache":"<host-weights-dir>"},"docker_env_vars":{"FAM_CACHE":"/myworkspace/fam_cache"}}}
-
-Do not run madengine run. Quote the proposed lever and confirm execute is false.
-```
-
-### Measure one lever by hand
-
-```text
-/mad-tune pyt_fam_fastwam_geak latency
-
-Mount the weights the same way as the latency run, and pass "tools": [] so no profiler runs. Run two clean baseline repeats. The lever is an environment change: PYTORCH_TUNABLEOP_ENABLED=1, with PYTORCH_TUNABLEOP_FILENAME pointed at the weights cache. Run two candidate repeats. Keep the lever only when the improvement beats max(baseline spread, candidate spread, 1%). Lower milliseconds win. Do not edit a tracked file.
-```
-
-### Measure CPU pinning and the GEAK edit by hand
-
-```text
-/mad-tune pyt_fam_fastwam_latency latency
-
-Mount the weights the same way as the latency run, and add "tools": [] and "docker_gpus": "0" to the additional context. The lever is CPU pinning: add "docker_cpus": "0-15,128-143", the cores on GPU 0's NUMA node. Alternate baseline and candidate runs, two of each, with no other job on the node. The model writes one row per arm to its multiple-results CSV, so judge each arm on its own. Keep the lever for an arm only when the improvement beats max(baseline spread, candidate spread, 1%). Do not edit a tracked file.
-```
-
-```text
-/mad-tune pyt_fam_fastwam_geak latency
-
-Mount the weights the same way as the latency run, and add "tools": [] and "docker_gpus": "0" to the additional context. The lever is the later GEAK edit from section 7, set as environment variables that mot.py reads: FASTWAM_SKRED=1024,4, FASTWAM_SKCFG_1024_3072=32,16,256,4,2,2, and FASTWAM_SKCFG_1024_4096=32,16,256,4,2,2. Alternate baseline and candidate runs, four of each, with no other job on the node. Keep the lever only when the improvement beats max(baseline spread, candidate spread, 1%). Then run pyt_fam_fastwam_geak2_smoke with the same variables and report its success_rate. Do not edit a tracked file.
-```
-
-### Smokes, the comparison, and the rollouts
-
-```text
-/mad-benchmark pyt_fam_fastwam_eager_smoke,pyt_fam_fastwam_geak2_smoke
-
-Mount the weights the same way as the latency run. Report each performance line. The metric is success_rate. Higher is better. Do not place these rates in a table with milliseconds.
-```
-
-```text
-/mad-report
-
-Compare the eager smoke with the GEAK-at-2-steps smoke from the runs you just finished. Higher success_rate is better. Do not compare them with milliseconds.
-```
-
-```text
-/mad-benchmark pyt_fam_fastwam_rollout
-
-Mount the weights the same way as the latency run. It is one trial of four tasks for eager and for GEAK at 2 steps. Report the eight episode lines.
-```
-
-### CAE-FastWAM
-
-```text
-/mad-benchmark pyt_fam_cae_fastwam_latency
-
-Mount the weights the same way as the latency run. Report the performance line. It is milliseconds, lower is better.
-```

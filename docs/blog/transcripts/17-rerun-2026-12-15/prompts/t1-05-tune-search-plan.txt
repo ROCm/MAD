@@ -1,0 +1,5 @@
+Run mad-tune-search. Use the Workflow tool. scriptPath is .claude/workflows/mad-tune-search.js. args must be a JSON object:
+
+{"tag":"pyt_fam_fastwam_geak","target":"latency","depth":"dispatch","repeats":2,"candidates":1,"execute":false,"additionalContext":{"docker_mounts":{"/myworkspace/fam_cache":"/home/ysha/MAD/fam_cache"},"docker_env_vars":{"FAM_CACHE":"/myworkspace/fam_cache"}}}
+
+Do not run madengine run. Quote the proposed lever and confirm execute is false.

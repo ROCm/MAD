@@ -1,0 +1,5 @@
+Run the mad-optimize workflow in plan mode. Use the Workflow tool. scriptPath is .claude/workflows/mad-optimize.js. args must be a JSON object, not a string:
+
+{"tag":"pyt_fam_fastwam_geak","smokeTag":"pyt_fam_fastwam_geak2_smoke","budget":1,"repeats":2,"execute":false,"additionalContext":{"docker_mounts":{"/myworkspace/fam_cache":"/home/ysha/MAD/fam_cache"},"docker_env_vars":{"FAM_CACHE":"/myworkspace/fam_cache"}}}
+
+Do not run madengine run. Do not spend the budget. Quote the commands it plans and confirm execute is false.

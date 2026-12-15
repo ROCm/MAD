@@ -1,0 +1,14 @@
+**`execute` is false.** The result reports `"execute":false`, and every status is `planned` or `skipped`. I did not run `madengine run`. The workflow's agents ran only the pre-flight check, which came back OK.
+
+**The proposed lever** is candidate `c1`: turn on HIP graph capture with `FAM_HIP_GRAPH=1`, added to `docker_env_vars` for `pyt_fam_fastwam_geak`. The workflow's own change text reads:
+
+> Run the geak arm with HIP graph capture enabled via env (docker_env_vars) if the fastwam run script honors it, e.g. `--additional-context '{"docker_env_vars":{"FAM_HIP_GRAPH":"1"}}'` with `--tags pyt_fam_fastwam_geak`.
+
+**This lever is probably a no-op.** The planner grepped `scripts/pyt_fam` (`run.sh`, `fam_driver.py`, `capture_rollouts.py`) and found no `FAM_HIP_GRAPH` and no HIP or CUDA graph variable. It says the change arm would likely just measure noise. Before anyone executes this, check whether the fastwam code inside the image reads a graph variable. If it doesn't, drop the candidate.
+
+**There is no evidence behind it either:**
+- Dispatch was skipped with the bound unknown, because `kernel_rank.json` doesn't exist. The workflow marks the evidence "weak" and calls it a prior from the model class, not a measurement.
+- The operator, kernel and assembly rungs were skipped because depth is `dispatch`.
+- The gate failed with 0 samples on both sides, so the verdict is `trustworthy: false`.
+
+The five GPU-host commands for the dispatch rung are in the full output at `/tmp/claude-1027/-home-ysha-MAD/6674e47a-834f-4273-bf29-83b0c69f5bc5/tasks/w5d3d2gx2.output`. The report was truncated in the notification, so I haven't seen its closing sections.

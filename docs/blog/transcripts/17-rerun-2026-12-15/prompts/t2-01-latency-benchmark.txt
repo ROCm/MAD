@@ -1,0 +1,3 @@
+/mad-benchmark pyt_fam_fastwam_latency
+
+Mount the weights: additional-context {"docker_mounts":{"/myworkspace/fam_cache":"/home/ysha/MAD/fam_cache"},"docker_env_vars":{"FAM_CACHE":"/myworkspace/fam_cache"}}. The model's multiple-results output has one row per arm, and that is the table to read. Report the four medians in ms. Lower is better.

@@ -1,0 +1,12 @@
+Headline: the multiple-results CSV (`/home/ysha/MAD/perf_fam_latency.csv`) has four variants. All four rows are SUCCESS, and `geak@2` is the fastest at about 22.7x faster than eager. I assumed lower is better, since the metric is latency in ms. Each value is the median over `--mode interleaved --rounds 3`.
+
+| Variant | Median (ms) | Ratio to eager (variant/eager) | Speedup vs eager |
+|---|---|---|---|
+| eager | 224.8177 | 1.000 | 1.0x |
+| compile | 88.4321 | 0.393 | 2.54x |
+| geak | 24.8893 | 0.111 | 9.03x |
+| geak@2 | 9.9148 | 0.044 | 22.68x |
+
+- **Source:** the same four values appear in `perf.csv` as `pyt_fam/pyt_fam_fastwam_latency_{eager,compile,geak,geak@2}`. These are on gfx950 (`smci350-rck-g03-b06-40`).
+- **Profiling:** the `perf.csv` rows have no `tools` entry, so I treated them as clean scores.
+- **Comparison scope:** I compared only the four ms latencies with each other, not with any success rate.

@@ -1,0 +1,15 @@
+**Skill, agent, workflow**
+
+- **Skill (`mad-benchmark`)** is a user-invoked recipe in `.claude/skills/`. You run it as `/mad-benchmark <tags>`. It's explicit-only, so it never fires on its own. It carries the instructions for building and running a madengine benchmark, and a pre-flight check runs before it loads. Under Claude Code it uses `context: fork`, so the work is handed to a subagent.
+- **Agent (`mad-benchmark-runner`)** is a subagent persona in `.claude/agents/`. It has its own prompt and a limited toolset (Bash, Read, Grep, Glob). It does the actual work of assembling the right `madengine run` command and running it. The `mad-benchmark` skill forks into it. Codex gets a generated TOML copy of it.
+- **Workflow (`mad-benchmark-sweep`)** is a script in `.claude/workflows/` that runs on Claude Code's workflow runtime. It orchestrates many agents, here a matrix of tags and GPU counts (`--tags a,b --ngpus 1,8`). It **plans by default**: it resolves the models and prints the commands without touching GPUs, and `--execute` makes it run. Planned cells run in parallel and executed cells run one at a time. It exists only in Claude Code, so Cursor and Codex fall back to `mad-benchmark` with several tags.
+
+In short, a skill is the instructions, an agent is the worker that follows them, and a workflow is a script that coordinates many workers at scale.
+
+**`mad-tune-search` and `mad-optimize`**
+
+`mad-optimize` is the one allowed to return a different kernel tree. It profiles one model down to a kernel card and runs GEAK `kernel_workflow` to patch the kernel source. It keeps the patched tree only if the same latency gate passes.
+
+`mad-tune-search` must not change the tree. It only searches and measures candidates (config and env levers). After each executed candidate it compares `git status` with a snapshot and stops if an edit leaked.
+
+I answered from the CLAUDE.md and AGENTS.md text in context and didn't open the skill, agent, or workflow files, so the details of each are as those docs describe them.

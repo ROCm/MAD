@@ -1,0 +1,3 @@
+/mad-validate-model pyt_fam_fastwam_latency
+
+Quote the pass or fail line. Do not build an image and do not start a GPU job.

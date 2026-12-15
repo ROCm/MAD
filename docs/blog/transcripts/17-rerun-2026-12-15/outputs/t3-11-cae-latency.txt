@@ -1,0 +1,14 @@
+`pyt_fam_cae_fastwam_latency` ran and succeeded on one MI350X. It printed `performance: 68.2305 ms`. Lower is better.
+
+- **Resolved model:** `discover` matched one entry, `pyt_fam/pyt_fam_cae_fastwam_latency`. It uses 1 GPU, `--mode cae --cae-steps 10`, and a 10800 s timeout.
+- **Command:**
+  ```
+  bash .claude/skills/mad-common/mad-run.sh start fastwam-cae-1 -- madengine run --tags pyt_fam_cae_fastwam_latency --live-output -o perf_fastwam_cae.csv --additional-context '{"docker_mounts":{"/myworkspace/fam_cache":"/home/ysha/MAD/fam_cache"},"docker_env_vars":{"FAM_CACHE":"/myworkspace/fam_cache"}}'
+  ```
+- **Weights mount:** I used the same mount the earlier latency runs used. The host directory `/home/ysha/MAD/fam_cache` goes to `/myworkspace/fam_cache`, with `FAM_CACHE` set to that path. I copied this from earlier transcripts and the blog, not from the original run's own command.
+- **CAE checkpoint:** `fam_cache/checkpoints` holds `fastwam` and `Wan-AI`, but no `CAE-FastWAM` directory. The script fetched `amd/CAE-FastWAM` itself during the run, so the first run included a download.
+- **Env vars:** none needed on the host. No HF token was passed, and the run succeeded without one.
+- **Profiler:** no profiler was attached, so the number is a clean benchmark.
+- **Results:** `perf_fastwam_cae.csv` (written by `-o`; I did not open it, and the 68.2305 ms figure comes from the helper's output). The run directory is `/home/ysha/MAD/.mad-runs/fastwam-cae-1`. The run took about 2 minutes.
+
+It is a single run, so I can't say how much it varies between runs.

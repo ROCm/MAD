@@ -1,0 +1,28 @@
+Keep CPU pinning for none of the four arms. In every arm the gain is smaller than max(baseline spread, candidate spread, 1%).
+
+**Setup.** `pyt_fam_fastwam_latency` is an inference model. It resolves to a single registry entry, with `--mode interleaved --rounds 3` and `multiple_results` set to `perf_fam_latency.csv`. All runs used the existing manifest `/home/ysha/MAD/runs/r6/manifests/pyt_fam_fastwam_latency.json`. The weights are mounted as in the earlier latency run: `/myworkspace/fam_cache` from `/var/tmp/fam_cache`, with `FAM_CACHE` set. Every run had `"tools": []` and `"docker_gpus": "0"`. The candidate adds `"docker_cpus": "0-15,128-143"`. I ran them in the order base1, cand1, base2, cand2, and all four returned SUCCESS.
+
+**Profiling.** None. You asked only for the CPU-pinning comparison, so I skipped the profile step. I also did not check that cores `0-15,128-143` are on GPU 0's NUMA node, because the sysfs read was blocked. I used the cores you gave.
+
+**Results.** Latency is in ms, lower is better. With two runs per arm, the median is the mean of the two. Spread is the difference between the two runs, as a percentage of that median.
+
+| Arm | Baseline runs | Baseline median (spread) | Candidate runs | Candidate median (spread) | Change | Threshold | Verdict |
+|---|---|---|---|---|---|---|---|
+| eager | 220.01, 218.04 | 219.03 (0.90%) | 221.02, 218.92 | 219.97 (0.96%) | +0.4% (slower) | 0.96% | reject |
+| compile | 87.31, 90.97 | 89.14 (4.1%) | 87.01, 87.45 | 87.23 (0.5%) | -2.1% | 4.1% | noise |
+| geak | 25.34, 24.42 | 24.88 (3.7%) | 24.44, 24.41 | 24.43 (0.1%) | -1.8% | 3.7% | noise |
+| geak@2 | 9.855, 9.901 | 9.878 (0.47%) | 9.865, 9.853 | 9.859 (0.13%) | -0.2% | 1% | noise |
+
+The compile and geak gains come mostly from one slow baseline run (90.97 and 25.34), not from the pinning. The candidate runs were tighter, but two runs per arm are too few to call that real.
+
+**Recommendation.** Keep the current configuration, which is the baseline above. Nothing tracked was edited.
+
+The per-run perf CSVs for these runs are in `/home/ysha/MAD`:
+- `perf_cpupin_base1.csv`
+- `perf_cpupin_base2.csv`
+- `perf_cpupin_cand1.csv`
+- `perf_cpupin_cand2.csv`
+
+`perf_fam_latency.csv` holds only the last run (cand2), because each run overwrites it. Run logs are in `/home/ysha/MAD/.mad-runs/cpupin_*`.
+
+To confirm a pinning effect on compile or geak, I would need at least 4 to 5 runs per arm so the baseline spread shrinks.

@@ -1,0 +1,36 @@
+The run succeeded: all 8 episodes succeeded (1.0000 success_rate).
+
+**Resolved model:** `pyt_fam/pyt_fam_fastwam_rollout`. It uses `--mode frames`, 1 GPU and a 14400 s timeout. The host has 8 MI350X (gfx950).
+
+**Command:**
+```
+bash .claude/skills/mad-common/mad-run.sh start fastwam-rollout-1 -- madengine run --tags pyt_fam_fastwam_rollout --live-output --additional-context '{"docker_mounts": {"/myworkspace/fam_cache": "/home/ysha/MAD/fam_cache"}, "docker_env_vars": {"FAM_CACHE": "/myworkspace/fam_cache"}}'
+```
+I took the weights mount from the latency-run mount in `docs/blog/hands-on-mad-world-action-models.md`. The host path is `/home/ysha/MAD/fam_cache`, which holds `checkpoints` and `hf`. I didn't open the original latency transcript to confirm the host path, so that part is an inference.
+
+**Env vars:** `FAM_CACHE=/myworkspace/fam_cache`, set through `docker_env_vars`. No HF token was needed because the weights were already cached.
+
+**The eight episode lines** (one trial each, 2 steps):
+
+| Arm | Suite and trial | Task | Result |
+|---|---|---|---|
+| eager | libero_spatial t1 | pick up the black bowl next to the ramekin and place it on the plate | 1/1 |
+| eager | libero_object t0 | pick up the alphabet soup and place it in the basket | 1/1 |
+| eager | libero_goal t0 | open the middle drawer of the cabinet | 1/1 |
+| eager | libero_10 t1 | put both the cream cheese box and the butter in the basket | 1/1 |
+| geak@2 | libero_spatial t1 | pick up the black bowl next to the ramekin and place it on the plate | 1/1 |
+| geak@2 | libero_object t0 | pick up the alphabet soup and place it in the basket | 1/1 |
+| geak@2 | libero_goal t0 | open the middle drawer of the cabinet | 1/1 |
+| geak@2 | libero_10 t1 | put both the cream cheese box and the butter in the basket | 1/1 |
+
+The driver also printed `rollout frames: 8/8 episodes` and `performance: 1.0000 success_rate`. The run took 256 s.
+
+This is a one-trial smoke on the gfx950 simulator, so it shows the episodes run end to end, not a statistically meaningful success rate. The `[TIMING]` step times in the log are also not clean benchmark numbers.
+
+**Where results landed:**
+- Run log: `/home/ysha/MAD/.mad-runs/fastwam-rollout-1/log`
+- `perf.csv` in the repo root, which is cumulative. The run summary said 27 total runs, so the new row is not the only one.
+- Frame images: `/home/ysha/MAD/docs/blog/figures/rollouts/eager` and `/home/ysha/MAD/docs/blog/figures/rollouts/geak2`
+- Overview figures: `rollout-spatial.png`, `rollout-object.png`, `rollout-goal.png` and `rollout-long.png`, written to `/home/ysha/MAD/docs/blog/figures/`
+
+Running with the repo mounted overwrote the blog's rollout figures and frames, so `git status` for `docs/blog/figures` may show changes.

@@ -1,0 +1,3 @@
+/mad-tune pyt_fam_fastwam_latency latency
+
+Mount the weights the same way as the latency run, and add "tools": [] and "docker_gpus": "0" to the additional context. The lever is CPU pinning: add "docker_cpus": "0-15,128-143", the cores on GPU 0's NUMA node. Alternate baseline and candidate runs, two of each, with no other job on the node. The model writes one row per arm to its multiple-results CSV, so judge each arm on its own. Keep the lever for an arm only when the improvement beats max(baseline spread, candidate spread, 1%). Do not edit a tracked file.

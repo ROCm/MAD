@@ -1,0 +1,33 @@
+The dispatch profile of `pyt_fam_fastwam_eager` ran cleanly, and the kernel ranking is written. The trace is flat, with no single dominant kernel.
+
+**Resolved model:** `pyt_fam/pyt_fam_fastwam_eager`, tag `pyt_fam_fastwam_eager`. It runs with args `--mode arm --arm eager` on one MI350X (gfx950).
+
+**Runs:** both were started through `mad-run.sh` and both succeeded. They shared the run directory `/var/tmp/mad-kernel/fw-eager-1` and the same weights mount as the latency run.
+
+1. **Warm run, `fw-eager-warm`:** no profiler, so the code-object cache is filled. It reported `performance: 245.3633 ms`.
+2. **Dispatch run, `fw-eager-disp`:** rocprofv3 kernel trace, run with the tool context from `kernel-tools.py context --mode dispatch`. It reported `performance: 496.4845 ms`.
+
+The 496 ms figure is measured under the profiler, so it is evidence only. The clean number is the 245 ms warm run.
+
+**Command shape** (both runs; the warm run used `"tools": []`):
+```
+madengine run --tags pyt_fam_fastwam_eager --live-output -o <perf csv> --additional-context '{"docker_mounts":{"/myworkspace/fam_cache":"/home/ysha/MAD/fam_cache","/mad_kernel":"/var/tmp/mad-kernel/fw-eager-1"},"docker_env_vars":{"FAM_CACHE":"/myworkspace/fam_cache","MAD_CODE_OBJECT_DIR":"/mad_kernel/co","TRITON_CACHE_DIR":"/mad_kernel/co/triton","TORCHINDUCTOR_CACHE_DIR":"/mad_kernel/co/inductor"},"tools":[{"name":"rocprofv3","cmd":"bash /mad_kernel/shim/enter.sh"}]}'
+```
+I set no env vars on the host. The warm run's perf CSV is `perf_fw_eager_warm.csv` and the dispatch run's is `perf_fw_eager_disp.csv`, both in `/home/ysha/MAD`.
+
+**Rank (`kernel_rank.json`):** 1,720,495 dispatches and 7,826,795 µs of kernel-busy time. The top kernels by share of kernel time:
+
+| Share | Kernel | Avg per dispatch |
+|---|---|---|
+| 8.7% | `Cijk_..._MT16x32x512...` (hipBLASLt GEMM, 97,500 dispatches) | 7.01 µs |
+| 8.5% | `attn_fwd` (42,900 dispatches) | 15.48 µs |
+| 8.4% | `reduce_kernel` (mean, float) | 7.66 µs |
+| 8.2% | bf16 `MulFunctor` elementwise | 3.76 µs |
+| 7.0% | `Cijk_..._MT16x16x1024...` (GEMM) | 9.40 µs |
+| 5.1% | `Cijk_..._MT64x32x256...` (GEMM) | 9.27 µs |
+
+- **Top kernel:** the hipBLASLt GEMM `Cijk_Alik_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT16x32x512...` leads at 8.7% of kernel time. `attn_fwd` is close behind at 8.5%.
+- **Short kernels:** the average kernel runs 2 to 15 µs, so this eager run is dominated by launch overhead from many small ops. It is a poor fit for a single-kernel lever.
+- **Next depth:** the `kernel` depth needs a named kernel. `attn_fwd` is the best candidate. Alternatively, the kernel could be the top GEMM.
+
+Files are in `/var/tmp/mad-kernel/fw-eager-1/`. The ranking is `kernel_rank.json`, the warmed code objects are under `co/`, and the run logs are under `/home/ysha/MAD/.mad-runs/fw-eager-warm` and `/home/ysha/MAD/.mad-runs/fw-eager-disp`.

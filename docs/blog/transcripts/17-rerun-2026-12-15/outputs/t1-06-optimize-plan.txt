@@ -1,0 +1,30 @@
+**`execute` is false** and the result's `status` is `"planned"`. I did not run `madengine run`. The planning agent made 3 tool calls (not itemized), so those are not shown. The GEAK budget of 1 was not spent, because the GEAK launch is only a printed command.
+
+**Commands it planned** (the `--additional-context` argument is `'{"docker_mounts":{"/myworkspace/fam_cache":"/home/ysha/MAD/fam_cache"},"docker_env_vars":{"FAM_CACHE":"/myworkspace/fam_cache"}}'` throughout, shortened to `<ctx>` below):
+
+1. Clone GEAK, pinned:
+   ```
+   git clone https://github.com/AMD-AGI/GEAK.git "$HOME/GEAK" && git -C "$HOME/GEAK" checkout fa86fd1e9bec56dadf27d6575a0c8f8ab7875c57
+   ```
+2. Profile, ending with the kernel rank:
+   ```
+   python3 .claude/skills/mad-common/kernel-tools.py context --mode warm --run-dir /var/tmp/mad-kernel/opt_pyt_fam_pyt_fam_fastwam_geak_kernel --context '<ctx>'
+   madengine run --tags 'pyt_fam/pyt_fam_fastwam_geak' --live-output -o perf_opt_warm.csv --additional-context-file .../context_warm.json
+   python3 .claude/skills/mad-common/kernel-tools.py context --mode dispatch ...
+   madengine run --tags 'pyt_fam/pyt_fam_fastwam_geak' --live-output -o perf_opt_profile.csv --additional-context-file .../context_dispatch.json
+   python3 .claude/skills/mad-common/kernel-tools.py rank --run-dir /var/tmp/mad-kernel/opt_pyt_fam_pyt_fam_fastwam_geak_kernel
+   ```
+3. Kernel card: `kernel-tools.py context --mode counters --group '<compute|memory>' --kernel '<top dispatch kernel>'`, then `madengine run ... -o perf_opt_kernel.csv`, then `kernel-tools.py card` and `kernel-tools.py asm`. A retry with `--serialize` (`perf_opt_kernel_serial.csv`) is planned in case the counter run stalls.
+4. Baseline, two clean runs: `madengine run --tags 'pyt_fam/pyt_fam_fastwam_geak' --live-output -o perf_opt_baseline_r{1,2}.csv --additional-context '<ctx>'`
+5. GEAK launch:
+   ```
+   bash .claude/skills/mad-common/geak-run.sh start opt_geak $HOME/GEAK <args.json>
+   bash .claude/skills/mad-common/geak-run.sh wait opt_geak
+   ```
+   The args are `kernel_path` `$HOME/.mad-optimize/pyt_fam_pyt_fam_fastwam_geak/src`, `budget` 1, `gpu_ids` "0", `apply_to_original` "true", and `task` "(top kernel from the dispatch profile)".
+6. Patched runs: the same `madengine run` as the baseline, with `-o perf_opt_patched_r{1,2}.csv`. They add one more mount that maps `/opt/faster-action-models/src/fastwam-geak` to `$HOME/.mad-optimize/pyt_fam_pyt_fam_fastwam_geak/src`.
+
+**Open points:**
+- **`smokeTag` not used.** The result never mentions `pyt_fam_fastwam_geak2_smoke`, and no smoke-test command appears. Whether the planner dropped it or it only applies in execute mode, I can't tell from this output.
+- **`apply_to_original` is `"true"`.** GEAK would write its patch back to the host copy of the kernel source under `$HOME/.mad-optimize/.../src`. That is the copy the patched runs mount, so the repo isn't touched. The tree is kept only if the latency gate passes.
+- **Nothing was verified.** The planner ran no `discover` or validator, so none of these commands has been checked against a real run.

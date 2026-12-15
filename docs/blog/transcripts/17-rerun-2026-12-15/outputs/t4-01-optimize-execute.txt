@@ -1,0 +1,20 @@
+The `mad-optimize` workflow stopped at its setup checks with `status: "error"`. Nothing was optimized, and the budget of 1 was not spent.
+
+**What I can report:**
+- **GEAK verdict:** none. GEAK `kernel_workflow` never ran.
+- **Kernel test:** none. The workflow didn't get that far.
+- **Four-sample latency gate:** none. No baseline or patched runs were made.
+- **Patched tree kept:** no, because no patch was produced. The agent said it did not clone, fetch or move anything.
+
+**Why it stopped:**
+- The permission system refused `claude --version` twice with "requires approval". The workflow couldn't confirm that Claude Code is at least 2.1.177, which it requires.
+- The permission system also refused `git -C /home/ysha/GEAK rev-parse HEAD`, so it couldn't read the GEAK checkout's HEAD.
+- The GPU check was only partly done. `rocminfo` ran and `rocprofv3` is at `/usr/bin/rocprofv3`, but the agent did not confirm gfx950 in the `rocminfo` output.
+
+This is a block from the permission settings, not a failure in the model or the kernel. In `CLAUDE.md`, `.claude/settings.json` pre-approves `rocm-smi`, `amd-smi` and read-only git commands, but it doesn't mention `claude --version`.
+
+**To proceed, either:**
+1. Allow `claude --version` and `git -C /home/ysha/GEAK rev-parse HEAD` for this run, then re-run the workflow. Its agents replay from cache, so the retry only redoes the failed setup.
+2. Check the Claude Code version yourself. The `--version` check I can run is `claude --version`, but I haven't tried it directly because the workflow was refused for it.
+
+Tell me which you prefer. I won't re-launch it, since that would spend the GEAK budget, until you say to.

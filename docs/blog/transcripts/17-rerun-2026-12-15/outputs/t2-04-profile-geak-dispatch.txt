@@ -1,0 +1,37 @@
+The dispatch trace of `pyt_fam_fastwam_geak` finished on the local MI350X host, and the top kernel by GPU time is `_fw_skmm_kernel`. It takes 13.0% of kernel time (293,114 µs of 2,246,975.6 µs busy), over 58,680 dispatches at 5.0 µs average. All figures are from `kernel_rank.json`.
+
+**Model:** `madengine discover` resolved the tag to `pyt_fam/pyt_fam_fastwam_geak` (1 GPU, args `--mode arm --arm geak`).
+
+**Weights:** the host directory `/home/ysha/MAD/fam_cache` is mounted at `/myworkspace/fam_cache`, with `FAM_CACHE=/myworkspace/fam_cache`. I inferred it as the weights directory from the appendix's latency-run context and the repo's untracked `fam_cache/`. I did not check that the warm run's weights were used, but it succeeded.
+
+**Commands:** I generated each context with `kernel-tools.py context --mode warm|dispatch --run-dir /var/tmp/mad-kernel/fastwam-dispatch-1`. Both ran through `mad-run.sh`, with the same `madengine run --tags pyt_fam_fastwam_geak --live-output` and the context passed as `--additional-context`.
+
+1. Run `fastwam-warm-1` (no profiler, `tools: []`) filled the code-object cache and succeeded with 24.4864 ms.
+2. Run `fastwam-dispatch-1` used `"tools":[{"name":"rocprofv3","cmd":"bash /mad_kernel/shim/enter.sh"}]` for the rocprofv3 kernel trace. It succeeded with 30.6410 ms.
+
+**Perf caveat:** the 30.6410 ms is measured under rocprofv3, so it is evidence and not a clean benchmark number. Use the warm run's 24.4864 ms only as a rough no-profiler reference.
+
+**Required env vars:** none beyond the container ones above, and no HF token was needed.
+
+**Rank (393,504 dispatches in total):**
+
+| # | Kernel | Dispatches | Avg µs | Share |
+|---|--------|-----------|--------|-------|
+| 1 | `_fw_skmm_kernel` | 58,680 | 5.0 | 13.0% |
+| 2 | `_fw_skpost_kernel` | 57,376 | 4.69 | 12.0% |
+| 3 | `at::native::vectorized_elementwise_kernel<4, FillFunctor<int>, ...>` | 65,302 | 3.26 | 9.5% |
+| 4 | `triton_tem_fused_add_addmm_mul_native_layer_norm_split_t_view_1` | 19,560 | 7.61 | 6.6% |
+| 5 | `_fw_qrms_attn_kernel` | 19,560 | 7.38 | 6.4% |
+| 6 | `_fw_attn_kernel` | 23,580 | 6.04 | 6.3% |
+| 7 | `_fw_pfsk_kernel` | 8,040 | 14.41 | 5.2% |
+| 8 | `triton_tem_fused_addmm_gelu_skpost_t_view_3` | 19,560 | 5.78 | 5.0% |
+
+The profile is flat. The top kernel is only 13% and most kernels average under 8 µs, so this looks launch-bound.
+
+**Files** (the run logs are under `/home/ysha/MAD/.mad-runs/`):
+- `/var/tmp/mad-kernel/fastwam-dispatch-1/kernel_rank.json`
+- `/var/tmp/mad-kernel/fastwam-dispatch-1/`, the run directory, which also holds `co/`
+- `/home/ysha/MAD/.mad-runs/fastwam-warm-1/log`
+- `/home/ysha/MAD/.mad-runs/fastwam-dispatch-1/log`
+
+The next depth would be `kernel` on `_fw_skmm_kernel`, using the same run directory.

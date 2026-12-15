@@ -1,0 +1,24 @@
+The duplicate check found the model, so I stopped at Step 2 as you asked. I wrote no files and created no second entry. The model is already registered with the values you gave.
+
+`madengine discover --tags pyt_fam_fastwam_rollout` lists this model. I only saw the tail of the output, so the `name` field line is cut off:
+
+```
+"dockerfile": "docker/pyt_fam",
+"scripts": "scripts/pyt_fam/run.sh",
+"url": "",
+"n_gpus": "1",
+"owner": "mad.support@amd.com",
+"training_precision": "",
+"timeout": 14400,
+"tags": ["pyt", "pyt_fam", "inference", "fam", "fastwam", "rollout"],
+"args": "--mode frames",
+"_fs_rel_path": "pyt_fam"
+```
+
+The validator also passed:
+
+> ✅ All validation checks passed!
+
+It reported `Validated 1 model(s) from 23 models.json file(s)`.
+
+Under the skill's rule, a discover result that lists anything means the name is taken. Adding the model would create a duplicate.

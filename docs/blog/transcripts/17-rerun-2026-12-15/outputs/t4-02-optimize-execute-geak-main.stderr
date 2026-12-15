@@ -1,0 +1,1 @@
+Background tasks still running 10m after the last turn (workflow "Profile one MAD model, run GEAK kernel_workflow on its kerne"); stopping them. Set CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 to wait indefinitely.

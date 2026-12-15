@@ -1,0 +1,3 @@
+/mad-tune pyt_fam_fastwam_geak latency
+
+Mount the weights the same way as the latency run, and add "tools": [] and "docker_gpus": "0" to the additional context. The lever is the later GEAK edit from section 6, set as environment variables that mot.py reads: FASTWAM_SKRED=1024,4, FASTWAM_SKCFG_1024_3072=32,16,256,4,2,2, and FASTWAM_SKCFG_1024_4096=32,16,256,4,2,2. Alternate baseline and candidate runs, four of each, with no other job on the node. Keep the lever only when the improvement beats max(baseline spread, candidate spread, 1%). Then run pyt_fam_fastwam_geak2_smoke with the same variables and report its success_rate. Do not edit a tracked file.

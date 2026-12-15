@@ -1,0 +1,31 @@
+Thread trace of `_fw_skmm_kernel` on `pyt_fam_fastwam_geak` completed (run `fw-tt-1`, status `succeeded`, performance line `33.5617 ms`). That number was measured under rocprofv3 `--att`, so it is evidence and not a benchmark score.
+
+I did not run a warm dispatch rank first. I could not list `/var/tmp/mad-kernel` (the sandbox blocks it), so I couldn't see whether an earlier warm run existed, and I used a fresh run directory. The trace caught two variants, and the saved code objects were still found in `co/geak/triton/`.
+
+**Run and context**
+- The tag resolved to `pyt_fam/pyt_fam_fastwam_geak`, with n_gpus 1 on MI350X (gfx950).
+- Context: `kernel-tools.py context --mode thread_trace --kernel '^_fw_skmm_kernel$' --iteration-range '[300-305]' --run-dir /var/tmp/mad-kernel/fw-tt-1`.
+- Command: `madengine run --tags pyt_fam_fastwam_geak --live-output --additional-context '<that context output>'`, started with `mad-run.sh start fw-tt-1`.
+- The trace is one compute unit over a short launch range. rocprofv3 documents thread trace for MI200 and MI300. The same command completed on gfx950 with rocprofv3 1.3.2.
+- Numbers below come from `/var/tmp/mad-kernel/fw-tt-1/kernel_thread_trace.json`. Shares are fractions of traced latency cycles.
+
+**Variants** (2 variants, 12 dispatches traced, 6 per variant)
+
+| Variant | Code object | Saved file it matches | Static instructions | Static MFMA | Latency cycles |
+|---|---|---|---|---|---|
+| A | 855 | `co/geak/triton/BKOK5DGNSSKCC7UCP535GTWTQM4SEHGTZEKSA4NSOKVYEZG4MDQA/_fw_skmm_kernel.hsaco` | 298 | 24 | 68992 |
+| B | 859 | `co/geak/triton/F4PUJMDEFS5NGYN35X2GVIZ35BA6IFUL72LHM6ITEHFLRM4YCASQ/_fw_skmm_kernel.hsaco` | 347 | 32 | 76112 |
+
+**Share of traced cycles**
+
+| Variant | `s_waitcnt` latency share | `s_waitcnt` stall share | MFMA latency share | MFMA stall share |
+|---|---|---|---|---|
+| A (855) | 0.619 | 0.775 | 0.018 | 0.002 |
+| B (859) | 0.677 | 0.880 | 0.026 | 0.007 |
+
+- Both variants spend most of their cycles waiting on `s_waitcnt`, mainly `vmcnt` waits on global loads, and almost none in MFMA.
+- Variant A's top waits are `vmcnt(8)` at 0.164, `vmcnt(3)` at 0.131 and `vmcnt(7)` at 0.121.
+- Variant B's top waits are `vmcnt(3)` at 0.170, `vmcnt(7)` at 0.113 and `vmcnt(8)` at 0.082.
+- LDS accounts for 0.123 (A) and 0.150 (B) of latency, and `vmem` for 0.134 (A) and 0.049 (B).
+
+Files are in `/var/tmp/mad-kernel/fw-tt-1/`; the run log is in `/home/ysha/MAD/.mad-runs/fw-tt-1/`.

@@ -1,0 +1,26 @@
+I rejected the GEAK edit: it did not improve latency, and the candidate median was slightly slower than the baseline. The smoke run with the same variables succeeded with a `success_rate` of 0.9750.
+
+**Model:** `pyt_fam_fastwam_geak` resolves to exactly one model (`scripts/pyt_fam/models.json`, args `--mode arm --arm geak`). It is inference with a latency target in ms, where lower is better. All runs used the same additional context:
+- `tools: []` and `docker_gpus: "0"`.
+- The `fam_cache` weights mounted at `/myworkspace/fam_cache`, with `FAM_CACHE` set, as in the latency run.
+- For candidate runs only: `FASTWAM_SKRED=1024,4`, `FASTWAM_SKCFG_1024_3072=32,16,256,4,2,2` and `FASTWAM_SKCFG_1024_4096=32,16,256,4,2,2`.
+
+**Profiling:** I skipped it. You gave an explicit lever and no depth, and the task's profiling step would only have added a profiled run.
+
+**Measurements:** I alternated baseline and candidate for four of each, on an idle node (all 8 GPUs at 0% use at the start). Every run finished `SUCCESS`.
+
+| Run | Baseline (ms) | Candidate (ms) |
+|---|---|---|
+| 1 | 24.3997 | 24.7317 |
+| 2 | 24.6957 | 24.4360 |
+| 3 | 24.4696 | 24.8765 |
+| 4 | 24.9055 | 24.8198 |
+| Median | 24.583 | 24.776 |
+| Spread (max − min) | 0.506 ms (2.1%) | 0.441 ms (1.8%) |
+
+- **Gate:** the lever had to beat max(0.506 ms, 0.441 ms, 1% ≈ 0.246 ms) = 0.506 ms. The candidate is 0.193 ms slower (+0.8%), so the lever fails and the baseline stays as the final configuration at about 24.58 ms.
+- **No-op risk:** the container config recorded the three variables, but I did not check that the image's `mot.py` reads them. The image clones faster-action-models at a pinned commit, and I only read the local copy at `faster-action-models/src/fastwam-geak/fastwam/models/wan22/mot.py`, which does read all three. If the image's copy predates those reads, the candidate was effectively a second baseline. The result would be the same either way: no improvement.
+
+**Smoke:** `pyt_fam_fastwam_geak2_smoke` ran with the same variables and succeeded with `success_rate` 0.9750. I ran it only because you asked. It does not support keeping a lever that failed the latency gate.
+
+I edited no tracked file. The two modified tracked paths in `git status` (`docs/blog/hands-on-mad-world-action-models.md` and `scripts/Primus`) were already modified before I started. Raw logs are in `/home/ysha/MAD/.mad-runs/tune-{base,cand}{1..4}/` and `/home/ysha/MAD/.mad-runs/tune-smoke/`.

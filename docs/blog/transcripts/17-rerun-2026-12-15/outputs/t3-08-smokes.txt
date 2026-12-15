@@ -1,0 +1,18 @@
+Both smoke models ran and finished with status SUCCESS. Higher is better for success_rate.
+
+| Model | Performance line |
+|---|---|
+| `pyt_fam/pyt_fam_fastwam_eager_smoke` | `performance: 0.9250 success_rate` |
+| `pyt_fam/pyt_fam_fastwam_geak2_smoke` | `performance: 1.0000 success_rate` |
+
+- **Resolved models:** both tags matched one model each, and both are `pyt_fam` accuracy smokes with 1 GPU. The eager one runs `--mode smoke --arm eager`, and the other runs `--mode smoke --arm geak@2`.
+- **Command:**
+  ```
+  madengine run --tags pyt_fam_fastwam_eager_smoke,pyt_fam_fastwam_geak2_smoke --live-output --additional-context '{"docker_mounts":{"/myworkspace/fam_cache":"/home/ysha/MAD/fam_cache"},"docker_env_vars":{"FAM_CACHE":"/myworkspace/fam_cache"}}'
+  ```
+  I started it through `mad-run.sh` with run-id `fam-smokes` on the MI350X host.
+- **Weights mount:** I copied the mount and `FAM_CACHE` setting from the earlier latency-run prompts in `docs/blog/transcripts/17-rerun-2026-12-15/prompts/`. I did not check it against the latency run's own command.
+- **Env vars:** none beyond the `FAM_CACHE` setting inside the context. No HF token was passed.
+- **Results:** the last two rows of `/home/ysha/MAD/perf.csv` hold these results. The run log is `/home/ysha/MAD/.mad-runs/fam-smokes/log`.
+
+No profiler ran, so these are clean numbers. They are success rates and are not comparable to the millisecond latency results.

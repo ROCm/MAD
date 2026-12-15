@@ -1,0 +1,23 @@
+The operator profile run finished, but it produced no trace, so I have no kernel-time-by-category numbers to report. The TraceLens summary is empty, and I did not retry because you asked for one run.
+
+- **Model:** `madengine discover` resolved `pyt_fam/pyt_fam_fastwam_eager`. It uses 1 GPU, has a 10800 s timeout, and its args are `--mode arm --arm eager`.
+- **GPU host:** `rocm-smi` showed 8 idle GPUs.
+- **Command:** I started it with run id `fastwam-op-1`, and it reported `MAD_RUN_STATUS=succeeded`.
+  ```
+  bash .claude/skills/mad-common/mad-run.sh start fastwam-op-1 -- madengine run --tags pyt_fam_fastwam_eager --live-output -o perf_fastwam_op.csv --additional-context '{"docker_mounts":{"/myworkspace/fam_cache":"/home/ysha/MAD/fam_cache"},"docker_env_vars":{"FAM_CACHE":"/myworkspace/fam_cache","TORCH_PROFILE_ITERATIONS":"0","TORCH_PROFILE_DURATION_MS":"2000","TORCH_PROFILE_WARMUP_S":"25","TORCH_PROFILE_WITH_STACKS":"0","TRACELENS_MODE":"pytorch"},"tools":[{"name":"torch_profiler_dynolog"},{"name":"tracelens"}]}'
+  ```
+  The weights are mounted the same way as the latency run. No host env vars were needed.
+- **Performance line:** `performance: 222.0742 ms`. This was measured under a profiler, so it is evidence and not a benchmark score. The clean eager median in the earlier latency run was 224.8 ms.
+
+**Why there is no trace**
+- Dynolog accepted the trace request at 15:09:06, 25 s after the workload (`episode_perf.py`, pid 1243) was seen running.
+- The workload finished about 10 s later, before the 2000 ms capture window completed. `dynolog_stop.sh` logged "No torch.profiler traces were captured".
+- TraceLens then logged "No supported trace artifacts found". `tracelens_summary.json` shows `discovered: {}` and zero results, and `tracelens_summary.csv` has only a header row.
+- The three `.xlsx` files in `tracelens_output/` are older (Nov 1 to Nov 3), not from this run.
+
+**Likely fix, not run:** the eager arm of this model only runs about 45 s in total, so the 25 s warmup leaves almost no steady state. Rerun with `TORCH_PROFILE_WARMUP_S` around 10 to 15. If that still misses, lengthen the workload with more rounds in the model args. Tell me if you want me to run it.
+
+Files, all under `/home/ysha/MAD`:
+- `.mad-runs/fastwam-op-1/log`
+- `perf_fastwam_op.csv`
+- `tracelens_output/tracelens_summary.json`

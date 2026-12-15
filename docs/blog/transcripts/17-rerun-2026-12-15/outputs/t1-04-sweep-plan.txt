@@ -1,0 +1,18 @@
+The sweep finished in plan mode. The headline matches what you expected: **4 cells planned, 0 ran, 0 skipped, 0 errored.** No performance numbers exist, because nothing was executed and I did not run `madengine run`.
+
+The four cell commands:
+
+```
+madengine run --tags 'pyt_fam/pyt_fam_fastwam_eager' --live-output -o perf_pyt_fam_pyt_fam_fastwam_eager.csv --additional-context '{"docker_mounts":{"/myworkspace/fam_cache":"/home/ysha/MAD/fam_cache"},"docker_env_vars":{"FAM_CACHE":"/myworkspace/fam_cache"}}'
+
+madengine run --tags 'pyt_fam/pyt_fam_fastwam_compile' --live-output -o perf_pyt_fam_pyt_fam_fastwam_compile.csv --additional-context '{"docker_mounts":{"/myworkspace/fam_cache":"/home/ysha/MAD/fam_cache"},"docker_env_vars":{"FAM_CACHE":"/myworkspace/fam_cache"}}'
+
+madengine run --tags 'pyt_fam/pyt_fam_fastwam_geak' --live-output -o perf_pyt_fam_pyt_fam_fastwam_geak.csv --additional-context '{"docker_mounts":{"/myworkspace/fam_cache":"/home/ysha/MAD/fam_cache"},"docker_env_vars":{"FAM_CACHE":"/myworkspace/fam_cache"}}'
+
+madengine run --tags 'pyt_fam/pyt_fam_fastwam_geak2' --live-output -o perf_pyt_fam_pyt_fam_fastwam_geak2.csv --additional-context '{"docker_mounts":{"/myworkspace/fam_cache":"/home/ysha/MAD/fam_cache"},"docker_env_vars":{"FAM_CACHE":"/myworkspace/fam_cache"}}'
+```
+
+- **"Planned" means unverified.** The planning agents ran no `madengine discover` on these four tags and relied on a prior resolution. They also ran no validator and no `rocm-smi`. So I can't confirm that all four tags resolve. Earlier in this session I only validated `pyt_fam_fastwam_latency` and `pyt_fam_fastwam_rollout`, not these four.
+- **Mount path.** The mount still points at `/home/ysha/MAD/fam_cache`, which I left as given. One cell note says the directory exists (untracked in git). Nothing confirms it holds the weights. Give me the real path and I'll re-plan.
+- **HF token.** `MAD_SECRETS_HFTOKEN` may be needed if the models pull gated weights.
+- **To run later,** start each cell with `bash .claude/skills/mad-common/mad-run.sh start <run-id> -- <command>`. Then repeat `mad-run.sh wait <run-id>` until it reports succeeded or failed.

@@ -1,0 +1,3 @@
+The `mad-optimize` workflow is running in the background again, with the same arguments as the last attempt. The run ID is `wf_08de1085-8cc`. I have no results yet, so I can't report the GEAK verdict, the kernel test, the four-sample latency gate, or whether the patched tree was kept. When it finishes I'll report each of them.
+
+Last time it stopped at the baseline step with zero clean samples. I never read the journal to find out why, and I changed nothing before this retry, so it may fail the same way. If it does, I'll read the baseline agent's journal entry first.

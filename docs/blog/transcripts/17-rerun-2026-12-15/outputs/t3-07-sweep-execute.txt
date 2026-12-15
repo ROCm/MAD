@@ -1,0 +1,23 @@
+The sweep finished: 4 cells ran, 0 errored, all clean (no profiler). Lower ms is better.
+
+| Cell | Performance line |
+|---|---|
+| eager | `performance: 225.0061 ms` |
+| compile | `performance: 88.8151 ms` |
+| geak | `performance: 24.7136 ms` |
+| geak2 | `performance: 9.9347 ms` |
+
+The report gives the order fastest to slowest as geak2, geak, compile, eager. Eager is about 22.6x slower than geak2. Each is a single measurement.
+
+**Two of the four numbers have caveats:**
+- **geak:** the workflow did not start a new run. Its start commands were rejected because the run IDs already existed. It waited on an earlier run, `sweep_pyt_fam_pyt_fam_fastwam_geak_2-2`, that another session had started, and reported that run's 24.7136 ms. The command shown for this cell is the one it tried, not necessarily the one that produced the number. Treat the geak number as unverified until it's re-run. Its CSV also holds an older row carried over from `perf.csv`.
+- **geak2:** the run did execute, as `sweep_pyt_fam_pyt_fam_fastwam_geak2_3-3`. Its CSV is appended to and now has 3 rows, so read the row for that run, not the file as a whole.
+
+**Spread is only a rough guide:**
+- **compile:** the workflow compared this run with a November run (81.7178 ms), which suggests about 8% repeat-to-repeat spread. Treat differences of that size as noise.
+- **geak2:** an earlier run gave 9.7755 ms, about 1.6% lower.
+- **eager:** nothing to compare against.
+
+**The weights path** is still unchecked. I used `/home/ysha/MAD/fam_cache` as given. The runs succeeded, but I haven't confirmed the directory holds the weights.
+
+Each cell wrote its own `perf_pyt_fam_pyt_fam_fastwam_{eager,compile,geak,geak2}.csv` in `/home/ysha/MAD`. The run logs are under `.mad-runs/sweep_*`.

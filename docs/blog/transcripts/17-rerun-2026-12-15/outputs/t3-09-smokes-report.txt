@@ -1,0 +1,15 @@
+**Headline:** GEAK at 2 steps has a higher success_rate than eager in this run. Eager scored 0.925 and GEAK@2 scored 0.975 on its first run (+0.050, +5.4%). A later GEAK@2 rerun scored 1.000. Higher success_rate is better, and the metric is the same for both arms, so the comparison is valid.
+
+Source: `/home/ysha/MAD/perf.csv`, rows 25 to 27, all gfx950, 1 GPU, on machine smci350-rck-g03-b06-40. All three rows have status SUCCESS.
+
+| Arm | Model | success_rate | Delta vs eager | Test duration |
+|---|---|---|---|---|
+| eager | `pyt_fam/pyt_fam_fastwam_eager_smoke` (row 26) | 0.925 | n/a | 499 s |
+| geak@2, first run | `pyt_fam/pyt_fam_fastwam_geak2_smoke` (row 25) | 0.975 | +0.050 (+5.4%) | 418 s |
+| geak@2, rerun | same model (row 27, also in `perf_entry.csv`) | 1.000 | +0.075 (+8.1%) | 410 s |
+
+**Caveats**
+- The two GEAK@2 runs differ by 0.025 on identical settings, so run-to-run variation is at least that large. The smoke gap of 0.05 to 0.075 is small. The CSV has no sample count, so I can't say how many samples each rate comes from. Treat this as a smoke signal, not a significant difference.
+- Eager has only one row, so its own variation is unknown.
+- Test duration is shown for context only. I did not treat it as a score, and success_rate is not comparable to milliseconds.
+- The rows have no `tools` entry, so none are profiled runs.

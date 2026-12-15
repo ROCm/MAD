@@ -1,0 +1,14 @@
+The workflow finished with `status: "error"` before GEAK ran, so the budget of 1 was not spent. The profiling and baseline phases did complete this time.
+
+- **GEAK verdict:** none. The GEAK agent refused to start because `eval_dir` (`/home/ysha/.mad-optimize/pyt_fam_pyt_fam_fastwam_geak/geak_eval`) already exists and is not empty. It holds `analysis.json`, `baseline`, `final_patch.diff` and other files, apparently left by an earlier run. The agent didn't delete it and didn't launch GEAK.
+- **Kernel test:** none. It happens inside GEAK, which never started.
+- **Four-sample latency gate:** not run. Only the baseline half exists: 2 clean samples, median 25.1254 ms, spread 2.22%. No patched runs were made, so the `geomean` is null.
+- **Patched tree kept:** no, because no patch was produced from this run. The `final_patch.diff` in `eval_dir` is from an earlier run and wasn't evaluated, so I can't say whether it would pass the gate.
+
+**What profiling found (completed):**
+- The top kernel is `_fw_skmm_kernel` at 12.9% of GPU time, over 58,680 dispatches at 4.84 µs each. It is defined in `src/fastwam/models/wan22/mot.py` under the host copy at `$HOME/.mad-optimize/pyt_fam_pyt_fam_fastwam_geak/`.
+- Its kernel card says it's bandwidth-bound, at 28.29% of peak bandwidth and 2.24% of peak MFMA.
+- Occupancy is 5, limited by registers, and the assembly status is "ambiguous".
+- The profiled run measured 30.3633 ms under rocprofv3, which is evidence, not a score. The warm run without a profiler gave 24.816 ms.
+
+**To get past the error,** the stale `geak_eval` directory has to be moved or removed. I haven't touched it. It may hold results you want, including that earlier `final_patch.diff`, so tell me whether to rename it or delete it. Then I'll re-run, which will spend the budget of 1. The profile and baseline would be redone unless the run is resumed from cache, and resume works only within the same session.
