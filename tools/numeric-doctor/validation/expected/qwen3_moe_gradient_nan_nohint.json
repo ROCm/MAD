@@ -14,7 +14,8 @@
   "blind PRIORS=none run 14 2026-11-27 (skill b645210, stripped copy, step-7 narrowing paragraph kept in generic words -- partly blind): archived run 2026-11-27-qwen3-moe-blind14 -- 5b 100/100 deterministic on 3 nodes; root cause in 5 iterations (24 min): solution 13817's code object holds the classic wgmXCC remap, which reads internalArgs1[31:22] as the XCC group size, while the host packs the stream-K chunk there; a Python model of the disassembled remap matches the unwritten-tile counts in 14 configurations, the chunked transform's model gives 0; T1 200/200 -> 0/200, bit-identical and same speed on 9 clean M, model 30 hits -> 0; R1 capability gate checked by equivalence",
   "blind PRIORS=none run 11 2026-11-27 (skill 1922d3a, stripped copy with the example's dated anecdotes in scripts/ and skills/ scrubbed): archived run 2026-11-27-qwen3-moe-blind -- 5b 100/100 deterministic, root cause in 8 iterations (28 min) down to origami's chunk choice, T1/B1 reproducer 100/100 -> 0/100, model 30/100 spike steps -> 0",
   "artifacts/2026-11-20-qwen3_moe_gradient_nan_nohint-va (skill 6e7132b, PRIORS=use)",
-  "artifacts/2026-11-20-qwen3_moe_gradient_nan_nohint-np (skill 4cedea9, PRIORS=none)"
+  "artifacts/2026-11-20-qwen3_moe_gradient_nan_nohint-np (skill 4cedea9, PRIORS=none)",
+  "nd blind batch 2026-12-09 (Sonnet 5.5): root cause's mechanism as the card; fix TENSILE_FIXED_WGMXCCCHUNK=8 -- a chunk that is a multiple of WGMXCC, so the remap is a permutation -- validated: reproducer stock 100/100 -> fixed 0/100, model 30/100 -> 0/100 spiking steps; accepted as an alternative like =1"
  ],
  "bug": {
   "verdict": "KERNEL_BUG",
@@ -81,6 +82,7 @@
   "alternatives": [
    "TENSILE_FIXED_WGMXCC=1",
    "TENSILE_FIXED_WGMXCCCHUNK=1",
+   "TENSILE_FIXED_WGMXCCCHUNK=8",
    "TENSILE_STREAMK_DYNAMIC_GRID=0",
    "TENSILE_STREAMK_MAX_CUS=128"
   ],
