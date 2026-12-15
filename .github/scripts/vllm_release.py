@@ -4,12 +4,20 @@
   vllm_release.py --matrix compat/rocm.yaml --out <dir> [--tag v0.35.0]
 
 Prints KEY=VALUE lines (for $GITHUB_OUTPUT): the tag, whether compat/rocm.yaml already records it,
-and, when it does not, everything `rocm.py add-image` needs: the image digest, the ROCm release it is
-built on (the folder of vLLM's wheel index: rocm101 is 10.1), its Python (the wheel's tag: cp314 is
-3.14), the ROCm SDK version (torch's: 2.13.0+rocm10.1.0 is 10.1.0), and the METADATA of its vLLM wheel
-and of the AITER wheel vLLM pins (which pins FlyDSL), written to <dir>. It also checks that every
-wheel those pin is on its index, and that the ROCm SDK is on TheRock's. Reads only: the wheels'
-METADATA comes from the zip's directory and that one file (HTTP ranges), not the wheel.
+and, when it does not, what `rocm.py add-image` needs: the image (by digest), the ROCm release it is
+built on (the folder of vLLM's wheel index: rocm101 is 10.1), its Python (its vLLM wheel's: cp314 is
+3.14), and <dir>/WHEELS: its wheels, one {package, version, ties, url} entry per line.
+
+Which packages: those of the components rocm.py has a Dockerfile step for (rocm.py STEPS), reached
+from vLLM's wheel through the requirements of each (vLLM requires torch, AITER, tilelang, ...; AITER
+FlyDSL; tilelang torch-c-dlpack-ext), each requirement's markers read for the image's Python; the ROCm
+SDK its torch is built on (2.13.0+rocm10.1.0: 10.1.0) and its parts; and each device wheel the ROCm
+SDK's, torch's and torchvision's extras require for each GPU vLLM's wheel requires them for. A version
+is the one required exactly, else the newest on PyPI the requirement allows. A wheel's ties here are
+what it requires exactly; `rocm.py inspect`, run in the release image, adds what each loads, and shows
+any version the image holds differently. The indexes are only where the files are found: what is
+recorded is each file's url (after redirects).
+Reads only: a wheel's METADATA comes from the zip's directory and that one file (HTTP ranges).
 """
 import argparse
 import io
@@ -17,16 +25,25 @@ import json
 import os
 import re
 import sys
+import tarfile
 import urllib.parse
 import urllib.request
-import zipfile
+
+from packaging.requirements import Requirement
+from packaging.version import Version
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts", "common", "rocm"))
+import rocm as R  # noqa: E402
 
 HUB = "https://hub.docker.com/v2/repositories/vllm/vllm-openai-rocm/tags"
 WHEELS = "https://wheels.vllm.ai/rocm"
-THEROCK = "https://stable.repo.amd.com/rocm/whl-next/"
+THEROCK = ("https://stable.repo.amd.com/rocm/core/whl-next/", "https://stable.repo.amd.com/rocm/pytorch/whl-next/")
 PYPI = "https://pypi.org/simple/"
-# The wheels vLLM pins that come from its index (what compat/rocm.yaml records for an image).
-PINNED = ("torch", "torchvision", "torchaudio", "triton", "flash-attn", "amd-aiter")
+# The ROCm SDK is TheRock's `rocm` (a source archive) and these parts of it.
+SDK_PARTS = ("rocm-sdk-core", "rocm-sdk-libraries", "rocm-sdk-devel")
+# The packages whose extras device-<gfx> require their device wheels.
+DEVICES = ("rocm", "torch", "torchvision")
+FW = "vllm"
 
 
 def get(url):
@@ -49,7 +66,7 @@ def latest_tag():
 
 def links(index_url, package):
     """[(file name, url)] of a package on a PEP 503 index."""
-    url = index_url.rstrip("/") + "/" + re.sub(r"[-_.]+", "-", package).lower() + "/"
+    url = index_url.rstrip("/") + "/" + R._norm(package) + "/"
     try:
         html = get(url)
     except OSError:
@@ -61,60 +78,115 @@ def links(index_url, package):
     return out
 
 
-def wheel(index_url, package, version, python=None):
-    """The url of package==version's wheel (for python cpXY, Linux x86_64), or None."""
+def find(package, version, python, indexes):
+    """The url of package==version, after redirects: a wheel for Python cpXY (or any Python) on Linux
+    x86_64, else its source archive, on the first index that has one; None when none has."""
     stem = re.sub(r"[-_.]+", "[-_.]", package)
-    for name, url in links(index_url, package):
-        if re.match(rf"{stem}-{re.escape(version)}-", name, re.I) and name.endswith(".whl") \
-                and ("x86_64" in name or name.endswith("-any.whl")) \
-                and (python is None or f"cp{python.replace('.', '')}" in name or "py3-none" in name):
-            return url
+    tags = (f"-cp{python.replace('.', '')}-", "-py3-none-", "-abi3-")
+    for index_url in indexes:
+        for name, url in links(index_url, package):
+            if (re.match(rf"{stem}-{re.escape(version)}-", name, re.I) and name.endswith(".whl")
+                    and ("x86_64" in name or name.endswith("-any.whl")) and any(t in name for t in tags)) \
+                    or re.fullmatch(rf"{stem}-{re.escape(version)}\.tar\.gz", name, re.I):
+                with urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=60) as r:
+                    return r.geturl()
     return None
 
 
-class Remote(io.RawIOBase):
-    """A file over HTTP, read by ranges (enough for zipfile to read one member)."""
-    def __init__(self, url):
-        self.url, self.pos = url, 0
-        req = urllib.request.Request(url, method="HEAD")
-        self.size = int(urllib.request.urlopen(req, timeout=60).headers["Content-Length"])
-
-    def readable(self):
-        return True
-
-    def seekable(self):
-        return True
-
-    def tell(self):
-        return self.pos
-
-    def seek(self, offset, whence=0):
-        self.pos = offset if whence == 0 else self.pos + offset if whence == 1 else self.size + offset
-        return self.pos
-
-    def readinto(self, b):
-        if self.pos >= self.size:
-            return 0
-        end = min(self.pos + len(b), self.size) - 1
-        req = urllib.request.Request(self.url, headers={"Range": f"bytes={self.pos}-{end}"})
-        data = urllib.request.urlopen(req, timeout=60).read()
-        b[:len(data)] = data
-        self.pos += len(data)
-        return len(data)
+def newest(req, python):
+    """The newest version on PyPI that a requirement allows and that has a file for Python python."""
+    releases = json.loads(get(f"https://pypi.org/pypi/{R._norm(req.name)}/json"))["releases"]
+    for v in sorted((Version(v) for v in releases if releases[v]), reverse=True):
+        if not v.is_prerelease and req.specifier.contains(v) and find(req.name, str(v), python, [PYPI]):
+            return str(v)
+    return None
 
 
 def metadata(url):
-    z = zipfile.ZipFile(io.BufferedReader(Remote(url), buffer_size=1 << 16))
-    return z.read(next(n for n in z.namelist() if n.endswith(".dist-info/METADATA"))).decode()
+    """A file's metadata: a wheel's METADATA, or a source archive's PKG-INFO."""
+    if not url.endswith(".tar.gz"):
+        return R._remote_metadata(url)
+    with urllib.request.urlopen(url, timeout=120) as r:
+        data = r.read()
+    with tarfile.open(fileobj=io.BytesIO(data)) as t:
+        member = next(m for m in t.getmembers() if m.name.endswith("/PKG-INFO") and m.name.count("/") == 1)
+        return t.extractfile(member).read().decode()
 
 
-def pins(meta):
-    """{package: version} of each requirement pinned to one version (as rocm.py add-image reads them)."""
-    out = {}
+def requirements(meta, python, extra=""):
+    """[Requirement] a file's metadata requires on Linux x86_64 with Python python (with an extra: only
+    those of that extra)."""
+    env = {"python_version": python, "python_full_version": python + ".0", "sys_platform": "linux",
+           "platform_system": "Linux", "platform_machine": "x86_64", "os_name": "posix",
+           "implementation_name": "cpython", "platform_python_implementation": "CPython", "extra": extra}
+    out = []
     for line in meta.splitlines():
-        m = re.match(r"Requires-Dist:\s*([A-Za-z0-9_.-]+)\s*==\s*([^\s;,]+)\s*$", line)
-        if m:
-            out[re.sub(r"[-_.]+", "-", m.group(1)).lower()] = m.group(2)
+        if line.startswith("Requires-Dist:"):
+            req = Requirement(line.split(":", 1)[1].strip())
+            of_extra = bool(req.marker) and "extra" in str(req.marker)
+            if of_extra == bool(extra) and (not req.marker or req.marker.evaluate(env)):
+                out.append(req)
+    return out
+
+
+def pinned(req):
+    """The version a requirement pins exactly, or None."""
+    specs = list(req.specifier)
+    return specs[0].version if len(specs) == 1 and specs[0].operator == "==" else None
+
+
+def own(package):
+    """The package of the component that installs a package (a torch device wheel's: torch)."""
+    return R.STEPS[FW][R.step_of(FW, package)][0]
+
+
+def stack(vllm_url, vllm_version, python, index_url):
+    """[{package, version, ties, url}] of the release's wheels, in the order of the Dockerfile's steps."""
+    indexes = [index_url, *THEROCK, PYPI]
+    found, metas, todo, missing = {"vllm": (vllm_version, vllm_url)}, {}, ["vllm"], []
+
+    def add(name, version, why):
+        url = version and find(name, version, python, indexes)
+        if url:
+            found[name] = (version, url)
+        else:
+            missing.append(f"{name}=={version} ({why})")
+        return bool(url)
+
+    # Every component reached through requirements, from vLLM's.
+    while todo:
+        package = todo.pop(0)
+        metas[package] = metadata(found[package][1])
+        for req in requirements(metas[package], python):
+            name = R._norm(req.name)
+            if name not in found and R.step_of(FW, name) and add(name, pinned(req) or newest(req, python),
+                                                                f"required by {package}: {req}"):
+                todo.append(name)
+    # The ROCm SDK its torch is built on, and its parts.
+    m = re.search(r"\+rocm(\d+\.\d+\.\d+)", found.get("torch", ("",))[0])
+    if not m:
+        sys.exit(f"vllm_release.py: no ROCm version in torch's ({found.get('torch')})")
+    for package in ("rocm",) + SDK_PARTS:
+        add(package, m.group(1), "the ROCm SDK of torch")
+    if "rocm" in found:
+        metas["rocm"] = metadata(found["rocm"][1])
+    # Each device wheel of the GPUs vLLM requires torch's for: what each one's extra device-<gfx> requires.
+    gpus = sorted({e for r in requirements(metas["vllm"], python) if R._norm(r.name) == "torch" for e in r.extras})
+    for owner in DEVICES:
+        for gpu in gpus:
+            for req in requirements(metas.get(owner, ""), python, extra=gpu):
+                name = R._norm(req.name)
+                if name not in found and R.step_of(FW, name):
+                    add(name, pinned(req), f"the {gpu} extra of {owner}")
+    if missing:
+        sys.exit("vllm_release.py: not found: " + "; ".join(missing))
+
+    order = list(R.STEPS[FW])
+    comps = {own(p) for p in found}
+    out = []
+    for p, (version, url) in sorted(found.items(), key=lambda kv: (order.index(R.step_of(FW, kv[0])), kv[0] != own(kv[0]))):
+        ties = {own(t) for t in R.metadata_pins(metas[p]) if R.step_of(FW, t)} if p in metas else set()
+        out.append({"package": p, "version": version, "ties": sorted(ties & comps - {own(p)}), "url": url})
     return out
 
 
@@ -129,11 +201,9 @@ def main():
     print(f"tag={tag}")
 
     # Already recorded (in any release)?
-    import yaml
-    with open(a.matrix) as f:
-        matrix = yaml.safe_load(f)
+    matrix = R._yaml(a.matrix)
     for rel in (matrix.get("releases") or {}).values():
-        for layer in ((((rel or {}).get("frameworks") or {}).get("vllm") or {}).get("images") or {}).values():
+        for layer in ((((rel or {}).get("frameworks") or {}).get(FW) or {}).get("images") or {}).values():
             if str((layer or {}).get("base", "")).split("@")[0] == f"vllm/vllm-openai-rocm:{tag}":
                 print("recorded=true")
                 return 0
@@ -151,50 +221,20 @@ def main():
     digits = variant[len("rocm"):]
     rocm = f"{digits[:-1]}.{digits[-1]}"
     index_url = f"{WHEELS}/{version}/{variant}/"
-    # Its vLLM wheel: its Python, and its METADATA.
-    vllm_url, python = None, None
-    for name, url in links(index_url, "vllm"):
-        m = re.match(rf"vllm-{re.escape(version)}\+{variant}-cp(\d)(\d+)-", name)
-        if m and "x86_64" in name:
-            vllm_url, python = url, f"{m.group(1)}.{m.group(2)}"
-            break
+    # Its vLLM wheel, and its Python.
+    python = next((f"{m.group(1)}.{m.group(2)}" for name, _ in links(index_url, "vllm")
+                   for m in [re.match(rf"vllm-{re.escape(version)}\+{variant}-cp(\d)(\d+)-.*x86_64", name)] if m), None)
+    vllm_url = python and find("vllm", f"{version}+{variant}", python, [index_url])
     if not vllm_url:
         sys.exit(f"vllm_release.py: no vllm=={version}+{variant} wheel on {index_url}")
-    meta = metadata(vllm_url)
-    pinned = pins(meta)
-    # The AITER it pins, and the FlyDSL that AITER pins.
-    aiter_version = pinned.get("amd-aiter")
-    aiter_url = aiter_version and wheel(index_url, "amd-aiter", aiter_version, python)
-    if not aiter_url:
-        sys.exit(f"vllm_release.py: no amd-aiter=={aiter_version} wheel on {index_url}")
-    aiter_meta = metadata(aiter_url)
-    # The ROCm SDK: torch's (2.13.0+rocm10.1.0).
-    m = re.search(r"\+rocm(\d+\.\d+\.\d+)", pinned.get("torch", ""))
-    if not m:
-        sys.exit(f"vllm_release.py: no ROCm version in torch's pin ({pinned.get('torch')})")
-    rocm_sdk = m.group(1)
-
-    # Every wheel that will be recorded is where the build will look for it.
-    missing = [f"{pkg}=={pinned[pkg]} on {index_url}" for pkg in PINNED
-               if pkg in pinned and not wheel(index_url, pkg, pinned[pkg], python)]
-    flydsl = pins(aiter_meta).get("flydsl")
-    if flydsl and not wheel(PYPI, "flydsl", flydsl, python):
-        missing.append(f"flydsl=={flydsl} on {PYPI}")
-    if not any(n.startswith(f"rocm-{rocm_sdk}.") for n, _ in links(THEROCK, "rocm")):
-        missing.append(f"rocm=={rocm_sdk} on {THEROCK}")
-    if missing:
-        sys.exit("vllm_release.py: not on its index: " + "; ".join(missing))
+    wheels = stack(vllm_url, f"{version}+{variant}", python, index_url)
 
     os.makedirs(a.out, exist_ok=True)
-    with open(os.path.join(a.out, "METADATA"), "w") as f:
-        f.write(meta)
-    with open(os.path.join(a.out, "AITER_METADATA"), "w") as f:
-        f.write(aiter_meta)
+    with open(os.path.join(a.out, "WHEELS"), "w") as f:
+        f.write("".join(f"- {R.wheel_line(w)}\n" for w in wheels))
     minor = version.rsplit(".", 1)[0] if version.endswith(".0") else version
     for k, v in (("name", f"vllm-{minor}"), ("base", f"vllm/vllm-openai-rocm:{tag}@{digest}"), ("rocm", rocm),
-                 ("rocm_sdk", rocm_sdk), ("python", python), ("index_name", f"vllm-{version}-{variant}"),
-                 ("index_url", index_url), ("metadata", os.path.join(a.out, "METADATA")),
-                 ("aiter_metadata", os.path.join(a.out, "AITER_METADATA"))):
+                 ("python", python), ("wheels", os.path.join(a.out, "WHEELS"))):
         print(f"{k}={v}")
     return 0
 

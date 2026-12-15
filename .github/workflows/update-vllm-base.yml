@@ -27,9 +27,9 @@ jobs:
         env:
           TAG_OVERRIDE: ${{ inputs.tag_override }}
         run: |
-          pip install -q pyyaml
+          pip install -q pyyaml packaging
           # The latest stable tag (or the override), whether compat/rocm.yaml records it, and if not:
-          # its digest, the ROCm and Python it is built on, its wheels' METADATA, all checked to resolve.
+          # its digest, the ROCm it is built on, its Python, and its wheels ({package, version, ties, url} each).
           python3 .github/scripts/vllm_release.py --matrix compat/rocm.yaml --out "$RUNNER_TEMP/release" \
             ${TAG_OVERRIDE:+--tag "$TAG_OVERRIDE"} | tee -a "$GITHUB_OUTPUT"
 
@@ -57,12 +57,8 @@ jobs:
           NAME: ${{ steps.release.outputs.name }}
           NEW_BASE: ${{ steps.release.outputs.base }}
           ROCM: ${{ steps.release.outputs.rocm }}
-          ROCM_SDK: ${{ steps.release.outputs.rocm_sdk }}
           PYTHON: ${{ steps.release.outputs.python }}
-          INDEX_NAME: ${{ steps.release.outputs.index_name }}
-          INDEX_URL: ${{ steps.release.outputs.index_url }}
-          METADATA: ${{ steps.release.outputs.metadata }}
-          AITER_METADATA: ${{ steps.release.outputs.aiter_metadata }}
+          WHEELS: ${{ steps.release.outputs.wheels }}
         run: |
           BRANCH="auto/vllm-base-${NEW_TAG}"
           git config user.name "github-actions[bot]"
@@ -71,10 +67,10 @@ jobs:
 
           # The new image under the ROCm release it is built on (a new release section when it is the
           # first on that ROCm). The default base stays: it moves with the image's verified entry.
-          python3 scripts/common/rocm/rocm.py add-image --rocm "$ROCM" --name "$NAME" --base "$NEW_BASE" \
-            --index-name "$INDEX_NAME" --index-url "$INDEX_URL" --metadata "$METADATA" \
-            --aiter-metadata "$AITER_METADATA" --rocm-sdk "$ROCM_SDK" --python "$PYTHON"
+          python3 scripts/common/rocm/rocm.py add-image --rocm "$ROCM" --name "$NAME" --base "$NEW_BASE" --python "$PYTHON" --wheels "$WHEELS"
           python3 scripts/common/rocm/rocm.py check
+          # Every file of its wheels is there, and each wheel pins what is recorded.
+          python3 scripts/common/rocm/rocm.py links --image "$NAME"
 
           git add compat/rocm.yaml
           git commit -m "compat/rocm.yaml: add ${NAME} (vLLM ${NEW_TAG}, ROCm ${ROCM}, Python ${PYTHON})"
@@ -86,18 +82,22 @@ jobs:
           A new stable vLLM ROCm release on Docker Hub, added to compat/rocm.yaml as \`${NAME}\`.
 
           - **Image:** ${NEW_BASE}
-          - **ROCm release:** ${ROCM} (ROCm SDK ${ROCM_SDK}), Python ${PYTHON}
-          - **Wheels:** ${INDEX_URL} (the versions its vLLM wheel pins; FlyDSL as its AITER pins it)
+          - **ROCm release:** ${ROCM}, Python ${PYTHON}
+          - **Wheels:** the exact file of each package of its stack, at the version required of it (exactly, or the newest the requirement allows), checked by rocm.py links. Their ties here are only the exact pins.
 
           It builds now, NOT VERIFIED: \`--build-arg BASE_DOCKER=vllm/vllm-openai-rocm:${NEW_TAG}\`
           (the build finds release ${ROCM} from the base). The default base does not move here.
 
           ### To verify it
 
+          - [ ] Inspect it (no GPU): from the MAD root,
+                \`docker run --rm -v "\$PWD":/mad -w /mad --entrypoint python3 vllm/vllm-openai-rocm:${NEW_TAG} scripts/common/rocm/rocm.py inspect --image ${NAME}\`
+                prints each wheel's entry as the image installs it, with what it loads; replace the image's wheels with them
+                (and add any package it says is tied to the stack but not recorded, if the workloads need it)
           - [ ] Run the vLLM workloads on it (madengine, against the current default)
-          - [ ] Add its verified entry: in the built image,
-                \`python3 /opt/mad/rocm.py contents --rocm ${ROCM} --image ${NAME} --base ${NEW_BASE}\`
-                prints it
+          - [ ] Check its stack (no GPU, no madengine): from the MAD root,
+                \`docker run --rm -v "\$PWD":/mad -w /mad --entrypoint python3 vllm/vllm-openai-rocm:${NEW_TAG} scripts/common/rocm/rocm.py stack --image ${NAME} --evidence "<what ran, on which GPU>"\`
+                prints its verified entry
           - [ ] Then, if it should be the default, move docker/vllm.ubuntu.amd.Dockerfile's BASE_DOCKER
           PREOF
 

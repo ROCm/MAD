@@ -50,9 +50,13 @@ ARG MAD_SYSTEM_GPU_ARCHITECTURE=
 ARG IMAGE=
 # Overrides, one per component: a build key from compat/rocm.yaml, a pip requirement (a pinned wheel),
 # a wheel URL, git+<repo>@<commit>, or "none" (keep the base's).
-ARG ROCM_SDK= TORCH= TORCHVISION= TORCHAUDIO= TRITON= FLASH_ATTN= AITER= FLYDSL= VLLM=
+ARG ROCM_SDK= TORCH= TORCHVISION= TORCHAUDIO= TORCH_C_DLPACK_EXT= TRITON= FLASH_ATTN= AITER= FLYDSL= AMDSMI= TILELANG= MOONCAKE= VLLM=
 # Settings for the build steps only (an ARG is in the steps' environment, not the image's).
-ARG PIP_BREAK_SYSTEM_PACKAGES=1 PIP_CONSTRAINT=/etc/pip-constraints.txt VLLM_TARGET_DEVICE=rocm MAX_JOBS=32
+# PIP_FIND_LINKS: the exact files of the stack (rocm.py writes the page); every pip install takes a
+# wheel of the stack from there, so a wheel requiring another (torch Triton, vLLM a device wheel) gets
+# its recorded file. What the stack does not track comes from PyPI.
+ARG PIP_BREAK_SYSTEM_PACKAGES=1 PIP_CONSTRAINT=/etc/pip-constraints.txt PIP_FIND_LINKS=/opt/mad/wheels.html
+ARG VLLM_TARGET_DEVICE=rocm MAX_JOBS=32
 ARG DEBIAN_FRONTEND=noninteractive
 ARG PYTHON_VERSION=3.12
 SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
@@ -72,7 +76,7 @@ RUN if python3 -c 'import vllm' >/dev/null 2>&1; then echo "Python $(python3 -c 
     apt-get install -y "python${PYTHON_VERSION}" "python${PYTHON_VERSION}-dev" "python${PYTHON_VERSION}-venv" python-is-python3 \
       build-essential libnuma1; \
     update-alternatives --install /usr/bin/python3 python3 "/usr/bin/python${PYTHON_VERSION}" 1; \
-    curl -sS https://bootstrap.pypa.io/get-pip.py | PIP_CONSTRAINT= "python${PYTHON_VERSION}"
+    curl -sS https://bootstrap.pypa.io/get-pip.py | PIP_CONSTRAINT= PIP_FIND_LINKS= "python${PYTHON_VERSION}"
 
 # Where the ROCm SDK wheels put ROCm, when the base sets none (a base with its own ROCm keeps its own;
 # ROCM_HOME follows ROCM_PATH, as torch's does when a base sets only ROCM_PATH).
@@ -81,67 +85,83 @@ ENV ROCM_HOME=${ROCM_HOME:-$ROCM_PATH} \
     LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-/usr/local/lib/python${PYTHON_VERSION}/dist-packages/_rocm_sdk_devel/lib:/usr/local/lib/python${PYTHON_VERSION}/dist-packages/_rocm_sdk_core/lib}
 
 # What to install: the release's defaults, the named image (IMAGE), then the
-# build arguments above, as plain variables in /opt/mad/rocm.env (TORCH_REQUIREMENT, TORCH_INDEX,
-# AITER_REPO, ...). The build prints them, and whether this combination is verified
+# build arguments above, as plain variables in /opt/mad/rocm.env (TORCH_FILES, TORCH_VERSION,
+# AITER_REPO, ...), and every exact file of the stack on /opt/mad/wheels.html. The build prints them, and whether this combination is verified
 # (compat/rocm.yaml `verified`). The selected wheels' versions also constrain every later install.
 COPY compat/rocm.yaml /opt/mad/compat/rocm.yaml
 COPY scripts/common/rocm/rocm.py /opt/mad/rocm.py
-RUN python3 -c 'import yaml' 2>/dev/null || PIP_CONSTRAINT= pip install -q --no-cache-dir --target /tmp/pyyaml pyyaml; \
+RUN python3 -c 'import yaml' 2>/dev/null || PIP_CONSTRAINT= PIP_FIND_LINKS= pip install -q --no-cache-dir --target /tmp/pyyaml pyyaml; \
     PYTHONPATH=/tmp/pyyaml python3 /opt/mad/rocm.py resolve --framework vllm \
       --matrix /opt/mad/compat/rocm.yaml --out /opt/mad \
       --rocm "$ROCM" --gfx "$MAD_SYSTEM_GPU_ARCHITECTURE" --image "$IMAGE" --base "$BASE_DOCKER" \
       --set ROCM_SDK="$ROCM_SDK" --set TORCH="$TORCH" --set TORCHVISION="$TORCHVISION" \
-      --set TORCHAUDIO="$TORCHAUDIO" --set TRITON="$TRITON" --set FLASH_ATTN="$FLASH_ATTN" \
-      --set AITER="$AITER" --set FLYDSL="$FLYDSL" --set VLLM="$VLLM"; \
+      --set TORCHAUDIO="$TORCHAUDIO" --set TORCH_C_DLPACK_EXT="$TORCH_C_DLPACK_EXT" --set TRITON="$TRITON" --set FLASH_ATTN="$FLASH_ATTN" \
+      --set AITER="$AITER" --set FLYDSL="$FLYDSL" --set AMDSMI="$AMDSMI" --set TILELANG="$TILELANG" --set MOONCAKE="$MOONCAKE" \
+      --set VLLM="$VLLM"; \
     rm -rf /tmp/pyyaml; \
     cp /opt/mad/pip-constraints.txt /etc/pip-constraints.txt
 
-# The ROCm SDK as wheels (TheRock, as the vLLM images install it), with the device libraries for this GPU (or gfx942 and gfx950),
-# unless the base has this version.
+# Each wheel of the stack: its exact files (compat/rocm.yaml; a device wheel for each GPU the image supports),
+# unless the base has this version. A build argument replaces it: a wheel URL, or a pip requirement.
+
+# The ROCm SDK (TheRock: rocm and its parts).
 RUN . /opt/mad/rocm.env; \
-    if [ -z "${ROCM_SDK_REQUIREMENT:-}" ]; then echo "ROCm SDK: the base's"; exit 0; fi; \
-    if [ "$(pip show rocm 2>/dev/null | sed -n 's/^Version: //p')" = "${ROCM_SDK_VERSION:-}" ]; then echo "ROCm SDK ${ROCM_SDK_VERSION}: the base's"; exit 0; fi; \
-    pkgs=("rocm[libraries,devel]==${ROCM_SDK_VERSION}"); \
-    for g in ${MAD_SYSTEM_GPU_ARCHITECTURE:-gfx942 gfx950}; do pkgs+=("rocm[device-$g]==${ROCM_SDK_VERSION}"); done; \
-    pip install --index-url "$ROCM_SDK_INDEX" --extra-index-url https://pypi.org/simple "${pkgs[@]}"; \
+    if [ -n "${ROCM_SDK_REQUIREMENT:-}" ]; then pip install "$ROCM_SDK_REQUIREMENT"; \
+    elif [ -z "${ROCM_SDK_FILES:-}" ]; then echo "ROCm SDK: the base's"; exit 0; \
+    elif [ "$(pip show rocm 2>/dev/null | sed -n 's/^Version: //p')" = "$ROCM_SDK_VERSION" ]; then echo "ROCm SDK ${ROCM_SDK_VERSION}: the base's"; exit 0; \
+    else pip install $ROCM_SDK_FILES; fi; \
     rocm-sdk init
 
-# torch for ROCm, with its device libraries for this GPU (or gfx942 and gfx950), unless the base has
-# this version.
+# torch, with its device wheels.
 RUN . /opt/mad/rocm.env; \
-    if [ -n "${TORCH_URL:-}" ]; then pip install "$TORCH_URL"; exit 0; fi; \
-    if [ -z "${TORCH_REQUIREMENT:-}" ]; then echo "torch: the base's"; exit 0; fi; \
-    if [ "$(pip show torch 2>/dev/null | sed -n 's/^Version: //p')" = "${TORCH_VERSION:-}" ]; then echo "torch ${TORCH_VERSION}: the base's"; exit 0; fi; \
-    pkgs=("torch==${TORCH_VERSION}"); \
-    for g in ${MAD_SYSTEM_GPU_ARCHITECTURE:-gfx942 gfx950}; do pkgs+=("torch[device-$g]==${TORCH_VERSION}"); done; \
-    pip install ${TORCH_INDEX:+--index-url "$TORCH_INDEX" --extra-index-url https://pypi.org/simple} "${pkgs[@]}"
+    if [ -n "${TORCH_URL:-}" ]; then pip install "$TORCH_URL"; \
+    elif [ -n "${TORCH_FILES:-}" ]; then \
+      if [ "$(pip show torch 2>/dev/null | sed -n 's/^Version: //p')" = "$TORCH_VERSION" ]; then echo "torch ${TORCH_VERSION}: the base's"; \
+      else pip install $TORCH_FILES; fi; \
+    elif [ -n "${TORCH_REQUIREMENT:-}" ]; then pip install "$TORCH_REQUIREMENT"; \
+    else echo "torch: the base's"; fi
 
-# torchvision and torchaudio, unless the base has these versions.
+# torchvision (with its device wheels) and torchaudio.
 RUN . /opt/mad/rocm.env; \
     if [ -n "${TORCHVISION_URL:-}" ]; then pip install "$TORCHVISION_URL"; \
-    elif [ -z "${TORCHVISION_REQUIREMENT:-}" ]; then echo "torchvision: the base's"; \
-    elif [ "$(pip show torchvision 2>/dev/null | sed -n 's/^Version: //p')" = "${TORCHVISION_VERSION:-}" ]; then echo "torchvision ${TORCHVISION_VERSION}: the base's"; \
-    else pkgs=("$TORCHVISION_REQUIREMENT"); \
-      for g in ${MAD_SYSTEM_GPU_ARCHITECTURE:-gfx942 gfx950}; do pkgs+=("torchvision[device-$g]==${TORCHVISION_VERSION}"); done; \
-      pip install ${TORCHVISION_INDEX:+--index-url "$TORCHVISION_INDEX" --extra-index-url https://pypi.org/simple} "${pkgs[@]}"; fi; \
+    elif [ -n "${TORCHVISION_FILES:-}" ]; then \
+      if [ "$(pip show torchvision 2>/dev/null | sed -n 's/^Version: //p')" = "$TORCHVISION_VERSION" ]; then echo "torchvision ${TORCHVISION_VERSION}: the base's"; \
+      else pip install $TORCHVISION_FILES; fi; \
+    elif [ -n "${TORCHVISION_REQUIREMENT:-}" ]; then pip install "$TORCHVISION_REQUIREMENT"; \
+    else echo "torchvision: the base's"; fi; \
     if [ -n "${TORCHAUDIO_URL:-}" ]; then pip install "$TORCHAUDIO_URL"; \
-    elif [ -z "${TORCHAUDIO_REQUIREMENT:-}" ]; then echo "torchaudio: the base's"; \
-    elif [ "$(pip show torchaudio 2>/dev/null | sed -n 's/^Version: //p')" = "${TORCHAUDIO_VERSION:-}" ]; then echo "torchaudio ${TORCHAUDIO_VERSION}: the base's"; \
-    else pip install ${TORCHAUDIO_INDEX:+--index-url "$TORCHAUDIO_INDEX" --extra-index-url https://pypi.org/simple} "$TORCHAUDIO_REQUIREMENT"; fi
+    elif [ -n "${TORCHAUDIO_FILES:-}" ]; then \
+      if [ "$(pip show torchaudio 2>/dev/null | sed -n 's/^Version: //p')" = "$TORCHAUDIO_VERSION" ]; then echo "torchaudio ${TORCHAUDIO_VERSION}: the base's"; \
+      else pip install $TORCHAUDIO_FILES; fi; \
+    elif [ -n "${TORCHAUDIO_REQUIREMENT:-}" ]; then pip install "$TORCHAUDIO_REQUIREMENT"; \
+    else echo "torchaudio: the base's"; fi
 
-# Triton, the build vLLM and AITER are made for, unless the base has this version.
+# torch's C DLPack extension, built for this torch.
+RUN . /opt/mad/rocm.env; \
+    if [ -n "${TORCH_C_DLPACK_EXT_URL:-}" ]; then pip install "$TORCH_C_DLPACK_EXT_URL"; \
+    elif [ -n "${TORCH_C_DLPACK_EXT_FILES:-}" ]; then \
+      if [ "$(pip show torch-c-dlpack-ext 2>/dev/null | sed -n 's/^Version: //p')" = "$TORCH_C_DLPACK_EXT_VERSION" ]; then echo "torch-c-dlpack-ext ${TORCH_C_DLPACK_EXT_VERSION}: the base's"; \
+      else pip install $TORCH_C_DLPACK_EXT_FILES; fi; \
+    elif [ -n "${TORCH_C_DLPACK_EXT_REQUIREMENT:-}" ]; then pip install "$TORCH_C_DLPACK_EXT_REQUIREMENT"; \
+    else echo "torch-c-dlpack-ext: the base's"; fi
+
+# Triton, the build torch, vLLM and AITER are made for.
 RUN . /opt/mad/rocm.env; \
     if [ -n "${TRITON_URL:-}" ]; then pip install "$TRITON_URL"; \
-    elif [ -z "${TRITON_REQUIREMENT:-}" ]; then echo "Triton: the base's"; \
-    elif [ "$(pip show triton 2>/dev/null | sed -n 's/^Version: //p')" = "${TRITON_VERSION:-}" ]; then echo "Triton ${TRITON_VERSION}: the base's"; \
-    else pip install ${TRITON_INDEX:+--index-url "$TRITON_INDEX" --extra-index-url https://pypi.org/simple} "$TRITON_REQUIREMENT"; fi
+    elif [ -n "${TRITON_FILES:-}" ]; then \
+      if [ "$(pip show triton 2>/dev/null | sed -n 's/^Version: //p')" = "$TRITON_VERSION" ]; then echo "Triton ${TRITON_VERSION}: the base's"; \
+      else pip install $TRITON_FILES; fi; \
+    elif [ -n "${TRITON_REQUIREMENT:-}" ]; then pip install "$TRITON_REQUIREMENT"; \
+    else echo "Triton: the base's"; fi
 
-# FlashAttention, unless the base has this version.
+# FlashAttention.
 RUN . /opt/mad/rocm.env; \
     if [ -n "${FLASH_ATTN_URL:-}" ]; then pip install "$FLASH_ATTN_URL"; \
-    elif [ -z "${FLASH_ATTN_REQUIREMENT:-}" ]; then echo "FlashAttention: the base's"; \
-    elif [ "$(pip show "$FLASH_ATTN_PACKAGE" 2>/dev/null | sed -n 's/^Version: //p')" = "${FLASH_ATTN_VERSION:-}" ]; then echo "FlashAttention ${FLASH_ATTN_VERSION}: the base's"; \
-    else pip install ${FLASH_ATTN_INDEX:+--index-url "$FLASH_ATTN_INDEX" --extra-index-url https://pypi.org/simple} "$FLASH_ATTN_REQUIREMENT"; fi
+    elif [ -n "${FLASH_ATTN_FILES:-}" ]; then \
+      if [ "$(pip show "$FLASH_ATTN_PACKAGE" 2>/dev/null | sed -n 's/^Version: //p')" = "$FLASH_ATTN_VERSION" ]; then echo "FlashAttention ${FLASH_ATTN_VERSION}: the base's"; \
+      else pip install $FLASH_ATTN_FILES; fi; \
+    elif [ -n "${FLASH_ATTN_REQUIREMENT:-}" ]; then pip install "$FLASH_ATTN_REQUIREMENT"; \
+    else echo "FlashAttention: the base's"; fi
 
 # Build tools, when something is built from source.
 RUN if ! grep -q '_COMMIT=' /opt/mad/rocm.env; then echo "nothing built from source: no build tools"; exit 0; fi; \
@@ -152,15 +172,17 @@ RUN if ! grep -q '_COMMIT=' /opt/mad/rocm.env; then echo "nothing built from sou
     apt-get install -y --no-install-recommends ca-certificates curl git jq wget libatomic1 libgomp1 \
       build-essential cmake ninja-build ccache libssl-dev pkg-config
 
-# AITER: a wheel (unless the base has this version), or a commit built for this GPU. A commit build keeps
+# AITER: its exact file (unless the base has this version), or a commit built for this GPU. A commit build keeps
 # the stack's Triton (AITER's setup would remove it for its own, which --no-deps never installs).
 RUN . /opt/mad/rocm.env; \
     if [ -n "${AITER_URL:-}" ]; then \
       pip uninstall -y amd_aiter amd-aiter aiter 2>/dev/null || true; \
       pip install --no-deps "$AITER_URL"; \
+    elif [ -n "${AITER_FILES:-}" ]; then \
+      if [ "$(pip show "$AITER_PACKAGE" 2>/dev/null | sed -n 's/^Version: //p')" = "$AITER_VERSION" ]; then echo "AITER ${AITER_VERSION}: the base's"; exit 0; fi; \
+      pip install $AITER_FILES; \
     elif [ -n "${AITER_REQUIREMENT:-}" ]; then \
-      if [ "$(pip show "${AITER_PACKAGE:-amd-aiter}" 2>/dev/null | sed -n 's/^Version: //p')" = "${AITER_VERSION:-}" ]; then echo "AITER ${AITER_VERSION}: the base's"; exit 0; fi; \
-      pip install ${AITER_INDEX:+--index-url "$AITER_INDEX" --extra-index-url https://pypi.org/simple} "$AITER_REQUIREMENT"; \
+      pip install "$AITER_REQUIREMENT"; \
     elif [ -n "${AITER_COMMIT:-}" ]; then \
       git clone "$AITER_REPO" /tmp/aiter && cd /tmp/aiter; \
       git checkout --detach "$AITER_COMMIT" || { git fetch -q origin "$AITER_COMMIT" && git checkout --detach FETCH_HEAD; }; \
@@ -176,20 +198,51 @@ RUN . /opt/mad/rocm.env; \
 # checked: another AITER (FLYDSL= not moved with it) stops here, not when vLLM starts.
 RUN . /opt/mad/rocm.env; \
     if [ -n "${FLYDSL_URL:-}" ]; then pip install --no-deps --force-reinstall "$FLYDSL_URL"; \
-    elif [ -z "${FLYDSL_REQUIREMENT:-}" ]; then echo "FlyDSL: the base's"; \
-    elif [ "$(pip show flydsl 2>/dev/null | sed -n 's/^Version: //p')" = "${FLYDSL_VERSION:-}" ]; then echo "FlyDSL ${FLYDSL_VERSION}: the base's"; \
-    else pip install --no-deps ${FLYDSL_INDEX:+--index-url "$FLYDSL_INDEX"} "$FLYDSL_REQUIREMENT"; fi; \
+    elif [ -n "${FLYDSL_FILES:-}" ]; then \
+      if [ "$(pip show flydsl 2>/dev/null | sed -n 's/^Version: //p')" = "$FLYDSL_VERSION" ]; then echo "FlyDSL ${FLYDSL_VERSION}: the base's"; \
+      else pip install --no-deps --force-reinstall $FLYDSL_FILES; fi; \
+    elif [ -n "${FLYDSL_REQUIREMENT:-}" ]; then pip install --no-deps --force-reinstall "$FLYDSL_REQUIREMENT"; \
+    else echo "FlyDSL: the base's"; fi; \
     bad=$(pip check 2>/dev/null | grep -i 'requirement flydsl' || true); \
     if [ -n "$bad" ]; then echo "$bad" >&2; echo "pass --build-arg FLYDSL=flydsl==<the version AITER needs>" >&2; exit 1; fi
 
-# vLLM: a wheel (unless the base has this version), or a commit built from source for this GPU.
+# amdsmi, the build vLLM pins (ROCm's SMI library, built for the stack's ROCm).
+RUN . /opt/mad/rocm.env; \
+    if [ -n "${AMDSMI_URL:-}" ]; then pip install "$AMDSMI_URL"; \
+    elif [ -n "${AMDSMI_FILES:-}" ]; then \
+      if [ "$(pip show amdsmi 2>/dev/null | sed -n 's/^Version: //p')" = "$AMDSMI_VERSION" ]; then echo "amdsmi ${AMDSMI_VERSION}: the base's"; \
+      else pip install $AMDSMI_FILES; fi; \
+    elif [ -n "${AMDSMI_REQUIREMENT:-}" ]; then pip install "$AMDSMI_REQUIREMENT"; \
+    else echo "amdsmi: the base's"; fi
+
+# TileLang, the version vLLM pins.
+RUN . /opt/mad/rocm.env; \
+    if [ -n "${TILELANG_URL:-}" ]; then pip install "$TILELANG_URL"; \
+    elif [ -n "${TILELANG_FILES:-}" ]; then \
+      if [ "$(pip show tilelang 2>/dev/null | sed -n 's/^Version: //p')" = "$TILELANG_VERSION" ]; then echo "TileLang ${TILELANG_VERSION}: the base's"; \
+      else pip install $TILELANG_FILES; fi; \
+    elif [ -n "${TILELANG_REQUIREMENT:-}" ]; then pip install "$TILELANG_REQUIREMENT"; \
+    else echo "TileLang: the base's"; fi
+
+# Mooncake's transfer engine, the ROCm build vLLM requires.
+RUN . /opt/mad/rocm.env; \
+    if [ -n "${MOONCAKE_URL:-}" ]; then pip install "$MOONCAKE_URL"; \
+    elif [ -n "${MOONCAKE_FILES:-}" ]; then \
+      if [ "$(pip show mooncake-transfer-engine-rocm 2>/dev/null | sed -n 's/^Version: //p')" = "$MOONCAKE_VERSION" ]; then echo "Mooncake ${MOONCAKE_VERSION}: the base's"; \
+      else pip install $MOONCAKE_FILES; fi; \
+    elif [ -n "${MOONCAKE_REQUIREMENT:-}" ]; then pip install "$MOONCAKE_REQUIREMENT"; \
+    else echo "Mooncake: the base's"; fi
+
+# vLLM: its exact file (unless the base has this version), or a commit built from source for this GPU.
 RUN . /opt/mad/rocm.env; \
     if [ -n "${VLLM_URL:-}" ]; then \
       pip uninstall -y vllm 2>/dev/null || true; \
       pip install --no-deps "$VLLM_URL"; \
+    elif [ -n "${VLLM_FILES:-}" ]; then \
+      if [ "$(pip show vllm 2>/dev/null | sed -n 's/^Version: //p')" = "$VLLM_VERSION" ]; then echo "vLLM ${VLLM_VERSION}: the base's"; exit 0; fi; \
+      pip install $VLLM_FILES; \
     elif [ -n "${VLLM_REQUIREMENT:-}" ]; then \
-      if [ "$(pip show vllm 2>/dev/null | sed -n 's/^Version: //p')" = "${VLLM_VERSION:-}" ]; then echo "vLLM ${VLLM_VERSION}: the base's"; exit 0; fi; \
-      pip install ${VLLM_INDEX:+--index-url "$VLLM_INDEX" --extra-index-url https://pypi.org/simple} "$VLLM_REQUIREMENT"; \
+      pip install "$VLLM_REQUIREMENT"; \
     elif [ -n "${VLLM_COMMIT:-}" ]; then \
       git clone "$VLLM_REPO" /tmp/vllm && cd /tmp/vllm; \
       git checkout --detach "$VLLM_COMMIT" || { git fetch -q origin "$VLLM_COMMIT" && git checkout --detach FETCH_HEAD; }; \
