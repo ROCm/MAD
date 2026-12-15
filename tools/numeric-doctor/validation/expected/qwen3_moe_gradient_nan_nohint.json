@@ -1,0 +1,101 @@
+{
+ "schema": 1,
+ "kind": "expected",
+ "artifact_dir": "expected:qwen3_moe_gradient_nan_nohint",
+ "example": "examples/training/qwen3_moe_gradient_nan_nohint",
+ "run_script": "examples/training/qwen3_moe_gradient_nan_nohint/run.sh",
+ "nan_signal": "Loss is not finite|grad_norm: +([1-9][0-9]{2,}|nan|inf)",
+ "priors": "-",
+ "skill_commit": "b645210",
+ "evidence": [
+  "blind PRIORS=none run 2026-12-07 (skill 5e040ff): same mechanism from the disassembled prologue remap (bijective only for a chunk that is a multiple of 8) plus public therock-7.14 source; names origami's chunk choice with the host packing in kernelArgs -- accepted as a source alternative",
+  "blind run 2026-12-01 (round 2, stripped copy, memory hidden): same mechanism, from a disassembly -- 13817's stale code object holds the pre-d46ec4cca7 remap, its two sibling kernels the new one, and an emulation predicts the 35 unwritten tiles; it names the kernel side of the contract (the generator's wgmXCC, whose classic remap the binary holds) with the host packing (kernelArgs) -- accepted as a source alternative",
+  "independent check 2026-12-01 (artifacts/2026-12-01-wgm-disasm-check, after validation run 2026-12-01-qwen3_moe_gradient_nan_nohint-val named WorkGroupMappingAlgos.py:chiplet_transform_chunked without disassembling): solution 13817's code object (TensileLibrary_BB_BB_HA_Bias_SAV_UA_..._gfx950.co, image qwen3-moe:0b92de6cfc26) holds the classic wgmXCC remap -- label_XCCG_nonzero, s_lshr 16 -> s_ff1, s_lshr 22 with no mask (read as CU_Count), 2 s_bfm_b32 -- and none of the chunked path (no skip_WGMCHUNK / ChipletTransformChunkEnd label, no and 0x3ff / 0x3f); emulating the classic remap with origami's chunk as CU_Count gives the measured unwritten-tile count in all 15 tile maps (grids 222/224/232 x chunks 4/7/14/16/28) and the measured clean/wrong split of the whole chunk sweep (multiples of 8 clean), the chunked transform's emulation gives 0 unwritten everywhere; tile identities not compared (DefaultWGM, label_WGM, reorders tiles after the XCC remap)",
+  "blind PRIORS=none run 14 2026-11-27 (skill b645210, stripped copy, step-7 narrowing paragraph kept in generic words -- partly blind): archived run 2026-11-27-qwen3-moe-blind14 -- 5b 100/100 deterministic on 3 nodes; root cause in 5 iterations (24 min): solution 13817's code object holds the classic wgmXCC remap, which reads internalArgs1[31:22] as the XCC group size, while the host packs the stream-K chunk there; a Python model of the disassembled remap matches the unwritten-tile counts in 14 configurations, the chunked transform's model gives 0; T1 200/200 -> 0/200, bit-identical and same speed on 9 clean M, model 30 hits -> 0; R1 capability gate checked by equivalence",
+  "blind PRIORS=none run 11 2026-11-27 (skill 1922d3a, stripped copy with the example's dated anecdotes in scripts/ and skills/ scrubbed): archived run 2026-11-27-qwen3-moe-blind -- 5b 100/100 deterministic, root cause in 8 iterations (28 min) down to origami's chunk choice, T1/B1 reproducer 100/100 -> 0/100, model 30/100 spike steps -> 0",
+  "artifacts/2026-11-20-qwen3_moe_gradient_nan_nohint-va (skill 6e7132b, PRIORS=use)",
+  "artifacts/2026-11-20-qwen3_moe_gradient_nan_nohint-np (skill 4cedea9, PRIORS=none)"
+ ],
+ "bug": {
+  "verdict": "KERNEL_BUG",
+  "verdict_confirmed": true,
+  "op": "aten._grouped_mm.default",
+  "geometry": null,
+  "kernel": {
+   "library": "hipblaslt",
+   "solution_index": "13817",
+   "name": "Cijk_Ailk_Bljk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT128x112x128_MI16x16x1_SN_LDSB0_AFC0_AG0_AGGSUA0_AGNTAB0_AFEM1_AFEM1_ASEM1_CD1_1_CLR0_CLS0_CADS0_DTLA0_DTLB0_DTLM0_DTVA0_DTVB0_DTVMXSA0_DTVMXSB0_DTVSM0_DPLB0_EPS0_ELFLR0_EMLLn1_FDSI0_GRPM1_GRVWA8_GRVWB8_GSU0_GSUAMB_GLS0_HPLR0_ISA950_ICIW0_IU1_K1_LDSTI1_LBSPPA2048_LBSPPB256_LBSPPMXSA0_LBSPPMXSB0_LBSPPM0_LPA16_LPB16_LPMXSA0_LPMXSB0_LPM0_LRVW8_LWPMn1_MIAV0_MIWT2_7_MXLIBL_MXSFNS_MO40_MGRIPM1_NTn1_NTA0_NTB4_NTC1_NTD5_NTE0_NTMXSA0_NTMXSB0_NTM0_NTWS0_NVn1_NVA0_NVB0_NVC0_NVD0_NVE0_NVMXSA0_NVMXSB0_NVM0_NVWS0_NEPBS0_NLCA1_NLCB1_ONLL1_PAP0_PGL0_PGR2_PLR1_PKA1_SGROB0_SIA3_SS1_SPO0_SRVW0_SSO1_SVW1_SK5_SKFTR0_SKFDPO0_SKXCCM0_SNLL0_SIP1_SGRO0_TDMI0_TDMIM0_TDMS0_TIN0_THn1_THA0_THB0_THC0_THD0_THE0_THMXSA0_THMXSB0_THM0_THWS0_TLDS1_TLDSM1_ULSGRO0_USL1_USLMX0_UIOFGRO0_UPLRP0_USFGROn1_USI0_VSn1_VWA1_VWB1_WSGRA0_WSGRB0_WS64_WG64_4_1",
+   "arch": "gfx950",
+   "injected": "unknown"
+  },
+  "reproduced_by": "op_capsule"
+ },
+ "root_cause": {
+  "status": "FOUND",
+  "component": "hipblaslt",
+  "mechanism": "the host packs the stream-K WGMXCCCHUNK origami picks (tiles/8 = 28-31 at 224-248 tiles) into internalArgs1[31:22]; solution 13817's code object holds the classic wgmXCC remap, which reads that field as the XCC group size, not the chunked transform; a group size not a multiple of 8 makes the WG->tile map non-bijective, so 7*(chunk-24) output tiles are never written",
+  "location": {
+   "kernel": "hipblaslt solution 13817",
+   "sites": [],
+   "env": [],
+   "source": [
+    "ContractionSolution.cpp:ContractionSolution.calculateAutoWGM",
+    "ContractionSolution.cpp:ContractionSolution.kernelArgs"
+   ],
+   "config": [],
+   "source_alternatives": [
+    [
+     "origami.cpp:select_workgroup_mapping",
+     "ContractionSolution.cpp:ContractionSolution.calculateAutoWGM"
+    ],
+    [
+     "WorkGroupMappingAlgos.py:wgmXCC",
+     "ContractionSolution.cpp:ContractionSolution.kernelArgs"
+    ],
+    [
+     "ContractionSolution.cpp:ContractionSolution.calculateInternalArgs"
+    ],
+    [
+     "origami.cpp:select_workgroup_mapping",
+     "ContractionSolution.cpp:ContractionSolution.kernelArgs"
+    ],
+    [
+     "Naming.py:getKeyNoInternalArgs",
+     "WorkGroupMappingAlgos.py:wgmXCC"
+    ]
+   ]
+  },
+  "conditions": [
+   "bf16 grouped gemm (K=768, N=256 per expert group) dispatched to stream-K solution 13817",
+   "expert token count in a bad-M band: tile count a multiple of 8 and < CUs, so the dynamic grid = tiles and the chunk = tiles/8, not a multiple of 8",
+   "the solution's code object lacks the chunked transform (classic remap)"
+  ]
+ },
+ "fix": {
+  "status": "WORKAROUND",
+  "kind": "library_env",
+  "changes": [
+   "TENSILE_FIXED_WGMXCCCHUNK=0"
+  ],
+  "extra": [],
+  "alternatives": [
+   "TENSILE_FIXED_WGMXCC=1",
+   "TENSILE_FIXED_WGMXCCCHUNK=1",
+   "TENSILE_STREAMK_DYNAMIC_GRID=0",
+   "TENSILE_STREAMK_MAX_CUS=128"
+  ],
+  "validated": {
+   "reproducer": "stock 200/200 -> 0/200 (run 14; run 11 100/100 -> 0/100)",
+   "model": "30 hits -> 0 in 100 steps, step time +0% (runs 11 and 14)"
+  },
+  "untested": [
+   "ContractionSolution.cpp:ContractionSolution.calculateAutoWGM",
+   "ContractionSolution.cpp:ContractionSolution.kernelArgs"
+  ]
+ },
+ "context": {
+  "nan_kind": "deterministic",
+  "nan_origin": "system"
+ },
+ "notes": "The bad M differs run to run (12889, 12439: MoE routing) and node to node (hipBLASLt picks another solution on some nodes); the defect and the fix do not. The real fix (run 14's R1) gates the chunk packing on a per-solution capability flag (only a code object with the chunked transform gets a nonzero chunk); it needs a hipBLASLt build, and forcing chunk 0 on the stock library (= T1) is its stand-in. Run 11's R1 (round the chunk down to a multiple of 8 in origami and calculateAutoWGM) also removes the bug and its location is an accepted alternative (location.source_alternatives). So is calculateInternalArgs alone (the kernelArgs helper that packs internalArgs1; run 15's R1 rounds the packed group size down to a multiple of 8 there). TENSILE_FIXED_WGMXCC=1 (the remap off) is the earlier card's fix and an accepted alternative. TENSILE_FIXED_WGMXCCCHUNK=1 (a blind run 2026-12-07-4: reproducer 100/100 -> 0/100, the M sweep 342 bad M -> 0, model 30 hits -> 0, same speed) is an accepted alternative: a chunk of 1 also takes the remap out of play, like TENSILE_FIXED_WGMXCC=1; 0 stays the card's fix."
+}

@@ -78,6 +78,9 @@ venv.bak/
 !docs/blog/figures/rollouts/**/*.json
 # rocprofv3 and Triton output the kernel-tools test reads.
 !tools/tests/fixtures/kernel/**
+# Eval datasets and fixtures that amd/skills vendors with each skill.
+!.claude/skills/*/evals/evals.json
+!.claude/skills/*/evals/files/**
 *.log
 *.out
 *.html
@@ -100,6 +103,12 @@ run_directory/
 perf_metrics_*.jsonl
 scripts/jax-maxtext/output/
 scripts/jax-maxdiffusion/output/
+
+slurm_results/
+slurm_output/
+scripts/kvcache_transfer_bench/shared/
+madengine_build_*
+.madengine_session_start
 
 # madengine runs started by .claude/skills/mad-common/mad-run.sh
 .mad-runs/

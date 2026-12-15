@@ -28,7 +28,8 @@ Design notes:
 
 CLI:
   agentx_config.py --profile <file> --emit-json
-       Resolve a single profile file (yaml/json) and print it as JSON.
+       Resolve a single profile file (yaml/json), following its `preset:` chain,
+       and print it as JSON.
   agentx_config.py --config <file> --emit-config-shell
        Print SUITE_* globals + SUITE_WORKLOAD_NAMES (eval-able in bash).
   agentx_config.py --config <file> --workload <name> [--profile-out P] --emit-workload-shell
@@ -403,7 +404,15 @@ def resolve_config(config):
     serving.setdefault("server_metrics", "auto")
     run.setdefault("concurrency", 16)
     run.setdefault("duration", 900)
-    run.setdefault("scenario", "inferencex-agentx-mvp")
+    # Default scenario tracks the replay driver (AGENTIC_HARNESS in
+    # scripts/common/agentic_lib.sh). The released agentx-harness wheel
+    # registers an `agentx` scenario locking the published v1.0 invariants
+    # (1h default window, 0.25/0.75 trajectory, seed 42, 393 entries); the
+    # pinned source build predates that name and only has the MVP scenario.
+    run.setdefault(
+        "scenario",
+        "agentx" if env.get("AGENTIC_HARNESS") == "agentx" else "inferencex-agentx-mvp",
+    )
 
     workloads = []
     for entry in config.get("workloads", []) or []:
@@ -551,7 +560,7 @@ def main(argv):
         if not profile_path:
             sys.stderr.write("--emit-json requires --profile\n")
             return 2
-        prof = _load_file(profile_path)
+        prof = _merge_preset(_load_file(profile_path) or {}, set())
         json.dump(prof, sys.stdout)
         sys.stdout.write("\n")
         return 0

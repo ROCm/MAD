@@ -2,7 +2,7 @@
 Discover Primus example configs as madengine models (optional).
 
 Convention-based: globs examples/*/configs/**/*.yaml from the Primus submodule (scripts/Primus),
-so all launchers (megatron, megatron_bridge, torchtitan, maxtext, moe_package, etc.) are
+so all launchers (megatron, megatron_bridge, torchtitan, maxtext, worldmirror, etc.) are
 discovered. New launchers added under examples/<name>/configs/ are picked up automatically.
 All discovered models use the same dockerfile and run.sh; args pass --config_path <relpath>.
 For SLURM/K8s, supply distributed (launcher, nnodes, primus.config_path) via additional_context.
@@ -68,7 +68,7 @@ def list_models():
         return models
     # recursive=True is required for ** to span directories; without it configs nested one
     # level deeper (examples/<launcher>/configs/<arch>/diffusion/*.yaml) are silently skipped,
-    # which hides all of the nemo_automodel backend added in Primus v26.6.
+    # which hides all of the automodel backend (nemo_automodel before Primus v26.10).
     for yaml_path in sorted(glob.glob(CONFIGS_GLOB, recursive=True)):
         rel_path = os.path.relpath(yaml_path, PRIMUS_ROOT)
         # Path shape: examples/<launcher>/configs/<arch>/<file>.yaml

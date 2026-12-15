@@ -188,6 +188,139 @@ DeepSeek-R1:
   decode:
     dp: ""
 
+# DeepSeek-V4-Flash-FP8 (MoRI-EP; image from docker/vllm_disagg_gfx942_inference.dsv4.ubuntu.amd.Dockerfile).
+DeepSeek-V4-Flash-FP8:
+  env:
+    VLLM_USE_V1: "1"
+    VLLM_USE_V2_MODEL_RUNNER: "0"
+    VLLM_ROCM_USE_AITER: "1"
+    VLLM_ROCM_USE_AITER_PAGED_ATTN: "0"
+    VLLM_ROCM_USE_AITER_RMSNORM: "1"
+    VLLM_USE_AITER_TRITON_SILU_MUL: "0"
+    VLLM_ROCM_USE_AITER_MLA: "1"
+    KV_BLOCK_SIZE: "256"
+    KV_CACHE_DTYPE: "fp8_e4m3"
+    KV_CACHE_MEMORY_BYTES: "20000000000"
+    # vLLM snapshots free memory after distributed init, so the MoRI shmem heap
+    # and comm buffers already count against it; 0.80 left too little headroom
+    # and three prefill ranks failed the startup check.
+    GPU_MEMORY_UTILIZATION: "0.70"
+    VLLM_CUDAGRAPH_MODE: "NONE"
+    PREFILL_CUDAGRAPH_MODE: "NONE"
+    # Same decode graph as Pro. vllm#48989 wants FULL_DECODE_ONLY for DSV4
+    # (one graph over the fixed-shape decode step). PIECEWISE was the old
+    # Flash ITL A/B (~4s/tok); leave that behind for NIAH A/B.
+    # Submit-time DECODE_CUDAGRAPH_MODE wins. DSV4_EAGER=1 is the one-shot
+    # graph-vs-compress split (decode NONE +quant_fp8, never --enforce-eager).
+    DECODE_CUDAGRAPH_MODE: "FULL_DECODE_ONLY"
+    CUDAGRAPH_CAPTURE_SIZES: "1 2 4"
+    TORCHINDUCTOR_BENCHMARK_KERNEL: "0"
+    MORI_SHMEM_HEAP_SIZE: "34359738368"
+    # HMA-on: fold-ok 256/256, WRITE page 256, smoke ASCII ~4s/tok.
+    # Off = the working path. Do not call skip-swa.
+    DSV4_ENABLE_HMA: "0"
+    # Decode ITL. vLLM hands the MoE expert stack MoRI's whole preallocated
+    # recv buffer -- world_size * max_num_inp_token_per_rank rows, which is
+    # mnbt * EP -- so at con=1 one token per rank bought 8192 rows of MXFP4
+    # expert GEMM: 79.8% of decode GPU time against 0.6% for MoRI's comm
+    # (measured with a shape probe, not inferred). 1 trims that to the
+    # rows that can hold a token this forward.
+    #
+    # Flash EP8 colocated: 308.30 -> 26.80 ms ITL, and the greedy
+    # answer is BYTE-IDENTICAL to stock (md5 df15838be8d0), so the padded rows
+    # were provably inert. Prefill is untouched by construction -- there the
+    # bound equals the buffer and the patcher takes the stock path.
+    #
+    # Trim is always on and hardcoded in the connector, deliberately NOT here:
+    # a value in this file wins over an unset env, which is how a run booted
+    # trim=0 while its plan line said the default applied.
+    # TYPE 1 already answers Lisa/Paris/London. 36-prompt curl is ~4s/tok.
+    CURL_SUITE: "short"
+  # HMA and async scheduling off: the MoRIIO DSV4 path is validated HMA=0.
+  dp_flags: "--tokenizer-mode deepseek_v4 --disable-hybrid-kv-cache-manager --no-async-scheduling"
+  prefill:
+    tp: ""
+    # default mnbt=16384 took flydsl_fp8_mqa_logits (missing
+    # on 5a4c AITER e03) and killed 2k NIAH. 1024 = Pro path.
+    # seqs=4 matches Pro (was 16). NIAH is one request; extra seq slots
+    # only grow the dummy/workspace.
+    dp: "--max-num-seqs 4 --max-model-len 40960 --max-num-batched-tokens 1024"
+  decode:
+    tp: ""
+    dp: "--max-num-seqs 4 --max-model-len 40960 --max-num-batched-tokens 1024"
+
+# DeepSeek-V4-Pro-FP8 (MoRI-EP, same image as Flash). Same
+# DeepseekV4ForCausalLM / tokenizer deepseek_v4 / CSA+HCA+SWA hybrid as Flash.
+# Do NOT mix scores with Flash, DSV3, or Hy3. Official recipe is
+# MI355X colocated TP8; MI300X/MI325X unsupported. 1P/1D OOMed in
+# determine_available_memory fused-MoE dummy: 16*40960*7168*bf16 ≈ 9 GiB
+# with 125 GiB weights + 32 GiB MoRI heap leaving ~8 GiB free. First retry
+# is still 1P/1D smoke: seqs=4, max-model-len 8192 (same first Flash cells),
+# KV 4 GiB, heap 16 GiB, decode NONE. Do not mix scores. No NIAH / 2P/2D
+# until that dummy fits and smoke is Lisa Su.
+# Weights: /shared_inference/models_blog/DeepSeek-V4-Pro-FP8
+#   61L, hidden 7168, 128 heads, 384 experts top-6, 805 GiB checkpoint /
+#   125 GiB/GPU after EP8. recipe vram_minimum_gb 960. Do not uncap ctx.
+#   Do not set KV_BLOCK_SIZE=64 or GLM_SKIP_PATCHERS.
+# never loaded. Startup check is free >= util*total. Heap 16 GiB
+# + HIP left ~171.5/192 GiB free; util 0.90 wanted 172.79. Same Flash
+# 0.80 (needs 153.6) so the check passes; dummy still later.
+# util 0.80 loaded 125.16 GiB then dummy profile_run tried 10.50 GiB
+# with 748 MiB free. seqs=4 / max-model-len 8192 did not shrink it — cap
+# max-num-batched-tokens. TEP TP2×EP8 stays off (back burner).
+DeepSeek-V4-Pro-FP8:
+  env:
+    VLLM_USE_V1: "1"
+    VLLM_USE_V2_MODEL_RUNNER: "0"
+    VLLM_ROCM_USE_AITER: "1"
+    VLLM_ROCM_USE_AITER_PAGED_ATTN: "0"
+    VLLM_ROCM_USE_AITER_RMSNORM: "1"
+    VLLM_USE_AITER_TRITON_SILU_MUL: "0"
+    VLLM_ROCM_USE_AITER_MLA: "1"
+    KV_BLOCK_SIZE: "256"
+    KV_CACHE_DTYPE: "fp8_e4m3"
+    KV_CACHE_MEMORY_BYTES: "20000000000"
+    # vLLM snapshots free memory after distributed init, so the MoRI shmem heap
+    # and comm buffers already count against it; 0.80 left too little headroom
+    # and three prefill ranks failed the startup check.
+    GPU_MEMORY_UTILIZATION: "0.70"
+    VLLM_CUDAGRAPH_MODE: "NONE"
+    PREFILL_CUDAGRAPH_MODE: "NONE"
+    # Decode was NONE only because the OOM era wanted every byte
+    # (that comment's "decode NONE" belongs to the 1P/1D smoke, not to a proven
+    # graph hazard). Flash has run PIECEWISE all along, and vllm#48989 validated
+    # DSV4-Pro on FULL_DECODE_ONLY, which is the mode DSV4 decode actually wants:
+    # one graph over the whole fixed-shape decode step, no piecewise split. This
+    # targets the ~0.6-1.0 s/tok steady state, NOT the long-prompt stall (that is
+    # KV transfer volume, fixed in the geometry relabel). Prefill stays NONE:
+    # capture deadlocks the multi-node DP prefill pod.
+    # Submit-time DECODE_CUDAGRAPH_MODE wins. DSV4_EAGER=1 is the one-shot
+    # graph-vs-compress split (decode NONE +quant_fp8, never --enforce-eager).
+    DECODE_CUDAGRAPH_MODE: "FULL_DECODE_ONLY"
+    # Pro decode runs --max-num-seqs 4, so the shared 9-size list would capture
+    # 8..256 graphs that no batch can ever reach, paying capture time and pool
+    # memory for nothing. Pro is the model that OOMed at util 0.80, so
+    # keep the pool to the reachable batch sizes.
+    CUDAGRAPH_CAPTURE_SIZES: "1 2 4"
+    TORCHINDUCTOR_BENCHMARK_KERNEL: "0"
+    MORI_SHMEM_HEAP_SIZE: "17179869184"
+    # Dummy passed (mnbt 1024) then HMA-on SimpleGeo garbage.
+    # Same HMA-on hole. Off = the Flash path. TEP stays off.
+    DSV4_ENABLE_HMA: "0"
+    # Trim is on by default from the connector for Pro too -- see the Flash
+    # block above. Pro's buffer is the same mnbt * EP shape and Pro has 61
+    # layers against Flash's 43, so if anything it pays more for the padding.
+    CURL_SUITE: "short"
+  # HMA and async scheduling off: the MoRIIO DSV4 path is validated HMA=0.
+  dp_flags: "--tokenizer-mode deepseek_v4 --disable-hybrid-kv-cache-manager --no-async-scheduling"
+  prefill:
+    tp: ""
+    # 8k NIAH 400s at 8192. Keep mnbt 1024 (dummy + no flydsl).
+    dp: "--max-num-seqs 4 --max-model-len 40960 --max-num-batched-tokens 1024"
+  decode:
+    tp: ""
+    dp: "--max-num-seqs 4 --max-model-len 40960 --max-num-batched-tokens 1024"
+
 # ============================ MoE + DSA (wideEP only) ============================
 
 # GLM-5.1-FP8 (zai-org/GLM-5.1-FP8, arch GlmMoeDsaForCausalLM): MLA + DeepSeek
@@ -281,3 +414,160 @@ GLM-5.1-FP8:
     # prompt length: smaller values cut per-token latency but inflate TTFT sharply;
     # 2048 was the balance point.
     dp: "--max-num-batched-tokens 2048"
+
+GLM-5.3-Flash-FP8-gfx942:
+  # GLM-5.3-Flash-FP8 (glm5_next: MLA + DSA sparse indexer + KDA, 288 experts) on gfx942
+  # (MI300X / MI325X), EP8 1P/1D over MoRIIO (own image: glmv53flash.gfx942 Dockerfile).
+  # Validated: NIAH 256K / 512K / 750K through the router with MTP on both legs and a
+  # FULL_AND_PIECEWISE decode graph at max-model-len 760000.
+  env:
+    # Server HTTP keep-alive above the router's 50 s idle-pool timeout: otherwise the router can reuse a
+    # connection the server is closing and the request fails "connection closed before message completed".
+    VLLM_HTTP_TIMEOUT_KEEP_ALIVE: "120"
+    VLLM_USE_V1: "1"
+    VLLM_ROCM_USE_AITER: "1"
+    VLLM_ROCM_USE_AITER_MLA: "1"
+    VLLM_ROCM_USE_AITER_MOE: "1"
+    VLLM_ROCM_USE_AITER_RMSNORM: "1"
+    VLLM_ROCM_USE_AITER_FP8BMM: "0"
+    VLLM_USE_DEEP_GEMM: "0"
+    KV_BLOCK_SIZE: "4"                      # must be a multiple of index_kpool=4; 1 is rejected at load
+    KV_CACHE_DTYPE: "auto"
+    PREFILL_CUDAGRAPH_MODE: "NONE"          # prefill also gets --enforce-eager below
+    # FULL graphs take uniform decode batches (2 tokens/request with MTP), the rest run PIECEWISE.
+    # The MoRIIO READ consumer waits for all in-flight KV reads before every decode forward, so a
+    # just-transferred request is safe in either mode. Without MTP use NONE here: no-MTP decode
+    # under a CUDA graph loses recall at high concurrency.
+    DECODE_CUDAGRAPH_MODE: "FULL_AND_PIECEWISE"
+    VLLM_USE_BREAKABLE_CUDAGRAPH: "1"       # the DSA indexer must run outside the decode graph
+    CUDAGRAPH_CAPTURE_SIZES: "1 2 4 8 16 32 64"  # <= decode --max-num-seqs
+    VLLM_SPARSE_INDEXER_MAX_LOGITS_MB: "4096"
+    VLLM_ALL2ALL_BACKEND: "allgather_reducescatter"
+    DECODE_MORI_BACKEND: "allgather_reducescatter"
+    MORIIO_READ_MODE: "1"                   # READ mode is the validated KV-transfer mode
+    MORI_IO_CP_TIMEOUT_MS: "60000"          # in-worker CreateSession fails errno=11 under DP8 without it
+    MORI_SHMEM_HEAP_SIZE: "8589934592"      # 8 GiB; the 16 GiB default costs KV on 192 GB GPUs
+    GPU_MEMORY_UTILIZATION: "0.6"
+    # Keep a session's turns on one DP rank so agentic replays hit the prefix cache (sweeps
+    # without a session key fall back to a hash of the request body). aiperf sends the
+    # X-Session-ID the router keys on only when asked to.
+    ROUTER_PREFILL_POLICY: "consistent_hash"
+    ROUTER_DECODE_POLICY: "consistent_hash"
+    AIPERF_HTTP_X_SESSION_ID_FROM_CORRELATION_ID: "true"
+  dp_flags: "--tool-call-parser glm47 --reasoning-parser glm45 --enable-auto-tool-choice --chat-template-content-format string --skip-mm-profiling"
+  tp_flags: ""
+  # MTP goes on BOTH legs: the transferred KV cache groups (and the kpool tail) must match.
+  prefill:
+    tp: "--enforce-eager --max-model-len 760000 --max-num-batched-tokens 16384 --no-enable-prefix-caching"
+    dp: "--enforce-eager --max-model-len 760000 --max-num-batched-tokens 16384 --speculative-config '{\"method\":\"mtp\",\"num_speculative_tokens\":1}'"
+  decode:
+    tp: "--max-model-len 760000 --max-num-batched-tokens 16384 --max-num-seqs 64 --no-enable-prefix-caching"
+    dp: "--max-model-len 760000 --max-num-batched-tokens 16384 --max-num-seqs 64 --speculative-config '{\"method\":\"mtp\",\"num_speculative_tokens\":1}'"
+
+GLM-5.3-Flash-MXFP4-gfx942:
+  # GLM-5.3-Flash-MXFP4 (AMD Quark export) on gfx942, same EP8 1P/1D recipe and image as
+  # GLM-5.3-Flash-FP8-gfx942. gfx942 has no FP4 matrix math: MXFP4 experts convert to FP8 128x128
+  # blocks at load, so prefill runs them on the FP8 block MoE path and decode keeps them 4-bit
+  # (FlyDSL W4A16, exact e2m1 decode).
+  env:
+    # Server HTTP keep-alive above the router's 50 s idle-pool timeout: otherwise the router can reuse a
+    # connection the server is closing and the request fails "connection closed before message completed".
+    VLLM_HTTP_TIMEOUT_KEEP_ALIVE: "120"
+    VLLM_USE_V1: "1"
+    VLLM_ROCM_USE_AITER: "1"
+    VLLM_ROCM_USE_AITER_MLA: "1"
+    VLLM_ROCM_USE_AITER_MOE: "1"
+    VLLM_ROCM_USE_AITER_RMSNORM: "1"
+    VLLM_ROCM_USE_AITER_FP8BMM: "0"
+    VLLM_USE_DEEP_GEMM: "0"
+    KV_BLOCK_SIZE: "4"                      # must be a multiple of index_kpool=4; 1 is rejected at load
+    KV_CACHE_DTYPE: "auto"
+    PREFILL_CUDAGRAPH_MODE: "NONE"          # prefill also gets --enforce-eager below
+    # FULL graphs take uniform decode batches (2 tokens/request with MTP), the rest run PIECEWISE.
+    # The MoRIIO READ consumer waits for all in-flight KV reads before every decode forward, so a
+    # just-transferred request is safe in either mode. Without MTP use NONE here: no-MTP decode
+    # under a CUDA graph loses recall at high concurrency.
+    DECODE_CUDAGRAPH_MODE: "FULL_AND_PIECEWISE"
+    VLLM_USE_BREAKABLE_CUDAGRAPH: "1"       # the DSA indexer must run outside the decode graph
+    CUDAGRAPH_CAPTURE_SIZES: "1 2 4 8 16 32 64"  # <= decode --max-num-seqs
+    VLLM_SPARSE_INDEXER_MAX_LOGITS_MB: "4096"
+    VLLM_ALL2ALL_BACKEND: "allgather_reducescatter"
+    DECODE_MORI_BACKEND: "allgather_reducescatter"
+    MORIIO_READ_MODE: "1"                   # READ mode is the validated KV-transfer mode
+    MORI_IO_CP_TIMEOUT_MS: "60000"          # in-worker CreateSession fails errno=11 under DP8 without it
+    MORI_SHMEM_HEAP_SIZE: "8589934592"      # 8 GiB; the 16 GiB default costs KV on 192 GB GPUs
+    GPU_MEMORY_UTILIZATION: "0.6"
+    # Keep a session's turns on one DP rank so agentic replays hit the prefix cache (sweeps
+    # without a session key fall back to a hash of the request body). aiperf sends the
+    # X-Session-ID the router keys on only when asked to.
+    ROUTER_PREFILL_POLICY: "consistent_hash"
+    ROUTER_DECODE_POLICY: "consistent_hash"
+    AIPERF_HTTP_X_SESSION_ID_FROM_CORRELATION_ID: "true"
+    # MXFP4 on gfx942: weight-only MX (no MX matrix math), exact e2m1 decode in the FlyDSL MoE kernel, MXFP4
+    # shared experts as exact FP8 blocks on both legs; routed experts as exact FP8 blocks on prefill only.
+    VLLM_ROCM_MXFP4_WEIGHT_ONLY: "1"
+    AITER_FLYDSL_W4_FP4: "1"
+    VLLM_ROCM_MXFP4_DENSE_FP8BLOCK: "1"
+    PREFILL_EXTRA_ENV: "VLLM_ROCM_MXFP4_MOE_FP8BLOCK=1"
+  dp_flags: "--tool-call-parser glm47 --reasoning-parser glm45 --enable-auto-tool-choice --chat-template-content-format string --skip-mm-profiling"
+  tp_flags: ""
+  # MTP goes on BOTH legs: the transferred KV cache groups (and the kpool tail) must match.
+  prefill:
+    tp: "--enforce-eager --max-model-len 760000 --max-num-batched-tokens 16384 --no-enable-prefix-caching"
+    dp: "--enforce-eager --max-model-len 760000 --max-num-batched-tokens 16384 --speculative-config '{\"method\":\"mtp\",\"num_speculative_tokens\":1}'"
+  decode:
+    tp: "--max-model-len 760000 --max-num-batched-tokens 16384 --max-num-seqs 64 --no-enable-prefix-caching"
+    dp: "--max-model-len 760000 --max-num-batched-tokens 16384 --max-num-seqs 64 --speculative-config '{\"method\":\"mtp\",\"num_speculative_tokens\":1}'"
+
+Kimi-K3.1-Pro-gfx942:
+  # Kimi-K3.1-Pro (93 layers = 69 KDA + 24 gated DSA/MLA, 896 MXFP4 experts top-16, 1M ctx) on gfx942
+  # (MI325X 256 GB). MoRIIO PD, TP8 attention + TP-sharded experts and DCP8 on every leg (KV sharded across
+  # the 8 GPUs: ~3.2M tokens/node on MI325X; DCP must match across legs). Experts requantized MXFP4 -> int4 per-group-32
+  # at load (FlyDSL wint4 SiTUv2 a16w4; gfx942 has no FP4 MMA). Run with WIDE_EP=0 (moriio + TP path).
+  # --prefix-cache-retention-interval keeps a KDA state every 16384 tokens so a session's next turn can resume.
+  # Run 2P1D (xP=2 yD=1) for agentic traffic: one prefill node is the TTFT bottleneck.
+  # Serves up to --max-model-len 800000 (base_flags), below the model's 1M native context.
+  # One node does not fit wideEP for this model: TP4xDP2 + MoRI-EP leaves ~0.6 GiB KV/GPU.
+  # MI325X only: TP8 holds ~200 GiB of weights per GPU, more than an MI300X (192 GB) has.
+  env: &kimi_k31_gfx942_env
+    VLLM_HTTP_TIMEOUT_KEEP_ALIVE: "120"
+    VLLM_ROCM_USE_AITER: "1"
+    SAFETENSORS_FAST_GPU: "1"
+    VLLM_USE_BREAKABLE_CUDAGRAPH: "1"       # K3.1 has no torch.compile submodule; breakable graphs only
+    VLLM_ENGINE_READY_TIMEOUT_S: "7200"     # 1.5 TB load + first AITER/MoRI JIT
+    VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS: "1800"
+    VLLM_SSM_CONV_STATE_LAYOUT: "DS"        # MoRIIO KDA conv-state transfer requires the dim-first layout
+    MORIIO_READ_MODE: "1"
+    GPU_MEMORY_UTILIZATION: "0.88"          # prefill KDA chunk workspace is not fully profiled; 0.9 OOMs at c32
+    PREFILL_CUDAGRAPH_MODE: "NONE"          # prefill also gets --enforce-eager below
+    DECODE_CUDAGRAPH_MODE: "FULL_AND_PIECEWISE"
+    CUDAGRAPH_CAPTURE_SIZES: "1 2 4 8 16 24 32 48 64"  # ~0.25 GiB/size breakable graph pool on the upstream tip
+    ROUTER_PREFILL_POLICY: "sticky_least_loaded"  # strict session pinning: a turn returns to the prefill holding its KDA checkpoints
+    ROUTER_DECODE_POLICY: "sticky_least_loaded"
+    VLLM_ROUTER_SLL_OVERFLOW_DELTA: "2"          # bounded overflow off a busy pinned prefill (vllm-project/router PR #540; built into the image)
+    AIPERF_HTTP_X_SESSION_ID_FROM_CORRELATION_ID: "true"
+  base_flags: "--trust-remote-code --language-model-only --kv-cache-dtype fp8_ds_mla --quantization-config '{\"moe\":{\"weight\":\"int4_per_group_32\"}}' --reasoning-parser kimi_k3 --tool-call-parser kimi_k3 --enable-auto-tool-choice --max-model-len 800000 --max-num-batched-tokens 16384 --block-size 1024 --decode-context-parallel-size 8 --dcp-comm-backend a2a"
+  tp_flags: ""
+  prefill:
+    tp: "--tensor-parallel-size 8 --enforce-eager --max-num-seqs 16 --prefix-match-unit 64 --prefix-cache-retention-interval 16384"
+    dp: ""
+  decode:
+    tp: "--tensor-parallel-size 8 --max-num-seqs 256 --no-enable-prefix-caching"
+    dp: ""
+
+Kimi-K3.1-Pro-gfx942-dspark:
+  # DSpark speculative decoding variant of Kimi-K3.1-Pro-gfx942: the 5-layer K3.1 DSpark draft
+  # (Inferact/Kimi-K3.1-Pro-DSpark-preview, placed next to the checkpoint) on BOTH legs so the KV groups match.
+  # Draft KV must stay bf16 ("kv_cache_dtype":"auto"): gfx942 AITER MLA decode rejects OCP fp8.
+  # Everything else as Kimi-K3.1-Pro-gfx942.
+  env:
+    <<: *kimi_k31_gfx942_env
+    CUDAGRAPH_CAPTURE_SIZES: "1 2 4 8 16 24 32 48 64 96 128 192 256 384 512 768 1024"  # tokens; DSpark decode q=8 -> graphs up to 128 requests (= decode --max-num-seqs); ~9 GiB
+  base_flags: "--trust-remote-code --language-model-only --kv-cache-dtype fp8_ds_mla --quantization-config '{\"moe\":{\"weight\":\"int4_per_group_32\"}}' --reasoning-parser kimi_k3 --tool-call-parser kimi_k3 --enable-auto-tool-choice --max-model-len 800000 --max-num-batched-tokens 16384 --block-size 1024 --decode-context-parallel-size 8 --dcp-comm-backend a2a --speculative-config '{\"method\":\"dspark\",\"model\":\"'\"${MODEL_PATH}\"'-DSpark-preview\",\"num_speculative_tokens\":7,\"draft_sample_method\":\"probabilistic\",\"rejection_sample_method\":\"block\",\"kv_cache_dtype\":\"auto\"}'"
+  tp_flags: ""
+  prefill:
+    tp: "--tensor-parallel-size 8 --enforce-eager --max-num-seqs 16 --prefix-match-unit 64 --prefix-cache-retention-interval 16384"
+    dp: ""
+  decode:
+    tp: "--tensor-parallel-size 8 --max-num-seqs 128 --no-enable-prefix-caching"
+    dp: ""

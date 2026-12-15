@@ -1,0 +1,171 @@
+name: Update vLLM Base Image
+
+on:
+  schedule:
+    - cron: '23 9 * * 1-5'  # weekdays ~9:23am UTC
+  workflow_dispatch:
+    inputs:
+      tag_override:
+        description: 'Force a specific vLLM tag (e.g. v0.35.0). Leave empty to auto-detect latest.'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  check-and-update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: develop
+
+      - name: Get latest stable vLLM ROCm tag from DockerHub
+        id: latest
+        env:
+          TAG_OVERRIDE: ${{ inputs.tag_override }}
+        run: |
+          if [[ -n "$TAG_OVERRIDE" ]]; then
+            echo "tag=$TAG_OVERRIDE" >> "$GITHUB_OUTPUT"
+            echo "Using override tag: $TAG_OVERRIDE"
+            exit 0
+          fi
+
+          # Paginate through DockerHub tags to find the latest stable release
+          LATEST=""
+          PAGE=1
+          while true; do
+            RESPONSE=$(curl -sf "https://hub.docker.com/v2/repositories/vllm/vllm-openai-rocm/tags/?page_size=100&page=${PAGE}&ordering=last_updated")
+            if [[ -z "$RESPONSE" ]]; then
+              break
+            fi
+
+            TAGS=$(echo "$RESPONSE" | jq -r '.results[].name // empty')
+            if [[ -z "$TAGS" ]]; then
+              break
+            fi
+
+            # Filter for stable semver tags (vX.Y.Z), pick highest
+            PAGE_BEST=$(echo "$TAGS" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+            if [[ -n "$PAGE_BEST" ]]; then
+              if [[ -z "$LATEST" ]] || [[ "$(printf '%s\n%s' "$LATEST" "$PAGE_BEST" | sort -V | tail -1)" == "$PAGE_BEST" ]]; then
+                LATEST="$PAGE_BEST"
+              fi
+            fi
+
+            NEXT=$(echo "$RESPONSE" | jq -r '.next // empty')
+            if [[ -z "$NEXT" ]]; then
+              break
+            fi
+            PAGE=$((PAGE + 1))
+            if [[ $PAGE -gt 10 ]]; then
+              break
+            fi
+          done
+
+          if [[ -z "$LATEST" ]]; then
+            echo "::error::Could not find any stable vLLM ROCm tags on DockerHub"
+            exit 1
+          fi
+          echo "tag=$LATEST" >> "$GITHUB_OUTPUT"
+          echo "Latest stable tag: $LATEST"
+
+      - name: Get current pinned tag from Dockerfile
+        id: current
+        run: |
+          CURRENT=$(grep -oP 'vllm/vllm-openai-rocm:\Kv[0-9]+\.[0-9]+\.[0-9]+' \
+            docker/pyt_vllm.ubuntu.amd.Dockerfile | head -1)
+          if [[ -z "$CURRENT" ]]; then
+            echo "::error::Could not parse current vLLM tag from Dockerfile"
+            exit 1
+          fi
+          echo "tag=$CURRENT" >> "$GITHUB_OUTPUT"
+          echo "Current pinned tag: $CURRENT"
+
+      - name: Compare versions
+        id: compare
+        env:
+          LATEST: ${{ steps.latest.outputs.tag }}
+          CURRENT: ${{ steps.current.outputs.tag }}
+        run: |
+          if [[ "$LATEST" == "$CURRENT" ]]; then
+            echo "up_to_date=true" >> "$GITHUB_OUTPUT"
+            echo "Already on latest ($CURRENT)"
+          else
+            echo "up_to_date=false" >> "$GITHUB_OUTPUT"
+            echo "Update available: $CURRENT -> $LATEST"
+          fi
+
+      - name: Check for existing PR
+        if: steps.compare.outputs.up_to_date == 'false'
+        id: existing_pr
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEW_TAG: ${{ steps.latest.outputs.tag }}
+        run: |
+          BRANCH="auto/vllm-base-${NEW_TAG}"
+          OPEN_PR=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [[ -n "$OPEN_PR" ]]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "PR #${OPEN_PR} already exists for $BRANCH — skipping"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Update Dockerfile and create PR
+        if: steps.compare.outputs.up_to_date == 'false' && steps.existing_pr.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEW_TAG: ${{ steps.latest.outputs.tag }}
+          OLD_TAG: ${{ steps.current.outputs.tag }}
+        run: |
+          BRANCH="auto/vllm-base-${NEW_TAG}"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+
+          sed -i "s|vllm/vllm-openai-rocm:${OLD_TAG}|vllm/vllm-openai-rocm:${NEW_TAG}|" \
+            docker/pyt_vllm.ubuntu.amd.Dockerfile
+
+          git add docker/pyt_vllm.ubuntu.amd.Dockerfile
+          git commit -m "chore: bump vLLM ROCm base image ${OLD_TAG} -> ${NEW_TAG}"
+          git push origin "$BRANCH" --force
+
+          OVERRIDES=$(grep "docker_base:.*vllm/vllm-openai-rocm" scripts/vllm/configs/perf.yaml 2>/dev/null || echo "(none)")
+
+          cat > /tmp/pr-body.md <<PREOF
+          ## Summary
+
+          Auto-detected a new stable vLLM ROCm release on DockerHub.
+
+          - **Image:** vllm/vllm-openai-rocm
+          - **Previous:** ${OLD_TAG}
+          - **New:** ${NEW_TAG}
+          - **Dockerfile:** docker/pyt_vllm.ubuntu.amd.Dockerfile
+
+          ### What this changes
+
+          Updates the default BASE_DOCKER ARG in docker/pyt_vllm.ubuntu.amd.Dockerfile.
+
+          ### What this does NOT change
+
+          Per-model docker_base overrides in scripts/vllm/configs/perf.yaml are left as-is.
+          Review these manually if they should also move to the new version:
+
+          ${OVERRIDES}
+
+          ### Before merging
+
+          - [ ] Run serving benchmarks against this image on key models
+          - [ ] Verify no regressions in throughput or latency
+          - [ ] Update perf.yaml model-specific overrides if appropriate
+          PREOF
+
+          gh pr create \
+            --base develop \
+            --title "chore: bump vLLM ROCm base image ${OLD_TAG} -> ${NEW_TAG}" \
+            --body-file /tmp/pr-body.md
+
+          echo "Created PR: ${OLD_TAG} -> ${NEW_TAG}"
