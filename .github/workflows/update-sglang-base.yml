@@ -1,0 +1,194 @@
+name: Update SGLang Base Image
+
+on:
+  schedule:
+    - cron: '47 9 * * 1-5'  # weekdays ~9:47am UTC (offset from vLLM check)
+  workflow_dispatch:
+    inputs:
+      tag_override:
+        description: 'Force a specific full SGLang tag (e.g. v1.0.0-rocm10-mi35x). Leave empty to auto-detect latest.'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  check-and-update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: develop
+
+      - name: Get current tag from Dockerfile
+        id: current
+        run: |
+          FULL_TAG=$(grep -oP 'lmsysorg/sglang:\K[^\s"]+' \
+            docker/pyt_sglang.ubuntu.amd.Dockerfile | head -1)
+          if [[ -z "$FULL_TAG" ]]; then
+            echo "::error::Could not parse current SGLang tag from Dockerfile"
+            exit 1
+          fi
+
+          # Extract GPU arch suffix (e.g. v0.5.22-rocm10-mi35x -> arch=mi35x)
+          ARCH=$(echo "$FULL_TAG" | grep -oP 'mi[0-9]+x$')
+
+          echo "full_tag=$FULL_TAG" >> "$GITHUB_OUTPUT"
+          echo "arch=$ARCH" >> "$GITHUB_OUTPUT"
+          echo "Current: $FULL_TAG (arch=$ARCH)"
+
+      - name: Get latest stable SGLang tag from DockerHub
+        id: latest
+        env:
+          TAG_OVERRIDE: ${{ inputs.tag_override }}
+          ARCH: ${{ steps.current.outputs.arch }}
+        run: |
+          if [[ -n "$TAG_OVERRIDE" ]]; then
+            echo "tag=$TAG_OVERRIDE" >> "$GITHUB_OUTPUT"
+            echo "Using override tag: $TAG_OVERRIDE"
+            exit 0
+          fi
+
+          LATEST_TAG=""
+          PAGE=1
+          while true; do
+            RESPONSE=$(curl -sf "https://hub.docker.com/v2/repositories/lmsysorg/sglang/tags/?page_size=100&page=${PAGE}&ordering=last_updated")
+            if [[ -z "$RESPONSE" ]]; then
+              break
+            fi
+
+            TAGS=$(echo "$RESPONSE" | jq -r '.results[].name // empty')
+            if [[ -z "$TAGS" ]]; then
+              break
+            fi
+
+            # Match tags ending with the GPU arch (e.g. mi35x), exclude rc and srt variants
+            MATCHING=$(echo "$TAGS" | grep -E "^v[0-9]+.*-${ARCH}$" | grep -v "rc" | grep -v "srt")
+            if [[ -n "$MATCHING" ]]; then
+              PAGE_BEST=$(echo "$MATCHING" | sort -V | tail -1)
+              if [[ -z "$LATEST_TAG" ]] || [[ "$(printf '%s\n%s' "$LATEST_TAG" "$PAGE_BEST" | sort -V | tail -1)" == "$PAGE_BEST" ]]; then
+                LATEST_TAG="$PAGE_BEST"
+              fi
+            fi
+
+            NEXT=$(echo "$RESPONSE" | jq -r '.next // empty')
+            if [[ -z "$NEXT" ]]; then
+              break
+            fi
+            PAGE=$((PAGE + 1))
+            if [[ $PAGE -gt 20 ]]; then
+              break
+            fi
+          done
+
+          if [[ -z "$LATEST_TAG" ]]; then
+            echo "::error::Could not find any stable SGLang tags with arch ${ARCH} on DockerHub"
+            exit 1
+          fi
+          echo "tag=$LATEST_TAG" >> "$GITHUB_OUTPUT"
+          echo "Latest stable tag: $LATEST_TAG"
+
+      - name: Compare tags
+        id: compare
+        env:
+          LATEST: ${{ steps.latest.outputs.tag }}
+          CURRENT: ${{ steps.current.outputs.full_tag }}
+        run: |
+          if [[ "$LATEST" == "$CURRENT" ]]; then
+            echo "up_to_date=true" >> "$GITHUB_OUTPUT"
+            echo "Already on latest ($CURRENT)"
+          else
+            echo "up_to_date=false" >> "$GITHUB_OUTPUT"
+            echo "Update available: $CURRENT -> $LATEST"
+          fi
+
+      - name: Check for existing PR
+        if: steps.compare.outputs.up_to_date == 'false'
+        id: existing_pr
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          EXISTING=$(gh pr list --head "bmedishe:update_sglang_docker" --state open --json number --jq '.[0].number // empty')
+          if [[ -n "$EXISTING" ]]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "pr_number=$EXISTING" >> "$GITHUB_OUTPUT"
+            echo "PR #${EXISTING} already exists — will update it"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Update Dockerfile and push to fork
+        if: steps.compare.outputs.up_to_date == 'false'
+        env:
+          FORK_PAT: ${{ secrets.BMEDISHE_PAT }}
+          NEW_TAG: ${{ steps.latest.outputs.tag }}
+          OLD_TAG: ${{ steps.current.outputs.full_tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          sed -i "s|lmsysorg/sglang:${OLD_TAG}|lmsysorg/sglang:${NEW_TAG}|" \
+            docker/pyt_sglang.ubuntu.amd.Dockerfile
+
+          git add docker/pyt_sglang.ubuntu.amd.Dockerfile
+          git commit -m "chore: bump SGLang ROCm base image ${OLD_TAG} -> ${NEW_TAG}"
+
+          git remote add fork https://x-access-token:${FORK_PAT}@github.com/bmedishe/MAD.git
+          git push fork HEAD:update_sglang_docker --force
+
+          echo "Pushed ${OLD_TAG} -> ${NEW_TAG} to bmedishe/MAD:update_sglang_docker"
+
+      - name: Create or update PR
+        if: steps.compare.outputs.up_to_date == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEW_TAG: ${{ steps.latest.outputs.tag }}
+          OLD_TAG: ${{ steps.current.outputs.full_tag }}
+          PR_EXISTS: ${{ steps.existing_pr.outputs.exists }}
+          PR_NUMBER: ${{ steps.existing_pr.outputs.pr_number }}
+        run: |
+          OVERRIDES=$(grep "docker_base:.*lmsysorg/sgl" scripts/sglang/configs/perf.yaml 2>/dev/null || echo "(none)")
+
+          cat > /tmp/pr-body.md <<PREOF
+          ## Summary
+
+          Auto-detected a new stable SGLang ROCm release on DockerHub.
+
+          - **Image:** lmsysorg/sglang
+          - **Previous:** ${OLD_TAG}
+          - **New:** ${NEW_TAG}
+          - **Dockerfile:** docker/pyt_sglang.ubuntu.amd.Dockerfile
+
+          ### What this changes
+
+          Updates the default BASE_DOCKER ARG in docker/pyt_sglang.ubuntu.amd.Dockerfile.
+
+          ### What this does NOT change
+
+          Per-model docker_base overrides in scripts/sglang/configs/perf.yaml are left as-is.
+          Review these manually if they should also move to the new version:
+
+          ${OVERRIDES}
+
+          ### Before merging
+
+          - [ ] Run serving benchmarks against this image on key models
+          - [ ] Verify no regressions in throughput or latency
+          - [ ] Update perf.yaml model-specific overrides if appropriate
+          PREOF
+
+          if [[ "$PR_EXISTS" == "true" ]]; then
+            gh pr edit "$PR_NUMBER" \
+              --title "chore: bump SGLang ROCm base image ${OLD_TAG} -> ${NEW_TAG}" \
+              --body-file /tmp/pr-body.md
+            echo "Updated PR #${PR_NUMBER}"
+          else
+            gh pr create \
+              --head "bmedishe:update_sglang_docker" \
+              --base develop \
+              --title "chore: bump SGLang ROCm base image ${OLD_TAG} -> ${NEW_TAG}" \
+              --body-file /tmp/pr-body.md
+            echo "Created PR: ${OLD_TAG} -> ${NEW_TAG}"
+          fi
