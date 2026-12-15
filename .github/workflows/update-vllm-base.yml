@@ -11,7 +11,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
   pull-requests: write
 
 jobs:
@@ -33,7 +33,6 @@ jobs:
             exit 0
           fi
 
-          # Paginate through DockerHub tags to find the latest stable release
           LATEST=""
           PAGE=1
           while true; do
@@ -47,7 +46,6 @@ jobs:
               break
             fi
 
-            # Filter for stable semver tags (vX.Y.Z), pick highest
             PAGE_BEST=$(echo "$TAGS" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
             if [[ -n "$PAGE_BEST" ]]; then
               if [[ -z "$LATEST" ]] || [[ "$(printf '%s\n%s' "$LATEST" "$PAGE_BEST" | sort -V | tail -1)" == "$PAGE_BEST" ]]; then
@@ -105,34 +103,45 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NEW_TAG: ${{ steps.latest.outputs.tag }}
         run: |
-          BRANCH="auto/vllm-base-${NEW_TAG}"
-          OPEN_PR=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
-          if [[ -n "$OPEN_PR" ]]; then
+          EXISTING=$(gh pr list --head "bmedishe:update_vllm_docker" --state open --json number --jq '.[0].number // empty')
+          if [[ -n "$EXISTING" ]]; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
-            echo "PR #${OPEN_PR} already exists for $BRANCH — skipping"
+            echo "pr_number=$EXISTING" >> "$GITHUB_OUTPUT"
+            echo "PR #${EXISTING} already exists — will update it"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Update Dockerfile and create PR
-        if: steps.compare.outputs.up_to_date == 'false' && steps.existing_pr.outputs.exists == 'false'
+      - name: Update Dockerfile and push to fork
+        if: steps.compare.outputs.up_to_date == 'false'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORK_PAT: ${{ secrets.BMEDISHE_PAT }}
           NEW_TAG: ${{ steps.latest.outputs.tag }}
           OLD_TAG: ${{ steps.current.outputs.tag }}
         run: |
-          BRANCH="auto/vllm-base-${NEW_TAG}"
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git checkout -b "$BRANCH"
 
           sed -i "s|vllm/vllm-openai-rocm:${OLD_TAG}|vllm/vllm-openai-rocm:${NEW_TAG}|" \
             docker/pyt_vllm.ubuntu.amd.Dockerfile
 
           git add docker/pyt_vllm.ubuntu.amd.Dockerfile
           git commit -m "chore: bump vLLM ROCm base image ${OLD_TAG} -> ${NEW_TAG}"
-          git push origin "$BRANCH" --force
 
+          git remote add fork https://x-access-token:${FORK_PAT}@github.com/bmedishe/MAD.git
+          git push fork HEAD:update_vllm_docker --force
+
+          echo "Pushed ${OLD_TAG} -> ${NEW_TAG} to bmedishe/MAD:update_vllm_docker"
+
+      - name: Create or update PR
+        if: steps.compare.outputs.up_to_date == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEW_TAG: ${{ steps.latest.outputs.tag }}
+          OLD_TAG: ${{ steps.current.outputs.tag }}
+          PR_EXISTS: ${{ steps.existing_pr.outputs.exists }}
+          PR_NUMBER: ${{ steps.existing_pr.outputs.pr_number }}
+        run: |
           OVERRIDES=$(grep "docker_base:.*vllm/vllm-openai-rocm" scripts/vllm/configs/perf.yaml 2>/dev/null || echo "(none)")
 
           cat > /tmp/pr-body.md <<PREOF
@@ -163,9 +172,16 @@ jobs:
           - [ ] Update perf.yaml model-specific overrides if appropriate
           PREOF
 
-          gh pr create \
-            --base develop \
-            --title "chore: bump vLLM ROCm base image ${OLD_TAG} -> ${NEW_TAG}" \
-            --body-file /tmp/pr-body.md
-
-          echo "Created PR: ${OLD_TAG} -> ${NEW_TAG}"
+          if [[ "$PR_EXISTS" == "true" ]]; then
+            gh pr edit "$PR_NUMBER" \
+              --title "chore: bump vLLM ROCm base image ${OLD_TAG} -> ${NEW_TAG}" \
+              --body-file /tmp/pr-body.md
+            echo "Updated PR #${PR_NUMBER}"
+          else
+            gh pr create \
+              --head "bmedishe:update_vllm_docker" \
+              --base develop \
+              --title "chore: bump vLLM ROCm base image ${OLD_TAG} -> ${NEW_TAG}" \
+              --body-file /tmp/pr-body.md
+            echo "Created PR: ${OLD_TAG} -> ${NEW_TAG}"
+          fi
