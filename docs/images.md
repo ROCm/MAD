@@ -254,8 +254,7 @@ vllm-0.34:
     - {package: amd-mori, version: 1.2.3.post1, ties: [rocm, torch], url: https://files.pythonhosted.org/.../amd_mori-1.2.3.post1-cp312-...whl}
     - ...                          # LMCache, cupy, vllm-router
   components:
-    ucx: 2ff0b47c@vllm-0.34        # NIXL has no public file: built from its commit, as vLLM's image builds it
-    nixl: 1.5.0@vllm-0.34
+    nixl: 1.5.0@vllm-0.34          # no public file of its wheel: built from its commit (and UCX's) as vLLM's image builds it
 ```
 
 It is built on that stack's image (its digest), which already holds these, so each step keeps the

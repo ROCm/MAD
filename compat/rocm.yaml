@@ -273,8 +273,7 @@ releases:
               - {package: cupy-rocm-7-0, version: 14.2.0, ties: [rocm], url: https://files.pythonhosted.org/packages/75/48/e7f17ef376913c06c66d129ff29985f6ec36e72755197335e994484073c9/cupy_rocm_7_0-14.2.0-cp312-cp312-manylinux2014_x86_64.whl}
               - {package: vllm-router, version: 0.1.17, ties: [], url: https://files.pythonhosted.org/packages/26/99/48e47ba5847cbb3c3fabc65973a8de7c00ad429f29c3aace954b56771431/vllm_router-0.1.17-cp38-abi3-manylinux_2_28_x86_64.whl}
             components:
-              ucx: 2ff0b47c@vllm-0.34
-              nixl: 1.5.0@vllm-0.34
+              nixl: 1.5.0@vllm-0.34           # no public file of its wheel: built from its commit
   "10.1":
     # None yet: vLLM 0.35's wheel requires amd-quark==0.12.post1, which is not published for Python 3.14,
     # so its stack installs only as its release image ships it.
@@ -423,11 +422,6 @@ components:
         repo: https://github.com/ROCm/ucx.git
         commit: da3fac2afcb55df7605f619ee19b37f4505bd4e4
       note: UCX for the rixl connector (NIXL)
-    2ff0b47c@vllm-0.34:
-      source:
-        repo: https://github.com/openucx/ucx.git
-        commit: 2ff0b47ce7626584cb9b56c647d08f712c6c3edf
-      note: UCX as vLLM 0.34's image builds it, for NIXL
 
   nixl:
     1.5.0@vllm-0.34:
@@ -436,7 +430,8 @@ components:
         commit: 1683cf3b7f3d11674c03c5e861cea22339876c96
       package: nixl-rocm
       version: 1.5.0
-      note: NIXL as vLLM 0.34's image builds it (its docker/Dockerfile.rocm); no public file of the wheel
+      env: {UCX_REPO: "https://github.com/openucx/ucx.git", UCX_COMMIT: 2ff0b47ce7626584cb9b56c647d08f712c6c3edf}
+      note: NIXL as vLLM 0.34's image builds it (its docker/Dockerfile.rocm), with UCX at that commit inside its wheel; no public file of the wheel
 
   vllm-router:
     82dc9811@di:
