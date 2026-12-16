@@ -86,7 +86,7 @@ def find(package, version, python, indexes):
     for index_url in indexes:
         for name, url in links(index_url, package):
             if (re.match(rf"{stem}-{re.escape(version)}-", name, re.I) and name.endswith(".whl")
-                    and ("x86_64" in name or name.endswith("-any.whl")) and any(t in name for t in tags)) \
+                    and (("linux" in name and "x86_64" in name) or name.endswith("-any.whl")) and any(t in name for t in tags)) \
                     or re.fullmatch(rf"{stem}-{re.escape(version)}\.tar\.gz", name, re.I):
                 with urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=60) as r:
                     return r.geturl()
