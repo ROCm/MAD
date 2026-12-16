@@ -10,8 +10,9 @@ on:
         required: false
         type: string
 
+# The workflow's own token only reads and opens the PR; the branch is pushed to a fork with its PAT.
 permissions:
-  contents: write
+  contents: read
   pull-requests: write
 
 jobs:
@@ -21,6 +22,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: develop
+          persist-credentials: false   # the fork's PAT, not this token, pushes the branch
 
       - name: What the vLLM release is made of (upstream)
         id: release
@@ -33,26 +35,26 @@ jobs:
           python3 .github/scripts/vllm_release.py --matrix compat/rocm.yaml --out "$RUNNER_TEMP/release" \
             ${TAG_OVERRIDE:+--tag "$TAG_OVERRIDE"} | tee -a "$GITHUB_OUTPUT"
 
-      - name: Check for existing PR
+      - name: Check for an open PR
         if: steps.release.outputs.recorded == 'false'
         id: existing_pr
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NEW_TAG: ${{ steps.release.outputs.tag }}
         run: |
-          BRANCH="auto/vllm-base-${NEW_TAG}"
-          OPEN_PR=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
-          if [[ -n "$OPEN_PR" ]]; then
+          # One standing PR from the fork's branch, updated by each run until it merges.
+          EXISTING=$(gh pr list --head "bmedishe:update_vllm_docker" --state open --json number --jq '.[0].number // empty')
+          if [[ -n "$EXISTING" ]]; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
-            echo "PR #${OPEN_PR} already exists for $BRANCH — skipping"
+            echo "pr_number=$EXISTING" >> "$GITHUB_OUTPUT"
+            echo "PR #${EXISTING} already exists — will update it"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Add the release to compat/rocm.yaml and create PR
-        if: steps.release.outputs.recorded == 'false' && steps.existing_pr.outputs.exists == 'false'
+      - name: Add the release to compat/ and push to the fork
+        if: steps.release.outputs.recorded == 'false'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORK_PAT: ${{ secrets.BMEDISHE_PAT }}
           NEW_TAG: ${{ steps.release.outputs.tag }}
           NAME: ${{ steps.release.outputs.name }}
           NEW_BASE: ${{ steps.release.outputs.base }}
@@ -60,26 +62,39 @@ jobs:
           PYTHON: ${{ steps.release.outputs.python }}
           WHEELS: ${{ steps.release.outputs.wheels }}
         run: |
-          BRANCH="auto/vllm-base-${NEW_TAG}"
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git checkout -b "$BRANCH"
 
-          # The new image under the ROCm release it is built on (a new release section when it is the
-          # first on that ROCm). The default base stays: it moves with the image's verified entry.
+          # The new image under the ROCm release it is built on (compat/rocm-<rocm>.yaml; a new release file,
+          # referenced from compat/rocm.yaml, when it is the first on that ROCm). The default base stays: it
+          # moves with the image's verified entry.
           python3 scripts/common/rocm/rocm.py add-image --rocm "$ROCM" --name "$NAME" --base "$NEW_BASE" --python "$PYTHON" --wheels "$WHEELS"
           python3 scripts/common/rocm/rocm.py check
           # Every file of its wheels is there, and each wheel pins what is recorded.
           python3 scripts/common/rocm/rocm.py links --image "$NAME"
 
-          git add compat/rocm.yaml
-          git commit -m "compat/rocm.yaml: add ${NAME} (vLLM ${NEW_TAG}, ROCm ${ROCM}, Python ${PYTHON})"
-          git push origin "$BRANCH" --force
+          git add compat/
+          git commit -m "compat: add ${NAME} (vLLM ${NEW_TAG}, ROCm ${ROCM}, Python ${PYTHON})"
+          git remote add fork https://x-access-token:${FORK_PAT}@github.com/bmedishe/MAD.git
+          git push fork HEAD:update_vllm_docker --force
+          echo "Pushed ${NAME} to bmedishe/MAD:update_vllm_docker"
 
+      - name: Create or update the PR
+        if: steps.release.outputs.recorded == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEW_TAG: ${{ steps.release.outputs.tag }}
+          NAME: ${{ steps.release.outputs.name }}
+          NEW_BASE: ${{ steps.release.outputs.base }}
+          ROCM: ${{ steps.release.outputs.rocm }}
+          PYTHON: ${{ steps.release.outputs.python }}
+          PR_EXISTS: ${{ steps.existing_pr.outputs.exists }}
+          PR_NUMBER: ${{ steps.existing_pr.outputs.pr_number }}
+        run: |
           cat > /tmp/pr-body.md <<PREOF
           ## Summary
 
-          A new stable vLLM ROCm release on Docker Hub, added to compat/rocm.yaml as \`${NAME}\`.
+          A new stable vLLM ROCm release on Docker Hub, added to compat/ as \`${NAME}\` (release ${ROCM}).
 
           - **Image:** ${NEW_BASE}
           - **ROCm release:** ${ROCM}, Python ${PYTHON}
@@ -101,7 +116,11 @@ jobs:
           - [ ] Then, if it should be the default, move docker/vllm.ubuntu.amd.Dockerfile's BASE_DOCKER
           PREOF
 
-          gh pr create \
-            --base develop \
-            --title "compat/rocm.yaml: add ${NAME} (vLLM ${NEW_TAG}, ROCm ${ROCM})" \
-            --body-file /tmp/pr-body.md
+          TITLE="compat: add ${NAME} (vLLM ${NEW_TAG}, ROCm ${ROCM})"
+          if [[ "$PR_EXISTS" == "true" ]]; then
+            gh pr edit "$PR_NUMBER" --title "$TITLE" --body-file /tmp/pr-body.md
+            echo "Updated PR #${PR_NUMBER}"
+          else
+            gh pr create --head "bmedishe:update_vllm_docker" --base develop --title "$TITLE" --body-file /tmp/pr-body.md
+            echo "Created the PR for ${NAME}"
+          fi
