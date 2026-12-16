@@ -19,7 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import rocm as R  # noqa: E402
 
-M = R._yaml(R.MATRIX)
+M = R.load_matrix(R.MATRIX)
 REL = "10.0"
 V33 = "vllm/vllm-openai-rocm:v0.33.0@sha256:4fcd39b758b660c4e9c345c021e2ea8f0ccdb31e3c32507d676cc3005ae83fba"
 V34 = "vllm/vllm-openai-rocm:v0.34.0@sha256:3cb773d23f063afa86291ef75773cdd486154ddea94c213300f4ed7cc42b7af1"
@@ -245,20 +245,43 @@ class TheValues(TempDir):
 
 
 def before_0_35():
-    """compat/rocm.yaml as it was before vLLM 0.35 (release 10.1) was recorded: what adding it starts from."""
-    text = read(R.MATRIX)
-    if '  "10.1":' in text:
-        lines = text.splitlines(keepends=True)
-        a = next(i for i, l in enumerate(lines) if l.startswith('  "10.1":'))
-        b = next((i for i in range(a + 1, len(lines))                           # the next release or section
-                  if lines[i].strip() and not lines[i].startswith("   ")), len(lines))
-        while b > a and (not lines[b - 1].strip() or lines[b - 1].lstrip().startswith("#")):
-            b -= 1                                                               # its comments are the next one's
-        text = "".join(lines[:a] + lines[b:])
+    """compat/ as it was before vLLM 0.35 (release 10.1) was recorded, in a temporary directory: what adding
+    it starts from. Returns its rocm.yaml."""
+    d = tempfile.mkdtemp()
+    for f in os.listdir(os.path.dirname(R.MATRIX)):
+        if f.startswith("rocm") and f.endswith(".yaml") and f != "rocm-10.1.yaml":
+            shutil.copy(os.path.join(os.path.dirname(R.MATRIX), f), d)
+    path = os.path.join(d, "rocm.yaml")
+    text = read(path)
+    text = text.replace('  "10.1": rocm-10.1.yaml\n', "")
     text = re.sub(r'  - \{rocm: "10\.1".*?\}\n', "", text, flags=re.S)                # and its verified entries
-    m = __import__("yaml").safe_load(text)
-    assert "10.1" not in m["releases"]
-    return text
+    with open(path, "w") as f:
+        f.write(text)
+    assert "10.1" not in R.load_matrix(path)["releases"]
+    return path
+
+
+class TheFiles(TempDir):
+    """compat/rocm.yaml lists each ROCm release as its own file, rocm-<rocm>.yaml (a sliding window: retiring
+    a release is its file and its line), and keeps what is known to work."""
+
+    def test_each_release_is_its_own_file(self):
+        top = R._yaml(R.MATRIX)
+        self.assertEqual(top["releases"], {r: f"rocm-{r}.yaml" for r in top["releases"]})
+        for rocm in top["releases"]:
+            self.assertEqual(M["releases"][rocm], R._yaml(os.path.join(os.path.dirname(R.MATRIX), f"rocm-{rocm}.yaml")))
+        self.assertEqual(R.layout(R.MATRIX), [])
+
+    def test_a_release_not_in_its_file_or_a_file_not_listed_is_refused(self):
+        d = self.tmp()
+        for f in os.listdir(os.path.dirname(R.MATRIX)):
+            if f.startswith("rocm") and f.endswith(".yaml"):
+                shutil.copy(os.path.join(os.path.dirname(R.MATRIX), f), d)
+        path = os.path.join(d, "rocm.yaml")
+        with open(path, "w") as f:
+            f.write(read(R.MATRIX).replace('"10.1": rocm-10.1.yaml', '"10.1": {bases: []}'))
+        self.assertEqual(R.layout(path), ['compat/rocm.yaml: release 10.1 is its own file: "10.1": rocm-10.1.yaml',
+                                          "compat/rocm-10.1.yaml: no release in compat/rocm.yaml lists it"])
 
 
 class ANewRelease(unittest.TestCase):
@@ -276,18 +299,20 @@ class ANewRelease(unittest.TestCase):
         base = "vllm/vllm-openai-rocm:v0.36.0@sha256:0"
         wheels = self.wheels("vllm-0.34", vllm={"version": "0.36.0+rocm100",
                              "url": "https://wheels.vllm.ai/rocm/abc/rocm100-wheels/vllm-0.36.0%2Brocm100-cp312-cp312-manylinux_2_34_x86_64.whl"})
-        text = R.add_image(before_0_35(), REL, "vllm-0.36", base, "3.12", wheels)
-        m = __import__("yaml").safe_load(text)
+        path = before_0_35()
+        self.addCleanup(shutil.rmtree, os.path.dirname(path))
+        R.add_image(path, REL, "vllm-0.36", base, "3.12", wheels)
+        m = R.load_matrix(path)
         self.assertEqual(m["releases"][REL]["frameworks"]["vllm"]["images"]["vllm-0.36"],
                          {"base": base, "python": "3.12", "wheels": wheels})
         sel = R.select(m, "vllm", REL, "", image="vllm-0.36")
         self.assertEqual((sel["base"], sel["verified"], values(sel)["VLLM_VERSION"]), (base, None, "0.36.0+rocm100"))
         self.assertEqual(R.check(m), [])
-        before = __import__("yaml").safe_load(before_0_35())
+        before = R.load_matrix(before_0_35())
         for name, image in before["releases"][REL]["frameworks"]["vllm"]["images"].items():   # the others unchanged
             self.assertEqual(m["releases"][REL]["frameworks"]["vllm"]["images"][name], image)
         with self.assertRaisesRegex(R.RocmError, "already has vllm image vllm-0.36"):
-            R.add_image(text, REL, "vllm-0.36", base, "3.12", wheels)
+            R.add_image(path, REL, "vllm-0.36", base, "3.12", wheels)
         torch = url_of(self.image("vllm-0.34"), "torch")
         for bad, why in ((wheels + ["torch==2.13.0"], "an entry is {package, version, ties, url}"),
                          (wheels + [{"package": "lmcache", "version": "1.0", "ties": [], "url": "https://x/lmcache-1.0-py3-none-any.whl"}],
@@ -305,9 +330,13 @@ class ANewRelease(unittest.TestCase):
         wheels = self.wheels("vllm-0.35")
         with self.assertRaisesRegex(R.RocmError, "the ROCm SDK is 10.1.0, not release 10.0"):
             R.add_image(before_0_35(), REL, "vllm-0.35", base, "3.14", wheels)    # not on 10.0
-        text = R.add_image(before_0_35(), "10.1", "vllm-0.35", base, "3.14", wheels)
-        m = __import__("yaml").safe_load(text)
-        before = __import__("yaml").safe_load(before_0_35())
+        path = before_0_35()
+        self.addCleanup(shutil.rmtree, os.path.dirname(path))
+        rel = R.add_image(path, "10.1", "vllm-0.35", base, "3.14", wheels)
+        self.assertEqual(os.path.basename(rel), "rocm-10.1.yaml")              # its own file, listed in rocm.yaml
+        self.assertIn('"10.1": rocm-10.1.yaml', read(path))
+        m = R.load_matrix(path)
+        before = R.load_matrix(before_0_35())
         self.assertEqual(set(m["releases"]) - set(before["releases"]), {"10.1"})
         for rocm, rel in before["releases"].items():                            # the others unchanged
             self.assertEqual(m["releases"][rocm], rel)

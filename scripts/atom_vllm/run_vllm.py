@@ -26,6 +26,7 @@
 
 import os
 import sys
+import tempfile
 import csv
 import glob
 import json
@@ -262,6 +263,11 @@ def parse_args():
                             action='store_true',
                             help='Disable auto-merge of sibling perf.yaml into --config',
                         )
+    parser.add_argument('--warmup',
+                            action='store_true',
+                            help='Enable pre-benchmark warmup: sends 1×concurrency requests with '
+                                 'OSL=1 to trigger Triton JIT compilation before measurement',
+                        )
     parser.add_argument('--profile',
                             action='store_true',
                             help='Profile workload',
@@ -482,6 +488,60 @@ def _build_bench_serve_cmd(model, config, bench_args=None, extra_flags=""):
     return cmd.strip()
 
 
+def _warmup(model, config):
+    """Send 1×concurrency warmup requests (OSL=2) to trigger Triton JIT compilation.
+
+    Exercise both prefill and decode paths at the benchmark's ISL and concurrency
+    so that all Triton kernels and graph captures are compiled before measurement
+    begins. OSL=2 triggers one decode step in addition to prefill, keeping each
+    request fast while naturally scaling warmup time with workload complexity.
+    """
+    concurrency = int(config['max_concurrency'])
+    inp = int(config['inp'])
+    num_warmups = concurrency
+    print(f"Warmup: sending {num_warmups} requests "
+          f"(ISL={inp}, OSL=2, concurrency={concurrency})...")
+    warmup_script = (
+        "import asyncio, aiohttp, random, string, sys, time\n"
+        "VOCAB = [c + d for c in string.ascii_lowercase for d in string.ascii_lowercase]\n"
+        "failed = 0\n"
+        "async def send_one(session, model, inp):\n"
+        "    global failed\n"
+        "    words = ' '.join(random.choices(VOCAB, k=max(1, inp // 4)))\n"
+        "    payload = {'model': model, 'prompt': words, 'max_tokens': 2, 'temperature': 0, 'stream': False}\n"
+        "    try:\n"
+        "        async with session.post('http://localhost:8000/v1/completions', json=payload,\n"
+        "                                timeout=aiohttp.ClientTimeout(total=600)) as r:\n"
+        "            if r.status != 200:\n"
+        "                failed += 1\n"
+        "                body = await r.text()\n"
+        "                print(f'Warmup request failed (HTTP {r.status}): {body[:200]}', flush=True)\n"
+        "            else:\n"
+        "                await r.read()\n"
+        "    except Exception as e:\n"
+        "        failed += 1\n"
+        "        print(f'Warmup request exception: {e}', flush=True)\n"
+        "async def main():\n"
+        f"    conn = aiohttp.TCPConnector(limit={concurrency})\n"
+        "    async with aiohttp.ClientSession(connector=conn) as session:\n"
+        "        start = time.time()\n"
+        f"        tasks = [asyncio.create_task(send_one(session, '{model}', {inp})) for _ in range({num_warmups})]\n"
+        "        await asyncio.gather(*tasks, return_exceptions=True)\n"
+        f"        elapsed = time.time()-start\n"
+        f"        if failed == {num_warmups}:\n"
+        f"            print(f'WARNING: All {num_warmups} warmup requests failed — benchmark may measure cold performance', flush=True)\n"
+        f"            sys.exit(1)\n"
+        f"        elif failed > 0:\n"
+        f"            print(f'Warmup done with {{failed}}/{num_warmups} failures in {{elapsed:.1f}}s', flush=True)\n"
+        f"        else:\n"
+        f"            print(f'Warmup complete: {num_warmups} requests in {{elapsed:.1f}}s', flush=True)\n"
+        "asyncio.run(main())\n"
+    )
+    result = subprocess.run([sys.executable, "-c", warmup_script], check=False)
+    if result.returncode != 0:
+        print("WARNING: Warmup subprocess failed — proceeding with benchmark anyway")
+
+
 def run_serving(model, config):
     # by default use num_prompts = 10 * max_concurrency if not specified
     if not config.get("num_prompts"):
@@ -510,6 +570,10 @@ def run_serving(model, config):
             return [config]
         else:
             print(f"Server at {server.pid} contacted successfully", flush=True)
+
+        # warmup
+        if config.pop('warmup', False):
+            _warmup(model, config)
 
         # run benchmark
         bench_args = config.pop('bench_args', {})
@@ -580,7 +644,7 @@ def run_serving_profile(model, config):
     rtl_trace_path = os.path.join(profile_dir, "rtl_trace.db")
     # roctx phase markers: PYTHONPATH puts sitecustomize.py on the path so the patch reaches vLLM's
     # spawned workers; VLLM_ROCTX_PHASE_MARKERS arms it. Both are inherited by the `vllm serve` that
-    # `rtl trace` launches. See scripts/vllm/profiling/.
+    # `rtl trace` launches. See scripts/atom_vllm/profiling/.
     profiling_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "profiling")
     roctx_env = f"PYTHONPATH={profiling_dir}${{PYTHONPATH:+:$PYTHONPATH}} VLLM_ROCTX_PHASE_MARKERS=1"
     # Capture-stability (perf-preserving): during CUDA-graph capture a slow Triton JIT on one TP rank can
@@ -589,7 +653,6 @@ def run_serving_profile(model, config):
     # capture. Raise the heartbeat timeout (default 480s) so a slow compile can't trip it. Env-only, zero
     # runtime cost, and keeps every captured graph (unlike enforce_eager / trimming capture sizes).
     watchdog_env = "TORCH_NCCL_HEARTBEAT_TIMEOUT_SEC=1800 TORCH_NCCL_ENABLE_MONITORING=1"
-    rtl_env = f"{watchdog_env} {roctx_env} {env} rtl trace --mode full -o {rtl_trace_path}"
     # Compile warm-up: extra eager warm-up passes before capture push shape-specialized Triton compiles
     # *out of* the lockstep capture window (the actual trigger of the stall above). Keeps all capture
     # sizes ΓåÆ no perf loss, only a slightly longer startup. Skipped if the config already sets its own
@@ -598,7 +661,31 @@ def run_serving_profile(model, config):
         "" if "--compilation-config" in (extra_args or "")
         else "--compilation-config '{\"cudagraph_num_of_warmups\": 3}'"
     )
-    server_cmd = _build_server_cmd(model, config, rtl_env, extra_args, extra_flags=warmup_flags)
+    vllm_cmd = _build_server_cmd(model, config, "", extra_args, extra_flags=warmup_flags)
+    marker_socket = os.path.join(tempfile.mkdtemp(prefix="roctx_"), f"marker_{os.getpid()}.sock")
+    marker_ready = f"{marker_socket}.ready"
+    inner_env = f"ROCTX_MARKER_SOCKET={marker_socket} {watchdog_env} {env} {roctx_env}"
+
+    marker_daemon_script = os.path.join(profiling_dir, "roctx_marker_daemon.py")
+    inner_script = os.path.join(profile_dir, "_rtl_inner.sh")
+    q_ready = shlex.quote(marker_ready)
+    q_daemon = shlex.quote(marker_daemon_script)
+    with open(inner_script, "w") as f:
+        f.write("#!/bin/bash\n")
+        f.write(f"rm -f {q_ready}\n")
+        f.write(f"{inner_env} python3 {q_daemon} &\n")
+        f.write("DAEMON_PID=$!\n")
+        f.write(f"for i in $(seq 1 60); do [ -f {q_ready} ] && break; sleep 1; done\n")
+        f.write(f"if [ ! -f {q_ready} ]; then echo 'ERROR: roctx marker daemon did not start after 60s' >&2; kill $DAEMON_PID 2>/dev/null; exit 1; fi\n")
+        f.write(f"{inner_env} {vllm_cmd}\n")
+        f.write("VLLM_RC=$?\n")
+        f.write("kill $DAEMON_PID 2>/dev/null; wait $DAEMON_PID 2>/dev/null\n")
+        f.write("exit $VLLM_RC\n")
+    server_cmd = f"rtl trace --mode full -o {shlex.quote(rtl_trace_path)} -- bash {shlex.quote(inner_script)}"
+
+    os.environ["ROCTX_MARKER_SOCKET"] = marker_socket
+    sys.path.insert(0, profiling_dir)
+    from roctx_marker_client import roctx_mark
 
     print(server_cmd)
     # Redirect server stdout+stderr to a file: the ATOM vLLM plugin's aiter backend prints one line per
@@ -625,6 +712,10 @@ def run_serving_profile(model, config):
             _tail_server_log()
             return [config]
         print(f"Server at {server.pid} ready for profiling", flush=True)
+
+        _warmup(model, config)
+        if not roctx_mark("WARMUP_END"):
+            raise RuntimeError("WARMUP_END marker not sent — aborting profile run")
 
         bench_cmd = _build_bench_serve_cmd(model, config, bench_args)
         print(bench_cmd)
@@ -909,7 +1000,10 @@ def main():
                 extra_args_str += _format_cli_arg(k, v)
             config["env"] = env_vars_str
             config["extra_args"] = extra_args_str
-            
+
+            if getattr(args, 'warmup', False):
+                config["warmup"] = True
+
             # run benchmark
             results = []
             benchmark = config["benchmark"]
