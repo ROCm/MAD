@@ -14,9 +14,10 @@ FlyDSL; tilelang torch-c-dlpack-ext), each requirement's markers read for the im
 SDK its torch is built on (2.13.0+rocm10.1.0: 10.1.0) and its parts; and each device wheel the ROCm
 SDK's, torch's and torchvision's extras require for each GPU vLLM's wheel requires them for. A version
 is the one required exactly, else the newest on PyPI the requirement allows. A wheel's ties here are
-what it requires exactly; `rocm.py inspect`, run in the release image, adds what each loads, and shows
-any version the image holds differently. The indexes are only where the files are found: what is
-recorded is each file's url (after redirects).
+what it requires exactly. With --inspected (what `rocm.py inspect` printed in the release image),
+each package's version and ties are the image's: what it loads, names and pins, read from what is
+installed; a version the image holds differently than discovered gets that version's file. The
+indexes are only where the files are found: what is recorded is each file's url (after redirects).
 Reads only: a wheel's METADATA comes from the zip's directory and that one file (HTTP ranges).
 """
 import argparse
@@ -190,11 +191,37 @@ def stack(vllm_url, vllm_version, python, index_url):
     return out
 
 
+def merge_inspected(wheels, path, python, indexes):
+    """The wheels with each package's version and ties as the release image holds them (the output of
+    `rocm.py inspect` run in it): the discovered url when the version is the same, else that version's file."""
+    data = R._yaml(path)
+    if str(data.get("python")) != python:
+        sys.exit(f"vllm_release.py: the image's Python is {data.get('python')}, its vLLM wheel's {python}")
+    held = {w["package"]: w for w in data.get("wheels") or []}
+    out, missing = [], []
+    for w in wheels:
+        i = held.get(w["package"])
+        if i is None:
+            missing.append(f"{w['package']} (not in the inspected image)")
+            continue
+        version = str(i["version"])
+        url = w["url"] if version == str(w["version"]) else find(w["package"], version, python, indexes)
+        if not url:
+            missing.append(f"{w['package']}=={version} (the image's version; no file on {', '.join(indexes)})")
+            continue
+        out.append({"package": w["package"], "version": version, "ties": list(i.get("ties") or []), "url": url})
+    if missing:
+        sys.exit("vllm_release.py: " + "; ".join(missing))
+    return out
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--matrix", default="compat/rocm.yaml")
     p.add_argument("--out", required=True)
     p.add_argument("--tag", default="", help="a vLLM tag (default: the latest stable one on Docker Hub)")
+    p.add_argument("--inspected", default="", help="what `rocm.py inspect` printed in the release image: "
+                                                   "its versions and ties replace the discovered ones")
     a = p.parse_args()
     tag = a.tag or latest_tag()
     version = tag.lstrip("v")
@@ -228,6 +255,8 @@ def main():
     if not vllm_url:
         sys.exit(f"vllm_release.py: no vllm=={version}+{variant} wheel on {index_url}")
     wheels = stack(vllm_url, f"{version}+{variant}", python, index_url)
+    if a.inspected:
+        wheels = merge_inspected(wheels, a.inspected, python, [index_url, *THEROCK, PYPI])
 
     os.makedirs(a.out, exist_ok=True)
     with open(os.path.join(a.out, "WHEELS"), "w") as f:
