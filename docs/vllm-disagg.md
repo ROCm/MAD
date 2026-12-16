@@ -1093,8 +1093,6 @@ bash tests/run_all.sh             # every suite below; expect ALL OFFLINE SUITES
 | `tests/argv_assert.sh` | From the launcher's `DRY_RUN=1` output, that each connector x `WIDE_EP` x role cell emits the expected `vllm serve` flags and env and omits the wrong ones. |
 | `tests/parse_to_csv_assert.sh` | That `parse_to_csv.py` gives one row per sweep cell and marks stalled, request-losing and zero-throughput cells `FAILURE`, and the `PERF_LATENCY_METRICS` rows. |
 | `tests/bench_model_name_assert.sh` | That every benchmark request names the served model, and the long-context harness's prompt count under each setting. |
-| `tests/gpu_clean_assert.sh` | The pre-start GPU check (below) against a fake `/sys/class/drm`. |
-| `tests/fault_capture_assert.sh` | The GPU-fault capture and `CONTAINER_ENV` (below). |
 | `tests/jit_lock_assert.sh` | The stale AITER build-lock cleanup, in both container scripts. |
 
 `argv_assert.sh` covers, among others:
@@ -1125,8 +1123,7 @@ bash tests/run_all.sh             # every suite below; expect ALL OFFLINE SUITES
   treat an ordinary memory INFO line as fatal.
 
 The repository-wide checks (`check_srun_quotes.py`, `check_continuations.py`,
-`check_gpu_arch_declarations.py`, the per-node snapshot harness and the `scripts/common`
-suites) are listed in
+`check_gpu_arch_declarations.py` and the `scripts/common` suites) are listed in
 [multinode-running.md](multinode-running.md#checks-that-need-no-gpus).
 
 ### Live tests on an allocation

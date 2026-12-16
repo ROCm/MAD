@@ -204,7 +204,8 @@ class Selection(unittest.TestCase):
 
 
 class Disaggregated(unittest.TestCase):
-    """The disaggregated-serving Dockerfiles' images: release 7.2's vllm_disagg and sglang_disagg."""
+    """The disaggregated-serving Dockerfiles' images: release 7.2's vllm_disagg and sglang_disagg, and the
+    DI layer on a vLLM release stack."""
 
     def sel(self, image, gfx="gfx942", m=None, **kw):
         return R.select(m or M, "vllm_disagg", "7.2", gfx, image=image, **kw)
@@ -243,6 +244,33 @@ class Disaggregated(unittest.TestCase):
         m["verified"] = [v for v in m["verified"] if v["image"] != "glm-5.1"]
         self.assertIsNone(self.sel("glm-5.1", m=m)["verified"])                  # no entry for the image
         self.assertIsNone(self.sel("wide-ep", overrides={"VLLM": "https://x/v.whl"})["verified"])
+
+    def test_the_di_layer_extends_the_vllm_stack(self):
+        """A DI image of a later release extends the vLLM stack (vllm/vllm-0.34): that stack's base and
+        Python, stated once under vllm, and only its own DI packages installed by its steps."""
+        sel = R.select(M, "vllm_disagg", "10.0", "gfx942", image="vllm-0.34")
+        self.assertEqual(sel["base"], V34)
+        self.assertEqual(sorted(builds(sel)), ["cupy", "lmcache", "mori", "nixl", "ucx", "vllm-router"])
+        v = values(sel)
+        self.assertEqual((v["MORI_VERSION"], v["NIXL_PACKAGE"], v["NIXL_VERSION"]), ("1.2.3.post1", "nixl-rocm", "1.5.0"))
+        self.assertNotIn("TORCH_FILES", v)                                     # the stack's wheels: the base's
+        held = R.stack(M, "vllm_disagg", "10.0", "vllm-0.34")                  # checked at the end of the build
+        self.assertEqual((held["torch"], held["mori"], held["python"]), ("2.13.0+rocm10.0.0", "1.2.3.post1", "3.12"))
+        m = copy.deepcopy(M)
+        m["verified"].append({"rocm": "10.0", "framework": "vllm_disagg", "image": "vllm-0.34", "evidence": "a run"})
+        self.assertTrue(R.select(m, "vllm_disagg", "10.0", "gfx942", image="vllm-0.34")["verified"])
+        on_os = R.select(m, "vllm_disagg", "10.0", "gfx942", image="vllm-0.34", base="ubuntu:22.04")
+        self.assertIsNone(on_os["verified"])                                   # its base is the stack's image only
+
+    def test_a_di_image_ties_to_the_stack_it_extends(self):
+        m = copy.deepcopy(M)
+        img = m["releases"]["10.0"]["frameworks"]["vllm_disagg"]["images"]["vllm-0.34"]
+        self.assertEqual(R.check(m), [])
+        img["wheels"][0]["ties"] = ["sglang"]
+        self.assertIn("ties to sglang, which is not a package of the image", " ".join(R.check(m)))
+        img["wheels"][0]["ties"] = []
+        img["wheels"][0]["url"] = img["wheels"][0]["url"].replace("cp312", "cp314")
+        self.assertIn("is not for Python 3.12", " ".join(R.check(m)))         # the stack's Python
 
     def test_sglang_is_built_on_each_gpus_release_image(self):
         s942 = R.select(M, "sglang_disagg", "7.2", "gfx942", image="sglang-di")
@@ -491,7 +519,7 @@ class TheCheck(TempDir):
 
     def test_a_card_builds_the_image_its_model_runs_on(self):
         root = self.root([])
-        base = M["releases"]["7.2"]["frameworks"]["vllm_disagg"]["base"]
+        base = M["releases"]["7.2"]["frameworks"]["vllm_disagg"]["images"]["wide-ep"]["base"]
         card = {"name": "k", "dockerfile": "../../docker/vllm_disagg", "dockercontext": ".",
                 "env_vars": {"MODEL_NAME": "Kimi-K3"}, "docker_build_arg": {"BASE_DOCKER": base}}
         for image, ok in ((None, False), ("wide-ep", False), ("kimi-k3", True)):
@@ -522,8 +550,8 @@ class TheCheck(TempDir):
         path = os.path.join(root, "scripts", "vllm_dissag", "models.yaml")
         shutil.copy(os.path.join(R.MAD, "scripts", "vllm_dissag", "models.yaml"), path)
         with open(path, "a") as f:
-            f.write("\nNo-Image-Model:\n  image: vllm-0.34\n")                # a single-node image
-        self.assertTrue(any("No-Image-Model: image 'vllm-0.34' is not a vllm_disagg image" in x
+            f.write("\nNo-Image-Model:\n  image: vllm-0.33\n")                # a single-node image only
+        self.assertTrue(any("No-Image-Model: image 'vllm-0.33' is not a vllm_disagg image" in x
                             for x in R.check(M, root=root)))
 
     def test_context(self):

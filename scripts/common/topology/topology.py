@@ -31,7 +31,7 @@ rank's script actually takes (tests/test_topology.py).
 A spec can also be the input: MAD_TOPOLOGY names a spec file, and legacy_env() turns
 it into the launcher's own settings (apply.sh, sourced by each launcher before its
 defaults), refusing shapes the launcher cannot run and settings that disagree.
-Examples: specs/. `snapshot.py --spec-file` checks every card runs the same from one.
+Examples: specs/.
 
 CLI:
     topology.py spec       --launcher L           spec from the environment, as JSON

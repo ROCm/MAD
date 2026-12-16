@@ -347,11 +347,10 @@ _SERVER_ERROR_LINE_RE='Error|error:|Exception|NCCL WARN|out of memory|hipError|S
 # Who holds this node's GPU memory, from the kernel (readable inside the container): one
 # failure was "free memory on startup is less than desired" on 3 of 8
 # GPUs, and nothing in the log could say what held it.
-_GPU_SYSFS_ROOT="${_GPU_SYSFS_ROOT:-/sys/class/drm}"
 _print_gpu_snapshot() {
     echo "----- GPU memory on $(hostname) -----"
     local d
-    for d in "${_GPU_SYSFS_ROOT}"/card*/device; do
+    for d in /sys/class/drm/card*/device; do
         [ -r "$d/mem_info_vram_used" ] || continue
         echo "$(basename "$(dirname "$d")") ($(basename "$(readlink -f "$d")")): $(( $(cat "$d/mem_info_vram_used") >> 30 )) GiB used of $(( $(cat "$d/mem_info_vram_total") >> 30 )) GiB"
     done
@@ -372,7 +371,7 @@ _print_gpu_snapshot() {
 _check_gpus_clean() {
     [ "${GPU_CLEAN_CHECK:-1}" = "1" ] || return 0
     local max_gib="${GPU_CLEAN_MAX_USED_GIB:-4}" d used dirty="" n=0 most=0
-    for d in "${_GPU_SYSFS_ROOT}"/card*/device; do
+    for d in /sys/class/drm/card*/device; do
         [ -r "$d/mem_info_vram_used" ] || continue
         used=$(( $(cat "$d/mem_info_vram_used") >> 30 )); n=$((n + 1))
         [ "$used" -gt "$most" ] && most=$used
@@ -405,8 +404,8 @@ _GPU_FAULT_RE='Memory access fault|HSA_STATUS_ERROR|died unexpectedly'
 _GPU_FAULT_WATCHERS=""
 trap '[ -n "${_GPU_FAULT_WATCHERS}" ] && kill ${_GPU_FAULT_WATCHERS} 2>/dev/null' EXIT
 _watch_gpu_faults() {  # <role>: watch this node's <role>_NODE<rank>.log in the background
-    local log="${_RUN_LOGS:-/run_logs}/${SLURM_JOB_ID}/${1}_NODE${NODE_RANK}.log"
-    local out="${_RUN_LOGS:-/run_logs}/${SLURM_JOB_ID}/gpu_fault_NODE${NODE_RANK}.log"
+    local log="/run_logs/${SLURM_JOB_ID}/${1}_NODE${NODE_RANK}.log"
+    local out="/run_logs/${SLURM_JOB_ID}/gpu_fault_NODE${NODE_RANK}.log"
     (
         until grep -qE "${_GPU_FAULT_RE}" "$log" 2>/dev/null; do sleep 5; done
         sleep 2   # let the runtime finish printing the fault
@@ -419,7 +418,7 @@ _watch_gpu_faults() {  # <role>: watch this node's <role>_NODE<rank>.log in the 
             _print_gpu_snapshot
         } > "$out" 2>&1
         echo "[gpu-fault] ${1} on ${host_name:-$(hostname)} reported a GPU fault; kernel record in ${out}" \
-            >> "${_RUN_LOGS:-/run_logs}/${SLURM_JOB_ID}/proxy_NODE${NODE_RANK}.log"
+            >> "/run_logs/${SLURM_JOB_ID}/proxy_NODE${NODE_RANK}.log"
     ) </dev/null >/dev/null 2>&1 &
     _GPU_FAULT_WATCHERS="${_GPU_FAULT_WATCHERS} $!"
 }

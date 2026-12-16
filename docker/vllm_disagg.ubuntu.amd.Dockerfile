@@ -43,14 +43,17 @@
 ARG BASE_DOCKER=rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298
 FROM ${BASE_DOCKER}
 ARG BASE_DOCKER
-ARG ROCM=7.2
+ARG ROCM=
 ARG MAD_SYSTEM_GPU_ARCHITECTURE=
 ARG IMAGE=
 # Overrides, one per component: a build key from compat/rocm.yaml, git+<repo>@<commit>, a wheel URL,
 # a pip requirement, or "none" (keep the base's).
-ARG MORI= AITER= FLYDSL= VLLM= VLLM_FIXES= ROUTER= UCX= GOOGLETEST= RIXL= ROCSHMEM= DEEPEP=
+ARG MORI= AITER= FLYDSL= LMCACHE= CUPY= VLLM= VLLM_FIXES= ROUTER= UCX= NIXL= GOOGLETEST= RIXL= ROCSHMEM= DEEPEP=
 # Settings for the build steps only (an ARG is in the steps' environment, not the image's).
-ARG PIP_BREAK_SYSTEM_PACKAGES=1 PIP_CONSTRAINT=/etc/pip-constraints.txt VLLM_TARGET_DEVICE=rocm MAX_JOBS=32
+# PIP_FIND_LINKS: the exact files of the image (rocm.py writes the page); a wheel requiring another of
+# them gets its recorded file.
+ARG PIP_BREAK_SYSTEM_PACKAGES=1 PIP_CONSTRAINT=/etc/pip-constraints.txt PIP_FIND_LINKS=/opt/mad/wheels.html \
+    VLLM_TARGET_DEVICE=rocm MAX_JOBS=32
 SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
 USER root
 
@@ -59,13 +62,13 @@ USER root
 # them, and whether a run has verified this combination (compat/rocm.yaml `verified`).
 COPY compat/rocm.yaml /opt/mad/compat/rocm.yaml
 COPY scripts/common/rocm/rocm.py /opt/mad/rocm.py
-RUN python3 -c 'import yaml' 2>/dev/null || pip install -q --no-cache-dir --target /tmp/pyyaml pyyaml; \
+RUN python3 -c 'import yaml' 2>/dev/null || PIP_CONSTRAINT= PIP_FIND_LINKS= pip install -q --no-cache-dir --target /tmp/pyyaml pyyaml; \
     PYTHONPATH=/tmp/pyyaml python3 /opt/mad/rocm.py resolve --framework vllm_disagg \
       --matrix /opt/mad/compat/rocm.yaml --out /opt/mad \
       --rocm "$ROCM" --gfx "$MAD_SYSTEM_GPU_ARCHITECTURE" --image "$IMAGE" --base "$BASE_DOCKER" \
-      --set MORI="$MORI" --set AITER="$AITER" --set FLYDSL="$FLYDSL" --set VLLM="$VLLM" \
-      --set VLLM_FIXES="$VLLM_FIXES" \
-      --set ROUTER="$ROUTER" --set UCX="$UCX" --set GOOGLETEST="$GOOGLETEST" --set RIXL="$RIXL" \
+      --set MORI="$MORI" --set AITER="$AITER" --set FLYDSL="$FLYDSL" --set LMCACHE="$LMCACHE" --set CUPY="$CUPY" \
+      --set VLLM="$VLLM" --set VLLM_FIXES="$VLLM_FIXES" --set ROUTER="$ROUTER" --set UCX="$UCX" --set NIXL="$NIXL" \
+      --set GOOGLETEST="$GOOGLETEST" --set RIXL="$RIXL" \
       --set ROCSHMEM="$ROCSHMEM" --set DEEPEP="$DEEPEP"; \
     rm -rf /tmp/pyyaml; \
     cp /opt/mad/pip-constraints.txt /etc/pip-constraints.txt
@@ -79,8 +82,11 @@ RUN if ! grep -q '_COMMIT=' /opt/mad/rocm.env; then echo "nothing built from sou
     apt-get install -y --no-install-recommends ca-certificates curl git jq wget libatomic1 libgomp1 \
       build-essential cmake ninja-build ccache libssl-dev pkg-config
 
-# MoRI, from source for this GPU (UMBP off: it needs gRPC, unrelated to EP).
+# MoRI: its wheel, or a commit built for this GPU (UMBP off: it needs gRPC, unrelated to EP).
 RUN . /opt/mad/rocm.env; \
+    if [ -n "${MORI_FILES:-}" ]; then \
+      if [ "$(pip show amd-mori 2>/dev/null | sed -n 's/^Version: //p')" = "${MORI_VERSION}" ]; then echo "MoRI ${MORI_VERSION}: the base's"; \
+      else pip install --no-deps $MORI_FILES; fi; exit 0; fi; \
     if [ -z "${MORI_COMMIT:-}" ]; then echo "MoRI: the base's"; exit 0; fi; \
     git clone "$MORI_REPO" /tmp/mori && cd /tmp/mori; \
     git checkout --detach "$MORI_COMMIT" || { git fetch -q origin "$MORI_COMMIT" && git checkout --detach FETCH_HEAD; }; \
@@ -89,9 +95,13 @@ RUN . /opt/mad/rocm.env; \
     PYTORCH_ROCM_ARCH="$MAD_SYSTEM_GPU_ARCHITECTURE" MORI_GPU_ARCHS="$MAD_SYSTEM_GPU_ARCHITECTURE" BUILD_UMBP=OFF BUILD_UMBP_SPDK=OFF pip install .; \
     cd / && rm -rf /tmp/mori
 
-# AITER: a release wheel, or a commit built for this GPU.
+# AITER: its wheel, a release wheel, or a commit built for this GPU.
 RUN . /opt/mad/rocm.env; \
-    if [ -n "${AITER_URL:-}" ]; then \
+    if [ -n "${AITER_FILES:-}" ]; then \
+      if [ "$(pip show amd-aiter 2>/dev/null | sed -n 's/^Version: //p')" = "${AITER_VERSION}" ]; then echo "AITER ${AITER_VERSION}: the base's"; exit 0; fi; \
+      pip uninstall -y amd_aiter amd-aiter aiter 2>/dev/null || true; \
+      pip install --no-deps $AITER_FILES; \
+    elif [ -n "${AITER_URL:-}" ]; then \
       pip uninstall -y amd_aiter amd-aiter aiter 2>/dev/null || true; \
       pip install --no-deps "$AITER_URL"; \
     elif [ -n "${AITER_COMMIT:-}" ]; then \
@@ -105,10 +115,22 @@ RUN . /opt/mad/rocm.env; \
     else echo "AITER: the base's"; exit 0; fi; \
     rm -rf /opt/vllm_cache/aiter_jit /root/.aiter
 
-# FlyDSL, the version AITER expects (after AITER).
+# FlyDSL, the version AITER expects (after AITER), unless the base has this version.
 RUN . /opt/mad/rocm.env; \
+    if [ -n "${FLYDSL_FILES:-}" ]; then \
+      if [ "$(pip show flydsl 2>/dev/null | sed -n 's/^Version: //p')" = "${FLYDSL_VERSION}" ]; then echo "FlyDSL ${FLYDSL_VERSION}: the base's"; \
+      else pip install --no-deps --force-reinstall $FLYDSL_FILES; fi; exit 0; fi; \
     if [ -z "${FLYDSL_URL:-}${FLYDSL_REQUIREMENT:-}" ]; then echo "FlyDSL: the base's"; exit 0; fi; \
     pip install --no-deps --force-reinstall "${FLYDSL_URL:-$FLYDSL_REQUIREMENT}"
+
+# LMCache and cupy (its GPU arrays), the KV cache offload: their wheels, unless the base has them.
+RUN . /opt/mad/rocm.env; \
+    if [ -z "${LMCACHE_FILES:-}" ]; then echo "LMCache: the base's"; \
+    elif [ "$(pip show lmcache 2>/dev/null | sed -n 's/^Version: //p')" = "${LMCACHE_VERSION}" ]; then echo "LMCache ${LMCACHE_VERSION}: the base's"; \
+    else pip install --no-deps $LMCACHE_FILES; fi; \
+    if [ -z "${CUPY_FILES:-}" ]; then echo "cupy: the base's"; \
+    elif [ "$(pip show cupy-rocm-7-0 2>/dev/null | sed -n 's/^Version: //p')" = "${CUPY_VERSION}" ]; then echo "cupy ${CUPY_VERSION}: the base's"; \
+    else pip install --no-deps $CUPY_FILES; fi
 
 # vLLM: a wheel, or a commit built from source for this GPU.
 RUN . /opt/mad/rocm.env; \
@@ -160,6 +182,10 @@ WORKDIR /app
 # vllm-router, with the MoRI-IO options the launcher uses, built with the Rust toolchain its build
 # names (cargo needs more open files than the default 1024).
 RUN . /opt/mad/rocm.env; \
+    if [ -n "${ROUTER_FILES:-}" ]; then \
+      if [ "$(pip show vllm-router 2>/dev/null | sed -n 's/^Version: //p')" = "${ROUTER_VERSION}" ]; then echo "vllm-router ${ROUTER_VERSION}: the base's"; \
+      else pip install --no-deps $ROUTER_FILES; fi; \
+      vllm-router --help 2>&1 | grep -q moriio; exit 0; fi; \
     if [ -z "${ROUTER_COMMIT:-}" ]; then echo "vllm-router: none"; exit 0; fi; \
     rust="${ROUTER_RUST_TOOLCHAIN:-stable}"; \
     command -v rustup >/dev/null 2>&1 || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
@@ -178,6 +204,7 @@ RUN . /opt/mad/rocm.env; \
 # validated images have them: iproute2 among them).
 RUN . /opt/mad/rocm.env; \
     if [ -z "${UCX_COMMIT:-}" ]; then echo "UCX: none"; exit 0; fi; \
+    if /usr/local/ucx/bin/ucx_info -v 2>/dev/null | grep -q "revision ${UCX_COMMIT:0:7}"; then echo "UCX ${UCX_COMMIT:0:7}: the base's"; exit 0; fi; \
     apt-get update -y; \
     apt-get install -y autoconf automake libtool autogen m4 gcc make \
       librdmacm-dev rdmacm-utils infiniband-diags ibverbs-utils perftest ethtool libibverbs-dev rdma-core \
@@ -192,6 +219,25 @@ RUN . /opt/mad/rocm.env; \
     make -j && make install; \
     cd / && rm -rf /tmp/ucx; \
     test -x /usr/local/ucx/bin/ucx_info
+
+# NIXL, on UCX, built as vLLM's image builds it, unless the base has this version.
+RUN . /opt/mad/rocm.env; \
+    if [ -z "${NIXL_COMMIT:-}" ]; then echo "NIXL: none"; exit 0; fi; \
+    if [ "$(pip show nixl-rocm 2>/dev/null | sed -n 's/^Version: //p')" = "${NIXL_VERSION}" ]; then echo "NIXL ${NIXL_VERSION}: the base's"; exit 0; fi; \
+    apt-get update -y; \
+    apt-get install -y autoconf libtool pkg-config libgrpc-dev libgrpc++-dev libprotobuf-dev protobuf-compiler-grpc \
+      libcpprest-dev libaio-dev librdmacm1 librdmacm-dev libibverbs1 libibverbs-dev ibverbs-utils rdmacm-utils ibverbs-providers; \
+    pip install meson meson-python pyyaml auditwheel build patchelf tomlkit; \
+    git clone "$NIXL_REPO" /opt/nixl && cd /opt/nixl; \
+    git checkout --detach "$NIXL_COMMIT" || { git fetch -q origin "$NIXL_COMMIT" && git checkout --detach FETCH_HEAD; }; \
+    meson setup build --prefix=/usr/local/nixl -Ducx_path=/usr/local/ucx -Dwheel_variant=rocm -Dbuild_tests=false \
+      -Dbuild_examples=false; \
+    cd build && ninja && ninja install && cd /opt/nixl; \
+    echo "/usr/local/nixl/lib/$(uname -m)-linux-gnu" > /etc/ld.so.conf.d/nixl.conf; \
+    echo "/usr/local/nixl/lib/$(uname -m)-linux-gnu/plugins" >> /etc/ld.so.conf.d/nixl.conf; ldconfig; \
+    pip install --no-deps --config-settings=setup-args=-Ducx_path=/usr/local/ucx \
+      --config-settings=setup-args=-Dwheel_variant=rocm .; \
+    cd / && rm -rf /opt/nixl
 
 # googletest (RIXL's tests build against it).
 RUN . /opt/mad/rocm.env; \

@@ -222,16 +222,11 @@ export TP_SIZE="${TP_SIZE:-${GPUS_PER_NODE}}"
 #
 # The families (cx7, ainic, thor2 today) and their values are in compat/hardware.yaml `fabrics`.
 #
-# Where the node lists its RDMA devices and network interfaces. Parameters only so
-# the offline tests can point detection at a fake tree.
-export CLUSTER_SYSFS_IB="${CLUSTER_SYSFS_IB:-/sys/class/infiniband}"
-export CLUSTER_SYSFS_NET="${CLUSTER_SYSFS_NET:-/sys/class/net}"
-
 # The archetype's usual control interface if this node has it, else the
 # interface of the IPv4 default route, else the usual name unchanged.
 cluster_socket_ifname() {
     local want="$1" dflt
-    if [ -e "${CLUSTER_SYSFS_NET}/${want}" ]; then echo "$want"; return; fi
+    if [ -e "/sys/class/net/${want}" ]; then echo "$want"; return; fi
     dflt="$(ip -4 route show default 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit }}')"
     echo "${dflt:-$want}"
 }
