@@ -25,7 +25,7 @@
 #
 #################################################################################
 # SGLang for disaggregated serving, as MAD builds it: the SGLang release image a named image of
-# compat/rocm.yaml (releases.<rocm>.frameworks.sglang_disagg.images) names, with the launcher's
+# compat/ (compat/rocm-<rocm>.yaml frameworks.sglang_disagg.images) names, with the launcher's
 # requirements (scripts/sglang_disagg/requirements.txt: the router among them) and MoRI on top. docs/images.md explains it all.
 #
 # Every command is below; what they install comes from compat/rocm.yaml, and build arguments win. From
@@ -59,7 +59,7 @@ USER root
 # What to install: the release's defaults, the named image (IMAGE), then the build arguments above,
 # as plain variables in /opt/mad/rocm.env (MORI_REPO, MORI_COMMIT). The build prints them, and whether
 # a run has verified this combination (compat/rocm.yaml `verified`).
-COPY compat/rocm.yaml /opt/mad/compat/rocm.yaml
+COPY compat/rocm.yaml compat/rocm-*.yaml /opt/mad/compat/
 COPY scripts/common/rocm/rocm.py /opt/mad/rocm.py
 RUN case "$MAD_SYSTEM_GPU_ARCHITECTURE" in gfx950) base="$BASE_DOCKER_GFX950" ;; *) base="$BASE_DOCKER_GFX942" ;; esac; \
     python3 -c 'import yaml' 2>/dev/null || pip install -q --no-cache-dir --target /tmp/pyyaml pyyaml; \

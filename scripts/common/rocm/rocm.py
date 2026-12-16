@@ -12,7 +12,8 @@ the build; and /opt/mad/wheels.html, every exact file of the stack, which pip re
 A component left out has none of them, and its step keeps what the base ships. Nobody runs this to
 build or launch anything (docs/images.md).
 
-An image (compat/rocm.yaml releases.<rocm>.frameworks.<fw>.images.<name>) is its base, by digest, its
+compat/rocm.yaml lists each ROCm release as its own file (compat/rocm-<rocm>.yaml; load_matrix reads them as
+one). An image (frameworks.<fw>.images.<name> of its release's file) is its base, by digest, its
 Python, and its wheels: each foundational package as {package, version, ties, url}, the exact url of
 its file. Which step installs a package is read from its name (STEPS). What the image supports is read
 from its entries: its Python, the GPUs the ROCm SDK ships device libraries for (its rocm-sdk-device-*
@@ -24,7 +25,7 @@ Which build of each component, highest first:
   1. a build argument (TORCH=, AITER=, VLLM=, ...): a build key from compat/rocm.yaml components,
      a pip requirement, a URL (a wheel), git+<repo>@<commit>, or `none`;
   2. the named image, after the images it extends: its `wheels` and `components` (build keys);
-  3. the release's block for this GPU, then its defaults (compat/rocm.yaml releases.<rocm>.frameworks).
+  3. the release's block for this GPU, then its defaults (compat/rocm-<rocm>.yaml frameworks).
 
 Whether the build is verified: built on its image's own base or one its release lists (`bases`), for a
 GPU it supports, with no build argument replacing a component, and `verified` has an entry for the
@@ -200,6 +201,21 @@ def _yaml(path):
     import yaml
     with open(path) as f:
         return yaml.safe_load(f) or {}
+
+
+def release_file(rocm):
+    """The file of a ROCm release, next to compat/rocm.yaml."""
+    return f"rocm-{rocm}.yaml"
+
+
+def load_matrix(path=None):
+    """compat/rocm.yaml with each release read from its own file (`"10.0": rocm-10.0.yaml`)."""
+    path = path or MATRIX
+    matrix = _yaml(path)
+    for rocm, ref in list((matrix.get("releases") or {}).items()):
+        if isinstance(ref, str):
+            matrix["releases"][rocm] = _yaml(os.path.join(os.path.dirname(path), ref))
+    return matrix
 
 
 def base_for(base, gfx):
@@ -597,8 +613,26 @@ def image_ties(rocm, layer, framework="vllm", held=(), python=None):
     return out
 
 
+def layout(path):
+    """compat/rocm.yaml lists each release as its own file, rocm-<rocm>.yaml, and every release file is listed."""
+    if not os.path.exists(path):
+        return []
+    out, refs = [], set()
+    for rocm, ref in ((_yaml(path).get("releases") or {})).items():
+        if ref != release_file(rocm):
+            out.append(f"compat/rocm.yaml: release {rocm} is its own file: \"{rocm}\": {release_file(rocm)}")
+            continue
+        if not os.path.exists(os.path.join(os.path.dirname(path), ref)):
+            out.append(f"compat/rocm.yaml: release {rocm}: {ref} does not exist")
+        refs.add(ref)
+    for f in sorted(os.listdir(os.path.dirname(path))):
+        if re.fullmatch(r"rocm-.+\.yaml", f) and f not in refs:
+            out.append(f"compat/{f}: no release in compat/rocm.yaml lists it")
+    return out
+
+
 def check(matrix, root=MAD):
-    problems = []
+    problems = layout(os.path.join(root, "compat", "rocm.yaml"))
     comps = matrix.get("components") or {}
     df_args = {fw: dockerfile_args(os.path.join(root, path)) for fw, path in DOCKERFILES.items()}
     per_gpu_base = {fw: all(f"BASE_DOCKER_{g.upper()}" in a for g in GPUS) for fw, a in df_args.items()}
@@ -816,47 +850,57 @@ def _find(lines, path):
     return i
 
 
-def _ensure_release(text, rocm, framework):
-    """compat/rocm.yaml's text with an (empty) `images:` for `framework` under release `rocm`, added
-    after the last release when the release is new."""
-    lines = text.splitlines()
-    try:
-        _find(lines, ["releases", f'"{rocm}"', "frameworks", framework, "images"])
-        return text
-    except StopIteration:
-        pass
+def _ensure_release(path, rocm, framework):
+    """The file of release `rocm` (compat/rocm-<rocm>.yaml), with an (empty) `images:` for `framework`:
+    a new release gets its file and its line in compat/rocm.yaml."""
+    rel = os.path.join(os.path.dirname(path), release_file(rocm))
+    if os.path.exists(rel):
+        with open(rel) as f:
+            lines = f.read().splitlines()
+        try:
+            _find(lines, ["frameworks", framework, "images"])
+            return rel
+        except StopIteration:
+            raise RocmError(f"release {rocm} exists without {framework} images: add them by hand") from None
+    with open(rel, "w") as f:
+        f.write(f"# ROCm {rocm}: the plain OS bases its stacks are supported on, and the images of each framework\n"
+                "# built on it. Referenced from compat/rocm.yaml, which describes the format.\n\n"
+                "bases: []                          # the plain OS bases its stacks are supported on\n"
+                f"frameworks:\n  {framework}:\n    images:\n")
+    with open(path) as f:
+        lines = f.read().splitlines()
     i = _find(lines, ["releases"])
-    try:
-        r = _find(lines, ["releases", f'"{rocm}"'])
-    except StopIteration:
-        at = _block_end(lines, i)
-        lines[at:at] = [f'  "{rocm}":', "    bases: []                      # the plain OS bases its stacks are supported on",
-                        "    frameworks:", f"      {framework}:", "        images:"]
-        return "\n".join(lines) + "\n"
-    raise RocmError(f"release {rocm} exists without {framework} images: add them by hand")
+    at = _block_end(lines, i)
+    lines[at:at] = [f'  "{rocm}": {release_file(rocm)}']
+    with open(path, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    return rel
 
 
-def add_image(text, rocm, name, base, python, wheels, framework="vllm"):
-    """compat/rocm.yaml's text with a new named image of `framework` under release `rocm` (added when
-    new): its base (by digest), its Python, and its wheels ({package, version, ties, url} each)."""
+def add_image(path, rocm, name, base, python, wheels, framework="vllm"):
+    """A new named image of `framework` under release `rocm` (its file, added when new): its base (by
+    digest), its Python, and its wheels ({package, version, ties, url} each). path: compat/rocm.yaml."""
     import yaml
-    matrix = yaml.safe_load(text)
+    matrix = load_matrix(path)
     for r, rel in (matrix.get("releases") or {}).items():
         if name in ((((rel or {}).get("frameworks") or {}).get(framework) or {}).get("images") or {}):
             raise RocmError(f"release {r} already has {framework} image {name}")
     problems = image_ties(str(rocm), {"python": python, "wheels": list(wheels)}, framework)
     if problems:
         raise RocmError(f"{name}: " + "; ".join(problems))
-    text = _ensure_release(text, rocm, framework)
-    out = text.splitlines()
-    i = _find(out, ["releases", f'"{rocm}"', "frameworks", framework, "images"])
+    rel = _ensure_release(path, rocm, framework)
+    with open(rel) as f:
+        out = f.read().splitlines()
+    i = _find(out, ["frameworks", framework, "images"])
     at = _block_end(out, i)
     pad = " " * (len(out[i]) - len(out[i].lstrip()) + 2)
     out[at:at] = [f"{pad}{name}:", f"{pad}  base: {base}", f'{pad}  python: "{python}"', f"{pad}  wheels:"] + \
         [f"{pad}    - {wheel_line(w)}" for w in wheels]
     text = "\n".join(out) + "\n"
     yaml.safe_load(text)
-    return text
+    with open(rel, "w") as f:
+        f.write(text)
+    return rel
 
 
 def wheel_line(w):
@@ -1183,7 +1227,7 @@ def main(argv=None):
     try:
         if a.cmd == "resolve":
             overrides = dict(x.split("=", 1) for x in a.set)
-            matrix = _yaml(a.matrix)
+            matrix = load_matrix(a.matrix)
             rocm = a.rocm or release_for(matrix, a.framework, base=a.base, image=a.image) \
                 or latest_release(matrix, a.framework)
             sel = select(matrix, a.framework, rocm, a.gfx, a.base or None, overrides, a.image or None,
@@ -1191,7 +1235,7 @@ def main(argv=None):
             write(sel, a.out)
             print(env_text(sel), end="")
         elif a.cmd == "check":
-            problems = check(_yaml(a.matrix))
+            problems = check(load_matrix(a.matrix))
             for line in problems:
                 print(f"rocm.py check: {line}", file=sys.stderr)
             if problems:
@@ -1200,15 +1244,12 @@ def main(argv=None):
         elif a.cmd == "add-image":
             if "@sha256:" not in a.base:
                 raise RocmError(f"base {a.base} is not pinned by digest (@sha256:...)")
-            with open(a.matrix) as f:
-                text = f.read()
             wheels = _yaml(a.wheels)
-            text = add_image(text, a.rocm, a.name, a.base, a.python, wheels, a.framework)
-            with open(a.matrix, "w") as f:
-                f.write(text)
-            print(f"rocm.py add-image: {a.name} on release {a.rocm} ({len(wheels)} wheels; not verified until a run is recorded)")
+            rel = add_image(a.matrix, a.rocm, a.name, a.base, a.python, wheels, a.framework)
+            print(f"rocm.py add-image: {a.name} on release {a.rocm}, in {os.path.basename(rel)} ({len(wheels)} wheels; "
+                  "not verified until a run is recorded)")
         elif a.cmd == "inspect":
-            entries, extra = inspect(_yaml(a.matrix), a.framework, a.image)
+            entries, extra = inspect(load_matrix(a.matrix), a.framework, a.image)
             print(f'python: "{"%d.%d" % sys.version_info[:2]}"')
             print("wheels:")
             for w in entries.values():
@@ -1219,7 +1260,7 @@ def main(argv=None):
         elif a.cmd == "verify":
             print(verify(a.out))
         elif a.cmd == "links":
-            rows = links(_yaml(a.matrix), a.framework, a.image or None)
+            rows = links(load_matrix(a.matrix), a.framework, a.image or None)
             bad = [r for r in rows if not r[3].startswith("ok")]
             for r in (rows if a.all else bad):
                 print("\t".join(r))
@@ -1228,7 +1269,7 @@ def main(argv=None):
             if bad:
                 return 1
         elif a.cmd == "stack":
-            matrix = _yaml(a.matrix)
+            matrix = load_matrix(a.matrix)
             rocm, diff = stack_check(matrix, a.framework, a.image, a.base or None)
             if diff:
                 print(f"rocm.py stack: {a.image}: not its stack: " + "; ".join(diff), file=sys.stderr)

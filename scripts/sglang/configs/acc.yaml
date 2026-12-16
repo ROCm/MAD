@@ -5,6 +5,12 @@
 # 2. Model-level overrides (entries with model field)
 #
 # apply_chat_template works from here but scores worse than completions; left off.
+#
+# Evaluations marked `suite` (an accuracy suite set by the caller) are used as-is: model-level
+# `evaluations` adjust the default task only, except trust_remote_code, which suites get too.
+# eval_model_args: lm_eval model_args for every evaluation (an evaluation's own keys win).
+# Read by the caller: accuracy_suite (a suite or task list to run instead of the default task).
+# Model-level extra_args and env apply to accuracy runs; other runs get at most --trust-remote-code from them.
 
 # ── Task-level defaults (by hf_pipeline_tag) ──
 - hf_pipeline_tag: text-generation
@@ -42,20 +48,33 @@
 
 # ── Model-level overrides ──
 # --- Instruct/Chat models ---
+# Thinking models: a reasoning parser keeps the thinking out of chat answers
 - model: >
     Qwen/Qwen3.5-35B-A3B
     Qwen/Qwen3.5-397B-A17B
     Qwen/Qwen3.5-397B-A17B-FP8
     amd/Qwen3.5-35B-A3B-MXFP4
     amd/Qwen3.5-397B-A17B-MXFP4
+  extra_args:
+    --reasoning-parser: qwen3
 
 - model: >
     deepseek-ai/DeepSeek-R1
-    deepseek-ai/DeepSeek-V3.1
-    deepseek-ai/DeepSeek-V4-Flash
-    deepseek-ai/DeepSeek-V4-Pro
     amd/DeepSeek-R1-MXFP4
     amd/DeepSeek-R1-0528-MXFP4
+  extra_args:
+    --reasoning-parser: deepseek-r1
+
+# DeepSeek-V4 (reasoning parser set in perf.yaml): chat answers still carry the reasoning, so keep only
+# the text after </think>
+- model: >
+    deepseek-ai/DeepSeek-V4-Flash
+    deepseek-ai/DeepSeek-V4-Pro
+  eval_model_args:
+    think_end_token: "</think>"
+
+- model: >
+    deepseek-ai/DeepSeek-V3.1
     amd/DeepSeek-V3.1-MXFP4-ASQ
 
 # Qwen3_5MoeForCausalLM needs trust_remote_code for the architecture and tokenizer.
@@ -68,7 +87,13 @@
 - model: >
     amd/Kimi-K2.5-MXFP4
     amd/Kimi-K2.6-MXFP4
-    moonshotai/Kimi-K3
+  extra_args:
+    --trust-remote-code: true
+    --reasoning-parser: kimi_k2
+  evaluations:
+    - trust_remote_code: true
+
+- model: moonshotai/Kimi-K3
   extra_args:
     --trust-remote-code: true
   evaluations:
@@ -77,8 +102,11 @@
 - model: xai-org/grok-2
 
 # --- Base models ---
+# gpt-oss: harmony reasoning parser for chat tasks.
 # num_fewshot 3 predates the 5-shot default; kept so this model's numbers do not move.
 - model: openai/gpt-oss-120b
+  extra_args:
+    --reasoning-parser: gpt-oss
   evaluations:
     - num_fewshot: 3
   overrides:
@@ -89,8 +117,13 @@
         - num_concurrent: 4
           max_gen_toks: 512
 
+- model: amd/gpt-oss-120b-w-mxfp4-a-fp8
+  extra_args:
+    --reasoning-parser: gpt-oss
+
 # --- Image generation models (text-to-image) ---
 # FLUX models - will inherit evaluations from hf_pipeline_tag: text-to-image task defaults
+
 - model: >
     black-forest-labs/FLUX.1-dev
     black-forest-labs/FLUX.2-dev
