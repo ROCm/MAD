@@ -35,6 +35,37 @@ jobs:
           python3 .github/scripts/vllm_release.py --matrix compat/rocm.yaml --out "$RUNNER_TEMP/release" \
             ${TAG_OVERRIDE:+--tag "$TAG_OVERRIDE"} | tee -a "$GITHUB_OUTPUT"
 
+      - name: Read the stack from the release image (its versions and ties)
+        if: steps.release.outputs.recorded == 'false'
+        env:
+          NEW_TAG: ${{ steps.release.outputs.tag }}
+          NAME: ${{ steps.release.outputs.name }}
+          NEW_BASE: ${{ steps.release.outputs.base }}
+          ROCM: ${{ steps.release.outputs.rocm }}
+          PYTHON: ${{ steps.release.outputs.python }}
+          WHEELS: ${{ steps.release.outputs.wheels }}
+        run: |
+          # Room for the release image (about 9 GB compressed): the runner's preinstalled toolchains go.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          docker system prune -af > /dev/null
+          df -h /
+          # rocm.py inspect, run in the release image, reads what is installed: each package's version, and
+          # its ties (the libraries it loads, the library names it loads at run time, its exact pins), and
+          # names the installed packages tied to the stack that the entries leave out. It needs the image
+          # in compat/: a scratch copy with the discovered entries.
+          cp -r compat "$RUNNER_TEMP/compat"
+          python3 scripts/common/rocm/rocm.py add-image --matrix "$RUNNER_TEMP/compat/rocm.yaml" --rocm "$ROCM" \
+            --name "$NAME" --base "$NEW_BASE" --python "$PYTHON" --wheels "$WHEELS"
+          docker pull -q "$NEW_BASE"
+          docker run --rm -v "$PWD":/mad -v "$RUNNER_TEMP/compat":/compat -w /mad --entrypoint python3 "$NEW_BASE" \
+            scripts/common/rocm/rocm.py inspect --matrix /compat/rocm.yaml --image "$NAME" \
+            > "$RUNNER_TEMP/inspected.yaml" 2> "$RUNNER_TEMP/unrecorded.txt" || { cat "$RUNNER_TEMP/unrecorded.txt"; exit 1; }
+          cat "$RUNNER_TEMP/inspected.yaml" "$RUNNER_TEMP/unrecorded.txt"
+          # The entries as the image holds them: its versions (a different one than discovered gets that
+          # version's file) and its ties; the urls stay exact files.
+          python3 .github/scripts/vllm_release.py --matrix compat/rocm.yaml --out "$RUNNER_TEMP/release" \
+            --tag "$NEW_TAG" --inspected "$RUNNER_TEMP/inspected.yaml" > /dev/null
+
       - name: Check for an open PR
         if: steps.release.outputs.recorded == 'false'
         id: existing_pr
@@ -98,17 +129,19 @@ jobs:
 
           - **Image:** ${NEW_BASE}
           - **ROCm release:** ${ROCM}, Python ${PYTHON}
-          - **Wheels:** the exact file of each package of its stack, at the version required of it (exactly, or the newest the requirement allows), checked by rocm.py links. Their ties here are only the exact pins.
+          - **Wheels:** the exact file of each package of its stack, at the version the release image holds, with the ties \`rocm.py inspect\` read in the image (what each loads, names and pins), checked by rocm.py links.
+
+          Installed in the image, tied to the stack, and not recorded (add one if the workloads need it):
+
+          \`\`\`
+          $(sed 's/^rocm.py inspect: //' "$RUNNER_TEMP/unrecorded.txt" | grep . || echo none)
+          \`\`\`
 
           It builds now, NOT VERIFIED: \`--build-arg BASE_DOCKER=vllm/vllm-openai-rocm:${NEW_TAG}\`
           (the build finds release ${ROCM} from the base). The default base does not move here.
 
           ### To verify it
 
-          - [ ] Inspect it (no GPU): from the MAD root,
-                \`docker run --rm -v "\$PWD":/mad -w /mad --entrypoint python3 vllm/vllm-openai-rocm:${NEW_TAG} scripts/common/rocm/rocm.py inspect --image ${NAME}\`
-                prints each wheel's entry as the image installs it, with what it loads; replace the image's wheels with them
-                (and add any package it says is tied to the stack but not recorded, if the workloads need it)
           - [ ] Run the vLLM workloads on it (madengine, against the current default)
           - [ ] Check its stack (no GPU, no madengine): from the MAD root,
                 \`docker run --rm -v "\$PWD":/mad -w /mad --entrypoint python3 vllm/vllm-openai-rocm:${NEW_TAG} scripts/common/rocm/rocm.py stack --image ${NAME} --evidence "<what ran, on which GPU>"\`
