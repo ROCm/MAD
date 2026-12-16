@@ -280,7 +280,9 @@ Do not run madengine run. Do not spend the budget. Quote the commands it plans a
 
 To spend the budget, send the same object with `"execute": true`. The prompts for the tuning search, the TunableOp lever, pinning, and the by-hand GEAK gate are in the appendix.
 
-A rerun of the execute step on 2026-12-15 did not finish. Other tenants held every GPU at 97–98% VRAM, so the baseline or warm run hit out-of-memory before GEAK ran. An earlier attempt finished its profile phase: `_fw_skmm_kernel` at 12.9–14.5% of GPU time, bandwidth-bound at about 28% of peak. No patch was run, so the GEAK verdicts above stand unchanged.
+A rerun of the execute step on 2026-12-15 did not finish. Other tenants held every GPU at 97–98% VRAM, so the baseline or warm run hit out-of-memory before GEAK ran. An earlier attempt finished its profile phase: `_fw_skmm_kernel` at 12.9–14.5% of GPU time, bandwidth-bound at about 28% of peak.
+
+A follow-up the same night, on a free node, reached GEAK and spent the budget of 1. GEAK found no speedup (geomean 1.0, `workload_aligned` false) and wrote no patch, so the kernel test and the four-sample gate did not run. The profile again named `_fw_skmm_kernel` (12.7% of GPU time, bandwidth-bound), and two clean baseline runs had a median of 24.55 ms. This is a null result, not a new measurement, so the verdicts above stand.
 
 ## 7. A smoke at 2 steps, and a second checkpoint
 
@@ -313,7 +315,7 @@ Numeric Doctor is self-contained in `tools/numeric-doctor/`. It uses neither mad
 debug <path-to-run-script> with numeric doctor
 ```
 
-This post did not run it, because no FastWAM run produced a bad number. It would be the next step if a GEAK edit ever failed the smoke or returned non-finite output: hand it the script that runs the model, and keep the kernel patch out of the tree until the root cause is known. Its [README](../../tools/numeric-doctor/README.md) has the setup and the examples.
+No FastWAM run produced a bad number, so there was nothing for it to debug here; it is the next step if a GEAK edit ever fails the smoke or returns non-finite output. A recorded run on its DeepSeek MLA decode example (2026-12-07, MI355X) shows what it returns. The script printed finite but wrong results in some runs. Numeric Doctor captured the first bad op, `aiter.mla_decode_stage1_asm_fwd`, and replayed it without the model. It traced the fault to one `s_waitcnt vmcnt(19)` in the stock assembly kernel `mla_dec_stage1_bf16_a16w16_subQ128_mqa128.co`, one load too loose; its six sibling waits are `vmcnt(18)`. Over three interleaved runs, the stock kernel gave wrong output in all three, and a patched copy in none (0 of 2,540 calls bad each time). Its [README](../../tools/numeric-doctor/README.md) has the setup and the examples.
 
 ## 9. Setup
 

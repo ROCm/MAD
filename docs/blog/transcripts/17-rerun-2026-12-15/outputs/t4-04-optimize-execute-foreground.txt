@@ -1,0 +1,13 @@
+The workflow finished, but GEAK never ran, so there is no verdict, kernel test or latency gate. I haven't re-run it or changed any settings.
+
+- **GEAK verdict:** none. The status was `failed` with `final_patch=missing`. The headless session that runs GEAK rejected `/home/ysha/Public/GEAK/kernel_workflow/kernel_workflow.js` twice. That path is outside its working directory and added directories, so no GEAK agents ran and nothing was edited. The budget of 1 was therefore not spent on any optimization attempt. The log is `/home/ysha/Public/MAD/.mad-runs/opt_geak/log`.
+- **Kernel test:** not run, since there was no patch to test.
+- **Four-sample latency gate:** not run. The only latency numbers are the two clean baseline samples, 25.1345 ms and 25.0148 ms. The median is 25.07 ms and the spread is 0.48%.
+- **Patched tree:** not kept, because there was no patch. The source tree is unchanged.
+
+The profile phase did complete, and it found the target kernel:
+- **Top kernel:** `_fw_skmm_kernel` takes 13.9% of GPU busy time over 58,680 dispatches. It is defined in `fastwam/models/wan22/mot.py`, which is editable source.
+- **Kernel card:** it is bandwidth-bound, at 28.3% of peak bandwidth and 2.2% of peak MFMA. It has 92 VGPRs, and register use limits occupancy to 5. The card suggests wide `dwordx4` loads.
+- **Profiled run:** 30.05 ms under rocprofv3. That is profiler overhead and not a benchmark score.
+
+To retry, the headless GEAK session needs `/home/ysha/Public/GEAK` as an allowed directory (add-dir). The workflow script is `/home/ysha/.mad-optimize/mad-optimize-geak-main.js`. I can edit it to pass that directory and resume run `wf_36d4186c-b48`. The profiling steps are cached, so only GEAK and the gate would re-run. Do you want me to do that?

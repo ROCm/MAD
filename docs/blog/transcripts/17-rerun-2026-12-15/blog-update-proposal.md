@@ -1,4 +1,4 @@
-# Proposed blog updates from the 2026-12-15 rerun (tiers 1-3; tier 4 blocked)
+# Proposed blog updates from the 2026-12-15 rerun (tiers 1-3; tier 4 ran 2026-12-16 UTC)
 
 Nothing in `hands-on-mad-world-action-models.md` has changed yet. This file is the proposal for review.
 
@@ -29,9 +29,16 @@ Version record for the rerun: MAD `bd4fe04` (merged with upstream develop `0bd36
 10. **Sweep geak cell (t3-07).** The workflow reported an earlier run's 24.7136 ms, not a new run. Proposal: do not use the rerun's geak value in the post; keep the post's numbers.
 11. **CAE latency (t3-11).** Rerun 68.23 ms, single run, no spread. Proposal: add only as a one-run check, labeled.
 
-## Not verified (tier 4 blocked)
+## Tier 4, run on a free node (2026-12-16 03:59–04:52 UTC)
 
-- `mad-optimize` (GEAK budget 1): not run. Blocked first by headless permissions (bypassed for the session), then by a GEAK pin (ran a temporary copy of the workflow at `f7b34a2`), then by other tenants' jobs holding the GPUs (baseline OOM at 97-98% VRAM). The profile phase completed in a background attempt and a foreground attempt: `_fw_skmm_kernel` 12.9–14.5%, bandwidth-bound at about 28% of peak. The post's optimize section stays unchanged, with a note that the rerun was blocked by GPU sharing.
+The 2026-12-15 attempt stayed blocked: headless permissions, then a GEAK pin (temporary workflow copy at `f7b34a2`), then other tenants holding every GPU at 97–98% VRAM. A profile from that attempt had `_fw_skmm_kernel` at 12.9–14.5% of GPU time, bandwidth-bound at about 28% of peak.
+
+On a free node the same night, two execute attempts:
+
+1. Profile only. Baseline samples 25.1345 and 25.0148 ms (median 25.07 ms, spread 0.48%). `_fw_skmm_kernel` 13.9% of GPU time, bandwidth-bound at 28.3% of peak bandwidth and 2.2% of peak MFMA. GEAK did not start: the Workflow tool rejected `/home/ysha/Public/GEAK/kernel_workflow/kernel_workflow.js` because it is outside the repo. Transcript `outputs/t4-04-optimize-execute-foreground.txt`.
+2. After `geak-run.sh` passes the GEAK checkout, the kernel tree, and the eval directory with `--add-dir`. Budget 1 spent. GEAK reported speedup 1.0 and geomean 1.0, `workload_aligned=false`, and no patch (a 0-byte `final_patch.diff` appeared after the helper had already reported it missing). Kernel test and four-sample gate not run. Baseline median 24.55 ms over 2 runs, spread 0.19%. Warm run 25.08 ms. Profiled run 30.69 ms under rocprofv3. `_fw_skmm_kernel` 12.7% of GPU time, 58,680 dispatches. Patched tree not kept. Transcript `outputs/t4-05-optimize-retry.json`.
+
+The post's optimize table is unchanged. A paragraph after the execute prompt records both attempts. The table's verdicts stand.
 
 ## Suggested edit, if you approve
 
@@ -45,4 +52,4 @@ Version record for the rerun: MAD `bd4fe04` (merged with upstream develop `0bd36
 - Eager operator profile (item 7), with a longer warm-up, rerun on a free GPU.
 - PC sampling after a warm run (item 8).
 - Sweep geak cell re-run (item 10).
-- Tier 4 `mad-optimize`, once the GPUs are free for a full run.
+- Tier 4 `mad-optimize` ran. GEAK spent the budget and kept no patch, so the model's latency gate was not reached. A later budget would need a workload-aligned kernel test before another execute.

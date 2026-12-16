@@ -1,0 +1,15 @@
+The workflow finished with status `error`. GEAK produced no patch, so the kernel test and the latency gate never ran and nothing was kept.
+
+- **GEAK verdict:** failed. The helper reported `GEAK_RUN_STATUS=failed exit=0`, because `final_patch.diff` was missing when it checked. GEAK's own session said it finished with no speedup (speedup and geomean 1.0), with budget used 1/1 and `workload_aligned=false`. A 0-byte `final_patch.diff` appeared in `/home/ysha/.mad-optimize/pyt_fam_pyt_fam_fastwam_geak/geak_eval` at 04:51, after the helper's check. There was no patch to keep either way.
+- **Kernel test:** not run, since there was no patch to test.
+- **Four-sample latency gate:** not run. The only latency numbers are from the baseline and profile phases:
+  - **Baseline:** median 24.55 ms over 2 runs, with 0.19% spread.
+  - **Warm run:** 25.08 ms (`opt_warm-2`).
+  - **Profiled run:** 30.69 ms (`opt_profile-2`). That figure includes rocprofv3 overhead, so it is evidence and not a score.
+- **Patched tree kept:** no. `geomean` is null and the status is `error`.
+
+**What it targeted.** The kernel card named `_fw_skmm_kernel`, which takes 12.7% of GPU busy time across 58,680 dispatches at about 4.9 µs each. The card classes it as bandwidth-bound, at 28.3% of peak bandwidth and 2.2% of peak MFMA, with occupancy 5. It sits in `fastwam/models/wan22/mot.py`. The next hottest kernels were `_fw_skpost_kernel` (11.8%), the `FillFunctor<int>` fill kernel (9.7%) and an Inductor-generated `triton_tem_fused_add_addmm_mul_native_layer_norm_split_t_view_1` kernel (6.9%).
+
+The profile phase used the ids `opt_warm-2` and `opt_profile-2` because `opt_warm` and `opt_profile` already existed. Per-agent results are in `/home/ysha/.claude/projects/-home-ysha-Public-MAD/0c496896-4141-4943-b881-6c912e6f5daa/subagents/workflows/wf_6f5def54-451/journal.jsonl`.
+
+The workflow tool only runs in the background. I kept this turn open and polled until the completion notice arrived, so the run was not cut off.
