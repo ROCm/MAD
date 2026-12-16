@@ -355,6 +355,34 @@ def before_0_35():
     return path
 
 
+class TheWorkflowReadsTheImage(TempDir):
+    """The update workflow's entries: urls discovered upstream, versions and ties as rocm.py inspect reads
+    them in the release image (.github/scripts/vllm_release.py --inspected)."""
+
+    def test_the_images_versions_and_ties_win(self):
+        try:
+            sys.path.insert(0, os.path.join(R.MAD, ".github", "scripts"))
+            import vllm_release as V
+        except ImportError as e:                                              # packaging: the workflow installs it
+            self.skipTest(str(e))
+        img = M["releases"][REL]["frameworks"]["vllm"]["images"]["vllm-0.34"]
+        found = [dict(w, ties=[]) for w in img["wheels"]]                    # discovered: no ties, a guessed version
+        mooncake = next(w for w in found if w["package"] == "mooncake-transfer-engine-rocm")
+        mooncake["version"] = "0.3.15"
+        path = os.path.join(self.tmp(), "inspected.yaml")
+        with open(path, "w") as f:
+            f.write('python: "3.12"\nwheels:\n' + "".join(f"  - {R.wheel_line(w)}\n" for w in img["wheels"]))
+        find = V.find
+        self.addCleanup(setattr, V, "find", find)
+        V.find = lambda package, version, python, indexes: f"https://x/{package}-{version}.whl"
+        out = {w["package"]: w for w in V.merge_inspected(found, path, "3.12", ["https://x/"])}
+        self.assertEqual(out["vllm"], next(w for w in img["wheels"] if w["package"] == "vllm"))   # the image's ties
+        self.assertEqual((out["mooncake-transfer-engine-rocm"]["version"], out["mooncake-transfer-engine-rocm"]["url"]),
+                         ("0.3.14", "https://x/mooncake-transfer-engine-rocm-0.3.14.whl"))    # its version's file
+        with self.assertRaises(SystemExit):
+            V.merge_inspected(found, path, "3.14", ["https://x/"])             # another Python: not this image
+
+
 class TheFiles(TempDir):
     """compat/rocm.yaml lists each ROCm release as its own file, rocm-<rocm>.yaml (a sliding window: retiring
     a release is its file and its line), and keeps what is known to work."""
