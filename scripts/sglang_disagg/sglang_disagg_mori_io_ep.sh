@@ -148,8 +148,8 @@ _GPU_FAULT_RE='Memory access fault|HSA_STATUS_ERROR|died unexpectedly'
 _GPU_FAULT_WATCHERS=""
 trap '[ -n "${_GPU_FAULT_WATCHERS}" ] && kill ${_GPU_FAULT_WATCHERS} 2>/dev/null' EXIT
 _watch_gpu_faults() {  # <role>: watch this node's <role>_NODE<rank>.log in the background
-    local log="${_RUN_LOGS:-/run_logs}/${SLURM_JOB_ID}/${1}_NODE${NODE_RANK}.log"
-    local out="${_RUN_LOGS:-/run_logs}/${SLURM_JOB_ID}/gpu_fault_NODE${NODE_RANK}.log"
+    local log="/run_logs/${SLURM_JOB_ID}/${1}_NODE${NODE_RANK}.log"
+    local out="/run_logs/${SLURM_JOB_ID}/gpu_fault_NODE${NODE_RANK}.log"
     (
         until grep -qE "${_GPU_FAULT_RE}" "$log" 2>/dev/null; do sleep 5; done
         sleep 2   # let the runtime finish printing the fault
@@ -162,7 +162,7 @@ _watch_gpu_faults() {  # <role>: watch this node's <role>_NODE<rank>.log in the 
             _print_gpu_snapshot
         } > "$out" 2>&1
         echo "[gpu-fault] ${1} on ${host_name:-$(hostname)} reported a GPU fault; kernel record in ${out}" \
-            >> "${_RUN_LOGS:-/run_logs}/${SLURM_JOB_ID}/proxy_NODE${NODE_RANK}.log"
+            >> "/run_logs/${SLURM_JOB_ID}/proxy_NODE${NODE_RANK}.log"
     ) </dev/null >/dev/null 2>&1 &
     _GPU_FAULT_WATCHERS="${_GPU_FAULT_WATCHERS} $!"
 }

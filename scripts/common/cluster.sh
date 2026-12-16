@@ -197,15 +197,11 @@ export TP_SIZE="${TP_SIZE:-${GPUS_PER_NODE}}"
 #
 # To confirm on a node: ls /sys/class/infiniband (device names), ibv_devinfo -v (GIDs),
 # ip -br addr (the interface carrying the fabric subnet).
-# Where the node lists its RDMA devices and network interfaces. Parameters only so
-# the offline tests can point detection at a fake tree.
-export CLUSTER_SYSFS_IB="${CLUSTER_SYSFS_IB:-/sys/class/infiniband}"
-export CLUSTER_SYSFS_NET="${CLUSTER_SYSFS_NET:-/sys/class/net}"
 
 # Kernel driver behind an RDMA device (ionic, bnxt_en, mlx5_core), or nothing.
 _cluster_ib_driver() {
     local link
-    link="$(readlink "${CLUSTER_SYSFS_IB}/$1/device/driver" 2>/dev/null)" || return 0
+    link="$(readlink "/sys/class/infiniband/$1/device/driver" 2>/dev/null)" || return 0
     basename "$link"
 }
 
@@ -215,8 +211,8 @@ _cluster_ib_driver() {
 # rdma0..7 on one cluster and ionic_0..7 on another).
 cluster_detect_archetype() {
     local devs="" drivers="" d
-    if [ -d "${CLUSTER_SYSFS_IB}" ]; then
-        devs="$(ls "${CLUSTER_SYSFS_IB}" 2>/dev/null)"
+    if [ -d "/sys/class/infiniband" ]; then
+        devs="$(ls "/sys/class/infiniband" 2>/dev/null)"
         for d in $devs; do drivers="$drivers $(_cluster_ib_driver "$d")"; done
     elif command -v ibv_devices >/dev/null 2>&1; then
         devs="$(ibv_devices 2>/dev/null | awk 'NR>2 {print $1}')"
@@ -233,8 +229,8 @@ cluster_detect_archetype() {
 # or nothing when sysfs cannot say (then the archetype's fixed list is used).
 cluster_rdma_rails() {
     local d out=""
-    [ -d "${CLUSTER_SYSFS_IB}" ] || return 0
-    for d in $(ls "${CLUSTER_SYSFS_IB}" 2>/dev/null | sort -V); do
+    [ -d "/sys/class/infiniband" ] || return 0
+    for d in $(ls "/sys/class/infiniband" 2>/dev/null | sort -V); do
         [ "$(_cluster_ib_driver "$d")" = "$1" ] && out="${out:+$out,}$d"
     done
     echo "$out"
@@ -244,7 +240,7 @@ cluster_rdma_rails() {
 # interface of the IPv4 default route, else the usual name unchanged.
 cluster_socket_ifname() {
     local want="$1" dflt
-    if [ -e "${CLUSTER_SYSFS_NET}/${want}" ]; then echo "$want"; return; fi
+    if [ -e "/sys/class/net/${want}" ]; then echo "$want"; return; fi
     dflt="$(ip -4 route show default 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit }}')"
     echo "${dflt:-$want}"
 }
