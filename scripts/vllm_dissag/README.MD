@@ -68,9 +68,9 @@ moriio TP only (`MORIIO_TP_ONLY_MODELS`).
 | `Kimi-K3` | MoE | 3 (moriio wideEP only) | MI300X gfx942 2P/2D; **TP2×DP8** (`EP_TP_SIZE=2`); image `vllm-di, IMAGE=kimi-k3`; card `pyt_vllm_disagg_mori_kimi-k3` |
 | `Kimi-K3-MXFP4` | MoE | 3 (moriio wideEP only) | MI300X gfx942 2P/2D; **TP2×DP8**; image `vllm-di, IMAGE=kimi-k3`; card `pyt_vllm_disagg_mori_kimi-k3-mxfp4` |
 | `Kimi-K3-MXFP4-MI355X` | MoE | 3 (moriio wideEP only) | **MI355X gfx950, bring-up (not yet run)**; native MXFP4, TP1×DP16 (`EP_TP_SIZE=1`); image `vllm-di, IMAGE=kimi-k3` (built for gfx950); card `pyt_vllm_disagg_mori_kimi-k3-mxfp4_mi355x` |
-| `GLM-5.3-Flash-FP8-gfx942` | MoE + DSA + KDA | 3 (moriio wideEP only) | gfx942 (MI300X / MI325X); own image (`glmv53flash.gfx942` Dockerfile); 1P/1D EP8, MTP on both legs, FULL_AND_PIECEWISE decode; NIAH 256K / 512K / 750K |
+| `GLM-5.3-Flash-FP8-gfx942` | MoE + DSA + KDA | 3 (moriio wideEP only) | gfx942 (MI300X / MI325X); image `glm-5.3-flash`; 1P/1D EP8, MTP on both legs, FULL_AND_PIECEWISE decode; NIAH 256K / 512K / 750K |
 | `GLM-5.3-Flash-MXFP4-gfx942` | MoE + DSA + KDA | 3 (moriio wideEP only) | same image and recipe as the FP8 card; MXFP4 experts as exact FP8 blocks on prefill, 4-bit on decode |
-| `Kimi-K3.1-Pro-gfx942` | MoE + DSA + KDA | 2 (moriio TP only) | gfx942 (MI325X); own image (`kimik31pro.gfx942` Dockerfile); TP8 + DCP8 on every leg, MXFP4 experts as int4 per-group-32, prefill prefix-cache retention, sticky routing; run 2P/1D |
+| `Kimi-K3.1-Pro-gfx942` | MoE + DSA + KDA | 2 (moriio TP only) | gfx942 (MI325X); image `kimi-k3.1-pro`; TP8 + DCP8 on every leg, MXFP4 experts as int4 per-group-32, prefill prefix-cache retention, sticky routing; run 2P/1D |
 | `Kimi-K3.1-Pro-gfx942-dspark` | MoE + DSA + KDA | 2 (moriio TP only) | the K3.1 card plus DSpark speculative decoding on both legs (draft next to the checkpoint) |
 
 Standalone reference launcher (debug / OCI): the Kimi-K3 disagg recipe in PR#241 (out of tree; not part of this framework-only branch).
@@ -227,13 +227,15 @@ Prompt defaults are handled per model and should not be set by hand — the Flas
 NIAH branch primes the answer stem (`NIAH_LIST_PRIME=1.`) and the Pro branch runs
 unprimed. The MoRI dispatch trim and `DSV4_ENABLE_HMA=0` are hardcoded and cannot be overridden.
 
-`GLM-5.3-Flash-FP8-gfx942` and `GLM-5.3-Flash-MXFP4-gfx942` (MI300X / MI325X, gfx942) share their own
-image. Its vLLM, AITER and vllm-router come from `glm53-flash-gfx942*` fork branches that carry every
-GLM-5.3 fix in-source; the build fails if one is missing:
+`GLM-5.3-Flash-FP8-gfx942` and `GLM-5.3-Flash-MXFP4-gfx942` (MI300X / MI325X, gfx942) run on the
+named image `glm-5.3-flash` (compat/rocm.yaml, release 7.2): its vLLM, AITER and vllm-router are the
+GLM-5.3 fork commits that carry every GLM-5.3 fix, and MoRI is upstream's:
 
 ```bash
-docker build --ulimit nofile=1048576:1048576 -t <your-registry>/vllm-disagg:glmv53flash-gfx942 \
-  -f docker/vllm_disagg_inference.glmv53flash.gfx942.ubuntu.amd.Dockerfile .
+docker build --ulimit nofile=1048576:1048576 -t <your-registry>/vllm-disagg:glm-5.3-flash \
+  -f docker/vllm_disagg.ubuntu.amd.Dockerfile --build-arg IMAGE=glm-5.3-flash \
+  --build-arg BASE_DOCKER=rocm/vllm-dev:ci_base-build-01a0d6a8-b743-4bb5-802c-af6a7d97bf88 \
+  --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
 ```
 
 Their `models.yaml` entries run MoRIIO in READ mode (`MORIIO_READ_MODE=1`, an opt-in in
@@ -256,17 +258,19 @@ blocks at load: prefill runs routed and shared experts on the FP8 block paths, a
 4-bit (FlyDSL W4A16, exact e2m1 decode), which leaves more KV cache per GPU. The prefill-only switch goes through
 `PREFILL_EXTRA_ENV` (with `DECODE_EXTRA_ENV`, a per-leg `KEY=VAL ...` opt-in in `connectors/moriio.sh`).
 
-`Kimi-K3.1-Pro-gfx942[-dspark]` (gfx942) use their own image too:
+`Kimi-K3.1-Pro-gfx942[-dspark]` (gfx942) run on the named image `kimi-k3.1-pro` (compat/rocm.yaml,
+release 10.1):
 
 ```bash
-docker build --ulimit nofile=1048576:1048576 -t <your-registry>/vllm-disagg:kimik31pro-gfx942 \
-  -f docker/vllm_disagg_inference.kimik31pro.gfx942.ubuntu.amd.Dockerfile .
+docker build --ulimit nofile=1048576:1048576 -t <your-registry>/vllm-disagg:kimi-k3.1-pro \
+  -f docker/vllm_disagg.ubuntu.amd.Dockerfile --build-arg IMAGE=kimi-k3.1-pro \
+  --build-arg BASE_DOCKER=vllm/vllm-openai-rocm:v0.35.0 --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
 ```
 
-It is the vLLM ROCm nightly with the Kimi K3.1 model split (vllm-project/vllm#66027) as a Python overlay, the gfx942
-K3.1 AITER build (fnuz `fp8_dsv32_mla` sparse MLA), two inline vLLM patches (`fp8_ds_mla` on gfx942; DSpark draft
-workspace lane) and vllm-router with vllm-project/router#540 (`VLLM_ROUTER_SLL_OVERFLOW_DELTA`). The build fails if a
-patch anchor or marker is missing. The checkpoint is `moonshotai/Kimi-K3.1-Pro`; the cards set
+It is the vLLM 0.35 release stack (with the Kimi K3.1 model split, vllm-project/vllm#66027, and an AITER that
+reads `fp8_dsv32_mla` in fnuz on gfx942), a vLLM fork commit on v0.35.0 with two fixes not upstream yet
+(`fp8_ds_mla` on gfx942; the DSpark draft's workspace lane), and vllm-router with vllm-project/router#540
+(`VLLM_ROUTER_SLL_OVERFLOW_DELTA`). The checkpoint is `moonshotai/Kimi-K3.1-Pro`; the cards set
 `MODEL_WEIGHTS_NAME=Kimi-K3.1-Pro`, and the DSpark card expects `Inferact/Kimi-K3.1-Pro-DSpark-preview` at
 `<checkpoint>-DSpark-preview`. Weights load through mmap page faults, so warm the page cache on every node first
 (`cat <checkpoint>/*.safetensors > /dev/null`): from a cold cache loading exceeds `LOG_WAIT_TIMEOUT_SECONDS`.

@@ -804,10 +804,14 @@ Qwen3-Embedding-8B:
 
 GLM-5.3-Flash-FP8-gfx942:
   # GLM-5.3-Flash-FP8 (glm5_next: MLA + DSA sparse indexer + KDA, 288 experts) on gfx942
-  # (MI300X / MI325X), EP8 1P/1D over MoRIIO (own image: glmv53flash.gfx942 Dockerfile).
+  # (MI300X / MI325X), EP8 1P/1D over MoRIIO.
   # Validated: NIAH 256K / 512K / 750K through the router with MTP on both legs and a
   # FULL_AND_PIECEWISE decode graph at max-model-len 760000.
+  image: glm-5.3-flash          # compat/rocm.yaml, release 7.2's vLLM images
   env:
+    VLLM_ENGINE_READY_TIMEOUT_S: "3000"
+    TORCHINDUCTOR_CACHE_DIR: /opt/vllm_cache/inductor   # the JIT caches under /opt/vllm_cache (bind-mounted), as validated
+    MORI_JIT_CACHE_DIR: /opt/vllm_cache/mori_jit
     # Server HTTP keep-alive above the router's 50 s idle-pool timeout: otherwise the router can reuse a
     # connection the server is closing and the request fails "connection closed before message completed".
     VLLM_HTTP_TIMEOUT_KEEP_ALIVE: "120"
@@ -856,7 +860,11 @@ GLM-5.3-Flash-MXFP4-gfx942:
   # GLM-5.3-Flash-FP8-gfx942. gfx942 has no FP4 matrix math: MXFP4 experts convert to FP8 128x128
   # blocks at load, so prefill runs them on the FP8 block MoE path and decode keeps them 4-bit
   # (FlyDSL W4A16, exact e2m1 decode).
+  image: glm-5.3-flash          # compat/rocm.yaml, release 7.2's vLLM images
   env:
+    VLLM_ENGINE_READY_TIMEOUT_S: "3000"
+    TORCHINDUCTOR_CACHE_DIR: /opt/vllm_cache/inductor   # the JIT caches under /opt/vllm_cache (bind-mounted), as validated
+    MORI_JIT_CACHE_DIR: /opt/vllm_cache/mori_jit
     # Server HTTP keep-alive above the router's 50 s idle-pool timeout: otherwise the router can reuse a
     # connection the server is closing and the request fails "connection closed before message completed".
     VLLM_HTTP_TIMEOUT_KEEP_ALIVE: "120"
@@ -916,7 +924,10 @@ Kimi-K3.1-Pro-gfx942:
   # Serves up to --max-model-len 800000 (base_flags), below the model's 1M native context.
   # One node does not fit wideEP for this model: TP4xDP2 + MoRI-EP leaves ~0.6 GiB KV/GPU.
   # MI325X only: TP8 holds ~200 GiB of weights per GPU, more than an MI300X (192 GB) has.
+  image: kimi-k3.1-pro           # compat/rocm.yaml, release 10.1's vLLM images
   env: &kimi_k31_gfx942_env
+    TORCHINDUCTOR_CACHE_DIR: /opt/vllm_cache/inductor   # the JIT caches under /opt/vllm_cache (bind-mounted), as validated
+    MORI_JIT_CACHE_DIR: /opt/vllm_cache/mori_jit
     VLLM_HTTP_TIMEOUT_KEEP_ALIVE: "120"
     VLLM_ROCM_USE_AITER: "1"
     SAFETENSORS_FAST_GPU: "1"
@@ -947,6 +958,7 @@ Kimi-K3.1-Pro-gfx942-dspark:
   # (Inferact/Kimi-K3.1-Pro-DSpark-preview, placed next to the checkpoint) on BOTH legs so the KV groups match.
   # Draft KV must stay bf16 ("kv_cache_dtype":"auto"): gfx942 AITER MLA decode rejects OCP fp8.
   # Everything else as Kimi-K3.1-Pro-gfx942.
+  image: kimi-k3.1-pro
   env:
     <<: *kimi_k31_gfx942_env
     CUDAGRAPH_CAPTURE_SIZES: "1 2 4 8 16 24 32 48 64 96 128 192 256 384 512 768 1024"  # tokens; DSpark decode q=8 -> graphs up to 128 requests (= decode --max-num-seqs); ~9 GiB
