@@ -170,7 +170,7 @@ if [[ "${REPLICAS:-0}" == "1" ]]; then
         done
         exit 0
     fi
-    RUN_LOGS="${_RUN_LOGS:-/run_logs}"; mkdir -p "${RUN_LOGS}/${SLURM_JOB_ID:-0}"
+    RUN_LOGS=/run_logs; mkdir -p "${RUN_LOGS}/${SLURM_JOB_ID:-0}"
     _pids=()
     for i in $(seq 0 $(( _per_node - 1 ))); do
         HIP_VISIBLE_DEVICES="$(_rep_devs "$i")" vllm serve "${MODEL_PATH}" "${_rep_args[@]}" --port "$(_rep_port "$i")" \

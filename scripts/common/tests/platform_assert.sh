@@ -37,7 +37,7 @@ cat > "$TMP/c.sh" <<'C'
 . "$1/common/cluster.sh" >/dev/null 2>"$2/err"
 echo "plat=${MAD_PLATFORM:-} fab=${CLUSTER_ARCHETYPE:-} shared=${SHARED_MOUNT:-} nvme=${NVME_ROOT:-} gpus=${GPUS_PER_NODE:-}"
 C
-site() { env -i PATH="$PATH" HOME="$TMP" MAD_SCRIPTS_DIR="$DIR" CLUSTER_SYSFS_IB="$TMP/none" "$@" bash "$TMP/c.sh" "$DIR" "$TMP"; }
+site() { env -i PATH="$PATH" HOME="$TMP" MAD_SCRIPTS_DIR="$DIR" "$@" bash "$TMP/c.sh" "$DIR" "$TMP"; }
 _has "$(site MAD_CLUSTER=example-slurm-mi355x-ainic)" "plat=mi355x-ubb-8 fab=ainic shared=/shared nvme=/mnt/nvme gpus=8" \
     "a catalog example sets the platform, the fabric family and the site defaults"
 printf 'platform: mi455x-helios-tray\nfabric: thor2\nenv: {SHARED_MOUNT: /site/shared}\n' > "$TMP/site.yaml"

@@ -13,7 +13,7 @@ eval "$2" >/dev/null 2>&1
 eval "echo \"$3\""
 RUN
 # run "VAR=given ..." "steps" "what to print"
-run() { local pre="$1"; shift; env -i PATH="$PATH" HOME="$TMP" MAD_SCRIPTS_DIR="$DIR" CLUSTER_SYSFS_IB="$TMP/none" \
+run() { local pre="$1"; shift; env -i PATH="$PATH" HOME="$TMP" MAD_SCRIPTS_DIR="$DIR" \
         $pre bash "$TMP/run.sh" "$DIR" "$@"; }
 
 echo "=== fabric and platform ==="

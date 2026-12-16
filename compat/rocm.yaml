@@ -100,10 +100,11 @@ releases:
             # On gfx950 it builds what its vLLM is validated with there (the Kimi-K3 builds); the
             # gfx942 builds above are not validated on gfx950.
             gfx950:
+              wheels:
+                - {package: flydsl, version: 0.2.4, ties: [], url: https://files.pythonhosted.org/packages/ac/d5/d12192c33e60c0c124be503ca9174212ac0c29b222e2098b77d8ce5e61d8/flydsl-0.2.4-cp312-cp312-manylinux_2_27_x86_64.whl}
               components:
                 mori: fe12a11a@di
                 amd-aiter: 68e42f5f@di
-                flydsl: 0.2.4@di
                 vllm: 862bfd8c@k3
               pip_constraints: ["setuptools<80"]
               build_env: {NVCC_THREADS: "8"}

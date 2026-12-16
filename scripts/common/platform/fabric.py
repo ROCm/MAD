@@ -4,8 +4,8 @@
 scripts/common/cluster.sh evals `fabric.py shell`: it names the fabric family (detected from the
 node's RDMA devices and their drivers, unless CLUSTER_ARCHETYPE names it) and the values the run
 gets when it passes none -- GID index, control interface, RDMA drivers, KV NIC, the GPU rails --
-as shell assignments to cluster.sh's _arch_* variables. Detection reads CLUSTER_SYSFS_IB (default
-/sys/class/infiniband), or `ibv_devices` when there is no sysfs tree.
+as shell assignments to cluster.sh's _arch_* variables. Detection reads /sys/class/infiniband, or
+`ibv_devices` when there is no sysfs tree.
 
     fabric.py shell [--catalog PATH]
     fabric.py detect [--catalog PATH]       the family name
@@ -84,7 +84,7 @@ def main(argv=None):
     ap.add_argument("--catalog", default=os.environ.get("MAD_CATALOG") or CATALOG)
     a = ap.parse_args(argv)
     catalog = load(a.catalog)
-    devs = devices(os.environ.get("CLUSTER_SYSFS_IB", "/sys/class/infiniband"))
+    devs = devices("/sys/class/infiniband")
     family = os.environ.get("CLUSTER_ARCHETYPE") or detect(catalog, devs)
     if a.cmd == "detect":
         print(family)

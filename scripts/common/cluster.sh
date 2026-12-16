@@ -735,9 +735,9 @@ cluster_resolve_role_artifacts() {
 }
 
 # One GPU's memory in bytes on this node: the largest memory bank of the first GPU in the KFD
-# topology (CLUSTER_SYSFS_KFD overrides the root, for tests). Empty when it cannot tell.
+# topology. Empty when it cannot tell.
 _cluster_local_gpu_memory() {
-    local root="${CLUSTER_SYSFS_KFD:-/sys/class/kfd/kfd/topology/nodes}" n v b sz best=0
+    local root=/sys/class/kfd/kfd/topology/nodes n v b sz best=0
     for n in "$root"/*; do
         [ -r "$n/properties" ] || continue
         v="$(awk '$1=="gfx_target_version"{print $2}' "$n/properties" 2>/dev/null)"
@@ -768,7 +768,7 @@ cluster_gpu_memory_for_recipe() {
     fi
     if [ -n "${SLURM_JOB_ID:-}" ] && { _dispatch_per_task || command -v srun >/dev/null 2>&1; }; then
         out="$(dispatch_gather gpu-memory /bin/bash -c \
-            "CLUSTER_SYSFS_KFD='${CLUSTER_SYSFS_KFD:-}'; $(declare -f _cluster_local_gpu_memory); echo \"\$(hostname) \$(_cluster_local_gpu_memory)\"; exit 0" \
+            "$(declare -f _cluster_local_gpu_memory); echo \"\$(hostname) \$(_cluster_local_gpu_memory)\"; exit 0" \
             2>/dev/null || true)"
     else
         out="$(hostname) $(_cluster_local_gpu_memory)"
