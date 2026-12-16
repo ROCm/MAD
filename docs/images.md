@@ -193,9 +193,10 @@ ROCm SDK its torch is built on; and each device wheel their extras require for e
 add-image` then writes the entry (`vllm-X.Y`: its base, its Python and those wheels) into that ROCm's
 release file (`compat/rocm-<rocm>.yaml`), adding the file and its line in `compat/rocm.yaml` when it is
 the first image on that ROCm (its `bases` empty until a plain OS is supported), and `rocm.py links`
-checks it. From upstream a wheel's ties are only what it pins
-exactly: the PR asks for `rocm.py inspect` in the image, which adds what each loads and shows any
-version the image holds differently.
+checks it. Before it writes, the workflow pulls the release image and runs `rocm.py inspect` in it
+(docker run, on the runner): each package's version and ties are what the image holds (what it loads,
+names and pins; a version other than discovered gets that version's file), and the PR lists the
+installed packages tied to the stack that the image's entry does not record.
 
 Not every vLLM release is built on every ROCm: each image is under the one it is built on, and the
 build finds it from the base (`--build-arg BASE_DOCKER=vllm/vllm-openai-rocm:v0.35.0` builds release
