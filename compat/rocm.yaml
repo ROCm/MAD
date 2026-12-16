@@ -146,8 +146,7 @@ releases:
             base:
               gfx942: lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x@sha256:c57e916022622cd9ce00da1ab95314f531abc55de8146bf226dd8f4d938e5d5a
               gfx950: rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924@sha256:baadaba198e23c46c1dd651b5edefae8000bd5430943bd10b246b563905b3ecf
-            python: "3.12"
-            components:
+            components:                      # no wheels: each GPU's base keeps its own Python (3.10 on gfx942)
               mori: 158c7e83@sglang          # gfx942 only (gpu_arch); gfx950's base ships the MoRI it needs
   "10.0":
     # The plain OS bases its stacks are supported on (each image's own release image besides): built on
