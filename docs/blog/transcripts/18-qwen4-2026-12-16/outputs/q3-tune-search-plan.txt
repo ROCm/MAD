@@ -1,0 +1,15 @@
+`execute` is false in the result, and no `madengine run` was started.
+
+**Proposed lever:**
+> Run with a smaller max-num-batched-tokens (e.g. 2048) via script arg, or the closest existing config knob, leaving everything else unchanged. Command: `madengine run --tags pyt_vllm_qwen4-35b-a3b_fp8:max-num-batched-tokens=2048 --live-output`
+
+The plan itself says this lever cannot be run as written:
+- **Exits 1:** `scripts/vllm/run.sh` does not accept `--max-num-batched-tokens`. It prints "Unknown parameter passed" and exits 1.
+- **No config field:** The Qwen4-35B-A3B entry in `scripts/vllm/configs/extended.yaml` has no field for it either.
+- **Workarounds need an edit:** A copy of the yaml passed with `--config`, or a passthrough added to the driver. Both need a file edit.
+- **Weak evidence:** The dispatch rung was only planned, so there is no `kernel_rank.json` and the bound is unknown.
+- **Small expected effect:** At concurrency 1 a 1024-token prompt already fits under 2048, so a change is unlikely.
+
+**Verdict:** The candidate is not trustworthy. The gate failed with "needs >= 2 samples on both sides (baseline 0, candidate 0)". Nothing was measured, and the headline says no candidate beat baseline.
+
+**Metric question:** The plan cannot tell which metric in the multiple-results CSV is the latency target. The baseline and candidate `metric` fields are both null, and I found no mention of the multiple-results CSV in the result or its truncated tail. Nothing was run, so no CSV exists to pick a latency column from. You will need to name the metric before the gate can compare medians.

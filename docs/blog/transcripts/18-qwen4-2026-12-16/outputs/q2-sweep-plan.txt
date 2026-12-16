@@ -1,0 +1,21 @@
+The sweep finished with 2 cells planned and 0 run, as you expected. I did not run `madengine run`.
+
+**Headline:**
+> 2 cells planned, 0 ran, 0 skipped, 0 errored. No performance numbers exist yet.
+
+**Cell 1:**
+```
+madengine run --tags 'vllm/pyt_vllm_qwen4-35b-a3b' --live-output -o perf_vllm_pyt_vllm_qwen4-35b-a3b.csv --additional-context '{"docker_mounts":{"/hfcache":"/home/ysha/qwen4_cache"},"docker_env_vars":{"HF_HUB_CACHE":"/hfcache/hub","HF_HUB_OFFLINE":"1"}}'
+```
+
+**Cell 2:**
+```
+madengine run --tags 'vllm/pyt_vllm_qwen4-35b-a3b_fp8' --live-output -o perf_vllm_pyt_vllm_qwen4-35b-a3b_fp8.csv --additional-context '{"docker_mounts":{"/hfcache":"/home/ysha/qwen4_cache"},"docker_env_vars":{"HF_HUB_CACHE":"/hfcache/hub","HF_HUB_OFFLINE":"1"}}'
+```
+
+- **Planned is not passed.** The planning agents only read the command text. They did not check the host, the model resolution or the GPU.
+- **The cache must already hold the weights.** Both cells set `HF_HUB_OFFLINE=1` and read from `/home/ysha/qwen4_cache`, so an empty cache will fail the runs.
+- **Both cells are clean benchmarks.** Neither command sets `tools`, so a result would be a plain benchmark score, not a profiled one.
+- **Local Docker target.** The context has no `slurm` or `k8s` key.
+
+To run them, rerun the sweep with `--execute`. Or start each command with `bash .claude/skills/mad-common/mad-run.sh start <run-id> -- <command>`, then repeat `mad-run.sh wait <run-id>`.

@@ -1,0 +1,26 @@
+The workflow finished in plan mode. `execute` is false and `status` is `planned`. I ran no `madengine run`, and the GEAK budget of 1 was not spent.
+
+**Planned commands** (`$CTX` below stands for the same `--additional-context` JSON on every command: the `/hfcache` mount plus `HF_HUB_CACHE=/hfcache/hub` and `HF_HUB_OFFLINE=1`; `$RUN` is `/var/tmp/mad-kernel/opt_vllm_pyt_vllm_qwen4-35b-a3b_fp8_kernel`):
+
+- **Baseline, 2 runs:**
+  - `madengine run --tags 'vllm/pyt_vllm_qwen4-35b-a3b_fp8' --live-output -o perf_opt_baseline_r1.csv --additional-context '$CTX'`
+  - The same command with `perf_opt_baseline_r2.csv`.
+- **Profile (warm, then dispatch, then rank):**
+  - `python3 .claude/skills/mad-common/kernel-tools.py context --mode warm --run-dir $RUN --context '$CTX'`
+  - `madengine run --tags 'vllm/pyt_vllm_qwen4-35b-a3b_fp8' --live-output -o perf_opt_warm.csv --additional-context-file $RUN/context_warm.json`
+  - `kernel-tools.py context --mode dispatch ...`, then `madengine run ... -o perf_opt_profile.csv --additional-context-file $RUN/context_dispatch.json`
+  - `python3 .claude/skills/mad-common/kernel-tools.py rank --run-dir $RUN`
+- **Kernel card:**
+  - `kernel-tools.py context --mode counters --group '<compute|memory>' --kernel '<top dispatch kernel>' ...`
+  - `madengine run ... -o perf_opt_kernel.csv --additional-context-file $RUN/context.json`
+  - `kernel-tools.py card ...`, then `kernel-tools.py asm ...`
+- **Stall retry:** the same counters context with `--serialize`, writing `perf_opt_kernel_serial.csv`.
+- **GEAK:**
+  - Clone: `git clone https://github.com/AMD-AGI/GEAK.git "$HOME/GEAK" && git -C "$HOME/GEAK" checkout fa86fd1e9bec56dadf27d6575a0c8f8ab7875c57`
+  - Launch: `bash .claude/skills/mad-common/geak-run.sh start opt_geak $HOME/GEAK <args.json>`, then `... wait opt_geak`.
+  - Args: `kernel_path` is `$HOME/.mad-optimize/vllm_pyt_vllm_qwen4-35b-a3b_fp8/src`, `budget` is 1, `gpu_ids` is "0", `apply_to_original` is "true", and `task` is "(top kernel from the dispatch profile)".
+- **Patched measurement, 2 runs:** the same `madengine run` command as the baseline, writing `perf_opt_patched_r1.csv` and `perf_opt_patched_r2.csv`.
+
+**Where the kernel source would come from.** The plan does not say. `containerPath` is empty and `hostPath` is `$HOME/.mad-optimize/vllm_pyt_vllm_qwen4-35b-a3b_fp8/src`, a directory the plan does not say how it would be filled. The top kernel is unknown until the dispatch profile and `rank` run. On a vLLM image the likely source is vLLM or its dependencies inside the container (`docker/pyt_vllm_qwen4`, per the tuner's description a nightly vLLM 0.35.0rc1 base). That is my inference, not something the plan states.
+
+**Whether GEAK could edit it.** The plan does not show that it could. It has no step that copies source out of the container, and `apply_to_original` is "true", which only means the patch is applied to whatever sits at `kernel_path`. GEAK edits a host directory, not the image. Even if source were copied there, a patched tree would only count if the clean latency gate passes, and the containers run offline from a prebuilt image. Many hot kernels on a vLLM image would also be precompiled library kernels with no source in the tree. This needs a check on the GPU host once `rank` names the kernel.

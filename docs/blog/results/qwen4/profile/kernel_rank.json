@@ -1,0 +1,90 @@
+{
+  "dispatches": 15053860,
+  "busy_us": 86820985.5,
+  "kernels": [
+    {
+      "kernel": "void wvSplitK_hf_sml_<__hip_bfloat16, 64, 2, 16, 8, 2, 1>(int, int, int, int, int, int, __hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16*, int, int)",
+      "dispatches": 2077512,
+      "total_us": 13809854.8,
+      "avg_us": 6.65,
+      "share_pct": 15.9
+    },
+    {
+      "kernel": "void wvSplitK_hf_sml_<__hip_bfloat16, 64, 1, 16, 8, 4, 1>(int, int, int, int, int, int, __hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16*, int, int)",
+      "dispatches": 2466404,
+      "total_us": 10315533.5,
+      "avg_us": 4.18,
+      "share_pct": 11.9
+    },
+    {
+      "kernel": "fused_moe_kernel",
+      "dispatches": 828240,
+      "total_us": 9621098.5,
+      "avg_us": 11.62,
+      "share_pct": 11.1
+    },
+    {
+      "kernel": "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<int>, std::array<char*, 1ul> >(int, at::native::FillFunctor<int>, std::array<char*, 1ul>)",
+      "dispatches": 598107,
+      "total_us": 7301651.9,
+      "avg_us": 12.21,
+      "share_pct": 8.4
+    },
+    {
+      "kernel": "void vllm::moe::topkGating<8, 256, 4, 16, 64, int, __hip_bfloat16, (vllm::moe::ScoringFunc)0, false, false>(__hip_bfloat16 const*, bool const*, float*, int, int*, int*, int, int, int, bool, float const*, double, bool const*, int, long)",
+      "dispatches": 414120,
+      "total_us": 4190586.8,
+      "avg_us": 10.12,
+      "share_pct": 4.8
+    },
+    {
+      "kernel": "_hc_combine_norm_kernel",
+      "dispatches": 817887,
+      "total_us": 3720133.6,
+      "avg_us": 4.55,
+      "share_pct": 4.3
+    },
+    {
+      "kernel": "_hc_silu_kernel",
+      "dispatches": 838593,
+      "total_us": 3534004.1,
+      "avg_us": 4.21,
+      "share_pct": 4.1
+    },
+    {
+      "kernel": "_hc_gate_mix_kernel",
+      "dispatches": 838593,
+      "total_us": 3465083.2,
+      "avg_us": 4.13,
+      "share_pct": 4.0
+    },
+    {
+      "kernel": "__amd_rocclr_copyBuffer",
+      "dispatches": 594177,
+      "total_us": 2328949.3,
+      "avg_us": 3.92,
+      "share_pct": 2.7
+    },
+    {
+      "kernel": "void at::native::vectorized_elementwise_kernel<8, at::native::sigmoid_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda()#4}::operator()() const::{lambda(c10::BFloat16)#1}, std::array<char*, 2ul> >(int, at::native::sigmoid_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda()#4}::operator()() const::{lambda(c10::BFloat16)#1}, std::array<char*, 2ul>)",
+      "dispatches": 517650,
+      "total_us": 2308490.1,
+      "avg_us": 4.46,
+      "share_pct": 2.7
+    },
+    {
+      "kernel": "void vllm::silu_and_mul_per_block_quant_kernel<c10::BFloat16, c10::Float8_e4m3fn, false, 128>(c10::Float8_e4m3fn*, float*, c10::BFloat16 const*, float const*, int)",
+      "dispatches": 410480,
+      "total_us": 2005843.3,
+      "avg_us": 4.89,
+      "share_pct": 2.3
+    },
+    {
+      "kernel": "_ZN4vllm18act_and_mul_kernelIN3c108BFloat16E15__hip_bfloat162TnPFT_RKS4_fEXadL_ZNS_11silu_kernelIS2_EES4_S6_fEETnPFT0_RKSA_fEXadL_ZNS_18packed_silu_kernelIS3_EES4_S6_fEELb1ELb1ELb0ELb0EEEvPS4_PS5_ifff",
+      "dispatches": 414120,
+      "total_us": 1918229.6,
+      "avg_us": 4.63,
+      "share_pct": 2.2
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+Run the mad-benchmark-sweep workflow. Use the Workflow tool. scriptPath is .claude/workflows/mad-benchmark-sweep.js. args must be a JSON object, not a string:
+
+{"tags":["pyt_vllm_qwen4-35b-a3b","pyt_vllm_qwen4-35b-a3b_fp8"],"execute":false,"additionalContext":{"docker_mounts":{"/hfcache":"/home/ysha/qwen4_cache"},"docker_env_vars":{"HF_HUB_CACHE":"/hfcache/hub","HF_HUB_OFFLINE":"1"}}}
+
+Do not run madengine run. Quote the two cell commands and the headline. Expect 2 cells planned and 0 ran.

@@ -1015,5 +1015,45 @@
         "timeout": -1,
         "skip_gpu_arch": "gfx942",
         "args": "--model_repo XiaomiMiMo/MiMo-V2.6-Pro-RL --config configs/default.yaml"
+    },
+    {
+        "name": "pyt_vllm_qwen4-35b-a3b",
+        "url": "",
+        "dockerfile": "../../docker/pyt_vllm_qwen4",
+        "scripts": "run.sh",
+        "data": "huggingface",
+        "n_gpus": "-1",
+        "owner": "mad.support@amd.com",
+        "training_precision": "",
+        "multiple_results": "perf_Qwen4-35B-A3B.csv",
+        "tags": [
+            "pyt",
+            "vllm",
+            "vllm_extended",
+            "inference",
+            "qwen4"
+        ],
+        "timeout": -1,
+        "args": "--model_repo Qwen/Qwen4-35B-A3B --config configs/extended.yaml"
+    },
+    {
+        "name": "pyt_vllm_qwen4-35b-a3b_fp8",
+        "url": "",
+        "dockerfile": "../../docker/pyt_vllm_qwen4",
+        "scripts": "run.sh",
+        "data": "huggingface",
+        "n_gpus": "-1",
+        "owner": "mad.support@amd.com",
+        "training_precision": "",
+        "multiple_results": "perf_Qwen4-35B-A3B-FP8.csv",
+        "tags": [
+            "pyt",
+            "vllm",
+            "vllm_extended",
+            "inference",
+            "qwen4"
+        ],
+        "timeout": -1,
+        "args": "--model_repo Qwen/Qwen4-35B-A3B-FP8 --config configs/extended.yaml"
     }
 ]

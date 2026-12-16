@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="766" height="206" viewBox="0 0 766 206" role="img" aria-label="Six steps on FastWAM: register, benchmark, profile, keep or drop, check outputs, wrong numbers. Each step names the MAD piece and one result.">
+<title>The hands-on part, section by section</title>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6" fill="#c45911"/></marker></defs>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<style>text{font-family:sans-serif;fill:#1a1a1a} .muted{fill:#555} .b{font-weight:600}</style>
+<text x="6" y="18" font-size="12" text-anchor="start" class="b">Each box: the section, the MAD piece, and one result</text>
+<rect x="6" y="30" width="240" height="58" rx="7" fill="#f4f7fb" stroke="#1f4e79" stroke-width="1.5"/>
+<text x="126.0" y="48" font-size="12" text-anchor="middle" class="b">4.2 Register</text>
+<text x="126.0" y="64" font-size="11" text-anchor="middle" class="muted">/mad-add-model, /mad-validate-model</text>
+<text x="126.0" y="78" font-size="11" text-anchor="middle" class="muted">the validator passes</text>
+<line x1="246" y1="59" x2="258" y2="59" stroke="#c45911" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="260" y="30" width="240" height="58" rx="7" fill="#f4f7fb" stroke="#1f4e79" stroke-width="1.5"/>
+<text x="380.0" y="48" font-size="12" text-anchor="middle" class="b">4.3 Benchmark</text>
+<text x="380.0" y="64" font-size="11" text-anchor="middle" class="muted">/mad-benchmark, /mad-report</text>
+<text x="380.0" y="78" font-size="11" text-anchor="middle" class="muted">GEAK is 9.09× faster than eager</text>
+<line x1="500" y1="59" x2="512" y2="59" stroke="#c45911" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="514" y="30" width="240" height="58" rx="7" fill="#f4f7fb" stroke="#1f4e79" stroke-width="1.5"/>
+<text x="634.0" y="48" font-size="12" text-anchor="middle" class="b">4.4 Profile</text>
+<text x="634.0" y="64" font-size="11" text-anchor="middle" class="muted">/mad-profile, operator to thread trace</text>
+<text x="634.0" y="78" font-size="11" text-anchor="middle" class="muted">the top kernel is bandwidth-bound</text>
+<rect x="6" y="106" width="240" height="58" rx="7" fill="#f4f7fb" stroke="#1f4e79" stroke-width="1.5"/>
+<text x="126.0" y="124" font-size="12" text-anchor="middle" class="b">4.5 Keep or drop</text>
+<text x="126.0" y="140" font-size="11" text-anchor="middle" class="muted">/mad-tune and two workflows</text>
+<text x="126.0" y="154" font-size="11" text-anchor="middle" class="muted">no change is recommended</text>
+<line x1="246" y1="135" x2="258" y2="135" stroke="#c45911" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="260" y="106" width="240" height="58" rx="7" fill="#f4f7fb" stroke="#1f4e79" stroke-width="1.5"/>
+<text x="380.0" y="124" font-size="12" text-anchor="middle" class="b">4.6 Check outputs</text>
+<text x="380.0" y="140" font-size="11" text-anchor="middle" class="muted">smokes and rollouts</text>
+<text x="380.0" y="154" font-size="11" text-anchor="middle" class="muted">37 of 40 eager, 40 of 40 at 2 steps</text>
+<line x1="500" y1="135" x2="512" y2="135" stroke="#c45911" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="514" y="106" width="240" height="58" rx="7" fill="#f4f7fb" stroke="#1f4e79" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="634.0" y="124" font-size="12" text-anchor="middle" class="b">4.7 Wrong numbers</text>
+<text x="634.0" y="140" font-size="11" text-anchor="middle" class="muted">mad-debug-numeric</text>
+<text x="634.0" y="154" font-size="11" text-anchor="middle" class="muted">a shipped example, not FastWAM</text>
+<text x="6" y="192" font-size="11.5" text-anchor="start" class="muted">4.2 to 4.6 run on one MI350X. 4.7 runs a shipped example: no FastWAM run produced a bad number.</text>
+</svg>

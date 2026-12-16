@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="262" viewBox="0 0 760 262" role="img" aria-label="Numeric Doctor: run the model, capture the first bad op, replay it without the model, find the root cause, test the fix">
+<title>How Numeric Doctor works, with the DeepSeek MLA decode example under each step</title>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6" fill="#c45911"/></marker></defs>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<style>text{font-family:sans-serif;fill:#1a1a1a} .muted{fill:#555} .ex{fill:#1f4e79}</style>
+<text x="20" y="26" font-size="16" font-weight="600">How Numeric Doctor works</text>
+<text x="20" y="46" font-size="12" class="muted">One question up front, then each step feeds the next. Blue lines are the DeepSeek MLA decode example.</text>
+
+<rect x="20" y="64" width="128" height="58" rx="6" fill="#f4f7fb" stroke="#1f4e79" stroke-width="1.5"/>
+<text x="84" y="88" font-size="13" font-weight="600" text-anchor="middle">1 Run</text>
+<text x="84" y="107" font-size="11" text-anchor="middle" class="muted">your run script</text>
+
+<rect x="168" y="64" width="128" height="58" rx="6" fill="#f4f7fb" stroke="#1f4e79" stroke-width="1.5"/>
+<text x="232" y="88" font-size="13" font-weight="600" text-anchor="middle">2 Capture</text>
+<text x="232" y="107" font-size="11" text-anchor="middle" class="muted">the first bad op</text>
+
+<rect x="316" y="64" width="128" height="58" rx="6" fill="#f4f7fb" stroke="#1f4e79" stroke-width="1.5"/>
+<text x="380" y="88" font-size="13" font-weight="600" text-anchor="middle">3 Replay</text>
+<text x="380" y="107" font-size="11" text-anchor="middle" class="muted">without the model</text>
+
+<rect x="464" y="64" width="128" height="58" rx="6" fill="#f4f7fb" stroke="#1f4e79" stroke-width="1.5"/>
+<text x="528" y="88" font-size="13" font-weight="600" text-anchor="middle">4 Root cause</text>
+<text x="528" y="107" font-size="11" text-anchor="middle" class="muted">kernel, library, model</text>
+
+<rect x="612" y="64" width="128" height="58" rx="6" fill="#f4f7fb" stroke="#1f4e79" stroke-width="1.5"/>
+<text x="676" y="88" font-size="13" font-weight="600" text-anchor="middle">5 Fix, report</text>
+<text x="676" y="107" font-size="11" text-anchor="middle" class="muted">tested two ways</text>
+
+<line x1="152" y1="93" x2="164" y2="93" stroke="#c45911" stroke-width="2" marker-end="url(#arrow)"/>
+<line x1="300" y1="93" x2="312" y2="93" stroke="#c45911" stroke-width="2" marker-end="url(#arrow)"/>
+<line x1="448" y1="93" x2="460" y2="93" stroke="#c45911" stroke-width="2" marker-end="url(#arrow)"/>
+<line x1="596" y1="93" x2="608" y2="93" stroke="#c45911" stroke-width="2" marker-end="url(#arrow)"/>
+
+<text x="84" y="146" font-size="11" text-anchor="middle" class="ex">finite, wrong output</text>
+<text x="84" y="161" font-size="11" text-anchor="middle" class="ex">in some runs</text>
+<text x="232" y="146" font-size="11" text-anchor="middle" class="ex">6 capsules of</text>
+<text x="232" y="161" font-size="11" text-anchor="middle" class="ex">one aiter op</text>
+<text x="380" y="146" font-size="11" text-anchor="middle" class="ex">reproduces with</text>
+<text x="380" y="161" font-size="11" text-anchor="middle" class="ex">2 copies per GPU</text>
+<text x="528" y="146" font-size="11" text-anchor="middle" class="ex">one s_waitcnt:</text>
+<text x="528" y="161" font-size="11" text-anchor="middle" class="ex">vmcnt(19), not (18)</text>
+<text x="676" y="146" font-size="11" text-anchor="middle" class="ex">stock wrong 3/3 runs,</text>
+<text x="676" y="161" font-size="11" text-anchor="middle" class="ex">patched 0/3</text>
+
+<line x1="20" y1="184" x2="740" y2="184" stroke="#bcccdc" stroke-width="1"/>
+<text x="20" y="206" font-size="12" font-weight="600">What you get</text>
+<text x="20" y="226" font-size="12">Mini-reproducer tarball after step 3. Root cause, fix tarball, report.md and result.json after step 5.</text>
+<text x="20" y="246" font-size="12" class="muted">The turn ends at step 3 with a hand-over. Steps 4 and 5 continue in the background.</text>
+</svg>

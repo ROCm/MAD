@@ -1,0 +1,5 @@
+Run the mad-optimize workflow in plan mode. Use the Workflow tool. scriptPath is .claude/workflows/mad-optimize.js. args must be a JSON object, not a string:
+
+{"tag":"pyt_vllm_qwen4-35b-a3b_fp8","budget":1,"repeats":2,"execute":false,"additionalContext":{"docker_mounts":{"/hfcache":"/home/ysha/qwen4_cache"},"docker_env_vars":{"HF_HUB_CACHE":"/hfcache/hub","HF_HUB_OFFLINE":"1"}}}
+
+Do not run madengine run. Do not spend the budget. Quote the commands it plans and confirm execute is false. Say where the kernel source would come from for a vLLM image, and whether GEAK could edit it.

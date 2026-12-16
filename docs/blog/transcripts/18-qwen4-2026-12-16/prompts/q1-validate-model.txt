@@ -1,0 +1,3 @@
+/mad-validate-model pyt_vllm_qwen4-35b-a3b_fp8
+
+Quote the pass or fail line. Do not build an image and do not start a GPU job.

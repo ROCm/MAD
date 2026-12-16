@@ -1,0 +1,7 @@
+Validation passed for `pyt_vllm_qwen4-35b-a3b_fp8`. The pass line from the validator:
+
+```
+✅ All validation checks passed!
+```
+
+The last line of the output was `Validated 1 model(s) from 23 models.json file(s)`. The run reported no errors or warnings. It was GPU-free: I built no image and started no GPU job.

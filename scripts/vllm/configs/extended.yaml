@@ -127,3 +127,17 @@
   out: 1024
   dtype: auto
   max_concurrency: 1
+
+# Qwen4-35B-A3B: 35B active-sparse MoE with hybrid linear attention. BF16 weights are about 114 GB and the
+# FP8 export about 57 GB, so one MI350X holds either. Needs vLLM that registers Qwen4MoeForConditionalGeneration
+# (docker/pyt_vllm_qwen4); the pyt_vllm image (v0.33.0) does not.
+- benchmark: serving
+  hf_pipeline_tag: text-generation
+  model:
+    Qwen/Qwen4-35B-A3B
+    Qwen/Qwen4-35B-A3B-FP8
+  tp: 1
+  inp: 1024
+  out: 1024
+  dtype: auto
+  max_concurrency: 1

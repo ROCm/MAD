@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="772" height="330" viewBox="0 0 772 330" role="img" aria-label="Six profiling depths, one profiler per run, from a clean baseline to a thread trace. A lever is proposed for the kernel's bound, or GEAK edits the kernel; either is measured cleanly and kept only when the gate passes.">
+<title>Look deeper, then decide</title>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6" fill="#c45911"/></marker></defs>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<style>text{font-family:sans-serif;fill:#1a1a1a} .muted{fill:#555} .b{font-weight:600}</style>
+<text x="6" y="22" font-size="13" text-anchor="start" class="b">Look deeper: one profiler per run</text>
+<rect x="6" y="32" width="114" height="52" rx="7" fill="#f4f7fb" stroke="#1f4e79" stroke-width="1.5"/>
+<text x="63.0" y="50" font-size="12" text-anchor="middle" class="b">Baseline</text>
+<text x="63.0" y="66" font-size="11" text-anchor="middle" class="muted">clean runs,</text>
+<text x="63.0" y="80" font-size="11" text-anchor="middle" class="muted">no profiler</text>
+<line x1="120" y1="58" x2="132" y2="58" stroke="#c45911" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="134" y="32" width="114" height="52" rx="7" fill="#f4f7fb" stroke="#1f4e79" stroke-width="1.5"/>
+<text x="191.0" y="50" font-size="12" text-anchor="middle" class="b">Operator</text>
+<text x="191.0" y="66" font-size="11" text-anchor="middle" class="muted">TraceLens:</text>
+<text x="191.0" y="80" font-size="11" text-anchor="middle" class="muted">which PyTorch op</text>
+<line x1="248" y1="58" x2="260" y2="58" stroke="#c45911" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="262" y="32" width="114" height="52" rx="7" fill="#f4f7fb" stroke="#1f4e79" stroke-width="1.5"/>
+<text x="319.0" y="50" font-size="12" text-anchor="middle" class="b">Dispatch</text>
+<text x="319.0" y="66" font-size="11" text-anchor="middle" class="muted">rocprofv3 trace:</text>
+<text x="319.0" y="80" font-size="11" text-anchor="middle" class="muted">which kernel</text>
+<line x1="376" y1="58" x2="388" y2="58" stroke="#c45911" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="390" y="32" width="114" height="52" rx="7" fill="#f4f7fb" stroke="#1f4e79" stroke-width="1.5"/>
+<text x="447.0" y="50" font-size="12" text-anchor="middle" class="b">Kernel</text>
+<text x="447.0" y="66" font-size="11" text-anchor="middle" class="muted">counters → card:</text>
+<text x="447.0" y="80" font-size="11" text-anchor="middle" class="muted">why it is slow</text>
+<line x1="504" y1="58" x2="516" y2="58" stroke="#c45911" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="518" y="32" width="114" height="52" rx="7" fill="#f4f7fb" stroke="#1f4e79" stroke-width="1.5"/>
+<text x="575.0" y="50" font-size="12" text-anchor="middle" class="b">Assembly</text>
+<text x="575.0" y="66" font-size="11" text-anchor="middle" class="muted">code object,</text>
+<text x="575.0" y="80" font-size="11" text-anchor="middle" class="muted">no GPU run</text>
+<line x1="632" y1="58" x2="644" y2="58" stroke="#c45911" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="646" y="32" width="114" height="52" rx="7" fill="#f4f7fb" stroke="#1f4e79" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="703.0" y="50" font-size="12" text-anchor="middle" class="b">Thread trace</text>
+<text x="703.0" y="66" font-size="11" text-anchor="middle" class="muted">per instruction,</text>
+<text x="703.0" y="80" font-size="11" text-anchor="middle" class="muted">optional</text>
+<text x="6" y="104" font-size="11.5" text-anchor="start" class="muted">The deepest evidence names the kernel's bound: compute, bandwidth, or latency.</text>
+<text x="6" y="140" font-size="13" text-anchor="start" class="b">Decide: change, measure, gate</text>
+<rect x="6" y="154" width="190" height="56" rx="7" fill="#f4f7fb" stroke="#1f4e79" stroke-width="1.5"/>
+<text x="101.0" y="172" font-size="12" text-anchor="middle" class="b">Propose one lever</text>
+<text x="101.0" y="188" font-size="11" text-anchor="middle" class="muted">mad-tune-search:</text>
+<text x="101.0" y="202" font-size="11" text-anchor="middle" class="muted">it must address the bound</text>
+<rect x="6" y="220" width="190" height="56" rx="7" fill="#f2f7f2" stroke="#2e6b4f" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="101.0" y="238" font-size="12" text-anchor="middle" class="b">GEAK edits the kernel</text>
+<text x="101.0" y="254" font-size="11" text-anchor="middle" class="muted">mad-optimize: the kernel card</text>
+<text x="101.0" y="268" font-size="11" text-anchor="middle" class="muted">shapes GEAK's task</text>
+<rect x="262" y="186" width="150" height="56" rx="7" fill="#f4f7fb" stroke="#1f4e79" stroke-width="1.5"/>
+<text x="337.0" y="204" font-size="12" text-anchor="middle" class="b">Measure cleanly</text>
+<text x="337.0" y="220" font-size="11" text-anchor="middle" class="muted">profiler off, ≥ 2 repeats</text>
+<text x="337.0" y="234" font-size="11" text-anchor="middle" class="muted">per side</text>
+<rect x="458" y="186" width="160" height="56" rx="7" fill="#f4f7fb" stroke="#1f4e79" stroke-width="1.5"/>
+<text x="538.0" y="204" font-size="12" text-anchor="middle" class="b">The gate</text>
+<text x="538.0" y="220" font-size="11" text-anchor="middle" class="muted">gain &gt; max(both</text>
+<text x="538.0" y="234" font-size="11" text-anchor="middle" class="muted">spreads, 1%)</text>
+<rect x="664" y="186" width="102" height="56" rx="7" fill="#f4f7fb" stroke="#1f4e79" stroke-width="1.5"/>
+<text x="715.0" y="204" font-size="12" text-anchor="middle" class="b">Keep or drop</text>
+<text x="715.0" y="220" font-size="11" text-anchor="middle" class="muted">drop is the</text>
+<text x="715.0" y="234" font-size="11" text-anchor="middle" class="muted">default</text>
+<line x1="196" y1="182" x2="260" y2="207" stroke="#c45911" stroke-width="2" marker-end="url(#arrow)"/>
+<line x1="196" y1="248" x2="260" y2="224" stroke="#c45911" stroke-width="2" marker-end="url(#arrow)"/>
+<line x1="412" y1="214" x2="456" y2="214" stroke="#c45911" stroke-width="2" marker-end="url(#arrow)"/>
+<line x1="618" y1="214" x2="662" y2="214" stroke="#c45911" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="6" y="306" font-size="11.5" text-anchor="start" class="muted">Medians, spreads, and the gate are computed in code, not by an agent. A profiled run's number is evidence, not a score.</text>
+</svg>
