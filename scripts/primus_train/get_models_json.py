@@ -69,9 +69,10 @@ def list_models():
     # recursive=True is required for ** to span directories; without it configs nested one
     # level deeper (examples/<launcher>/configs/<arch>/diffusion/*.yaml) are silently skipped,
     # which hides all of the automodel backend (nemo_automodel before Primus v26.10).
+    entries = []
     for yaml_path in sorted(glob.glob(CONFIGS_GLOB, recursive=True)):
         rel_path = os.path.relpath(yaml_path, PRIMUS_ROOT)
-        # Path shape: examples/<launcher>/configs/<arch>/<file>.yaml
+        # Path shape: examples/<launcher>/configs/<arch>/[<subdir>/...]<file>.yaml
         parts = rel_path.split(os.sep)
         if len(parts) < 5:
             continue
@@ -80,6 +81,20 @@ def list_models():
             continue
         arch = parts[3]       # MI300X, MI355X, etc.
         short_name = os.path.splitext(os.path.basename(yaml_path))[0]
+        subdir = "_".join(parts[4:-1])
+        entries.append((rel_path, launcher, arch, subdir, short_name))
+
+    # Two configs under one arch can share a file name when they sit in different subfolders
+    # (vision/configs/MI355X/{dynamic,pinned}/stage1-posttrain.yaml, new in Primus v26.11). They
+    # would get the same madengine name, so a tag would select both and perf.csv rows would be
+    # indistinguishable. Prefix the subfolder for those only; every other name is unchanged.
+    seen = {}
+    for _, launcher, arch, _, short_name in entries:
+        seen[(launcher, arch, short_name)] = seen.get((launcher, arch, short_name), 0) + 1
+
+    for rel_path, launcher, arch, subdir, short_name in entries:
+        if seen[(launcher, arch, short_name)] > 1 and subdir:
+            short_name = f"{subdir}_{short_name}"
         # discover_models prefixes with dirname (primus_train/), so no prefix here
         name = f"{launcher}_{arch}_{short_name}"
         tags = ["primus", launcher, arch, short_name]

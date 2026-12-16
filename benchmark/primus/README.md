@@ -97,7 +97,7 @@ madengine build --tags primus_train/torchtitan_MI300X_llama3.1_8B-BF16-pretrain 
 The base Docker image is defined in `docker/primus.ubuntu.amd.Dockerfile`. To use a different base image (e.g., a newer Primus release), edit the `BASE_DOCKER` argument at the top of that file:
 
 ```dockerfile
-ARG BASE_DOCKER=rocm/primus:v26.10
+ARG BASE_DOCKER=rocm/primus:v26.11
 ```
 
 > **Note:** `MAD_SYSTEM_GPU_ARCHITECTURE` is automatically detected at runtime via `rocminfo`. You do not need to provide it during the build step.
@@ -120,9 +120,10 @@ madengine run --tags primus_train/torchtitan_MI300X_llama3.1_8B-BF16-pretrain --
 
 The tag follows the naming convention `primus_train/<backend>_<GPU_ARCH>_<MODEL_CONFIG>`, where:
 - `<backend>` is the Primus launcher: `megatron`, `torchtitan`, `megatron_bridge`, `automodel`,
-  `diffusion`, `recommendation`, or `worldmirror`
+  `diffusion`, `recommendation`, `vision`, or `worldmirror`
 - `<GPU_ARCH>` is the target accelerator (`MI300X`, `MI325X`, `MI355X`, or `MI455X`)
-- `<MODEL_CONFIG>` matches the YAML filename under `examples/<backend>/configs/<GPU_ARCH>/`
+- `<MODEL_CONFIG>` matches the YAML filename under `examples/<backend>/configs/<GPU_ARCH>/`. When two configs
+  in different subfolders share a file name, the subfolder is prefixed (`dynamic_stage1-posttrain`).
 
 Tags are discovered from the Primus submodule at run time by
 `scripts/primus_train/get_models_json.py`, which globs
@@ -197,11 +198,31 @@ madengine discover --tags torchtitan
 
 ## 5. Supported Models
 
-Tables below are generated from the pinned Primus submodule (`release/v26.10`) and list every
+Tables below are generated from the pinned Primus submodule (`release/v26.11`) and list every
 config `madengine discover` will report. The `Model` column is derived from the config filename
 (with precision appended when the config has one); the `Tag` column is what you pass to
 `madengine build` / `madengine run`.
 
+> **Changed in v26.11**
+> - New Vision launcher (`examples/vision/`): seven MI355X post-training configs for VGGT and
+>   WorldMirror stage 1/2. The `dynamic/` and `pinned/` stage configs share file names, so their tags
+>   carry the subfolder: `vision_MI355X_dynamic_stage1-posttrain`, `vision_MI355X_pinned_stage1-posttrain`,
+>   and likewise for `stage2-posttrain`.
+> - AutoModel MI355X grows from 13 to 24 configs: FLUX.1-schnell at sq256 (BF16/FP8, plus synthetic and
+>   bs64 synthetic variants), FLUX.3-Klein-base synthetic, and Wan2.1 T2V 14B and Wan2.2 T2V A14B at
+>   480p29f (BF16/FP8).
+> - Megatron adds Muse-Spark-Open 816B-A42B BF16 pretrain on MI300X and MI355X plus a BF16 SFT config on
+>   MI355X, and five Muse-Spark 816B-A42B 1/4-GPU proxy configs and DeepSeek-V3 MXFP8 on MI455X.
+> - Megatron MI300X adds 13 Hylo configs (constructor, enhanced-ILD, ILD-eval and 4MLA12GDN SFT variants).
+> - Megatron adds ZAYA1-8B 4-node and 8-node BF16/FP8 pretrain configs on MI325X and MI355X. Multi-node runs
+>   are not supported through madengine yet (see section 3), so these tags are listed but not runnable here.
+> - Megatron MI355X adds Mega-Ulysses context-parallel configs (DeepSeek-V3 4-layer CP8, Kimi-K2 4-layer
+>   CP8, Qwen3-30B-A3B CP4) and a GPT-OSS 120B FP8 tensorwise 64-GPU benchmark config.
+> - MaxText adds DeepEP configs on MI355X (DeepSeek-V2-16B, Gemma4-26B, Mixtral 8x7B/8x22B,
+>   Qwen3-30B-A3B, several with balanced-routing variants) and Qwen3-235B-A22B DeepEP 2/4-node
+>   configs on MI325X.
+> - No configs were deleted.
+>
 > **Changed in v26.10**
 > - The NeMo-AutoModel launcher was renamed to AutoModel (`examples/automodel/`). The
 >   `nemo_automodel_MI355X_*` tags are now `automodel_MI355X_*`. AutoModel adds FLUX.1-dev/schnell,
@@ -252,12 +273,12 @@ config `madengine discover` will report. The `Model` column is derived from the 
 
 You can also check the Primus repository directly for the latest supported configs:
 
-- [MI300X configs](https://github.com/AMD-AGI/Primus/tree/release/v26.10/examples/megatron/configs/MI300X)
-- [MI325X configs](https://github.com/AMD-AGI/Primus/tree/release/v26.10/examples/megatron/configs/MI325X)
-- [MI355X configs](https://github.com/AMD-AGI/Primus/tree/release/v26.10/examples/megatron/configs/MI355X)
-- [MI455X configs](https://github.com/AMD-AGI/Primus/tree/release/v26.10/examples/megatron/configs/MI455X)
+- [MI300X configs](https://github.com/AMD-AGI/Primus/tree/release/v26.11/examples/megatron/configs/MI300X)
+- [MI325X configs](https://github.com/AMD-AGI/Primus/tree/release/v26.11/examples/megatron/configs/MI325X)
+- [MI355X configs](https://github.com/AMD-AGI/Primus/tree/release/v26.11/examples/megatron/configs/MI355X)
+- [MI455X configs](https://github.com/AMD-AGI/Primus/tree/release/v26.11/examples/megatron/configs/MI455X)
 
-#### MI300X Configs (90)
+#### MI300X Configs (104)
 
 | Model | Tag |
 | --- | --- |
@@ -285,6 +306,19 @@ You can also check the Primus repository directly for the latest supported confi
 | Grok1 FP8 | `primus_train/megatron_MI300X_grok1-FP8-pretrain` |
 | Grok2 BF16 | `primus_train/megatron_MI300X_grok2-BF16-pretrain` |
 | Grok2 FP8 | `primus_train/megatron_MI300X_grok2-FP8-pretrain` |
+| Hylo 1B-constructor | `primus_train/megatron_MI300X_hylo_1B-constructor` |
+| Hylo 4MLA12GDN 1B-8K-sft-packed | `primus_train/megatron_MI300X_hylo_4MLA12GDN_1B-8K-sft-packed` |
+| Hylo 4MLA12GDN 1B-8K-sft | `primus_train/megatron_MI300X_hylo_4MLA12GDN_1B-8K-sft` |
+| Hylo gdn 1B-enhanced-ild-packed | `primus_train/megatron_MI300X_hylo_gdn_1B-enhanced-ild-packed` |
+| Hylo gdn 1B-enhanced-ild | `primus_train/megatron_MI300X_hylo_gdn_1B-enhanced-ild` |
+| Hylo m2 1B-constructor | `primus_train/megatron_MI300X_hylo_m2_1B-constructor` |
+| Hylo m2 1B-enhanced-ild-packed | `primus_train/megatron_MI300X_hylo_m2_1B-enhanced-ild-packed` |
+| Hylo m2 1B-enhanced-ild | `primus_train/megatron_MI300X_hylo_m2_1B-enhanced-ild` |
+| Hylo m2 1B-ild-eval | `primus_train/megatron_MI300X_hylo_m2_1B-ild-eval` |
+| Hylo mla 1B-constructor | `primus_train/megatron_MI300X_hylo_mla_1B-constructor` |
+| Hylo mla 1B-enhanced-ild-packed | `primus_train/megatron_MI300X_hylo_mla_1B-enhanced-ild-packed` |
+| Hylo mla 1B-enhanced-ild | `primus_train/megatron_MI300X_hylo_mla_1B-enhanced-ild` |
+| Hylo mla 1B-ild-eval | `primus_train/megatron_MI300X_hylo_mla_1B-ild-eval` |
 | Kda 1B BF16 | `primus_train/megatron_MI300X_kda_1B_BF16-pretrain` |
 | Kda 300M BF16 | `primus_train/megatron_MI300X_kda_300M_BF16-pretrain` |
 | Llama2 13B BF16 | `primus_train/megatron_MI300X_llama2_13B-BF16-pretrain` |
@@ -318,6 +352,7 @@ You can also check the Primus repository directly for the latest supported confi
 | Mixtral 8x22B v0.1 FP8 | `primus_train/megatron_MI300X_mixtral_8x22B_v0.1-FP8-pretrain` |
 | Mixtral 8x7B v0.1 BF16 | `primus_train/megatron_MI300X_mixtral_8x7B_v0.1-BF16-pretrain` |
 | Mixtral 8x7B v0.1 FP8 | `primus_train/megatron_MI300X_mixtral_8x7B_v0.1-FP8-pretrain` |
+| Muse Spark Open 816B A42B BF16 | `primus_train/megatron_MI300X_muse_Spark_Open_816B_A42B-BF16-pretrain` |
 | Qwen2.5 14B BF16 | `primus_train/megatron_MI300X_qwen2.5_14B-BF16-pretrain` |
 | Qwen2.5 14B FP8 | `primus_train/megatron_MI300X_qwen2.5_14B-FP8-pretrain` |
 | Qwen2.5 32B BF16 | `primus_train/megatron_MI300X_qwen2.5_32B-BF16-pretrain` |
@@ -352,7 +387,7 @@ You can also check the Primus repository directly for the latest supported confi
 | Zebra llama mamba 3B BF16 | `primus_train/megatron_MI300X_zebra_llama_mamba_3B_BF16-pretrain` |
 | Zebra llama mamba 8B BF16 | `primus_train/megatron_MI300X_zebra_llama_mamba_8B_BF16-pretrain` |
 
-#### MI325X Configs (70)
+#### MI325X Configs (74)
 
 | Model | Tag |
 | --- | --- |
@@ -421,13 +456,17 @@ You can also check the Primus repository directly for the latest supported confi
 | Qwen3 4B FP8 | `primus_train/megatron_MI325X_qwen3_4B-FP8-pretrain` |
 | Qwen3 8B BF16 | `primus_train/megatron_MI325X_qwen3_8B-BF16-pretrain` |
 | Qwen3 8B FP8 | `primus_train/megatron_MI325X_qwen3_8B-FP8-pretrain` |
+| Zaya1 8B-4nodes BF16 | `primus_train/megatron_MI325X_zaya1_8B-BF16-4nodes-pretrain` |
+| Zaya1 8B-8nodes BF16 | `primus_train/megatron_MI325X_zaya1_8B-BF16-8nodes-pretrain` |
 | Zaya1 8B BF16 | `primus_train/megatron_MI325X_zaya1_8B-BF16-pretrain` |
+| Zaya1 8B-4nodes FP8 | `primus_train/megatron_MI325X_zaya1_8B-FP8-4nodes-pretrain` |
+| Zaya1 8B-8nodes FP8 | `primus_train/megatron_MI325X_zaya1_8B-FP8-8nodes-pretrain` |
 | Zaya1 8B FP8 | `primus_train/megatron_MI325X_zaya1_8B-FP8-pretrain` |
 | Zebra llama mamba 1B BF16 | `primus_train/megatron_MI325X_zebra_llama_mamba_1B_BF16-pretrain` |
 | Zebra llama mamba 3B BF16 | `primus_train/megatron_MI325X_zebra_llama_mamba_3B_BF16-pretrain` |
 | Zebra llama mamba 8B BF16 | `primus_train/megatron_MI325X_zebra_llama_mamba_8B_BF16-pretrain` |
 
-#### MI355X Configs (149)
+#### MI355X Configs (159)
 
 | Model | Tag |
 | --- | --- |
@@ -441,6 +480,7 @@ You can also check the Primus repository directly for the latest supported confi
 | Deepseek v2 lite FP8 | `primus_train/megatron_MI355X_deepseek_v2_lite-FP8-pretrain` |
 | Deepseek v3 BF16 | `primus_train/megatron_MI355X_deepseek_v3-BF16-pretrain` |
 | Deepseek v3 FP8 | `primus_train/megatron_MI355X_deepseek_v3-FP8-pretrain` |
+| Deepseek v3 4layer-cp8-mega-ulysses BF16 | `primus_train/megatron_MI355X_deepseek_v3_4layer-BF16-cp8-mega-ulysses-pretrain` |
 | Deepseek v4 flash BF16 | `primus_train/megatron_MI355X_deepseek_v4_flash-BF16-pretrain` |
 | Deepseek v4 flash FP8 | `primus_train/megatron_MI355X_deepseek_v4_flash-FP8-pretrain` |
 | Deepseek v4 flash 4layer-sft BF16 | `primus_train/megatron_MI355X_deepseek_v4_flash_4layer-BF16-sft` |
@@ -466,6 +506,7 @@ You can also check the Primus repository directly for the latest supported confi
 | Glm5 3 flash BF16 | `primus_train/megatron_MI355X_glm5_3_flash-BF16-pretrain` |
 | Gpt oss 120B BF16 | `primus_train/megatron_MI355X_gpt_oss_120B-BF16-pretrain` |
 | Gpt oss 120B FP8 | `primus_train/megatron_MI355X_gpt_oss_120B-FP8-pretrain` |
+| Gpt oss 120B-tensorwise-64gpu-benchmark FP8 | `primus_train/megatron_MI355X_gpt_oss_120B-FP8-tensorwise-64gpu-benchmark` |
 | Gpt oss 20B BF16 | `primus_train/megatron_MI355X_gpt_oss_20B-BF16-pretrain` |
 | Gpt oss 20B-mlperf FP8 | `primus_train/megatron_MI355X_gpt_oss_20B-FP8-mlperf-pretrain` |
 | Gpt oss 20B FP8 | `primus_train/megatron_MI355X_gpt_oss_20B-FP8-pretrain` |
@@ -486,6 +527,7 @@ You can also check the Primus repository directly for the latest supported confi
 | Kda 300M BF16 | `primus_train/megatron_MI355X_kda_300M_BF16-pretrain` |
 | Kimi k2 BF16 | `primus_train/megatron_MI355X_kimi_k2-BF16-pretrain` |
 | Kimi k2 FP8 | `primus_train/megatron_MI355X_kimi_k2-FP8-pretrain` |
+| Kimi k2 4layer-cp8-mega-ulysses BF16 | `primus_train/megatron_MI355X_kimi_k2_4layer-BF16-cp8-mega-ulysses-pretrain` |
 | Kimi k3-8L-official BF16 | `primus_train/megatron_MI355X_kimi_k3-BF16-8L-official` |
 | Kimi k3-curve BF16 | `primus_train/megatron_MI355X_kimi_k3-BF16-curve` |
 | Lfm2 8B A1B BF16 | `primus_train/megatron_MI355X_lfm2_8B_A1B-BF16-pretrain` |
@@ -541,6 +583,8 @@ You can also check the Primus repository directly for the latest supported confi
 | Mixtral 8x22B v0.1 FP8 | `primus_train/megatron_MI355X_mixtral_8x22B_v0.1-FP8-pretrain` |
 | Mixtral 8x7B v0.1 BF16 | `primus_train/megatron_MI355X_mixtral_8x7B_v0.1-BF16-pretrain` |
 | Mixtral 8x7B v0.1 FP8 | `primus_train/megatron_MI355X_mixtral_8x7B_v0.1-FP8-pretrain` |
+| Muse Spark Open 816B A42B BF16 | `primus_train/megatron_MI355X_muse_Spark_Open_816B_A42B-BF16-pretrain` |
+| Muse Spark Open 816B A42B-sft BF16 | `primus_train/megatron_MI355X_muse_Spark_Open_816B_A42B-BF16-sft` |
 | Native hf to megatron sft.template | `primus_train/megatron_MI355X_native_hf_to_megatron_sft.template` |
 | Qwen14B-odc-dn | `primus_train/megatron_MI355X_qwen14B-odc-dn` |
 | Qwen2.5 14B BF16 | `primus_train/megatron_MI355X_qwen2.5_14B-BF16-pretrain` |
@@ -560,6 +604,7 @@ You can also check the Primus repository directly for the latest supported confi
 | Qwen3 235B A22B-sft BF16 | `primus_train/megatron_MI355X_qwen3_235B_A22B-BF16-sft` |
 | Qwen3 235B A22B FP8 | `primus_train/megatron_MI355X_qwen3_235B_A22B-FP8-pretrain` |
 | Qwen3 235B A22B 4layer-sft BF16 | `primus_train/megatron_MI355X_qwen3_235B_A22B_4layer-BF16-sft` |
+| Qwen3 30B A3B-cp4-mega-ulysses BF16 | `primus_train/megatron_MI355X_qwen3_30B_A3B-BF16-cp4-mega-ulysses-pretrain` |
 | Qwen3 30B A3B BF16 | `primus_train/megatron_MI355X_qwen3_30B_A3B-BF16-pretrain` |
 | Qwen3 30B A3B-sft-packed-bridge aligned BF16 | `primus_train/megatron_MI355X_qwen3_30B_A3B-BF16-sft-packed-bridge_aligned` |
 | Qwen3 30B A3B-sft-packed BF16 | `primus_train/megatron_MI355X_qwen3_30B_A3B-BF16-sft-packed` |
@@ -573,7 +618,11 @@ You can also check the Primus repository directly for the latest supported confi
 | Qwen3 5 35B A3B FP8 | `primus_train/megatron_MI355X_qwen3_5_35B_A3B-FP8-pretrain` |
 | Qwen3 8B BF16 | `primus_train/megatron_MI355X_qwen3_8B-BF16-pretrain` |
 | Qwen3 8B FP8 | `primus_train/megatron_MI355X_qwen3_8B-FP8-pretrain` |
+| Zaya1 8B-4nodes BF16 | `primus_train/megatron_MI355X_zaya1_8B-BF16-4nodes-pretrain` |
+| Zaya1 8B-8nodes BF16 | `primus_train/megatron_MI355X_zaya1_8B-BF16-8nodes-pretrain` |
 | Zaya1 8B BF16 | `primus_train/megatron_MI355X_zaya1_8B-BF16-pretrain` |
+| Zaya1 8B-4nodes FP8 | `primus_train/megatron_MI355X_zaya1_8B-FP8-4nodes-pretrain` |
+| Zaya1 8B-8nodes FP8 | `primus_train/megatron_MI355X_zaya1_8B-FP8-8nodes-pretrain` |
 | Zaya1 8B FP8 | `primus_train/megatron_MI355X_zaya1_8B-FP8-pretrain` |
 | Zebra llama gdn 1B BF16 | `primus_train/megatron_MI355X_zebra_llama_gdn_1B_BF16-pretrain` |
 | Zebra llama kda 1B BF16 | `primus_train/megatron_MI355X_zebra_llama_kda_1B_BF16-pretrain` |
@@ -581,11 +630,12 @@ You can also check the Primus repository directly for the latest supported confi
 | Zebra llama mamba 3B BF16 | `primus_train/megatron_MI355X_zebra_llama_mamba_3B_BF16-pretrain` |
 | Zebra llama mamba 8B BF16 | `primus_train/megatron_MI355X_zebra_llama_mamba_8B_BF16-pretrain` |
 
-#### MI455X Configs (14)
+#### MI455X Configs (20)
 
 | Model | Tag |
 | --- | --- |
 | Deepseek v3 BF16 | `primus_train/megatron_MI455X_deepseek_v3-BF16-pretrain` |
+| Deepseek v3 MXFP8 | `primus_train/megatron_MI455X_deepseek_v3-MXFP8-pretrain` |
 | Gpt oss 120B BF16 | `primus_train/megatron_MI455X_gpt_oss_120B-BF16-pretrain` |
 | Gpt oss 20B BF16 | `primus_train/megatron_MI455X_gpt_oss_20B-BF16-pretrain` |
 | Kimi k3.1 pro 4L BF16 | `primus_train/megatron_MI455X_kimi_k3.1_pro_4L-BF16-pretrain` |
@@ -595,6 +645,11 @@ You can also check the Primus repository directly for the latest supported confi
 | Llama3.2 1B-lora-sft BF16 | `primus_train/megatron_MI455X_llama3.2_1B-BF16-lora-sft` |
 | Minimax m3 BF16 | `primus_train/megatron_MI455X_minimax_m3-BF16-pretrain` |
 | Minimax m3 1 flash BF16 | `primus_train/megatron_MI455X_minimax_m3_1_flash-BF16-pretrain` |
+| Muse spark 816B A42B-pretrain-1gpu-proxy BF16 | `primus_train/megatron_MI455X_muse_spark_816B_A42B-BF16-pretrain-1gpu-proxy` |
+| Muse spark 816B A42B-pretrain-4gpu-ep4-proxy BF16 | `primus_train/megatron_MI455X_muse_spark_816B_A42B-BF16-pretrain-4gpu-ep4-proxy` |
+| Muse spark 816B A42B-pretrain-1gpu-proxy FP8 | `primus_train/megatron_MI455X_muse_spark_816B_A42B-FP8-pretrain-1gpu-proxy` |
+| Muse spark 816B A42B-pretrain-1gpu-proxy MXFP8 | `primus_train/megatron_MI455X_muse_spark_816B_A42B-MXFP8-pretrain-1gpu-proxy` |
+| Muse spark 816B A42B-te-precision-dense BF16 | `primus_train/megatron_MI455X_muse_spark_816B_A42B-te-precision-dense-bf16` |
 | Qwen2.5 72B-lora-sft-1gpu-proxy BF16 | `primus_train/megatron_MI455X_qwen2.5_72B-BF16-lora-sft-1gpu-proxy` |
 | Qwen2.5 72B-lora-sft-1gpu-proxy FP8 | `primus_train/megatron_MI455X_qwen2.5_72B-FP8-lora-sft-1gpu-proxy` |
 | Qwen3 235B A22B-lora-sft-1gpu-proxy BF16 | `primus_train/megatron_MI455X_qwen3_235B_A22B-BF16-lora-sft-1gpu-proxy` |
@@ -606,9 +661,9 @@ You can also check the Primus repository directly for the latest supported confi
 
 You can also check the Primus repository directly for the latest supported configs:
 
-- [MI300X configs](https://github.com/AMD-AGI/Primus/tree/release/v26.10/examples/torchtitan/configs/MI300X)
-- [MI325X configs](https://github.com/AMD-AGI/Primus/tree/release/v26.10/examples/torchtitan/configs/MI325X)
-- [MI355X configs](https://github.com/AMD-AGI/Primus/tree/release/v26.10/examples/torchtitan/configs/MI355X)
+- [MI300X configs](https://github.com/AMD-AGI/Primus/tree/release/v26.11/examples/torchtitan/configs/MI300X)
+- [MI325X configs](https://github.com/AMD-AGI/Primus/tree/release/v26.11/examples/torchtitan/configs/MI325X)
+- [MI355X configs](https://github.com/AMD-AGI/Primus/tree/release/v26.11/examples/torchtitan/configs/MI355X)
 
 #### MI300X Configs (25)
 
@@ -704,7 +759,7 @@ You can also check the Primus repository directly for the latest supported confi
 
 ### Other Backends
 
-These launchers are not tabulated here. Megatron-Bridge, AutoModel, Diffusion, Recommendation and
+These launchers are not tabulated here. Megatron-Bridge, AutoModel, Diffusion, Recommendation, Vision and
 WorldMirror are discovered and runnable through the same `primus_train/` tags; use `madengine discover --tags <backend>`
 for the full list, or browse the configs in the Primus repository. MaxText and MaxDiffusion are the
 exception: `primus_train` discovery skips them, and they run as `jax-maxtext/maxtext_<DEVICE>_<config>` and
@@ -712,13 +767,14 @@ exception: `primus_train` discovery skips them, and they run as `jax-maxtext/max
 
 | Backend | MI300X | MI325X | MI355X | Configs |
 | --- | --- | --- | --- | --- |
-| Megatron-Bridge | 9 | — | 9 | [`examples/megatron_bridge/configs`](https://github.com/AMD-AGI/Primus/tree/release/v26.10/examples/megatron_bridge/configs) |
-| MaxText ¹ | 25 | 25 | 31 | [`examples/maxtext/configs`](https://github.com/AMD-AGI/Primus/tree/release/v26.10/examples/maxtext/configs) |
-| MaxDiffusion ¹ | 3 | — | 3 | [`examples/maxdiffusion/configs`](https://github.com/AMD-AGI/Primus/tree/release/v26.10/examples/maxdiffusion/configs) |
-| AutoModel | — | — | 13 | [`examples/automodel/configs`](https://github.com/AMD-AGI/Primus/tree/release/v26.10/examples/automodel/configs) |
-| Diffusion | 5 | 5 | 11 | [`examples/diffusion/configs`](https://github.com/AMD-AGI/Primus/tree/release/v26.10/examples/diffusion/configs) |
-| Recommendation | 1 | 1 | 2 | [`examples/recommendation/configs`](https://github.com/AMD-AGI/Primus/tree/release/v26.10/examples/recommendation/configs) |
-| WorldMirror | — | — | 4 | [`examples/worldmirror/configs`](https://github.com/AMD-AGI/Primus/tree/release/v26.10/examples/worldmirror/configs) |
+| Megatron-Bridge | 9 | — | 9 | [`examples/megatron_bridge/configs`](https://github.com/AMD-AGI/Primus/tree/release/v26.11/examples/megatron_bridge/configs) |
+| MaxText ¹ | 25 | 27 | 47 | [`examples/maxtext/configs`](https://github.com/AMD-AGI/Primus/tree/release/v26.11/examples/maxtext/configs) |
+| MaxDiffusion ¹ | 3 | — | 3 | [`examples/maxdiffusion/configs`](https://github.com/AMD-AGI/Primus/tree/release/v26.11/examples/maxdiffusion/configs) |
+| AutoModel | — | — | 24 | [`examples/automodel/configs`](https://github.com/AMD-AGI/Primus/tree/release/v26.11/examples/automodel/configs) |
+| Diffusion | 5 | 5 | 11 | [`examples/diffusion/configs`](https://github.com/AMD-AGI/Primus/tree/release/v26.11/examples/diffusion/configs) |
+| Recommendation | 1 | 1 | 2 | [`examples/recommendation/configs`](https://github.com/AMD-AGI/Primus/tree/release/v26.11/examples/recommendation/configs) |
+| Vision | — | — | 7 | [`examples/vision/configs`](https://github.com/AMD-AGI/Primus/tree/release/v26.11/examples/vision/configs) |
+| WorldMirror | — | — | 4 | [`examples/worldmirror/configs`](https://github.com/AMD-AGI/Primus/tree/release/v26.11/examples/worldmirror/configs) |
 
 ¹ Not under `primus_train/`; run via the `jax-maxtext` / `jax-maxdiffusion` tags.
 
@@ -726,4 +782,5 @@ exception: `primus_train` discovery skips them, and they run as `jax-maxtext/max
 > `third_party/Automodel` submodule, Recommendation installs its DLRMv4 dependencies at launch, and
 > WorldMirror requires the
 > `third_party/HunyuanWorld-Mirror-rocm` submodule plus real datasets (`HYPERSIM_DIR` and the other
-> `*_DIR` paths in its README); see the Primus documentation for their prerequisites.
+> `*_DIR` paths in its README). Vision post-training configs also read their datasets from `*_DIR`
+> variables such as `HYPERSIM_DIR`; see the Primus documentation for their prerequisites.
