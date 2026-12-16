@@ -51,12 +51,11 @@ MAD root on a laptop -- no cluster, no GPU, no Docker or madengine needed.
 | what a workload file resolves to (its layers merged, interpolations resolved) | `python3 scripts/common/config/workload.py show scripts/vllm_dissag/workloads/e2e/kimi-k3-disagg-niah.yaml` |
 | the environment it gives | `python3 scripts/common/config/workload.py env <file> \| tr '\0' '\n'` |
 | a recipe as one GPU uses it (alias followed, variant applied) | `python3 scripts/common/recipe/models.py scripts/vllm_dissag/models.yaml Kimi-K3-MXFP4 --arch gfx950` |
-| whether a recipe runs on a GPU with an image, and why | `python3 scripts/common/recipe/recipe.py check --recipes scripts/vllm_dissag/models.yaml --model Kimi-K3-MXFP4 --arch gfx942 --image kimi-k3` (`explain` for the detail) |
-| **what every node of a run does** -- the real launchers, with SLURM, Docker and the GPUs stood in for | `python3 scripts/common/tests/snapshot/snapshot.py --show --card pyt_e2e_kimi-k3_disagg_niah --env MAD_GPU_ARCH=gfx950` (`--env NAME=VALUE` as at submit, `--nodes N`, `--print-env NAME,...` for container env) |
-| the recorded paths through the launchers | [`scripts/common/tests/snapshot/cases/`](../scripts/common/tests/snapshot/cases/): one case per distinct path (connector, EP backend, DP mode, multi-node pool, ...), per node the container's env and the engine command; a card on a recorded path records nothing |
+| whether a recipe runs on a GPU with an image, and why | `python3 scripts/common/recipe/recipe.py check --recipes scripts/vllm_dissag/models.yaml --model Kimi-K3-MXFP4 --arch gfx942 --image vllm_disagg/kimi-k3` (`explain` for the detail) |
+| **one node's server command** | `DRY_RUN=1` on its role script ([multinode-running.md](multinode-running.md)) |
 | an existing card as a workload file on the shared layers | `python3 scripts/common/config/emit.py vllm_dissag pyt_vllm_disagg_mori_kimi-k3-mxfp4` |
 | the whole catalog (`compat/` as one document: matrix, releases, verified, hardware, sites) | `python3 scripts/common/catalog.py dump` |
-| what an image installs on one GPU: base, each build's values, and whether a run verified it -- the `/opt/mad/rocm.env` the build writes | `python3 scripts/common/rocm/rocm.py resolve --framework vllm_disagg --rocm 7.2 --gfx gfx950 --image kimi-k3 --out /tmp/kimi-k3-image`, then `cat /tmp/kimi-k3-image/rocm.env` |
+| what an image installs on one GPU: base, each build's values, and whether a run verified it -- the `/opt/mad/rocm.env` the build writes | `python3 scripts/common/rocm/rocm.py resolve --framework vllm_disagg --rocm 7.2 --gfx gfx950 --image vllm_disagg/kimi-k3 --out /tmp/kimi-k3-image`, then `cat /tmp/kimi-k3-image/rocm.env` |
 | the plain `docker build` command for an image | the header of [`docker/vllm_disagg.ubuntu.amd.Dockerfile`](../docker/vllm_disagg.ubuntu.amd.Dockerfile), or [images.md](images.md#build-and-run) |
 | that the Dockerfiles, the cards, the recipes' `image:` blocks, the releases and the verified list agree | `python3 scripts/common/rocm/rocm.py check` (a fork build's `note` in `compat/rocm.yaml` says why, the upstream PR and what retires it) |
 
@@ -165,8 +164,7 @@ Each of those files, linked:
 ### The full system it resolves to
 
 The run's GPU picks the recipe variant and what the image is built for; everything else is the same file.
-Try it: `python3 scripts/common/tests/snapshot/snapshot.py --show --card pyt_e2e_kimi-k3_disagg_niah --env MAD_GPU_ARCH=gfx942`
-(then `gfx950`), and `python3 scripts/common/recipe/recipe.py check --recipes scripts/vllm_dissag/models.yaml --model Kimi-K3-MXFP4 --arch gfx942 --image kimi-k3`.
+Try it: `python3 scripts/common/recipe/recipe.py check --recipes scripts/vllm_dissag/models.yaml --model Kimi-K3-MXFP4 --arch gfx942 --image vllm_disagg/kimi-k3`.
 
 <table>
 <tr><th></th><th>on gfx942 (MI300X)</th><th>on gfx950 (MI355X)</th></tr>
@@ -239,8 +237,8 @@ from a hand-built image ([below](#from-a-build-to-the-matrix)).
 
 ## How a run puts them together
 
-What happens from submit to the engine command, and the file behind each step. Try it with
-`snapshot.py --show` (above): its `[config]` and `[recipe]` lines are these steps.
+What happens from submit to the engine command, and the file behind each step. A run's
+`config.resolved.json` records the `[config]` and `[recipe]` steps.
 
 1. **Build.** `docker build` (or `madengine build`, which reads the same card fields) builds
    [`docker/vllm_disagg.ubuntu.amd.Dockerfile`](../docker/vllm_disagg.ubuntu.amd.Dockerfile) with the card's
@@ -429,9 +427,9 @@ recipe can carry an `image:` block of its own for a one-off
 Try it:
 
 ```bash
-python3 scripts/common/tests/snapshot/snapshot.py --show --card pyt_e2e_deepseek-v3_disagg_mtp --env MAD_GPU_ARCH=gfx942
-python3 scripts/common/tests/snapshot/snapshot.py --show --card pyt_e2e_deepseek-v3_disagg_mtp --env MAD_GPU_ARCH=gfx950
-python3 scripts/common/tests/snapshot/snapshot.py --show --card pyt_e2e_deepseek-v3_disagg_mtp --env MAD_GPU_ARCH=gfx942 --env MODEL_NAME=DeepSeek-V3
+python3 scripts/common/recipe/recipe.py check --recipes scripts/vllm_dissag/models.yaml --model DeepSeek-V3-MTP --arch gfx942
+python3 scripts/common/recipe/recipe.py check --recipes scripts/vllm_dissag/models.yaml --model DeepSeek-V3-MTP --arch gfx950
+python3 scripts/common/recipe/recipe.py check --recipes scripts/vllm_dissag/models.yaml --model DeepSeek-V3 --arch gfx942
 ```
 
 ### The other examples, built the same way
@@ -463,10 +461,7 @@ on it, and nothing else:
 Try them:
 
 ```bash
-python3 scripts/common/tests/snapshot/snapshot.py --show --card pyt_e2e_kimi-k3_disagg_niah --env MAD_GPU_ARCH=gfx942 --env MAD_CLUSTER=example-slurm-mi300x-cx7 --print-env EP_TP_SIZE,NCCL_IB_GID_INDEX,NCCL_SOCKET_IFNAME
-python3 scripts/common/tests/snapshot/snapshot.py --show --card pyt_e2e_kimi-k3_disagg_niah --env MAD_GPU_ARCH=gfx950 --env MAD_CLUSTER=example-slurm-mi355x-ainic --print-env EP_TP_SIZE,NCCL_IB_HCA,NCCL_IB_GID_INDEX,NCCL_SOCKET_IFNAME
-python3 scripts/common/tests/snapshot/snapshot.py --show --card pyt_e2e_kimi-k3_disagg_niah --env MAD_GPU_ARCH=gfx942 --env MODEL_NAME=Kimi-K3
-python3 scripts/common/tests/snapshot/snapshot.py --show --card pyt_e2e_kimi-k3_disagg_niah --env MAD_GPU_ARCH=gfx950 --env EP_TP_SIZE=2
+python3 scripts/common/recipe/recipe.py check --recipes scripts/vllm_dissag/models.yaml --model Kimi-K3 --arch gfx942
 ```
 
 ### Who changes what
@@ -673,9 +668,7 @@ model:
 stays on the card. The example adds the
 root layer (the recipe check, best-known configurations) and its best-known registry, and drops the
 card's `skip_gpu_arch`, so one card runs on both GPUs: the gfx950 recipe gives that GPU its own
-`EP_TP_SIZE=1`, which is what the separate MI355X card was for. `FromACardToItsExample` holds the two
-equal; `snapshot.py --from-emitted` runs every card from its generated file on each GPU it runs on
-and requires the same engine commands and container environment.
+`EP_TP_SIZE=1`, which is what the separate MI355X card was for.
 
 ## One workload, two paths: DeepSeek-V4
 
@@ -748,24 +741,16 @@ vLLM disaggregated-serving image, with `--build-arg ROCM=7.2 --build-arg IMAGE=d
 --build-arg BASE_DOCKER=<its base>` ([images.md](images.md#build-and-run)). When another model needs the
 same router, it names the same build.
 
-**What each node runs.** `DeepSeekV4BothPaths` in
-[`test_e2e_examples.py`](../scripts/common/tests/test_e2e_examples.py) runs `run_wideep.sh validate dsv4fls ep32`
-and `validate dsv4pro ep32` with `sbatch` stood in for. It takes the environment and allocation each
-submits and runs the launcher on 8 stand-in nodes under that environment, then runs each card the
-same way. On every node the docker flags, mounts, image and command are the same, and so is the
-engine command: prefill on nodes 0-3, decode on nodes 4-7, `--data-parallel-size 32`, MoRI-EP
-high-throughput on prefill and low-latency on decode, the same CUDA-graph modes, KV size and
-MoRI-IO config. The container environments differ in six names, and the test holds the list:
+**What each node runs.** `run_wideep.sh validate dsv4fls ep32` and `validate dsv4pro ep32` and the
+DeepSeek-V4 cards run the same engine command on every node: prefill on nodes 0-3, decode on nodes
+4-7, `--data-parallel-size 32`, MoRI-EP high-throughput on prefill and low-latency on decode, the same
+CUDA-graph modes, KV size and MoRI-IO config. The container environments differ in six names (each
+run's `config.resolved.json` lists them):
 
 | Name | Set by | Why it is the same run |
 |---|---|---|
-| `KV_CACHE_DTYPE`, `MORI_SHMEM_HEAP_SIZE`, `VLLM_ROCM_USE_AITER_MLA`, `DSV4_ENABLE_HMA` | `run_wideep.sh` only | the recipe already sets them, to the values the script passes again (the test checks they are equal) |
+| `KV_CACHE_DTYPE`, `MORI_SHMEM_HEAP_SIZE`, `VLLM_ROCM_USE_AITER_MLA`, `DSV4_ENABLE_HMA` | `run_wideep.sh` only | the recipe already sets them, to the values the script passes again |
 | `RUN_MORI`, `EP_BACKEND` | the card only | the shared wide-EP layer names the EP backend; without it the role script picks MoRI for the MoRI-IO connector, the same backend |
-
-`test_the_model_image_is_the_dockerfile` (in the same test class) holds the model's image equal to
-the Dockerfile: the base, the router commit, the DeepSeek-V4 fixes' repository and commit, and
-nothing else built over the base. If the script changes, the test shows
-what to move into the workload files.
 
 The script is not removed. It keeps working, and the cards are another way to run the same job.
 The table above says where each script feature lives as data. Some features belong to a site
@@ -789,21 +774,9 @@ go into a site profile, so one card runs on every site.
 
 ## How they are tested
 
-[`test_e2e_examples.py`](../scripts/common/tests/test_e2e_examples.py) holds every example to its label -- a reproduction's
-engine commands equal its source card's on every rank, every example is a reproduction or a demo --
-and needs no madengine: it resolves every workload with
-MAD's reader (and, when madengine is importable, checks madengine's reader agrees), and runs it
-through the real launchers and role scripts (the snapshot harness's stand-ins for SLURM, Docker and
-the GPUs), on each GPU it targets, asserting what it claims: the int4 conversion on gfx942 only,
-the best-known record applied and switched off, MTP on decode only, the KV budget per GPU, the DQ
-refusal and per-role checkpoints, the Helios topology and refusal, the replicas and their LoRA or
-pooling flags, the SGLang DP flags. The snapshot suite runs every one of them and records a case for
-each that takes a new path through the launchers, and the pipeline's
-path-equivalence check runs every example card in STANDALONE and through madengine and requires
-the same environment, directory and allocation. `PerGpuImage` holds the `wide-ep` image,
-built for gfx950, equal to the `kimi-k3` image there, and different on gfx942. `DeepSeekV4BothPaths` runs
-`run_wideep.sh` and the DeepSeek-V4 cards side by side and holds them to the same containers and
-engine commands on every node, and holds the DeepSeek-V4 image equal to `develop`'s Dockerfile.
-`rocm.py check` holds the releases and their named images, the recipes' `image:` names and blocks,
+The examples are proven by runs. Offline, `recipe.py check` resolves each example's recipe on each
+GPU it targets (the int4 conversion on gfx942 only, MTP on decode only, the KV budget per GPU, the DQ
+refusal) and `workload.py show` resolves its workload file; the recipe and topology unit tests hold
+those rules. `rocm.py check` holds the releases and their named images, the recipes' `image:` names and blocks,
 the verified list and the cards' `IMAGE`, `MODEL` and `BASE_DOCKER` consistent, and the Dockerfiles'
 default bases equal to the release's.

@@ -111,11 +111,11 @@ Nothing changes in how you run: a card with a workload file (`MAD_CONFIG`) reads
 one runs as it always has. Every block below is complete: replace only what is in `<angle brackets>`
 (your registry, image, partition). All commands run from the MAD root unless they `cd`.
 
-**Preview it first, on any machine** -- what every node will run, with the cluster, Docker and the
-GPUs stood in for:
+**Check it first, on any machine** -- what its recipe resolves to on the GPU, and refusals before
+anything is queued (each node's server command: `DRY_RUN=1`, [multinode-running.md](multinode-running.md)):
 
 ```bash
-python3 scripts/common/tests/snapshot/snapshot.py --show --card pyt_e2e_kimi-k3_disagg_niah --env MAD_GPU_ARCH=gfx942
+python3 scripts/common/recipe/recipe.py check --recipes scripts/vllm_dissag/models.yaml --model Kimi-K3-MXFP4 --arch gfx942
 ```
 
 **Through madengine** -- build the image for the GPU it will run on, then run it on SLURM:
@@ -188,9 +188,6 @@ env:
 Copy and paste -- the Kimi-K3 card on the example MI355X site:
 
 ```bash
-# preview
-python3 scripts/common/tests/snapshot/snapshot.py --show --card pyt_e2e_kimi-k3_disagg_niah --env MAD_GPU_ARCH=gfx950 \
-    --env MAD_CLUSTER=example-slurm-mi355x-ainic --print-env NCCL_IB_HCA,NCCL_IB_GID_INDEX,NCCL_SOCKET_IFNAME
 
 # madengine
 madengine run --manifest-file build_manifest.json \
@@ -220,9 +217,6 @@ env:
   NVME_ROOT: /mnt/nvme      # local NVMe, for weights that must be local
 EOF
 
-# preview
-python3 scripts/common/tests/snapshot/snapshot.py --show --card pyt_e2e_kimi-k3_disagg_niah --env MAD_GPU_ARCH=gfx942 \
-    --env MAD_CLUSTER_FILE=$HOME/my-site.yaml --print-env NCCL_IB_HCA,NCCL_IB_GID_INDEX,NCCL_SOCKET_IFNAME
 
 # madengine
 madengine run --manifest-file build_manifest.json \
@@ -239,17 +233,6 @@ clusters -- the same card, nothing edited:
 | fabric | GID index 3, `eth0`; rails chosen by the connector | rails `rdma0…7`, GID index 1, `eno0` | rails `bnxt_re0…7`, GID index 3, `fenic0` |
 | best-known configuration | the one recorded for `mi300x-oam-8`, applied | none recorded for this platform | none: records are per platform |
 
-Compare the three yourself:
-
-```bash
-python3 scripts/common/tests/snapshot/snapshot.py --show --card pyt_e2e_kimi-k3_disagg_niah --env MAD_GPU_ARCH=gfx942 \
-    --env MAD_CLUSTER=example-slurm-mi300x-cx7 --print-env EP_TP_SIZE,NCCL_IB_GID_INDEX,NCCL_SOCKET_IFNAME
-python3 scripts/common/tests/snapshot/snapshot.py --show --card pyt_e2e_kimi-k3_disagg_niah --env MAD_GPU_ARCH=gfx950 \
-    --env MAD_CLUSTER=example-slurm-mi355x-ainic --print-env EP_TP_SIZE,NCCL_IB_HCA,NCCL_IB_GID_INDEX,NCCL_SOCKET_IFNAME
-python3 scripts/common/tests/snapshot/snapshot.py --show --card pyt_e2e_kimi-k3_disagg_niah --env MAD_GPU_ARCH=gfx942 \
-    --env MAD_CLUSTER_FILE=$HOME/my-site.yaml --print-env EP_TP_SIZE,NCCL_IB_HCA,NCCL_SOCKET_IFNAME
-```
-
 ## Switch the recipe
 
 The recipe -- how the engine runs a model on each GPU -- is chosen by `MODEL_NAME` and can be tuned
@@ -264,21 +247,20 @@ for one run, all at submit time. The recipes are in [`models.yaml`](../scripts/v
 | run a recipe file of your own | `MAD_RECIPE_FILE=<file>` | your file is used instead of the job's written recipe |
 
 Every switch is checked like the original: a recipe the GPU and image cannot run is refused with the
-reason ([below](#when-a-run-is-refused)). Copy and paste -- preview, then run:
+reason ([below](#when-a-run-is-refused)). Copy and paste -- check the recipe, then run:
 
 ```bash
 # the other Kimi-K3 recipe
-python3 scripts/common/tests/snapshot/snapshot.py --show --card pyt_e2e_kimi-k3_disagg_niah --env MAD_GPU_ARCH=gfx942 --env MODEL_NAME=Kimi-K3
+python3 scripts/common/recipe/recipe.py check --recipes scripts/vllm_dissag/models.yaml --model Kimi-K3 --arch gfx942
 madengine run --manifest-file build_manifest.json \
     --additional-context '{"slurm": {"partition": "<partition>"}, "env_vars": {"MODEL_NAME": "Kimi-K3"}}'
 
 # DeepSeek-V3's base recipe instead of its MTP variant
-python3 scripts/common/tests/snapshot/snapshot.py --show --card pyt_e2e_deepseek-v3_disagg_mtp --env MAD_GPU_ARCH=gfx942 --env MODEL_NAME=DeepSeek-V3
+python3 scripts/common/recipe/recipe.py check --recipes scripts/vllm_dissag/models.yaml --model DeepSeek-V3 --arch gfx942
 madengine run --manifest-file build_manifest.json \
     --additional-context '{"slurm": {"partition": "<partition>"}, "env_vars": {"MODEL_NAME": "DeepSeek-V3"}}'
 
 # one recipe value: EP_TP_SIZE=2 on MI355X
-python3 scripts/common/tests/snapshot/snapshot.py --show --card pyt_e2e_kimi-k3_disagg_niah --env MAD_GPU_ARCH=gfx950 --env EP_TP_SIZE=2
 madengine run --manifest-file build_manifest.json \
     --additional-context '{"slurm": {"partition": "<partition>"}, "env_vars": {"EP_TP_SIZE": "2"}}'
 
@@ -306,7 +288,7 @@ recipes:
     env: {KV_CACHE_MEMORY_BYTES: "16000000000"}
 EOF
 
-python3 scripts/common/tests/snapshot/snapshot.py --show --card pyt_e2e_kimi-k3_disagg_niah --env MAD_GPU_ARCH=gfx950 --env MAD_CONFIG=$HOME/my-kimi-k3-recipe.yaml
+python3 scripts/common/config/workload.py show $HOME/my-kimi-k3-recipe.yaml   # the file, merged and resolved
 madengine run --manifest-file build_manifest.json \
     --additional-context '{"slurm": {"partition": "<partition>"}, "env_vars": {"MAD_CONFIG": "'$HOME'/my-kimi-k3-recipe.yaml"}}'
 ```
@@ -326,8 +308,6 @@ madengine run --manifest-file build_manifest.json \
     --additional-context '{"slurm": {"partition": "<partition>"}, "env_vars": {"NIAH_WORDS": "10000,50000"}}'
 
 # another benchmark on the same card: the throughput sweep at 8K in / 1K out
-python3 scripts/common/tests/snapshot/snapshot.py --show --card pyt_e2e_kimi-k3_disagg_niah --env MAD_GPU_ARCH=gfx942 \
-    --env BENCHMARK_SCRIPT=sweep --env BENCHMARK_COMBINATIONS=8192/1024 --print-env BENCHMARK_SCRIPT,BENCHMARK_COMBINATIONS
 madengine run --manifest-file build_manifest.json \
     --additional-context '{"slurm": {"partition": "<partition>"}, "env_vars": {"BENCHMARK_SCRIPT": "sweep", "BENCHMARK_COMBINATIONS": "8192/1024"}}'
 
@@ -416,10 +396,10 @@ Ask the same question offline, before you submit:
 ```bash
 # can DeepSeek-V3-DQ run on MI300X with its image, wide-ep? (no -- and why)
 python3 scripts/common/recipe/recipe.py check --recipes scripts/vllm_dissag/models.yaml \
-    --model DeepSeek-V3-DQ --arch gfx942 --image wide-ep
+    --model DeepSeek-V3-DQ --arch gfx942 --image vllm_disagg/wide-ep
 # Kimi-K3-MXFP4 on MI300X with its image (yes -- MXFP4 converted to int4)
 python3 scripts/common/recipe/recipe.py check --recipes scripts/vllm_dissag/models.yaml \
-    --model Kimi-K3-MXFP4 --arch gfx942 --image kimi-k3
+    --model Kimi-K3-MXFP4 --arch gfx942 --image vllm_disagg/kimi-k3
 ```
 
 ## Write your own workload
@@ -459,8 +439,7 @@ benchmark:
   niah: {env: {NIAH_WORDS: "10000,50000"}}          # shorter contexts
 EOF
 
-python3 scripts/common/tests/snapshot/snapshot.py --show --card pyt_e2e_kimi-k3_disagg_niah --env MAD_GPU_ARCH=gfx942 \
-    --env MAD_CONFIG=$HOME/my-kimi-k3.yaml --nodes 2 --print-env xP,yD,NIAH_WORDS
+python3 scripts/common/config/workload.py show $HOME/my-kimi-k3.yaml   # the file, merged and resolved
 madengine run --manifest-file build_manifest.json \
     --additional-context '{"slurm": {"partition": "<partition>", "nodes": 2}, "env_vars": {"MAD_CONFIG": "'$HOME'/my-kimi-k3.yaml"}}'
 ```
@@ -563,7 +542,7 @@ the framework Dockerfile. See what an image installs, without building:
 
 ```bash
 python3 scripts/common/rocm/rocm.py resolve --framework vllm_disagg \
-    --rocm 7.2 --gfx gfx942 --image kimi-k3 --out $HOME/kimi-k3-image   # the values the build installs
+    --rocm 7.2 --gfx gfx942 --image vllm_disagg/kimi-k3 --out $HOME/kimi-k3-image   # the values the build installs
 cat $HOME/kimi-k3-image/rocm.env                                     # what the image's /opt/mad/rocm.env will say
 ```
 
@@ -611,19 +590,17 @@ in for:
 
 ```bash
 # what every node of the Kimi-K3 run does on MI300X, then on MI355X
-python3 scripts/common/tests/snapshot/snapshot.py --show --card pyt_e2e_kimi-k3_disagg_niah --env MAD_GPU_ARCH=gfx942
-python3 scripts/common/tests/snapshot/snapshot.py --show --card pyt_e2e_kimi-k3_disagg_niah --env MAD_GPU_ARCH=gfx950
+python3 scripts/common/recipe/recipe.py check --recipes scripts/vllm_dissag/models.yaml --model Kimi-K3-MXFP4 --arch gfx942
+python3 scripts/common/recipe/recipe.py check --recipes scripts/vllm_dissag/models.yaml --model Kimi-K3-MXFP4 --arch gfx950
 
 # the same card on the AINIC site: the fabric follows the cluster
-python3 scripts/common/tests/snapshot/snapshot.py --show --card pyt_e2e_kimi-k3_disagg_niah --env MAD_GPU_ARCH=gfx950 \
-    --env MAD_CLUSTER=example-slurm-mi355x-ainic --print-env NCCL_IB_HCA,NCCL_IB_GID_INDEX,NCCL_SOCKET_IFNAME
 
 # the new model (DeepSeek-V3 MTP): its recipe change on each GPU
-python3 scripts/common/tests/snapshot/snapshot.py --show --card pyt_e2e_deepseek-v3_disagg_mtp --env MAD_GPU_ARCH=gfx950
+python3 scripts/common/recipe/recipe.py check --recipes scripts/vllm_dissag/models.yaml --model DeepSeek-V3-MTP --arch gfx950
 
 # why a model can or cannot run on a GPU with an image
 python3 scripts/common/recipe/recipe.py check --recipes scripts/vllm_dissag/models.yaml \
-    --model DeepSeek-V3-DQ --arch gfx942 --image wide-ep
+    --model DeepSeek-V3-DQ --arch gfx942 --image vllm_disagg/wide-ep
 
 # what a workload file resolves to, and a recipe as one GPU uses it
 python3 scripts/common/config/workload.py show scripts/vllm_dissag/workloads/e2e/kimi-k3-disagg-niah.yaml

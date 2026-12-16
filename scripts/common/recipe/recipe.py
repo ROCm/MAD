@@ -512,7 +512,7 @@ def main(argv=None):
         p.add_argument("--platform", default=os.environ.get("MAD_PLATFORM") or None,
                        help="the run's platform (MAD_PLATFORM): platform variants and memory requirements")
         p.add_argument("--build", help="ENGINE@BUILD, e.g. vllm@vllm_disagg/kimi-k3")
-        p.add_argument("--image", help="the image (a named image, e.g. wide-ep or kimi-k3): its engine build")
+        p.add_argument("--image", help="the image (<framework>/<image>, e.g. vllm_disagg/kimi-k3): its engine build")
         p.add_argument("--image-components", default=os.environ.get("MAD_IMAGE_COMPONENTS") or None,
                        help="the image's component builds (name=key,...; MAD_IMAGE_COMPONENTS): its engine build")
         p.add_argument("--roles", help="comma-separated (default: the roles the recipe declares)")
@@ -555,6 +555,13 @@ def main(argv=None):
     if not recipe.get("roles"):
         print(f"{a.model}: declares no roles; nothing to resolve")
         return 0
+    if not (a.build or a.image or a.image_components):
+        # Nothing names the image: the model's own (its recipe's image:, else its engine's DI image),
+        # by its engine build, else by its builds on this GPU.
+        image = _catalog.image_of_model(a.engine, a.model)
+        a.build = build_of_image(catalog, image, a.engine) if image else None
+        if not a.build and image:
+            a.image_components = _catalog.components_of_image(image, a.arch, catalog)
     if a.image_components and not a.build:
         a.build = build_of_components(catalog, a.image_components, a.engine, a.arch)
         if a.build is None:

@@ -632,8 +632,8 @@ cluster_gpu_arch_for_recipe() {
 # GPU_ARCH_CHECK=0 bypasses the check, for bringing up a recipe on a new GPU.
 # cluster_check_recipe MODELS_YAML MODEL ENGINE [ROLES [FLAGS]]: resolve the recipe's declared serving roles
 # (models.yaml `roles:`) against this allocation's GPU and the image's engine build -- named by
-# MAD_ENGINE_BUILD (ENGINE@IMAGE), else by MAD_IMAGE_COMPONENTS (the image's builds; when unset, the
-# builds MAD's framework image for this model holds on this GPU: docs/images.md) -- using
+# MAD_ENGINE_BUILD (ENGINE@<framework>/<image>), else by MAD_IMAGE_COMPONENTS (the image's builds);
+# with neither, the model's own image (its recipe's image:, recipe.py) -- using
 # scripts/common/recipe/recipe.py with the
 # capability catalog in compat/ (scripts/common/catalog.py). A recipe that declares no roles passes. A refusal
 # names what the hardware or build lacks. FLAGS: the engine flags of roles the recipe holds no
@@ -665,23 +665,6 @@ sys.exit(0 if models.has_variants(yaml.safe_load(open(sys.argv[2])) or {}, sys.a
     if [ ! -f "$tool" ] || [ ! -e "$catalog" ]; then
         echo "WARN: no capability catalog (${catalog}); ${model}'s roles are NOT being checked" >&2
         return 0
-    fi
-    if [ -z "${MAD_ENGINE_BUILD:-}" ] && [ -z "${MAD_IMAGE_COMPONENTS:-}" ]; then
-        # Nothing names the image's builds: MAD's framework image for this model (the image its recipe
-        # names, else its framework's DI image) on this GPU. Another image: set MAD_IMAGE_COMPONENTS or
-        # MAD_ENGINE_BUILD, or RECIPE_CHECK=0.
-        # The image's engine build when the catalog lists one (<engine>@<framework>/<image>), else its builds.
-        _img="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); sys.path.insert(0, sys.argv[1] + "/recipe")
-import catalog, recipe
-engine, model, gfx, cat = sys.argv[2:6]
-fw = catalog.DI_DOCKERFILE.get(engine, engine)    # a multi-node run builds the DI Dockerfile of its engine
-img = catalog.image_of_model(fw, model)           # <framework>/<image>, as the catalog lists every image
-c = catalog.load(cat)
-print(recipe.build_of_image(c, img, engine) or "")
-print(catalog.components_of_image(img, gfx, c) or "")' \
-            "$(dirname "$tool")/.." "$engine" "$model" "$MAD_GPU_ARCH" "$catalog" 2>/dev/null)" || _img=""
-        MAD_ENGINE_BUILD="$(sed -n 1p <<<"$_img")"
-        [ -n "$MAD_ENGINE_BUILD" ] || MAD_IMAGE_COMPONENTS="$(sed -n 2p <<<"$_img")"
     fi
     exports="$(mktemp)"
     out="$(python3 "$tool" check --catalog "$catalog" --recipes "$yaml" --model "$model" --exports "$exports" \

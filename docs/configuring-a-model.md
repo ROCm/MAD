@@ -55,9 +55,7 @@ pipeline records it with each run (`run_configs/`, the build manifest).
 
 ## Using the generated configuration
 
-That file is also a workload file the launcher runs. Point the card at it and the run is the same
--- CI checks this for every card (`snapshot.py --from-emitted`: identical engine commands and
-container environment on each GPU the card runs on):
+That file is also a workload file the launcher runs. Point the card at it and the run is the same:
 
 ```json
 "env_vars": {"MAD_CONFIG": "workloads/deepseek-v3.yaml"}

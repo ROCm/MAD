@@ -813,9 +813,7 @@ The pipeline writes it in both modes (`run_configs/<catalog>/<card>.yaml`, archi
 run): madengine's build in MADENGINE mode, the same code in STANDALONE mode, and its equivalence
 check requires the two files to be identical. To use one, point the card's `MAD_CONFIG` at it (or
 commit it beside the card and reduce the card to `MAD_CONFIG`). `emit.py --all -o DIR --suggest`
-lists values many cards keep in their own part that no layer holds: candidates for a new layer. `snapshot.py --from-emitted` runs every card from its
-generated file, on each GPU its recipe has a variant for, and requires the same engine commands
-and container environment as the card itself.
+lists values many cards keep in their own part that no layer holds: candidates for a new layer.
 
 ## Precedence
 
