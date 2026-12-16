@@ -101,7 +101,7 @@ jobs:
         if: steps.compare.outputs.up_to_date == 'false'
         id: existing_pr
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.BMEDISHE_PAT }}
           NEW_TAG: ${{ steps.latest.outputs.tag }}
         run: |
           EXISTING=$(gh pr list --head "bmedishe:update_vllm_docker" --state open --json number --jq '.[0].number // empty')
@@ -137,12 +137,13 @@ jobs:
       - name: Create or update PR
         if: steps.compare.outputs.up_to_date == 'false'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.BMEDISHE_PAT }}
           NEW_TAG: ${{ steps.latest.outputs.tag }}
           OLD_TAG: ${{ steps.current.outputs.tag }}
           PR_EXISTS: ${{ steps.existing_pr.outputs.exists }}
           PR_NUMBER: ${{ steps.existing_pr.outputs.pr_number }}
         run: |
+          PR_URL="https://github.com/ROCm/MAD/compare/develop...bmedishe:MAD:update_vllm_docker"
           OVERRIDES=$(grep "docker_base:.*vllm/vllm-openai-rocm" scripts/vllm/configs/perf.yaml 2>/dev/null || echo "(none)")
 
           cat > /tmp/pr-body.md <<PREOF
@@ -174,15 +175,17 @@ jobs:
           PREOF
 
           if [[ "$PR_EXISTS" == "true" ]]; then
-            gh pr edit "$PR_NUMBER" \
+            gh pr edit "$PR_NUMBER" --repo ROCm/MAD \
               --title "chore: bump vLLM ROCm base image ${OLD_TAG} -> ${NEW_TAG}" \
-              --body-file /tmp/pr-body.md
-            echo "Updated PR #${PR_NUMBER}"
+              --body-file /tmp/pr-body.md \
+              && echo "Updated PR #${PR_NUMBER}" \
+              || echo "::warning::Could not update PR. View: ${PR_URL}"
           else
-            gh pr create \
+            gh pr create --repo ROCm/MAD \
               --head "bmedishe:update_vllm_docker" \
               --base develop \
               --title "chore: bump vLLM ROCm base image ${OLD_TAG} -> ${NEW_TAG}" \
-              --body-file /tmp/pr-body.md
-            echo "Created PR: ${OLD_TAG} -> ${NEW_TAG}"
+              --body-file /tmp/pr-body.md \
+              && echo "Created PR: ${OLD_TAG} -> ${NEW_TAG}" \
+              || echo "::warning::Auto-PR failed. Create manually: ${PR_URL}"
           fi
