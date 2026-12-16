@@ -14,12 +14,10 @@
 #   GPU_MEM_TRACE_SECS      how long to sample (default 900: past every server's startup)
 #   GPU_MEM_TRACE_INTERVAL  seconds between samples (default 5)
 # A sample is written only when it differs from the previous one, so the file stays small.
-# Test roots: _KFD_ROOT (default /sys/class/kfd/kfd), _PROC_ROOT (default /proc),
-# _GPU_SYSFS_ROOT (default /sys/class/drm).
 out="$1"
-kfd="${_KFD_ROOT:-/sys/class/kfd/kfd}"
-proc="${_PROC_ROOT:-/proc}"
-drm="${_GPU_SYSFS_ROOT:-/sys/class/drm}"
+kfd=/sys/class/kfd/kfd
+proc=/proc
+drm=/sys/class/drm
 secs="${GPU_MEM_TRACE_SECS:-900}"
 step="${GPU_MEM_TRACE_INTERVAL:-5}"
 

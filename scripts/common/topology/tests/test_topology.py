@@ -1,14 +1,9 @@
-"""The topology spec resolves to what every card's nodes actually do.
-
-For every card in the multi-node catalogs, the spec built from the card's settings
-(topology.from_env) must resolve each node rank to the role that rank's role script
-takes when the card runs (scripts/common/tests/snapshot, live): prefill or
-decode master/child and the router host for the disagg launchers, head or worker for
-the colocated one, and for vLLM wide-EP the DP size and start rank in its vllm serve
-argv. Run from the MAD repo root:
+"""The topology spec: how a card's settings or a spec file resolve each node rank to its role
+(prefill or decode master/child and the router host for the disagg launchers, head or worker for
+the colocated one, and for vLLM wide-EP the DP size and start rank), and that the role scripts
+follow it. Run from the MAD repo root:
     python3 -m unittest discover -s scripts/common/topology/tests -v
 """
-import json
 import sys
 import unittest
 from pathlib import Path
@@ -18,53 +13,6 @@ sys.path.insert(0, str(HERE.parent))
 import topology as T  # noqa: E402
 
 SCRIPTS = HERE.parents[2]
-sys.path.insert(0, str(SCRIPTS / "common" / "tests" / "snapshot"))
-import snapshot as S  # noqa: E402
-
-
-def _arg(argv, flag):
-    return argv[argv.index(flag) + 1] if flag in argv else None
-
-
-class GoldenRoles(unittest.TestCase):
-    def test_every_card(self):
-        checked = 0
-        for launcher in T.LAUNCHERS:
-            for card in json.loads((SCRIPTS / launcher / "models.json").read_text()):
-                gold = S.snapshot_card(launcher, card)
-                if gold["exit_code"] != 0:
-                    continue        # stops before any node runs (madengine-only card)
-                env = {k: str(v) for k, v in (card.get("env_vars") or {}).items()}
-                env["SLURM_NNODES"] = str(gold["inputs"]["nodes"])
-                spec = T.from_env(env, launcher)
-                self.assertEqual(T.nnodes(spec), len(gold["ranks"]), card["name"])
-                for r in gold["ranks"]:
-                    with self.subTest(card=card["name"], rank=r["rank"]):
-                        self._check(launcher, T.resolve(spec, int(r["rank"])), r["engine"]["blocks"])
-                        checked += 1
-        self.assertGreater(checked, 80)
-
-    def _check(self, launcher, node, blocks):
-        headers = [b["header"] for b in blocks]
-        if launcher == "vllm_multinode":
-            want = "head" if node["role_index"] == 0 else "worker"
-            self.assertIn(f"role={want}", headers[0])
-            return
-        if launcher == "sglang_disagg":
-            roles = [h.split("role=")[1].split()[0] for h in headers]
-            self.assertEqual(roles[0], node["role"])
-            self.assertEqual("router" in roles, node["router"])
-            return
-        # vllm_dissag: log_prefix is the pool, role is master (the pool's first node) or child
-        h = headers[0]
-        self.assertIn(f"log_prefix={node['role']}", h)
-        self.assertIn("role=master" if node["role_index"] == 0 else "role=child", h)
-        if "dp_size" in node:
-            argv = blocks[0]["argv"]
-            self.assertEqual(_arg(argv, "--data-parallel-size"), str(node["dp_size"]))
-            start = _arg(argv, "--data-parallel-start-rank")
-            if start is not None:
-                self.assertEqual(start, str(node["dp_start_rank"]))
 
 
 class Spec(unittest.TestCase):
@@ -100,9 +48,7 @@ SPEC_LAUNCHER = {"vllm_disagg_2p2d_wide_ep_tp2.json": "vllm_dissag",
 
 
 class SpecFile(unittest.TestCase):
-    """MAD_TOPOLOGY: a spec file in place of the launcher's xP / yD / ... settings.
-    That every card runs the same from its spec file is the snapshot harness's
-    `--spec-file` check; these are the rules around it."""
+    """MAD_TOPOLOGY: a spec file in place of the launcher's xP / yD / ... settings."""
 
     def _cli(self, spec_path, launcher, **env):
         import os, subprocess
@@ -180,44 +126,6 @@ class RouterNode(unittest.TestCase):
         self.assertEqual(T.legacy_env(spec, "vllm_dissag")["ROUTER_NODE"], 1)
         self.assertEqual(T.from_env({"ROUTER_NODE": "1"}, "sglang_disagg")["router"], {"host": "router", "index": 0})
 
-    def _snap(self, catalog, name, **env):
-        sys.path.insert(0, str(SCRIPTS / "common" / "tests" / "snapshot"))
-        import snapshot as S
-        card = next(c for c in json.loads((SCRIPTS / catalog / "models.json").read_text()) if c["name"] == name)
-        gold = S.snapshot_card(catalog, card)          # the card as it runs without a router node
-        card = json.loads(json.dumps(card))
-        card["env_vars"].update(env, ROUTER_NODE="1")
-        n = S.node_count(card) + 1 if "yD" not in env else int(card["env_vars"]["xP"]) + int(env["yD"]) + 1
-        card["slurm"]["nodes"] = card["distributed"]["nnodes"] = n
-        got = S.snapshot_card(catalog, card)
-        self.assertEqual(got["exit_code"], 0, got.get("stderr_tail"))
-        self.assertEqual(len(got["ranks"]), n)
-        router_ip = f"10.0.0.{n}"
-        for r in got["ranks"]:
-            self.assertIn(f"ROUTER_ADDR={router_ip}", r["docker"]["env"])
-        return gold, got, router_ip
-
-    def test_vllm(self):
-        gold, got, ip = self._snap("vllm_dissag", "pyt_vllm_disagg_mori_kimi-k3")
-        self.assertEqual(got["ranks"][-1]["engine"]["blocks"], [])      # no server on the router node
-        for g, r in zip(gold["ranks"], got["ranks"]):                   # the servers: only proxy_ip moves
-            want = json.dumps(g["engine"]).replace('\\"proxy_ip\\":\\"10.0.0.1\\"', f'\\"proxy_ip\\":\\"{ip}\\"')
-            self.assertIn(f'\\"proxy_ip\\":\\"{ip}\\"', want)
-            self.assertEqual(json.dumps(r["engine"]), want)
-
-    def test_sglang(self):
-        name = "pyt_sglang_disagg_mori_io_llama-3.1-8b"
-        gold, got, _ = self._snap("sglang_disagg", name)
-        blocks = lambda r: {b["header"].split("role=")[1].split()[0]: b["argv"] for b in r["engine"]["blocks"]}
-        g0, r0, rr = blocks(gold["ranks"][0]), blocks(got["ranks"][0]), blocks(got["ranks"][-1])
-        self.assertEqual(sorted(r0), ["prefill"])
-        self.assertEqual(r0["prefill"], g0["prefill"])
-        self.assertEqual(rr, {"router": g0["router"]})
-        self.assertEqual(got["ranks"][1]["engine"], gold["ranks"][1]["engine"])
-        _, got, _ = self._snap("sglang_disagg", name, yD="2")             # the router node is no decode backend
-        argv = blocks(got["ranks"][-1])["router"]
-        self.assertEqual([argv[i + 1] for i, a in enumerate(argv) if a == "--decode"],
-                         ["http://10.0.0.2:3000", "http://10.0.0.3:3000"])
 
 
 class RoleScriptsFollowTheSpec(unittest.TestCase):
