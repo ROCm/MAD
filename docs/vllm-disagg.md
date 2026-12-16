@@ -1095,8 +1095,7 @@ bash tests/run_all.sh             # every suite below; expect ALL OFFLINE SUITES
   treat an ordinary memory INFO line as fatal.
 
 The repository-wide checks (`check_srun_quotes.py`, `check_continuations.py`,
-`check_gpu_arch_declarations.py`, the per-node snapshot harness and the `scripts/common`
-suites) are listed in
+`check_gpu_arch_declarations.py` and the `scripts/common` suites) are listed in
 [multinode-running.md](multinode-running.md#checks-that-need-no-gpus).
 
 ### Live tests on an allocation

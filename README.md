@@ -246,7 +246,6 @@ directories.
 | `data` | ❌ | Optional data path |
 | `timeout` | ❌ | Model-specific timeout override in seconds |
 | `multiple_results` | ❌ | CSV file for multiple results |
-| `image_spec` | ❌ | madengine only: an image madengine composes instead of a `dockerfile` (see below). MAD's own cards use `dockerfile` |
 | `dockercontext` | ❌ | Build context; `"."` (the MAD root) for the framework Dockerfiles |
 | `docker_build_arg` | ❌ | Build arguments, e.g. `{"BASE_DOCKER": "vllm/vllm-openai-rocm:v0.34.0"}` for another vLLM version |
 
@@ -284,13 +283,6 @@ RUN URL=https://example.com/model-data.zip && \
 # Set working directory
 WORKDIR /workspace
 ```
-
-#### madengine's `image_spec`
-
-MAD's cards build the Dockerfiles above, and `compat/rocm.yaml` records the stacks they are made of
-and what has been verified. madengine can also compose or vary an image from those recipes (another
-GPU, another wheel, a plain OS) with an `image_spec` in place of a `dockerfile`; that is a madengine
-feature, documented with madengine, and no MAD card uses it.
 
 #### Step 4: Script Implementation
 

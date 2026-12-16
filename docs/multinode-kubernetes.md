@@ -65,8 +65,7 @@ Host-level `docker run` options in a launcher (`--device`, `--network host`,
 spec's job, configured as described below. Any `docker` or `scontrol` form the
 stand-ins do not implement fails with a message naming it, rather than being guessed at.
 
-A node runs the same container command as on SLURM: `snapshot.py --equivalence k8s-indexed`
-checks it for every card. Because the launcher is unchanged, everything it does on SLURM it does
+A node runs the same container command as on SLURM. Because the launcher is unchanged, everything it does on SLURM it does
 here: `cluster.sh` resolves weights and fabric, the recipe comes from `models.yaml`, servers fail
 fast, the benchmark writes `perf.csv`, and the launcher exits non-zero on failure.
 

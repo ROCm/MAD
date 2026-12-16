@@ -466,9 +466,6 @@ prefill node or the router role's one node, or different parallelism for prefill
 ways must agree (`xP=1 disagrees with MAD_TOPOLOGY (xP=2); set one or the other`). Keep the
 card's `slurm.nodes` equal to the spec's total node count.
 
-Every card runs the same from a spec file as from its settings:
-`python3 scripts/common/tests/snapshot/snapshot.py --spec-file`.
-
 ### Fabric
 
 The fabric is a site fact, and the way to state it is to pass it: `env_vars` through madengine,

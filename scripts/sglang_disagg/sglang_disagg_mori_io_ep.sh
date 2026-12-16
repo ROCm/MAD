@@ -89,7 +89,7 @@ BARRIER_PORT="${BARRIER_PORT:-4342}"
 # py-spy ships a binary rather than an importable module, so check for the command.
 # DRY_RUN=1 prints each server command this node would start -- one argument per line,
 # between ===DRYRUN and ===END=== lines, as vllm_disagg.sh does -- and starts, installs,
-# waits for and writes nothing. For offline checks (scripts/common/tests/snapshot).
+# waits for and writes nothing.
 _dry_run() { [[ "${DRY_RUN:-0}" == "1" ]]; }
 _dry_run_emit() {  # <role> <command string>
     echo "===DRYRUN role=$1 NODE_RANK=${NODE_RANK}==="

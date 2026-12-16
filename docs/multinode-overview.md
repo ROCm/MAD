@@ -171,8 +171,7 @@ selected by `MAD_DISPATCH`:
 | `spur-array` | A job array, one single-node task per node; the tasks meet in a rendezvous directory on shared storage, and task 0 makes the verdict. Selected by itself in a job-array task | Schedulers where `srun` does not fan out across nodes, such as Spur |
 | `k8s-indexed` | One pod per node of a Kubernetes Indexed Job, meeting the same way on the shared results volume | Kubernetes (set by the pod entry point) |
 
-Each node runs the same container command under all three; `snapshot.py --equivalence`
-checks it for every card. See [multinode-architecture.md](multinode-architecture.md).
+Each node runs the same container command under all three. See [multinode-architecture.md](multinode-architecture.md).
 
 ## How madengine runs a launcher: slurm_multi
 
