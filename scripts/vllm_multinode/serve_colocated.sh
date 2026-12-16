@@ -209,8 +209,8 @@ if [[ -f "${SHARED_DIR}/socket_barrier.py" ]]; then
 fi
 
 # The per-job log directory: /run_logs in the container ($LOG_PATH on the host, shared
-# by every node). _RUN_LOGS overrides it, as in vllm_dissag/vllm_disagg.sh (tests).
-RUN_LOGS="${_RUN_LOGS:-/run_logs}"
+# by every node).
+RUN_LOGS=/run_logs
 mkdir -p "${RUN_LOGS}/${SLURM_JOB_ID:-0}"
 LOG="${RUN_LOGS}/${SLURM_JOB_ID:-0}/colocated_NODE${NODE_RANK}.log"
 

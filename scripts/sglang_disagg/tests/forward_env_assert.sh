@@ -9,7 +9,7 @@ pass=0; fail=0
 # The launcher's forwarding block, exactly as it runs, with cluster.sh sourced from here.
 awk '/^_FABRIC_VARS=/{f=1} f{print} /^echo "\[fabric\]/{exit}' "$DIR/sglang_disagg/run_xPyD_models.slurm" \
   | sed "s#\. \"\${MAD_SCRIPTS_DIR}/common/cluster.sh\"#. \"$DIR/common/cluster.sh\" >/dev/null 2>\&1#" > "$TMP/block.sh"
-_fwd() { env -i PATH="$PATH" HOME="$TMP" USER=t CLUSTER_SYSFS_IB="$TMP/none" "$@" bash "$TMP/block.sh" 2>&1 | tail -1 | sed 's/^.*forwarded to the container://; s/^ *//'; }
+_fwd() { env -i PATH="$PATH" HOME="$TMP" USER=t "$@" bash "$TMP/block.sh" 2>&1 | tail -1 | sed 's/^.*forwarded to the container://; s/^ *//'; }
 _is() { [ "$1" = "$2" ] && { printf "  PASS  %s\n" "$3"; pass=$((pass+1)); } || { printf "  FAIL  %s\n        got:  %s\n        want: %s\n" "$3" "$1" "$2"; fail=$((fail+1)); }; }
 
 _is "$(_fwd CLUSTER_ARCHETYPE=cx7)" "none (container defaults)" "cx7, nothing passed: container defaults, as before"

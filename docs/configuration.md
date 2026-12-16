@@ -476,11 +476,11 @@ exported variables under `sbatch`. Any value below that you set wins, and reache
 of every launcher.
 
 What you do not set is filled in by detection, a fallback. `CLUSTER_ARCHETYPE` is detected from
-the RDMA devices present (`CLUSTER_SYSFS_IB`, default `/sys/class/infiniband`, else
+the RDMA devices present (`/sys/class/infiniband`, else
 `ibv_devices`), by name and by each device's kernel driver (`ionic`, `bnxt_en`, `mlx5_core`): the
 same adapter is `rdma0..7` on one site and `ionic_0..7` on another. On `ainic` and `thor2` the
 rails are the devices the node has with that driver, and the KV NIC is the first of them. The
-socket interface is the archetype's usual name if the node has it (`CLUSTER_SYSFS_NET`), else the
+socket interface is the archetype's usual name if the node has it (`/sys/class/net`), else the
 interface of the IPv4 default route.
 
 | Archetype | Adapter | Devices | `NCCL_IB_GID_INDEX` | `NCCL_SOCKET_IFNAME` | `RDMAV_DRIVERS` | `KV_IB_DEVICE` |
