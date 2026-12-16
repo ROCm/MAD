@@ -26,11 +26,11 @@
 #################################################################################
 # vLLM on one node, as MAD builds it. docs/images.md explains it all.
 #
-# Every command is below. What they install comes from compat/rocm.yaml: one entry per vLLM release
-# (vllm-0.33, vllm-0.34, ...), its docker image and the wheels it is made of. The base picks the stack:
-# a vLLM release image is its own stack, and each step skips what the base already has, so nothing
-# installs; on a plain OS (with IMAGE naming the stack) the wheels install. A build argument overrides
-# one component. From the MAD root:
+# Every command is below. What they install comes from compat/ (rocm.yaml, and one file per ROCm
+# release): one entry per vLLM release (vllm-0.33, vllm-0.34, ...), its docker image and the wheels it
+# is made of. The base picks the stack: a vLLM release image is its own stack, and each step skips
+# what the base already has, so nothing installs; on a plain OS (with IMAGE naming the stack) the
+# wheels install. A build argument overrides one component. From the MAD root:
 #
 #   docker build -f docker/vllm.ubuntu.amd.Dockerfile -t mad/vllm .                      # the default stack
 #   ... --build-arg BASE_DOCKER=vllm/vllm-openai-rocm:v0.34.0                             # vLLM 0.34
@@ -88,7 +88,7 @@ ENV ROCM_HOME=${ROCM_HOME:-$ROCM_PATH} \
 # build arguments above, as plain variables in /opt/mad/rocm.env (TORCH_FILES, TORCH_VERSION,
 # AITER_REPO, ...), and every exact file of the stack on /opt/mad/wheels.html. The build prints them, and whether this combination is verified
 # (compat/rocm.yaml `verified`). The selected wheels' versions also constrain every later install.
-COPY compat/rocm.yaml /opt/mad/compat/rocm.yaml
+COPY compat/rocm.yaml compat/rocm-*.yaml /opt/mad/compat/
 COPY scripts/common/rocm/rocm.py /opt/mad/rocm.py
 RUN python3 -c 'import yaml' 2>/dev/null || PIP_CONSTRAINT= PIP_FIND_LINKS= pip install -q --no-cache-dir --target /tmp/pyyaml pyyaml; \
     PYTHONPATH=/tmp/pyyaml python3 /opt/mad/rocm.py resolve --framework vllm \

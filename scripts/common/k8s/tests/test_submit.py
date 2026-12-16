@@ -77,6 +77,7 @@ class TestSubmitDryRun(unittest.TestCase):
         names = tarfile.open(fileobj=io.BytesIO(base64.b64decode(objs["ConfigMap"]["binaryData"]["scripts.tgz"]))).getnames()
         self.assertIn("scripts/common/cluster.sh", names)
         self.assertIn("compat/rocm.yaml", names)   # cluster_check_recipe reads it, as on SLURM
+        self.assertIn("compat/rocm-10.0.yaml", names)   # and the releases it lists, each its own file
 
     def test_job_deadline_resolves_as_madengine(self):
         sys.path.insert(0, str(SUBMIT.parent))

@@ -1,0 +1,68 @@
+# ROCm 10.1: the plain OS bases its stacks are supported on, and the images of each framework
+# built on it. Referenced from compat/rocm.yaml, which describes the format.
+
+# None yet: vLLM 0.35's wheel requires amd-quark==0.12.post1, which is not published for Python 3.14,
+# so its stack installs only as its release image ships it.
+bases: []
+frameworks:
+  vllm:
+    images:
+      vllm-0.35:
+        base: vllm/vllm-openai-rocm:v0.35.0@sha256:6735b43d690efc66934ccd55485913b68350de626b832b07cd27f53763256ea7
+        python: "3.14"
+        wheels:
+          - {package: rocm, version: 10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/core/whl-next/rocm/rocm-10.1.0.tar.gz}
+          - {package: rocm-sdk-core, version: 10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/core/whl-next/rocm-sdk-core/rocm_sdk_core-10.1.0-py3-none-linux_x86_64.whl}
+          - {package: rocm-sdk-libraries, version: 10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/core/whl-next/rocm-sdk-libraries/rocm_sdk_libraries-10.1.0-py3-none-linux_x86_64.whl}
+          - {package: rocm-sdk-devel, version: 10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/core/whl-next/rocm-sdk-devel/rocm_sdk_devel-10.1.0-py3-none-linux_x86_64.whl}
+          - {package: rocm-sdk-device-gfx1100, version: 10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/core/whl-next/rocm-sdk-device-gfx1100/rocm_sdk_device_gfx1100-10.1.0-py3-none-linux_x86_64.whl}
+          - {package: rocm-sdk-device-gfx1101, version: 10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/core/whl-next/rocm-sdk-device-gfx1101/rocm_sdk_device_gfx1101-10.1.0-py3-none-linux_x86_64.whl}
+          - {package: rocm-sdk-device-gfx1150, version: 10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/core/whl-next/rocm-sdk-device-gfx1150/rocm_sdk_device_gfx1150-10.1.0-py3-none-linux_x86_64.whl}
+          - {package: rocm-sdk-device-gfx1151, version: 10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/core/whl-next/rocm-sdk-device-gfx1151/rocm_sdk_device_gfx1151-10.1.0-py3-none-linux_x86_64.whl}
+          - {package: rocm-sdk-device-gfx1200, version: 10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/core/whl-next/rocm-sdk-device-gfx1200/rocm_sdk_device_gfx1200-10.1.0-py3-none-linux_x86_64.whl}
+          - {package: rocm-sdk-device-gfx1201, version: 10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/core/whl-next/rocm-sdk-device-gfx1201/rocm_sdk_device_gfx1201-10.1.0-py3-none-linux_x86_64.whl}
+          - {package: rocm-sdk-device-gfx90a, version: 10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/core/whl-next/rocm-sdk-device-gfx90a/rocm_sdk_device_gfx90a-10.1.0-py3-none-linux_x86_64.whl}
+          - {package: rocm-sdk-device-gfx942, version: 10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/core/whl-next/rocm-sdk-device-gfx942/rocm_sdk_device_gfx942-10.1.0-py3-none-linux_x86_64.whl}
+          - {package: rocm-sdk-device-gfx950, version: 10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/core/whl-next/rocm-sdk-device-gfx950/rocm_sdk_device_gfx950-10.1.0-py3-none-linux_x86_64.whl}
+          - {package: torch, version: 2.13.0+rocm10.1.0, ties: [rocm, triton], url: https://wheels.vllm.ai/rocm/4cc0dd4cb95e7cbe783e2532778520cfda95b914/rocm101-wheels/torch-2.13.0%2Brocm10.1.0-cp314-cp314-manylinux_2_34_x86_64.whl}
+          - {package: amd-torch-device-gfx1100, version: 2.13.0+rocm10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/amd-torch-device-gfx1100/amd_torch_device_gfx1100-2.13.0%2Brocm10.1.0-cp314-cp314-linux_x86_64.whl}
+          - {package: amd-torch-device-gfx110x, version: 2.13.0+rocm10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/amd-torch-device-gfx110x/amd_torch_device_gfx110x-2.13.0%2Brocm10.1.0-cp314-cp314-linux_x86_64.whl}
+          - {package: amd-torch-device-gfx1101, version: 2.13.0+rocm10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/amd-torch-device-gfx1101/amd_torch_device_gfx1101-2.13.0%2Brocm10.1.0-cp314-cp314-linux_x86_64.whl}
+          - {package: amd-torch-device-gfx1150, version: 2.13.0+rocm10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/amd-torch-device-gfx1150/amd_torch_device_gfx1150-2.13.0%2Brocm10.1.0-cp314-cp314-linux_x86_64.whl}
+          - {package: amd-torch-device-gfx115x, version: 2.13.0+rocm10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/amd-torch-device-gfx115x/amd_torch_device_gfx115x-2.13.0%2Brocm10.1.0-cp314-cp314-linux_x86_64.whl}
+          - {package: amd-torch-device-gfx1151, version: 2.13.0+rocm10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/amd-torch-device-gfx1151/amd_torch_device_gfx1151-2.13.0%2Brocm10.1.0-cp314-cp314-linux_x86_64.whl}
+          - {package: amd-torch-device-gfx1200, version: 2.13.0+rocm10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/amd-torch-device-gfx1200/amd_torch_device_gfx1200-2.13.0%2Brocm10.1.0-cp314-cp314-linux_x86_64.whl}
+          - {package: amd-torch-device-gfx12-0, version: 2.13.0+rocm10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/amd-torch-device-gfx12-0/amd_torch_device_gfx12_0-2.13.0%2Brocm10.1.0-cp314-cp314-linux_x86_64.whl}
+          - {package: amd-torch-device-gfx1201, version: 2.13.0+rocm10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/amd-torch-device-gfx1201/amd_torch_device_gfx1201-2.13.0%2Brocm10.1.0-cp314-cp314-linux_x86_64.whl}
+          - {package: amd-torch-device-gfx90a, version: 2.13.0+rocm10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/amd-torch-device-gfx90a/amd_torch_device_gfx90a-2.13.0%2Brocm10.1.0-cp314-cp314-linux_x86_64.whl}
+          - {package: amd-torch-device-gfx942, version: 2.13.0+rocm10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/amd-torch-device-gfx942/amd_torch_device_gfx942-2.13.0%2Brocm10.1.0-cp314-cp314-linux_x86_64.whl}
+          - {package: amd-torch-device-gfx950, version: 2.13.0+rocm10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/amd-torch-device-gfx950/amd_torch_device_gfx950-2.13.0%2Brocm10.1.0-cp314-cp314-linux_x86_64.whl}
+          - {package: torchvision, version: 0.28.0+rocm10.1.0, ties: [torch], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/torchvision/torchvision-0.28.0%2Brocm10.1.0-cp314-cp314-linux_x86_64.whl}
+          - {package: amd-torchvision-device-gfx1100, version: 0.28.0+rocm10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/amd-torchvision-device-gfx1100/amd_torchvision_device_gfx1100-0.28.0%2Brocm10.1.0-cp314-cp314-linux_x86_64.whl}
+          - {package: amd-torchvision-device-gfx1101, version: 0.28.0+rocm10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/amd-torchvision-device-gfx1101/amd_torchvision_device_gfx1101-0.28.0%2Brocm10.1.0-cp314-cp314-linux_x86_64.whl}
+          - {package: amd-torchvision-device-gfx1150, version: 0.28.0+rocm10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/amd-torchvision-device-gfx1150/amd_torchvision_device_gfx1150-0.28.0%2Brocm10.1.0-cp314-cp314-linux_x86_64.whl}
+          - {package: amd-torchvision-device-gfx1151, version: 0.28.0+rocm10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/amd-torchvision-device-gfx1151/amd_torchvision_device_gfx1151-0.28.0%2Brocm10.1.0-cp314-cp314-linux_x86_64.whl}
+          - {package: amd-torchvision-device-gfx1200, version: 0.28.0+rocm10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/amd-torchvision-device-gfx1200/amd_torchvision_device_gfx1200-0.28.0%2Brocm10.1.0-cp314-cp314-linux_x86_64.whl}
+          - {package: amd-torchvision-device-gfx1201, version: 0.28.0+rocm10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/amd-torchvision-device-gfx1201/amd_torchvision_device_gfx1201-0.28.0%2Brocm10.1.0-cp314-cp314-linux_x86_64.whl}
+          - {package: amd-torchvision-device-gfx90a, version: 0.28.0+rocm10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/amd-torchvision-device-gfx90a/amd_torchvision_device_gfx90a-0.28.0%2Brocm10.1.0-cp314-cp314-linux_x86_64.whl}
+          - {package: amd-torchvision-device-gfx942, version: 0.28.0+rocm10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/amd-torchvision-device-gfx942/amd_torchvision_device_gfx942-0.28.0%2Brocm10.1.0-cp314-cp314-linux_x86_64.whl}
+          - {package: amd-torchvision-device-gfx950, version: 0.28.0+rocm10.1.0, ties: [], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/amd-torchvision-device-gfx950/amd_torchvision_device_gfx950-0.28.0%2Brocm10.1.0-cp314-cp314-linux_x86_64.whl}
+          - {package: torchaudio, version: 2.11.0.3+rocm10.1.0, ties: [torch], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/torchaudio/torchaudio-2.11.0.3%2Brocm10.1.0-cp314-cp314-linux_x86_64.whl}
+          - {package: triton, version: 3.8.0+git669b31ac.rocm10.1.0, ties: [rocm], url: https://wheels.vllm.ai/rocm/4cc0dd4cb95e7cbe783e2532778520cfda95b914/rocm101-wheels/triton-3.8.0%2Bgit669b31ac.rocm10.1.0-cp314-cp314-manylinux_2_27_x86_64.whl}
+          - {package: flash-attn, version: 2.8.4, ties: [torch], url: https://wheels.vllm.ai/rocm/4cc0dd4cb95e7cbe783e2532778520cfda95b914/rocm101-wheels/flash_attn-2.8.4-cp314-cp314-manylinux_2_34_x86_64.whl}
+          - {package: amd-aiter, version: 0.1.30.post2, ties: [flydsl, rocm, torch], url: https://wheels.vllm.ai/rocm/4cc0dd4cb95e7cbe783e2532778520cfda95b914/rocm101-wheels/amd_aiter-0.1.30.post2-cp314-cp314-manylinux_2_34_x86_64.whl}
+          - {package: flydsl, version: 0.5.3, ties: [], url: https://files.pythonhosted.org/packages/30/ca/0d16d286f9606df3931915ee9d4aa72b0edc73c731626f2c96c5d2a918e9/flydsl-0.5.3-cp314-cp314-manylinux_2_27_x86_64.whl}
+          - {package: amdsmi, version: 27.1.0+7da43026, ties: [rocm], url: https://wheels.vllm.ai/rocm/4cc0dd4cb95e7cbe783e2532778520cfda95b914/rocm101-wheels/amdsmi-27.1.0%2B7da43026-py3-none-any.whl}
+          - {package: tilelang, version: 0.1.10, ties: [rocm], url: https://files.pythonhosted.org/packages/b0/66/ab4301dc38ca9f09832df2936c73388c611c198dc938634acb6ce80dfa74/tilelang-0.1.10-cp38-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl}
+          - {package: mooncake-transfer-engine-rocm, version: 0.3.14, ties: [rocm], url: https://files.pythonhosted.org/packages/f5/7c/e9ddfc54ace2864fe45baa89c53d042e9c962d476ddcb803eb52bf310b3d/mooncake_transfer_engine_rocm-0.3.14-cp314-cp314-manylinux_2_35_x86_64.whl}
+          - {package: vllm, version: 0.35.0+rocm101, ties: [amd-aiter, amdsmi, flash-attn, mooncake-transfer-engine-rocm, rocm, tilelang, torch, torchaudio, torchvision, triton], url: https://wheels.vllm.ai/rocm/4cc0dd4cb95e7cbe783e2532778520cfda95b914/rocm101-wheels/vllm-0.35.0%2Brocm101-cp314-cp314-manylinux_2_34_x86_64.whl}
+  vllm_disagg:
+    images:
+      kimi-k3.1-pro:
+        # Kimi-K3.1-Pro disaggregated (MoRI-IO) on gfx942: vLLM 0.35 has the K3.1 model and the MoRI-IO
+        # changes, and its AITER (0.1.30.post2) reads fp8_dsv32_mla in fnuz on gfx942; vLLM adds two
+        # fixes not upstream yet, the router PR #540. Was docker/vllm_disagg_inference.kimik31pro.gfx942.
+        extends: vllm/vllm-0.35
+        components:
+          vllm: 9e252c74@k31
+          vllm-router: 0349cc26@k31

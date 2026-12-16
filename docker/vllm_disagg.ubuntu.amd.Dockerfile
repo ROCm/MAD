@@ -25,7 +25,7 @@
 #
 #################################################################################
 # vLLM for disaggregated serving (prefill and decode on separate nodes), as MAD builds it: the stack
-# a named image of compat/rocm.yaml (releases.<rocm>.frameworks.vllm_disagg.images) lists, the router,
+# a named image of compat/ (compat/rocm-<rocm>.yaml frameworks.vllm_disagg.images) lists, the router,
 # and the KV transport stack. Single-node vLLM is docker/vllm.ubuntu.amd.Dockerfile. docs/images.md
 # explains it all.
 #
@@ -60,7 +60,7 @@ USER root
 # What to install: the release's defaults, the named image (IMAGE), then the build arguments above,
 # as plain variables in /opt/mad/rocm.env (VLLM_URL, AITER_REPO, AITER_COMMIT, ...). The build prints
 # them, and whether a run has verified this combination (compat/rocm.yaml `verified`).
-COPY compat/rocm.yaml /opt/mad/compat/rocm.yaml
+COPY compat/rocm.yaml compat/rocm-*.yaml /opt/mad/compat/
 COPY scripts/common/rocm/rocm.py /opt/mad/rocm.py
 RUN python3 -c 'import yaml' 2>/dev/null || PIP_CONSTRAINT= PIP_FIND_LINKS= pip install -q --no-cache-dir --target /tmp/pyyaml pyyaml; \
     PYTHONPATH=/tmp/pyyaml python3 /opt/mad/rocm.py resolve --framework vllm_disagg \

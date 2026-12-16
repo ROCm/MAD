@@ -3,11 +3,11 @@
 How MAD builds its framework images, what `compat/rocm.yaml` records about the stacks they run on, and
 how to change what an image holds. One Dockerfile per framework and use:
 
-| Dockerfile | Builds | `compat/rocm.yaml` block |
+| Dockerfile | Builds | Where its images are |
 |---|---|---|
-| `docker/vllm.ubuntu.amd.Dockerfile` | vLLM on one node | `releases."10.0".frameworks.vllm` |
-| `docker/vllm_disagg.ubuntu.amd.Dockerfile` | vLLM disaggregated serving (router, KV transports) | `releases.<rocm>.frameworks.vllm_disagg` |
-| `docker/sglang_disagg.ubuntu.amd.Dockerfile` | SGLang disaggregated serving | `releases."7.2".frameworks.sglang_disagg` |
+| `docker/vllm.ubuntu.amd.Dockerfile` | vLLM on one node | `compat/rocm-<rocm>.yaml` `frameworks.vllm` |
+| `docker/vllm_disagg.ubuntu.amd.Dockerfile` | vLLM disaggregated serving (router, KV transports) | `compat/rocm-<rocm>.yaml` `frameworks.vllm_disagg` |
+| `docker/sglang_disagg.ubuntu.amd.Dockerfile` | SGLang disaggregated serving | `compat/rocm-7.2.yaml` `frameworks.sglang_disagg` |
 
 The sections below use the single-node vLLM image; [Disaggregated serving](#disaggregated-serving)
 covers what differs for the other two.
@@ -22,13 +22,14 @@ docker/vllm.ubuntu.amd.Dockerfile        every command written out, a step per c
 /opt/mad/wheels.html  every exact file of the stack (pip reads it for every install)
         ^  written once, early in the build, by scripts/common/rocm/rocm.py, from
         |
-compat/rocm.yaml   releases.<rocm>
+compat/rocm.yaml   releases.<rocm>: rocm-<rocm>.yaml   one file per ROCm release, a sliding window of the latest
+                   verified         one entry per image: what ran
+compat/rocm-<rocm>.yaml
                      bases          the plain OS bases its stacks are supported on
                      frameworks.vllm.images.<name>
                        base         the docker image vLLM ships for that release, by digest
                        python       its Python
                        wheels       each foundational package: {package, version, ties, url}
-                   verified         one entry per image: what ran
         +
 build arguments    BASE_DOCKER, IMAGE, MAD_SYSTEM_GPU_ARCHITECTURE, and one per component
 ```
@@ -52,7 +53,7 @@ It runs no install command. At the end of the build it checks the finished image
 ## One entry per vLLM release
 
 Each vLLM release image is a snapshot of packages that work together. `compat/rocm.yaml` records it
-once, under the ROCm release it is built on: its base, by digest, its Python, and its wheels. Its wheels
+once, in the file of the ROCm release it is built on (`compat/rocm-10.0.yaml`): its base, by digest, its Python, and its wheels. Its wheels
 are the stack the workloads run on: every foundational package, one that is built against, or tied to,
 the ROCm SDK or torch. Each is one line: its package, its version, what it is tied to, and the exact url
 of its file (a package's device wheels, one per GPU, are packages too). Every other package the stack
@@ -190,16 +191,18 @@ evidence instead.
 
 ## A new vLLM release
 
-`.github/workflows/update-vllm-base.yml` opens a PR when vLLM publishes a newer ROCm release image.
+`.github/workflows/update-vllm-base.yml` opens a PR when vLLM publishes a newer ROCm release image
+(it pushes the change to a fork's branch, `update_vllm_docker`, and keeps one PR from it up to date).
 It reads what the release is made of from upstream (`.github/scripts/vllm_release.py`): the image's
 digest, the ROCm it is built on (the folder of vLLM's wheel index: `rocm101` is 10.1), its Python, and
 an entry for every package of its stack: each component `rocm.py` has a step for, reached from vLLM's
 wheel through their requirements (vLLM requires torch, AITER, TileLang, ...; AITER FlyDSL; TileLang
 torch-c-dlpack-ext), at the version required exactly, else the newest the requirement allows; the
 ROCm SDK its torch is built on; and each device wheel their extras require for each GPU. `rocm.py
-add-image` then writes the entry (`vllm-X.Y`: its base, its Python and those wheels) under that ROCm's
-release, adding the release when it is the first image on that ROCm (its `bases` empty until a plain
-OS is supported), and `rocm.py links` checks it. From upstream a wheel's ties are only what it pins
+add-image` then writes the entry (`vllm-X.Y`: its base, its Python and those wheels) into that ROCm's
+release file (`compat/rocm-<rocm>.yaml`), adding the file and its line in `compat/rocm.yaml` when it is
+the first image on that ROCm (its `bases` empty until a plain OS is supported), and `rocm.py links`
+checks it. From upstream a wheel's ties are only what it pins
 exactly: the PR asks for `rocm.py inspect` in the image, which adds what each loads and shows any
 version the image holds differently.
 
@@ -215,8 +218,9 @@ moves to it only then. Its wheels on a plain OS need its Python: `--build-arg PY
 | What | Where |
 |---|---|
 | How a component installs (the commands) | its step in `docker/vllm.ubuntu.amd.Dockerfile` |
-| A vLLM release's image and wheels (exact urls) | `compat/rocm.yaml` `releases.<rocm>.frameworks.vllm.images.<name>` |
-| The plain OS bases a ROCm release's stacks are supported on | `compat/rocm.yaml` `releases.<rocm>.bases` |
+| A vLLM release's image and wheels (exact urls) | `compat/rocm-<rocm>.yaml` `frameworks.vllm.images.<name>` |
+| The plain OS bases a ROCm release's stacks are supported on | `compat/rocm-<rocm>.yaml` `bases` |
+| The ROCm releases MAD supports (add one, retire one) | `compat/rocm.yaml` `releases`: `"<rocm>": rocm-<rocm>.yaml`, and the file |
 | A build that is no plain wheel (a commit, a URL) | `compat/rocm.yaml` `components.<component>.<build key>`, named in the image's `components` |
 | What is known to work | `compat/rocm.yaml` `verified` |
 | The check that they agree | `python3 scripts/common/rocm/rocm.py check` |
@@ -247,7 +251,7 @@ the parent's build.
 **The DI layer on a vLLM release stack.** A DI image of a release that has a vLLM stack extends it:
 
 ```yaml
-# compat/rocm.yaml, releases."10.0".frameworks.vllm_disagg.images
+# compat/rocm-10.0.yaml, frameworks.vllm_disagg.images
 vllm-0.34:
   extends: vllm/vllm-0.34          # that stack: its base, Python and wheels, stated once under vllm
   wheels:
@@ -296,7 +300,7 @@ image per GPU: `BASE_DOCKER_GFX942` and `BASE_DOCKER_GFX950` name them, and the 
 **A workload that needs other builds.** Add a named image to the release, extending the closest one:
 
 ```yaml
-# compat/rocm.yaml, releases."7.2".frameworks.vllm_disagg.images
+# compat/rocm-7.2.yaml, frameworks.vllm_disagg.images
 kimi-k3:
   extends: wide-ep
   components:

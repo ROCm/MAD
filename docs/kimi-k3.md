@@ -491,8 +491,8 @@ release 7.2's `kimi-k3` image and its base:
 
 The disaggregated MXFP4 cards name `Kimi-K3-MXFP4` and `Kimi-K3-MXFP4-MI355X`; all three recipes
 in `scripts/vllm_dissag/models.yaml` name the same image (`image: kimi-k3`), and `rocm.py check`
-holds each card's `IMAGE` to it. The image is `releases."7.2".frameworks.vllm_disagg.images.kimi-k3` in
-`compat/rocm.yaml`, which extends `wide-ep`. How the image is built is in [images.md](images.md). The older `docker/vllm_kimi_k3.ubuntu.amd.Dockerfile` is kept
+holds each card's `IMAGE` to it. The image is `frameworks.vllm_disagg.images.kimi-k3` in
+`compat/rocm-7.2.yaml`, which extends `wide-ep`. How the image is built is in [images.md](images.md). The older `docker/vllm_kimi_k3.ubuntu.amd.Dockerfile` is kept
 for building by hand; the cards build the framework Dockerfile.
 
 It is built for one GPU, `MAD_SYSTEM_GPU_ARCHITECTURE` (`gfx942` or `gfx950`). There is no default.
@@ -518,7 +518,7 @@ themselves and pass `DOCKER_IMAGE_NAME` to the slurm script. The build prints wh
 What it builds, every source pinned to an immutable commit SHA on the open ROCm vLLM CI base
 (`rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491`). MoRI, AITER, FlyDSL and vLLM
 are what the `kimi-k3` image changes; the rest are those of the `wide-ep` image it extends, in
-`compat/rocm.yaml` (`releases."7.2".frameworks.vllm_disagg.images`):
+`compat/rocm-7.2.yaml` (`frameworks.vllm_disagg.images`):
 
 | Component | Pin | Notes |
 |---|---|---|

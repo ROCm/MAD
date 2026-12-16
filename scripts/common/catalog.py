@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The capability catalog, as every MAD tool reads it: one dict from the files in compat/.
 
-    compat/rocm.yaml       software: ROCm releases and their images, component builds and each build's
+    compat/rocm.yaml       software: ROCm releases (each its own file, compat/rocm-<rocm>.yaml) and their images, component builds and each build's
                            capabilities; engines (how a format is asked for), kernels (engines an
                            image's base provides)
     compat/hardware.yaml   formats, accelerators, fabrics, scale-up fabrics, platforms
@@ -52,7 +52,9 @@ def load(compat=None):
         for name in ("rocm.yaml", "hardware.yaml"):
             p = os.path.join(compat, name)
             if os.path.isfile(p):
-                for k, v in _read(p).items():
+                # rocm.yaml lists each ROCm release as its own file: read as rocm.py reads it.
+                data = _image_module().load_matrix(p) if name == "rocm.yaml" else _read(p)
+                for k, v in data.items():
                     if k in out:
                         raise ValueError(f"{p}: {k} is also in another compat file")
                     out[k] = v
@@ -170,7 +172,7 @@ def image_of_card(card, catalog=None):
     if args.get("IMAGE"):
         return f"{fw}/{args['IMAGE']}"
     base = args.get("BASE_DOCKER") or I.dockerfile_base(I.dockerfile_args(os.path.join(I.MAD, I.DOCKERFILES[fw])), "gfx942")
-    matrix = I._yaml(I.MATRIX)
+    matrix = I.load_matrix(I.MATRIX)
     rocm = args.get("ROCM") or I.release_for(matrix, fw, base=base)
     try:
         image = rocm and I.select(matrix, fw, rocm, "", base=base)["image"]
