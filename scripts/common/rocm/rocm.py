@@ -91,22 +91,21 @@ COMPONENTS = {
         "vllm": ("VLLM", ("files", "source", "url", "requirement")),
     },
     "vllm_disagg": {
-        "mori": ("MORI", ("source",)),
-        "amd-aiter": ("AITER", ("source", "url")),
-        "flydsl": ("FLYDSL", ("requirement", "url")),
+        "mori": ("MORI", ("files", "source")),
+        "amd-aiter": ("AITER", ("files", "source", "url")),
+        "flydsl": ("FLYDSL", ("files", "requirement", "url")),
+        "lmcache": ("LMCACHE", ("files",)),
+        "cupy": ("CUPY", ("files",)),
         "vllm": ("VLLM", ("source", "url")),
-        "vllm-router": ("ROUTER", ("source",)),
+        "vllm-router": ("ROUTER", ("files", "source")),
         "ucx": ("UCX", ("source",)),
+        "nixl": ("NIXL", ("source",)),
         "googletest": ("GOOGLETEST", ("url",)),
         "rixl": ("RIXL", ("source",)),
         "rocshmem": ("ROCSHMEM", ("source",)),
         "deepep": ("DEEPEP", ("source",)),
     },
     "sglang_disagg": {
-        "sglang-router": ("SGLANG_ROUTER", ("requirement", "url")),
-        "py-spy": ("PY_SPY", ("requirement", "url")),
-        "flask": ("FLASK", ("requirement", "url")),
-        "pyyaml": ("PYYAML", ("requirement", "url")),
         "mori": ("MORI", ("source",)),
     },
 }
@@ -131,12 +130,20 @@ STEPS = {
         "mooncake": ("mooncake-transfer-engine-rocm",),
         "vllm": ("vllm",),
     },
+    "vllm_disagg": {
+        "mori": ("amd-mori",),
+        "amd-aiter": ("amd-aiter",),
+        "flydsl": ("flydsl",),
+        "lmcache": ("lmcache",),
+        "cupy": ("cupy-rocm-7-0",),
+        "vllm-router": ("vllm-router",),
+    },
 }
 
 
 def step_of(framework, package):
     """The component whose Dockerfile step installs a package, or None."""
-    for comp, names in STEPS[framework].items():
+    for comp, names in STEPS.get(framework, {}).items():
         if package == names[0] or any(n.endswith("-") and package.startswith(n) for n in names[1:]):
             return comp
     return None
@@ -146,7 +153,7 @@ def supports(layers):
     """What an image supports, from its entries: (python, [gfx], rocm). python is the image's; the GPUs
     are those the ROCm SDK ships device libraries for (its rocm-sdk-device-* packages); rocm is the ROCm
     SDK's X.Y."""
-    wheels = [w for l in layers for w in l.get("wheels") or []]
+    wheels = [w for l in layers for w in (l.get("wheels") or []) + (l.get("_held") or []) if isinstance(w, dict)]
     py = next((str(l["python"]) for l in reversed(layers) if l.get("python")), None)
     gpus = sorted({w["package"][len("rocm-sdk-device-"):] for w in wheels if w["package"].startswith("rocm-sdk-device-")},
                   key=lambda g: (len(g), g))
@@ -245,11 +252,25 @@ def latest_release(matrix, framework):
     return max(have, key=lambda r: tuple(int(x) for x in re.findall(r"\d+", r)))
 
 
-def named_image(fw, name, rocm, framework):
-    """The layers of a named image, parent first: [(name, layer)] following `extends`."""
+def named_image(fw, name, rocm, framework, matrix=None):
+    """The layers of a named image, parent first: [(name, layer)] following `extends`. An image may
+    extend another framework's image of its release (`extends: vllm/vllm-0.34`): that image's stack,
+    stated once there, is its base. It holds that stack's wheels (`_held`) but installs none of them:
+    its own steps add what it lists."""
     images = fw.get("images") or {}
     chain, seen = [], []
     while name:
+        if "/" in name:
+            other_fw, other = name.split("/", 1)
+            if matrix is None:
+                raise RocmError(f"image {seen[-1] if seen else name}: extends {name} (another framework)")
+            held = named_image(defaults(matrix, other_fw, rocm), other, rocm, other_fw, matrix)
+            layers = [l for _, l in held]
+            chain.insert(0, (name, {"base": next((l["base"] for l in reversed(layers) if l.get("base")), None),
+                                    "python": supports(layers)[0],
+                                    "_held": [w for l in layers for w in l.get("wheels") or []],
+                                    "_stack": (other_fw, other)}))
+            break
         if name in seen:
             raise RocmError(f"image {name}: `extends` loops ({' -> '.join(seen + [name])})")
         if name not in images:
@@ -302,7 +323,7 @@ def select(matrix, framework, rocm, gfx, base=None, overrides=None, image=None, 
     # The layers, lowest first: the release, its GPU block, the named image (after the images it
     # extends, each with its GPU block). A base as it ships has none.
     layers = [] if shipped else [fw, fw.get(gfx) or {}]
-    for _, layer in (named_image(fw, image, rocm, framework) if image else []):
+    for _, layer in (named_image(fw, image, rocm, framework, matrix) if image else []):
         layers += [layer, layer.get(gfx) or {}]
     # An image's wheels are built for its Python: a build on another cannot install them.
     want_py = supports(layers)[0]
@@ -385,7 +406,8 @@ def select(matrix, framework, rocm, gfx, base=None, overrides=None, image=None, 
         used = base or want
         own = _name(used) == _name(want)                  # the image's own base (its, its release's, per GPU)
         bases = {_name(b) for b in ((matrix.get("releases") or {}).get(str(rocm)) or {}).get("bases") or []}
-        supported = (own or _name(used) in bases) and (not gfx or not gpus or gfx in gpus)
+        on_stack = any(l.get("_stack") for l in layers)        # another framework's image is its base
+        supported = (own or (_name(used) in bases and not on_stack)) and (not gfx or not gpus or gfx in gpus)
         for v in matrix.get("verified") or []:
             if supported and (str(v.get("rocm")), v.get("framework"), v.get("image")) == (str(rocm), framework, image):
                 verified, expect = v, stack(matrix, framework, rocm, image)
@@ -409,7 +431,7 @@ def own_base(matrix, framework, rocm, image, gfx=""):
     its release's; the one for gfx when it differs per GPU (None when it does and gfx is not given)."""
     fw = defaults(matrix, framework, rocm)
     layers = [fw, fw.get(gfx) or {}]
-    for _, layer in named_image(fw, image, rocm, framework):
+    for _, layer in named_image(fw, image, rocm, framework, matrix):
         layers += [layer, layer.get(gfx) or {}]
     spec = next((l["base"] for l in reversed(layers) if l.get("base")), None)
     try:
@@ -422,8 +444,12 @@ def stack(matrix, framework, rocm, image):
     """{component: version} a build of the image holds: the version of each step's own package, and
     its Python."""
     fw = defaults(matrix, framework, rocm)
-    layers = [l for _, l in named_image(fw, image, rocm, framework)]
-    out = {comp: str(v) for l in layers for comp, (v, _) in wheel_builds(l, framework).items()}
+    layers = [l for _, l in named_image(fw, image, rocm, framework, matrix)]
+    out = {}
+    for l in layers:
+        if l.get("_stack"):
+            out.update(stack(matrix, l["_stack"][0], rocm, l["_stack"][1]))
+        out.update({comp: str(v) for comp, (v, _) in wheel_builds(l, framework).items()})
     py = supports(layers)[0]
     if py:
         out["python"] = py
@@ -446,6 +472,8 @@ def variables(sel):
                     (f"{prefix}_VERSION", entry["version"])]
         elif entry.get("source"):
             out += [(f"{prefix}_REPO", entry["source"]["repo"]), (f"{prefix}_COMMIT", str(entry["source"]["commit"]))]
+            if entry.get("package") and entry.get("version"):     # what it installs: a base that has it keeps it
+                out += [(f"{prefix}_PACKAGE", entry["package"]), (f"{prefix}_VERSION", str(entry["version"]))]
         elif entry.get("url"):
             out.append((f"{prefix}_URL", entry["url"]))
         else:
@@ -531,7 +559,7 @@ def dockerfile_base(args, gfx):
     return args.get("BASE_DOCKER") if v in (None, "", "${BASE_DOCKER}", "$BASE_DOCKER") else v
 
 
-def image_ties(rocm, layer, framework="vllm"):
+def image_ties(rocm, layer, framework="vllm", held=(), python=None):
     """What ties an image's wheels together, offline: each entry is one package, at most once, installed
     by a step, its url a wheel or source archive of its version (for the image's Python); its ties are
     packages of the image; and it is built on its release's ROCm (the ROCm SDK's version, torch's
@@ -543,8 +571,8 @@ def image_ties(rocm, layer, framework="vllm"):
         return [str(e)]
     out, seen = [], set()
     wheels = layer.get("wheels") or []
-    py = str(layer.get("python") or "")
-    own = {STEPS[framework][step_of(framework, w["package"])][0] for w in wheels}
+    py = str(layer.get("python") or python or "")
+    own = {STEPS[framework][step_of(framework, w["package"])][0] for w in wheels} | set(held)
     for w in wheels:
         name, version = unquote(str(w["url"]).rsplit("/", 1)[-1]), str(w["version"])
         if w["package"] in seen:
@@ -630,7 +658,8 @@ def check(matrix, root=MAD):
                 problems.append(f"release {rocm}: unknown framework {fw}")
                 continue
             own = {n: (l or {}).get("base") for n, l in (d.get("images") or {}).items() if (l or {}).get("base")}
-            if not d.get("base") and not own:
+            on_stack = any("/" in str((l or {}).get("extends") or "") for l in (d.get("images") or {}).values())
+            if not d.get("base") and not own and not on_stack:
                 problems.append(f"release {rocm} {fw}: no base (its own, or its images')")
             seen = {}
             for n, b in own.items():
@@ -642,11 +671,16 @@ def check(matrix, root=MAD):
             for name, layer in (d.get("images") or {}).items():
                 images[fw].add(name)
                 layer_ok(f"release {rocm} {fw} image {name}", fw, layer)
-                problems.extend(f"release {rocm} {fw} image {name}: {p}" for p in image_ties(str(rocm), layer or {}, fw))
                 try:
-                    named_image(d, name, rocm, fw)
+                    chain = [l for _, l in named_image(d, name, rocm, fw, matrix)]
                 except RocmError as e:
                     problems.append(str(e))
+                    chain = []
+                # It may tie to the packages of the stack it extends (another framework's image).
+                held = {STEPS[l["_stack"][0]][step_of(l["_stack"][0], w["package"])][0]
+                        for l in chain if l.get("_stack") for w in l["_held"]
+                        if isinstance(w, dict) and step_of(l["_stack"][0], w["package"])}
+                problems.extend(f"release {rocm} {fw} image {name}: {p}" for p in image_ties(str(rocm), layer or {}, fw, held, supports(chain)[0]))
     # The Dockerfiles' default bases are their release's (the build uses them when no card or user
     # passes one), and each declares a build argument per component.
     for fw, path in DOCKERFILES.items():
@@ -697,7 +731,7 @@ def check(matrix, root=MAD):
         if v.get("image"):
             try:
                 rel = defaults(matrix, fw, v.get("rocm"))
-                named_image(rel, v["image"], v.get("rocm"), fw)
+                named_image(rel, v["image"], v.get("rocm"), fw, matrix)
             except RocmError as e:
                 problems.append(f"verified {v}: {e}")
                 continue
@@ -751,7 +785,8 @@ CONTENTS = {"rocm-sdk": ("rocm",), "torch": ("torch",), "torchvision": ("torchvi
             "triton": ("triton",), "flash-attn": ("flash-attn", "flash_attn"),
             "amd-aiter": ("amd-aiter", "amd_aiter"), "flydsl": ("flydsl",),
             "amdsmi": ("amdsmi",), "tilelang": ("tilelang",), "torch-c-dlpack-ext": ("torch-c-dlpack-ext", "torch_c_dlpack_ext"),
-            "mooncake": ("mooncake-transfer-engine-rocm",), "vllm": ("vllm",)}
+            "mooncake": ("mooncake-transfer-engine-rocm",), "vllm": ("vllm",),
+            "mori": ("amd-mori",), "lmcache": ("lmcache",), "cupy": ("cupy-rocm-7-0",), "nixl": ("nixl-rocm",)}
 
 
 def _norm(name):
@@ -988,7 +1023,7 @@ def inspect(matrix, framework, image):
     rocm = release_for(matrix, framework, image=image)
     if not rocm:
         raise RocmError(f"no release in compat/rocm.yaml has {framework} image {image}")
-    layers = [l for _, l in named_image(defaults(matrix, framework, rocm), image, rocm, framework)]
+    layers = [l for _, l in named_image(defaults(matrix, framework, rocm), image, rocm, framework, matrix)]
     recorded = {w["package"]: w for l in layers for w in l.get("wheels") or []}
     dists = {_norm(d.metadata["Name"]): d for d in metadata.distributions()}
     files = {n: [os.path.realpath(d.locate_file(f)) for f in d.files or []] for n, d in dists.items()}

@@ -6,7 +6,7 @@ how to change what an image holds. One Dockerfile per framework and use:
 | Dockerfile | Builds | `compat/rocm.yaml` block |
 |---|---|---|
 | `docker/vllm.ubuntu.amd.Dockerfile` | vLLM on one node | `releases."10.0".frameworks.vllm` |
-| `docker/vllm_disagg.ubuntu.amd.Dockerfile` | vLLM disaggregated serving (router, KV transports) | `releases."7.2".frameworks.vllm_disagg` |
+| `docker/vllm_disagg.ubuntu.amd.Dockerfile` | vLLM disaggregated serving (router, KV transports) | `releases.<rocm>.frameworks.vllm_disagg` |
 | `docker/sglang_disagg.ubuntu.amd.Dockerfile` | SGLang disaggregated serving | `releases."7.2".frameworks.sglang_disagg` |
 
 The sections below use the single-node vLLM image; [Disaggregated serving](#disaggregated-serving)
@@ -238,10 +238,37 @@ one installed it. A dependency resolving differently over time: `pip_constraints
 
 ## Disaggregated serving
 
-The disaggregated-serving images work the same way, with their own Dockerfile and block: each named
-image is a set of builds verified as a whole (release 7.2's `wide-ep`, `kimi-k3` and `glm-5.1` for
-vLLM, `sglang-di` for SGLang), most of them source builds of a commit for one GPU. An image can
-`extends` another and list only what differs; deleting a line returns to the parent's build.
+The disaggregated-serving images work the same way, with their own Dockerfile and block, and the same
+entries: a base by digest, a Python, wheels as `{package, version, ties, url}`, and what is no wheel as
+a build of a commit under `components` (with why, the upstream PR, and what retires it). One `verified`
+entry per image. An image can `extends` another and list only what differs; deleting a line returns to
+the parent's build.
+
+**The DI layer on a vLLM release stack.** A DI image of a release that has a vLLM stack extends it:
+
+```yaml
+# compat/rocm.yaml, releases."10.0".frameworks.vllm_disagg.images
+vllm-0.34:
+  extends: vllm/vllm-0.34          # that stack: its base, Python and wheels, stated once under vllm
+  wheels:
+    - {package: amd-mori, version: 1.2.3.post1, ties: [rocm, torch], url: https://files.pythonhosted.org/.../amd_mori-1.2.3.post1-cp312-...whl}
+    - ...                          # LMCache, cupy, vllm-router
+  components:
+    ucx: 2ff0b47c@vllm-0.34        # NIXL has no public file: built from its commit, as vLLM's image builds it
+    nixl: 1.5.0@vllm-0.34
+```
+
+It is built on that stack's image (its digest), which already holds these, so each step keeps the
+base's version and nothing installs; the end of the build checks the image holds the vLLM stack and
+the DI packages. A model adds only what is not upstream yet (`kimi-k3.1-pro` on release 10.1:
+`extends: vllm/vllm-0.35`, a vLLM fork commit and a router PR).
+
+**Release 7.2** holds the validated images on vLLM's CI base images (`wide-ep`, `kimi-k3`, `glm-5.1`,
+`glm-5.3-flash` for vLLM, `sglang-di` for SGLang), most of them source builds of a commit for one GPU.
+Those bases' stacks are built in vLLM's CI and have no public files, so they are built on their base
+only (`bases: []`); each retires when its model runs on a vLLM release stack. SGLang's launcher
+packages (the router, a profiler, flask, PyYAML) are not part of the stack: they are the launcher's
+requirements, `scripts/sglang_disagg/requirements.txt`.
 
 A model's recipe (`scripts/vllm_dissag/models.yaml`, `scripts/sglang_disagg/models.yaml`) names the
 image it runs on, and its cards build that image; `rocm.py check` holds the two equal:
@@ -280,7 +307,7 @@ kimi-k3:
 ```
 
 then point the model's recipe at it (`image: kimi-k3`) and its cards (`"IMAGE": "kimi-k3"`). When a run
-passes, add a `verified` entry for the image, GPU and base. When the fork's change reaches the parent's
+passes, add the image's `verified` entry (or the run to its evidence). When the fork's change reaches the parent's
 build, delete the line; when nothing differs any more, delete the image and point the recipe at the
 parent.
 
