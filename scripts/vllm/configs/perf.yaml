@@ -178,6 +178,20 @@
   env:
     VLLM_ROCM_USE_AITER: 1
 
+## Qwen3.8-Flash-Next MXFP4 (AITER + expert-parallel + FlyDSL GDN prefill)
+- model: amd/Qwen3.8-Flash-Next-Quark-MXFP4
+  docker_base: vllm/vllm-openai-rocm:v0.34.0
+  env:
+    VLLM_ROCM_USE_AITER: 1
+    VLLM_ROCM_USE_AITER_FUSION_SHARED_EXPERTS: 1
+    AITER_USE_FLYDSL_MOE_SORTING: 1
+    AITER_USE_CK_MOE_SORTING: 1
+    VLLM_ROCM_AITER_MOE_DISPATCH_POLICY: 2
+    VLLM_USE_RUST_FRONTEND: 1
+  extra_args:
+    --gdn-prefill-backend: aiter_flydsl
+    --enable-expert-parallel: true
+
 ## Kimi K2.6 INT4.
 - model: moonshotai/Kimi-K2.6
   env:
@@ -221,7 +235,7 @@
     --language-model-only: true
     --block-size: 128
     --attention-backend: TRITON_ATTN
-    --compilation-config: '{"pass_config": {"enable_sp": true, "sp_min_token_num": 16}, "cudagraph_capture_sizes": [8, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512]}'
+    --compilation-config: '{"cudagraph_capture_sizes": [8, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512]}'
 
 ## MiniMax-M3 MXFP4 (AITER + TRITON_ATTN + fp8 KV cache)
 - model: amd/MiniMax-M3-MXFP4
