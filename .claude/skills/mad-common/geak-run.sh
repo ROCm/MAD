@@ -116,7 +116,30 @@ PY
 
   local prompt
   prompt="Invoke the Workflow tool exactly once with scriptPath \"$home/kernel_workflow/kernel_workflow.js\" and args set to the JSON object in $(pwd)/$dir/args.json (read the file, pass the parsed object, not a string). Wait for the workflow to finish and report its result. Do not start e2e_workflow. Do not run madengine. Do not edit any file outside the kernel_path and eval_dir in those args."
-  printf '%q ' claude -p "$prompt" --output-format json --settings "$SETTINGS" --allowed-tools "$TOOLS" --permission-mode auto > "$dir/cmd"
+  # kernel_workflow.js, the kernel tree, and eval_dir live outside the MAD
+  # repo. The Workflow tool rejects a scriptPath that is not in the working
+  # directory or an added directory.
+  local add_dirs=()
+  add_one() {
+    local d="$1"
+    [ -n "$d" ] && [ -d "$d" ] || return 0
+    add_dirs+=(--add-dir "$d")
+  }
+  add_one "$home"
+  while IFS= read -r d; do
+    add_one "$d"
+  done < <(python3 -I - "$argsfile" <<'PY'
+import json, os, sys
+a = json.load(open(sys.argv[1]))
+for k in ("kernel_path", "eval_dir", "workflow_dir"):
+    p = a.get(k) or ""
+    if p and not os.path.isdir(p):
+        p = os.path.dirname(p)
+    if p:
+        print(p)
+PY
+)
+  printf '%q ' claude -p "$prompt" --output-format json --settings "$SETTINGS" --allowed-tools "$TOOLS" "${add_dirs[@]}" --permission-mode auto > "$dir/cmd"
   echo >> "$dir/cmd"
 
   # setsid gives the run its own process group so `stop` can signal all of it.
@@ -134,7 +157,7 @@ PY
     echo $? > "$dir/exit_code.tmp" && mv "$dir/exit_code.tmp" "$dir/exit_code"
   ' geak-run "$dir" "$LOCK" "${GEAK_TIMEOUT_SECS:-14400}" \
     claude -p "$prompt" --output-format json --settings "$SETTINGS" \
-    --allowed-tools "$TOOLS" --permission-mode auto > "$dir/log" 2>&1 < /dev/null &
+    --allowed-tools "$TOOLS" "${add_dirs[@]}" --permission-mode auto > "$dir/log" 2>&1 < /dev/null &
   echo $! > "$dir/pid"
   echo "[geak-run] started '$id' (pid $(cat "$dir/pid")); eval_dir=$(eval_dir_of "$dir")"
   echo "[geak-run] poll with: bash .claude/skills/mad-common/geak-run.sh wait $id"
