@@ -201,7 +201,7 @@ def main():
     print(f"tag={tag}")
 
     # Already recorded (in any release)?
-    matrix = R._yaml(a.matrix)
+    matrix = R.load_matrix(a.matrix)
     for rel in (matrix.get("releases") or {}).values():
         for layer in ((((rel or {}).get("frameworks") or {}).get(FW) or {}).get("images") or {}).values():
             if str((layer or {}).get("base", "")).split("@")[0] == f"vllm/vllm-openai-rocm:{tag}":
