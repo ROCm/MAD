@@ -204,7 +204,6 @@ RUN . /opt/mad/rocm.env; \
 # validated images have them: iproute2 among them).
 RUN . /opt/mad/rocm.env; \
     if [ -z "${UCX_COMMIT:-}" ]; then echo "UCX: none"; exit 0; fi; \
-    if /usr/local/ucx/bin/ucx_info -v 2>/dev/null | grep -q "revision ${UCX_COMMIT:0:7}"; then echo "UCX ${UCX_COMMIT:0:7}: the base's"; exit 0; fi; \
     apt-get update -y; \
     apt-get install -y autoconf automake libtool autogen m4 gcc make \
       librdmacm-dev rdmacm-utils infiniband-diags ibverbs-utils perftest ethtool libibverbs-dev rdma-core \
@@ -220,7 +219,7 @@ RUN . /opt/mad/rocm.env; \
     cd / && rm -rf /tmp/ucx; \
     test -x /usr/local/ucx/bin/ucx_info
 
-# NIXL, on UCX, built as vLLM's image builds it, unless the base has this version.
+# NIXL, built as vLLM's image builds it (on the UCX its build names), unless the base has this version.
 RUN . /opt/mad/rocm.env; \
     if [ -z "${NIXL_COMMIT:-}" ]; then echo "NIXL: none"; exit 0; fi; \
     if [ "$(pip show nixl-rocm 2>/dev/null | sed -n 's/^Version: //p')" = "${NIXL_VERSION}" ]; then echo "NIXL ${NIXL_VERSION}: the base's"; exit 0; fi; \
@@ -228,6 +227,12 @@ RUN . /opt/mad/rocm.env; \
     apt-get install -y autoconf libtool pkg-config libgrpc-dev libgrpc++-dev libprotobuf-dev protobuf-compiler-grpc \
       libcpprest-dev libaio-dev librdmacm1 librdmacm-dev libibverbs1 libibverbs-dev ibverbs-utils rdmacm-utils ibverbs-providers; \
     pip install meson meson-python pyyaml auditwheel build patchelf tomlkit; \
+    git clone "$NIXL_UCX_REPO" /tmp/ucx && cd /tmp/ucx; \
+    git checkout --detach "$NIXL_UCX_COMMIT" || { git fetch -q origin "$NIXL_UCX_COMMIT" && git checkout --detach FETCH_HEAD; }; \
+    ./autogen.sh && mkdir -p build && cd build; \
+    ../configure --prefix=/usr/local/ucx --enable-shared --disable-static --disable-doxygen-doc --enable-optimizations \
+      --enable-devel-headers --with-rocm=/opt/rocm --with-verbs --with-dm --enable-mt; \
+    make -j"$(nproc)" && make install; cd / && rm -rf /tmp/ucx; \
     git clone "$NIXL_REPO" /opt/nixl && cd /opt/nixl; \
     git checkout --detach "$NIXL_COMMIT" || { git fetch -q origin "$NIXL_COMMIT" && git checkout --detach FETCH_HEAD; }; \
     meson setup build --prefix=/usr/local/nixl -Ducx_path=/usr/local/ucx -Dwheel_variant=rocm -Dbuild_tests=false \

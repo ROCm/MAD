@@ -250,9 +250,10 @@ class Disaggregated(unittest.TestCase):
         Python, stated once under vllm, and only its own DI packages installed by its steps."""
         sel = R.select(M, "vllm_disagg", "10.0", "gfx942", image="vllm-0.34")
         self.assertEqual(sel["base"], V34)
-        self.assertEqual(sorted(builds(sel)), ["cupy", "lmcache", "mori", "nixl", "ucx", "vllm-router"])
+        self.assertEqual(sorted(builds(sel)), ["cupy", "lmcache", "mori", "nixl", "vllm-router"])
         v = values(sel)
         self.assertEqual((v["MORI_VERSION"], v["NIXL_PACKAGE"], v["NIXL_VERSION"]), ("1.2.3.post1", "nixl-rocm", "1.5.0"))
+        self.assertEqual(v["NIXL_UCX_COMMIT"], "2ff0b47ce7626584cb9b56c647d08f712c6c3edf")   # the UCX inside its wheel
         self.assertNotIn("TORCH_FILES", v)                                     # the stack's wheels: the base's
         held = R.stack(M, "vllm_disagg", "10.0", "vllm-0.34")                  # checked at the end of the build
         self.assertEqual((held["torch"], held["mori"], held["python"]), ("2.13.0+rocm10.0.0", "1.2.3.post1", "3.12"))
