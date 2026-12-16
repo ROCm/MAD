@@ -670,12 +670,18 @@ sys.exit(0 if models.has_variants(yaml.safe_load(open(sys.argv[2])) or {}, sys.a
         # Nothing names the image's builds: MAD's framework image for this model (the image its recipe
         # names, else its framework's DI image) on this GPU. Another image: set MAD_IMAGE_COMPONENTS or
         # MAD_ENGINE_BUILD, or RECIPE_CHECK=0.
-        MAD_IMAGE_COMPONENTS="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import catalog
-fw, model, gfx, cat = sys.argv[2:6]
-fw = catalog.DI_DOCKERFILE.get(fw, fw)    # a multi-node run builds the DI Dockerfile of its engine
-img = catalog.image_of_model(fw, model)   # the catalog lists every image by its name
-print(catalog.components_of_card({"dockerfile": "../../docker/" + fw, "docker_build_arg": {"IMAGE": img}}, gfx, catalog.load(cat)) or "")' \
-            "$(dirname "$tool")/.." "$engine" "$model" "$MAD_GPU_ARCH" "$catalog" 2>/dev/null)" || MAD_IMAGE_COMPONENTS=""
+        # The image's engine build when the catalog lists one (<engine>@<framework>/<image>), else its builds.
+        _img="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); sys.path.insert(0, sys.argv[1] + "/recipe")
+import catalog, recipe
+engine, model, gfx, cat = sys.argv[2:6]
+fw = catalog.DI_DOCKERFILE.get(engine, engine)    # a multi-node run builds the DI Dockerfile of its engine
+img = catalog.image_of_model(fw, model)           # <framework>/<image>, as the catalog lists every image
+c = catalog.load(cat)
+print(recipe.build_of_image(c, img, engine) or "")
+print(catalog.components_of_image(img, gfx, c) or "")' \
+            "$(dirname "$tool")/.." "$engine" "$model" "$MAD_GPU_ARCH" "$catalog" 2>/dev/null)" || _img=""
+        MAD_ENGINE_BUILD="$(sed -n 1p <<<"$_img")"
+        [ -n "$MAD_ENGINE_BUILD" ] || MAD_IMAGE_COMPONENTS="$(sed -n 2p <<<"$_img")"
     fi
     exports="$(mktemp)"
     out="$(python3 "$tool" check --catalog "$catalog" --recipes "$yaml" --model "$model" --exports "$exports" \

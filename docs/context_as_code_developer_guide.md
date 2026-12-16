@@ -420,7 +420,7 @@ recipe can carry an `image:` block of its own for a one-off
 
 | | on MI300X (gfx942) | on MI355X (gfx950) |
 |---|---|---|
-| the recipe check | `DeepSeek-V3-MTP resolves on gfx942 with vllm@wide-ep`: FP8 as `fp8_e4m3fnuz` | `… on gfx950 with vllm@wide-ep`: FP8 as `fp8_e4m3` |
+| the recipe check | `DeepSeek-V3-MTP resolves on gfx942 with vllm@vllm_disagg/wide-ep`: FP8 as `fp8_e4m3fnuz` | `… on gfx950 with vllm@vllm_disagg/wide-ep`: FP8 as `fp8_e4m3` |
 | the image | `wide-ep`'s builds | `wide-ep`'s `gfx950:` block (the Kimi-K3 builds) |
 | prefill | `--kv-cache-memory-bytes 19200000000` | `--kv-cache-memory-bytes 28800000000` |
 | decode | the same, plus `--speculative-config {"method":"deepseek_mtp","num_speculative_tokens":1}` | the same, plus MTP |
@@ -638,8 +638,8 @@ The builds themselves are in [`compat/rocm.yaml`](../compat/rocm.yaml) once and 
 not upstream's is a fork commit whose `note` says why; MAD holds no patch files. `wide-ep`'s
 `gfx950:` block shows how far sharing goes: built for gfx950, `wide-ep` installs exactly what
 `kimi-k3` installs there (the same steps, build env and pip constraints; a test holds them equal), so
-the recipe check knows what each image runs by its builds, and names it `vllm@wide-ep` or
-`vllm@kimi-k3`.
+the recipe check knows what each image runs by its builds, and names it `vllm@vllm_disagg/wide-ep` or
+`vllm@vllm_disagg/kimi-k3`.
 
 ```bash
 python3 scripts/common/rocm/rocm.py check      # the Dockerfiles, cards, recipes' image: blocks, releases and verified agree
@@ -651,18 +651,9 @@ More, with worked exercises: [images.md](images.md).
 
 ## From a build to the matrix
 
-madengine can generalize a hand-built image: `madengine build --emit-config DIR` (with the image
-probe on) matches the image's packages to the matrix and drafts entries for builds the matrix lacks.
-It still writes the result as an image spec over `compat/images/`, which MAD's images no longer are
-(they are the framework Dockerfiles), so MAD does not use that output today and its tests are out of
-MAD until madengine writes framework-image build arguments (see the note in
-[`test_e2e_examples.py`](../scripts/common/tests/test_e2e_examples.py)).
-
-Until then a person does this step: add each new build under `components:` in
-[`compat/rocm.yaml`](../compat/rocm.yaml) (with a `note` if it is not upstream's), and name it in the
-named image (or the model's own `image:` block)
-([A change, side by side](#a-change-side-by-side)). `rocm.py check` confirms the matrix, the
-recipes and the cards agree.
+madengine can generalize a hand-built image (`madengine build --emit-config`) into an image spec; that
+is madengine's feature, documented with madengine. MAD's images are its framework Dockerfiles and the
+images `compat/rocm.yaml` records ([images.md](images.md)).
 
 ## From a card to its example
 

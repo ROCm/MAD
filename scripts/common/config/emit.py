@@ -11,14 +11,11 @@ A card's run configuration is placed where each part belongs, not copied:
                            not already give on every GPU the card runs on
     the image's name       stays with the card (DOCKER_IMAGE_NAME: the build's tag at run time)
     topology               the card's MAD_TOPOLOGY spec (a path), when it has one
-    card, image            what the file was made from; when the build recorded the image's stack,
-                           `image.spec` is that image generalized over compat (madengine) and
-                           `image.unresolved` what compat cannot express yet
+    card, image            what the file was made from: the card, and the image it builds (its
+                           Dockerfile and build arguments)
 
 A card that already has a workload file (MAD_CONFIG) keeps its own sections (recipes:,
-connectors:, topology:). The file resolves to exactly the environment the card runs with:
-snapshot.py --from-emitted runs every card from it, on every GPU its recipe covers, and requires
-the same engine commands and container environment. `madengine build --emit-config` and the
+connectors:, topology:). The file resolves to exactly the environment the card runs with. `madengine build --emit-config` and the
 pipeline's STANDALONE mode call this, so every run records its configuration in this form.
 
     emit.py CATALOG CARD [-o FILE]       one card (CATALOG: vllm_dissag, vllm_multinode, sglang_disagg)
@@ -176,12 +173,7 @@ def compose(catalog, card, at=None):
 
     out = {"version": VERSION, "card": {k: card[k] for k in ("name", "scripts", "tags") if k in card}}
     out["card"]["catalog"] = catalog
-    image = {k: card[k] for k in ("dockerfile", "dockercontext", "docker_build_arg", "image_spec") if card.get(k)}
-    # The image generalized from its build (madengine: the stack it recorded, over compat).
-    if card.get("_image_spec"):
-        image["spec"] = card["_image_spec"]
-    if card.get("_image_unresolved"):
-        image["unresolved"] = card["_image_unresolved"]
+    image = {k: card[k] for k in ("dockerfile", "dockercontext", "docker_build_arg") if card.get(k)}
     if image:
         out["image"] = _escape(image)        # written as text: ${images.<stack>} is madengine's reference
     if chosen:

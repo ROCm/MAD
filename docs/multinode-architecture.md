@@ -148,10 +148,10 @@ The capability catalog is `compat/` (read as one by `scripts/common/catalog.py`)
 
 | File | Holds |
 |---|---|
-| `compat/rocm.yaml` | the compatibility matrix: ROCm releases, indexes, component builds and each release's framework images (`releases.<rocm>.frameworks`: the base, and its named images under `images:`, one set of builds each, per GPU where they differ; a fork build says so in its `note`) -- an engine build with the `capabilities` it has per GPU (the weight, activation and KV-cache formats it runs, the conversions it makes, where weights may live); `kernels` for engines an image's base provides; `engines` (the arguments and variables that select a format) |
+| `compat/rocm.yaml` | the compatibility matrix: ROCm releases, component builds and each release's framework images (`releases.<rocm>.frameworks.<framework>.images`: each a base, a Python, exact wheels and builds of a commit, per GPU where they differ; a fork build says so in its `note`) -- an engine build with the `capabilities` it has per GPU (the weight, activation and KV-cache formats it runs, the conversions it makes, where weights may live); `kernels` for engines an image's base provides; `engines` (the arguments and variables that select a format) |
 | `compat/hardware.yaml` | `formats`; `accelerators` (what each GPU's matrix cores compute on, memory, wave size, scale-up domain); fabrics; scale-up fabrics; platforms |
 | `compat/sites/*.yaml` | example site profiles (`MAD_CLUSTER`) |
-| `models.yaml` `image:` | the named image a model runs on (`image: kimi-k3`) ([images.md](images.md)); the recipe check names an image's engine build `<engine>@<image>`: `vllm@wide-ep`, `vllm@kimi-k3`, `sglang@sglang-di` for named images; a release's image as it ships is named `<framework>-<rocm>` (`vllm-10.0`) |
+| `models.yaml` `image:` | the named image a model runs on (`image: kimi-k3`) ([images.md](images.md)); the recipe check names an image `<framework>/<image>` (the notation `extends` uses: `vllm_disagg/kimi-k3`, and `vllm/vllm-0.34` is not `vllm_disagg/vllm-0.34`), and its engine build `<engine>@<framework>/<image>`: `vllm@vllm_disagg/wide-ep`, `sglang@sglang_disagg/sglang-di` |
 
 Nothing absent from the catalog is assumed.
 
@@ -177,7 +177,7 @@ Both reach the container by name (`docker run -e NAME`, `node_role_env_args`), a
 
 ```
 python3 scripts/common/recipe/recipe.py check   --recipes scripts/vllm_dissag/models.yaml \
-        --model Kimi-K3-MXFP4 --arch gfx942 --build vllm@kimi-k3
+        --model Kimi-K3-MXFP4 --arch gfx942 --build vllm@vllm_disagg/kimi-k3
 python3 scripts/common/recipe/recipe.py explain ...   # the same, every role as JSON
 python3 scripts/common/recipe/recipe.py validate      # the catalog's own references
 ```
@@ -193,11 +193,12 @@ also passes the card's `COLOCATED_EXTRA_ARGS`, where its engine flags live), aga
 detected GPU and the image's engine
 build: `MAD_ENGINE_BUILD=ENGINE@IMAGE` when set, else `MAD_IMAGE_COMPONENTS`, the builds an image
 holds, which madengine (every path) and the pipeline pass from the build plan.
-The engine build is the image's own (`vllm@kimi-k3`: the vLLM build the `kimi-k3` image
+The engine build is the image's own (`vllm@vllm_disagg/kimi-k3`: the vLLM build the `kimi-k3` image
 selects, with the capabilities it states in the matrix); an image whose engine build states none,
 or an image of another engine, is refused for a recipe that declares roles. With neither (a plain
-`sbatch`), `MAD_IMAGE_COMPONENTS` is taken from MAD's framework image for the model on that GPU (its
-recipe's `image:`, else the framework's disaggregated-serving image, `wide-ep` or `sglang-di`: `catalog.image_of_model`); an image built some
+`sbatch`), the image is MAD's framework image for the model (its recipe's `image:`, else the
+framework's disaggregated-serving image, `wide-ep` or `sglang-di`: `catalog.image_of_model`), and the
+check takes its engine build (else its builds on that GPU, `MAD_IMAGE_COMPONENTS`); an image built some
 other way sets one of the two, or `RECIPE_CHECK=0`. The resolution is
 recorded in `config.resolved.json` as `MAD_RECIPE_ROLES`. `RECIPE_CHECK=0` skips the check;
 a recipe without `roles:` passes as before.

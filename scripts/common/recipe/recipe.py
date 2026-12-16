@@ -55,7 +55,7 @@ NEEDS = ("weights", "activations", "kv_cache")
 sys.path.insert(0, os.path.join(HERE, ".."))
 import catalog as _catalog  # noqa: E402  (scripts/common/catalog.py: compat/ as one dict)
 
-IMAGES_KEY = _catalog.IMAGES_KEY      # the images: framework images (compat/rocm.yaml releases, recipes' image:) and any named madengine specs
+IMAGES_KEY = _catalog.IMAGES_KEY      # the images compat/rocm.yaml records, as <framework>/<image>
 
 
 def load_catalog(path=CATALOG):
@@ -66,8 +66,8 @@ def load_catalog(path=CATALOG):
 def engine_builds(catalog):
     """{build: {arch: capabilities}}: every engine build that states what it runs.
 
-    A framework image (<framework>-<rocm>, or the model whose recipe has the `image:` block) that installs
-    an engine build with `capabilities` in the matrix is <engine>@<image> (e.g. vllm@kimi-k3); a matrix
+    An image of compat/rocm.yaml (<framework>/<image>) that installs an engine build with
+    `capabilities` in the matrix is <engine>@<framework>/<image> (e.g. vllm@vllm_disagg/kimi-k3); a matrix
     build with capabilities that no image installs is <component>=<key>;
     an engine the image's base provides keeps its entry in `kernels` (<engine>@<image>)."""
     out = dict(catalog.get("kernels") or {})
@@ -99,7 +99,7 @@ def engine_builds(catalog):
 
 
 def engine_of(build):
-    """The engine a build id names: vllm@kimi-k3 and vllm=<key> are vllm builds."""
+    """The engine a build id names: vllm@vllm_disagg/kimi-k3 and vllm=<key> are vllm builds."""
     return build.replace("=", "@", 1).split("@", 1)[0]
 
 
@@ -511,7 +511,7 @@ def main(argv=None):
         p.add_argument("--engine", default="vllm", help="the engine the launcher runs (vllm, sglang)")
         p.add_argument("--platform", default=os.environ.get("MAD_PLATFORM") or None,
                        help="the run's platform (MAD_PLATFORM): platform variants and memory requirements")
-        p.add_argument("--build", help="ENGINE@BUILD, e.g. vllm@kimi-k3")
+        p.add_argument("--build", help="ENGINE@BUILD, e.g. vllm@vllm_disagg/kimi-k3")
         p.add_argument("--image", help="the image (a named image, e.g. wide-ep or kimi-k3): its engine build")
         p.add_argument("--image-components", default=os.environ.get("MAD_IMAGE_COMPONENTS") or None,
                        help="the image's component builds (name=key,...; MAD_IMAGE_COMPONENTS): its engine build")

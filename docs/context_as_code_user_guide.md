@@ -362,8 +362,8 @@ The launcher says what it did, as it does it:
 
 ```
 [config] workload workloads/e2e/kimi-k3-disagg-niah.yaml: 11 value(s) (submitted ones kept)
-[recipe] Kimi-K3-MXFP4 prefill: mxfp4 weights are converted to int4_g32 by vllm@kimi-k3 on gfx942
-[recipe] Kimi-K3-MXFP4 resolves on gfx942 with vllm@kimi-k3: prefill weights=int4_g32,activations=fp8_e4m3fnuz,kv_cache=fp8_e4m3fnuz; ...
+[recipe] Kimi-K3-MXFP4 prefill: mxfp4 weights are converted to int4_g32 by vllm@vllm_disagg/kimi-k3 on gfx942
+[recipe] Kimi-K3-MXFP4 resolves on gfx942 with vllm@vllm_disagg/kimi-k3: prefill weights=int4_g32,activations=fp8_e4m3fnuz,kv_cache=fp8_e4m3fnuz; ...
 [config] resolved environment: <logs>/<job>/config.resolved.json
 ```
 
@@ -407,7 +407,7 @@ A run that cannot work stops before any engine starts, and says why. Real messag
 | Situation | The launcher says |
 |---|---|
 | the shape needs more nodes than were allocated | `topology needs 4 nodes but the allocation has 2. Submit with --nodes=4 (madengine: the card's slurm.nodes)` |
-| the model needs a format the GPU and image cannot give | `DeepSeek-V3-DQ on gfx942 with vllm@wide-ep: prefill: activations 'mxfp4' -- gfx942 with vllm@wide-ep offers ['bf16', 'fp8_e4m3fnuz']` |
+| the model needs a format the GPU and image cannot give | `DeepSeek-V3-DQ on gfx942 with vllm@vllm_disagg/wide-ep: prefill: activations 'mxfp4' -- gfx942 with vllm@vllm_disagg/wide-ep offers ['bf16', 'fp8_e4m3fnuz']` |
 | the platform the run names is not what the nodes are | `MAD_PLATFORM=mi455x-helios-tray is cdna5, but these nodes are gfx942.` |
 | a model is served a way it does not support | `MODEL_NAME 'DeepSeek-V3' is wideEP-only (set WIDE_EP=1). TP mode is not supported for it.` |
 
@@ -497,7 +497,7 @@ What the run does:
 
 | | MI300X | MI355X |
 |---|---|---|
-| the recipe check | `DeepSeek-V3-MTP resolves on gfx942 with vllm@wide-ep` | `… on gfx950 with vllm@wide-ep` |
+| the recipe check | `DeepSeek-V3-MTP resolves on gfx942 with vllm@vllm_disagg/wide-ep` | `… on gfx950 with vllm@vllm_disagg/wide-ep` |
 | decode | `--speculative-config {"method":"deepseek_mtp","num_speculative_tokens":1}` | the same |
 | prefill | no speculative decoding | the same |
 | `--kv-cache-memory-bytes` | 19200000000 (a tenth of 192 GB) | 28800000000 (a tenth of 288 GB) |
@@ -583,7 +583,7 @@ export VLLM_BUILD=862bfd8c@k3
 **Bring your own image.** Keep your Dockerfile: a card can still name its own `dockerfile`, and the
 run works the same way. The recipe check then takes the builds of MAD's framework image for the
 model; set `MAD_IMAGE_COMPONENTS` (`name=build,...`, the builds your image holds) or
-`MAD_ENGINE_BUILD` (`engine@image`) to name yours. To make what your image needs reusable, add each
+`MAD_ENGINE_BUILD` (`<engine>@<framework>/<image>`) to name yours. To make what your image needs reusable, add each
 build under `components:` in `compat/rocm.yaml` (a `note` if it is not upstream's: why, the upstream
 PR, what retires it), and name it in a named image that extends the closest one (and point the
 model's recipe at it), or in an image every model runs on to move them all. Then run

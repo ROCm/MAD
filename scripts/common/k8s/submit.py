@@ -218,8 +218,8 @@ def submit_environment(card, env_overrides, distributed):
 
 
 def image_components(card, env):
-    """The image's builds for a card built from a named spec (MAD_IMAGE_COMPONENTS), as madengine's
-    build passes them; None for a hand-written Dockerfile."""
+    """The image's builds for a card built from a framework Dockerfile (MAD_IMAGE_COMPONENTS), as
+    madengine's build passes them; None for a Dockerfile of its own."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     import catalog
     return catalog.components_of_card(card, env.get("MAD_GPU_ARCH"))

@@ -22,7 +22,7 @@ import recipe as R  # noqa: E402
 SCRIPTS = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 MAD_ROOT = os.path.dirname(SCRIPTS)
 VLLM_RECIPES = os.path.join(SCRIPTS, "vllm_dissag", "models.yaml")
-KIMI_BUILD = "vllm@kimi-k3"
+KIMI_BUILD = "vllm@vllm_disagg/kimi-k3"
 INT4_ARG = """--quantization-config '{"moe":{"weight":"int4_per_group_32"}}'"""
 
 sys.path.insert(0, os.path.join(SCRIPTS, "common"))
@@ -70,7 +70,7 @@ class Catalog(unittest.TestCase):
 
     def test_validate_names_a_bad_reference(self):
         bad = copy.deepcopy(CAT)
-        key = bad[R.IMAGES_KEY]["kimi-k3"]["components"]["vllm"]      # its capabilities: on its build
+        key = bad[R.IMAGES_KEY]["vllm_disagg/kimi-k3"]["components"]["vllm"]      # its capabilities: on its build
         bad["components"]["vllm"][key]["capabilities"]["gfx942"]["weights"].append("fp5_imaginary")
         bad["kernels"]["vllm@x"] = {"gfx000": {}}
         problems = R.validate(bad)
@@ -78,21 +78,19 @@ class Catalog(unittest.TestCase):
         self.assertTrue(any("gfx000" in p for p in problems), problems)
 
 
-class NamedSpecs(unittest.TestCase):
-    """compat/images as catalog.py reads them: each with what it extends merged in, as madengine does."""
+class Images(unittest.TestCase):
+    """MAD's images as the catalog lists them: <framework>/<image>, as rocm.py resolves each one."""
 
-    def test_a_spec_has_what_it_extends(self):
-        images = {"a": {"base": {"gfx942": "b"}, "components": {"mori": "1@x", "vllm": "1@x"}, "env": {"A": "1"}},
-                  "b": {"extends": "${images.a}", "base": {"gfx950": "c"}, "components": {"vllm": "2@x"}}}
-        self.assertEqual(catalog._flatten(images, "b"), {"base": {"gfx942": "b", "gfx950": "c"}, "env": {"A": "1"},
-                                                         "components": {"mori": "1@x", "vllm": "2@x"}})
-        images["a"]["extends"] = "${images.b}"
-        with self.assertRaises(ValueError):
-            catalog._flatten(images, "b")
-
-    def test_the_checkouts_specs_are_flat(self):
-        for name, spec in CAT[R.IMAGES_KEY].items():
-            self.assertNotIn("extends", spec, name)
+    def test_by_framework_and_name(self):
+        images = CAT[R.IMAGES_KEY]
+        single, di = images["vllm/vllm-0.34"], images["vllm_disagg/vllm-0.34"]     # one name, two images
+        self.assertIn("torch", single["components"])
+        self.assertNotIn("torch", di["components"])                    # the DI layer installs only its own
+        self.assertEqual((single["rocm"], di["rocm"], images["vllm_disagg/kimi-k3.1-pro"]["rocm"]), ("10.0", "10.0", "10.1"))
+        self.assertEqual(catalog.image_of_card({"dockerfile": "../../docker/vllm_disagg",
+                                                "docker_build_arg": {"IMAGE": "kimi-k3"}}), "vllm_disagg/kimi-k3")
+        self.assertEqual(catalog.image_of_model("vllm", "Kimi-K3"), "vllm_disagg/kimi-k3")
+        self.assertIsNone(catalog.image_of_card({"dockerfile": "../../docker/pyt_vllm"}))   # a Dockerfile of its own
 
 
 def with_spec_build(cat, image="stack-x", key="1.0+k3@x"):
@@ -111,7 +109,7 @@ class EngineBuilds(unittest.TestCase):
         cat = with_spec_build(CAT)
         builds = R.engine_builds(cat)
         self.assertIn(KIMI_BUILD, builds)                         # the Kimi-K3 spec's vLLM build
-        self.assertIn("sglang@sglang-di", builds)             # kernels: an engine the base provides
+        self.assertIn("sglang@sglang_disagg/sglang-di", builds)             # kernels: an engine the base provides
         self.assertEqual(builds["vllm@stack-x"], cat["components"]["vllm"]["1.0+k3@x"]["capabilities"])
         self.assertEqual(R.build_of_image(cat, "stack-x"), "vllm@stack-x")
 
@@ -218,7 +216,7 @@ class KimiRecipes(unittest.TestCase):
     def test_a_kv_format_the_flags_do_not_set_is_added(self):
         recipe = copy.deepcopy(RECIPES["Qwen3-32B"])
         recipe["roles"]["default"]["kv_cache"] = "fp8"
-        res, problems = R.check(CAT, recipe, "gfx942", "vllm@wide-ep")
+        res, problems = R.check(CAT, recipe, "gfx942", "vllm@vllm_disagg/wide-ep")
         self.assertEqual(problems, [])
         self.assertEqual(res[0]["inject"], ["--kv-cache-dtype fp8"])
 
@@ -293,7 +291,7 @@ class Speculative(unittest.TestCase):
         return r
 
     def test_vllm_gets_one_json_argument_added(self):
-        res, problems = R.check(CAT, self.spec(), "gfx942", "vllm@wide-ep")
+        res, problems = R.check(CAT, self.spec(), "gfx942", "vllm@vllm_disagg/wide-ep")
         self.assertEqual(problems, [])
         dec = next(r for r in res if r["role"] == "decode")
         words = shlex.split(" ".join(dec["inject"]))
@@ -302,7 +300,7 @@ class Speculative(unittest.TestCase):
         self.assertEqual(next(r for r in res if r["role"] == "prefill")["inject"], [])
 
     def test_an_unknown_method_is_refused(self):
-        _, problems = R.check(CAT, self.spec(method="psychic"), "gfx942", "vllm@wide-ep")
+        _, problems = R.check(CAT, self.spec(method="psychic"), "gfx942", "vllm@vllm_disagg/wide-ep")
         self.assertTrue(problems and "speculative method 'psychic'" in problems[0], problems)
 
     def test_sglang_gets_its_own_arguments(self):
@@ -319,13 +317,13 @@ class Lora(unittest.TestCase):
     def test_adapters_become_the_engines_arguments(self):
         r = copy.deepcopy(RECIPES["Qwen3-32B"])
         r["roles"]["default"]["lora"] = {"modules": {"sql": "/a/sql", "chat": "/a/chat"}, "max_loras": 2, "max_rank": 64}
-        res, problems = R.check(CAT, r, "gfx942", "vllm@wide-ep")
+        res, problems = R.check(CAT, r, "gfx942", "vllm@vllm_disagg/wide-ep")
         self.assertEqual(problems, [])
         self.assertEqual(shlex.split(res[0]["inject"][0]),
                          ["--enable-lora", "--lora-modules", "sql=/a/sql", "chat=/a/chat",
                           "--max-loras", "2", "--max-lora-rank", "64"])
         r["roles"]["default"]["lora"] = {"max_loras": 2}
-        self.assertTrue(R.check(CAT, r, "gfx942", "vllm@wide-ep")[1])
+        self.assertTrue(R.check(CAT, r, "gfx942", "vllm@vllm_disagg/wide-ep")[1])
 
 
 class BringUp(unittest.TestCase):
@@ -337,8 +335,8 @@ class BringUp(unittest.TestCase):
     def test_gfx950_is_ready(self):
         r = R.bringup(CAT, "gfx950")
         self.assertEqual(r["missing"], [])
-        self.assertIn("kimi-k3", r["images"])
-        self.assertIn("sglang@sglang-di", r["builds"])
+        self.assertIn("vllm_disagg/kimi-k3", r["images"])
+        self.assertIn("sglang@sglang_disagg/sglang-di", r["builds"])
 
 
 class Refusals(unittest.TestCase):
