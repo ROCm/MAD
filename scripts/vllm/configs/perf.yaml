@@ -285,7 +285,8 @@
   env:
     VLLM_ROCM_USE_AITER: 1
 
-## Qwen4-35B-A3B (AITER + Rust frontend, MXFP4 with per-layer quantization config, monokernel; vllm qwen4 image)
+## Qwen4-35B-A3B (AITER + Rust frontend, per-layer quantization config, monokernel; vllm qwen4 image)
+# --quantization comes from the issue's Quantization Type field (MXFP4), not from here.
 - model: Qwen/Qwen4-35B-A3B
   docker_base: vllm/vllm-openai-rocm:qwen4
   env:
@@ -294,5 +295,4 @@
   extra_args:
     --max-model-len: auto
     --monokernel: true
-    --quantization: mxfp4
     --quantization-config: '{"linear":{"activation":null,"weight":null}}'
