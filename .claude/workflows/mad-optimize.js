@@ -120,6 +120,8 @@ function parseCli(s) {
       cfg.geakHome = next()
     } else if (t === '--kernel-path') {
       cfg.kernelPath = next()
+    } else if (t === '--kernel') {
+      cfg.kernel = next()
     } else if (t === '--budget') {
       cfg.budget = parseInt(next(), 10)
     } else if (t === '--repeats') {
@@ -244,6 +246,7 @@ const tag = cfg.tag
 const execute = cfg.execute === true
 const timeout = cfg.timeout || null
 const kernelPathArg = cfg.kernelPath || null
+const kernelArg = cfg.kernel || null
 const smokeTag = cfg.smokeTag || null
 const mount = parseMount(cfg.mount)
 let budget = Number(cfg.budget == null ? 1 : cfg.budget)
@@ -399,7 +402,7 @@ function geakInvocation(task) {
 // tool, so the GEAK phase starts it in its own headless `claude -p` session via geak-run.sh.
 const geakLaunch = `${GEAK_RUN} start opt_geak ${geakHome} <args.json>   # then: ${GEAK_RUN} wait opt_geak`
 
-const plannedInvocation = geakInvocation('(top kernel from the dispatch profile)')
+const plannedInvocation = geakInvocation(kernelArg || '(top kernel from the dispatch profile)')
 log(`Clone, only when ${kernelWorkflow} is missing: ${cloneCommand}`)
 log(`Kernel source: container ${containerPath || '(none)'} -> host ${hostPath}`)
 log(`GEAK script ${kernelWorkflow} workflow_dir ${workflowDir} budget ${budget}`)
@@ -419,7 +422,7 @@ function stopped(reason, extra) {
 if (!execute) {
   for (const c of baseCommands) log(`Baseline (image tree, no source mount): ${c}`)
   log(`Profile: ${profileCommand}`)
-  for (const c of kernelCommands(null)) log(`Kernel card (top kernel from the profile): ${c}`)
+  for (const c of kernelCommands(kernelArg)) log(`Kernel card (${kernelArg ? `target kernel "${kernelArg}"` : 'top kernel from the profile'}): ${c}`)
   for (const c of kernelCommands(null, true)) log(`Kernel card retry, only if the counter run stalls: ${c}`)
   for (const c of patchedCommands) log(`Patched (source mounted): ${c}`)
   if (smokeTag) log(`Smoke, only if the gate passes: ${runCmd(smokeTag, 'perf_opt_smoke.csv', patchedPayload)}`)
@@ -542,7 +545,7 @@ const profile = await agent(
 The first Bash call is the first line below and nothing else. Each later line is its own later call.
 ${profileCommand}
 ${RUN_HOW}
-Run id opt_warm, then opt_profile. The context line writes the file the madengine line reads. Then run the rank command (no GPU). The warm-up perf number is not a score. Read ${kernelRunDir}/kernel_rank.json and set topKernel to the single hottest kernel line (name and share) and kernelName to just that kernel's name. Then grep -rl kernelName (or its distinctive stem) under ${hostPath}; set inSourceTree true if an editable source file defines or generates it, false if not (for example an Inductor-generated triton_* kernel). The performance value on this run is evidence. Do not treat it as the score.
+Run id opt_warm, then opt_profile. The context line writes the file the madengine line reads. Then run the rank command (no GPU). The warm-up perf number is not a score. Read ${kernelRunDir}/kernel_rank.json and ${kernelArg ? `select the hottest kernel matching "${kernelArg}" (instead of the overall #1 kernel); set topKernel to that kernel line (name and share) and kernelName to just that kernel's name` : `set topKernel to the single hottest kernel line (name and share) and kernelName to just that kernel's name`}. Then grep -rl kernelName (or its distinctive stem) under ${hostPath}; set inSourceTree true if an editable source file defines or generates it, false if not (for example an Inductor-generated triton_* kernel). The performance value on this run is evidence. Do not treat it as the score.
 If no GPU or no trace, status "error" and topKernel "".`,
   { label: 'profile', phase: 'Profile', schema: PROFILE_SCHEMA, agentType: 'mad-benchmark-runner' }
 )

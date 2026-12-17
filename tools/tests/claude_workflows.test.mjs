@@ -475,6 +475,15 @@ test('optimize: the gate ignores a note in the metric label', async () => {
   assert.equal(gate(base, cand, 'median_e2el (ms)', 'median_tpot (ms)', false).pass, false)
 })
 
+test('optimize: --kernel overrides the target kernel in parseCli and plan mode', async () => {
+  const { parseCli } = await helpersOf(OPT)
+  const cfg = parseCli('--tag foo --kernel fused_moe_kernel --execute')
+  assert.equal(cfg.kernel, 'fused_moe_kernel')
+  const { result, logs } = await run(OPT, '--tag pyt_fam_fastwam_geak --kernel fused_moe_kernel', optAgent())
+  assert.equal(result.status, 'planned')
+  assert.ok(logs.some(l => l.includes('fused_moe_kernel')), 'plan mentions the target kernel')
+})
+
 test('optimize: plan mode prints the GEAK handoff and does not clone or run', async () => {
   const { result, calls, logs } = await run(OPT, '--tag pyt_fam_fastwam_geak --smoke-tag pyt_fam_fastwam_geak2_smoke', optAgent())
   assert.equal(result.status, 'planned')
