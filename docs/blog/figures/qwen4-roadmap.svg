@@ -3,34 +3,34 @@
 <defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6" fill="#c45911"/></marker></defs>
 <rect width="100%" height="100%" fill="#ffffff"/>
 <style>text{font-family:sans-serif;fill:#1a1a1a} .muted{fill:#555} .b{font-weight:600}</style>
-<text x="6" y="18" font-size="12" text-anchor="start" class="b">Each box: the section, the MAD piece, and the Qwen4-35B-A3B-FP8 result</text>
+<text x="6" y="18" font-size="12" text-anchor="start" class="b">Each box: the section, the Claude Code skill/workflow, and the Qwen4-35B-A3B-FP8 result</text>
 <rect x="6" y="30" width="240" height="58" rx="7" fill="#f4f7fb" stroke="#1f4e79" stroke-width="1.5"/>
-<text x="126.0" y="48" font-size="12" text-anchor="middle" class="b">4.2 Register &amp; validate</text>
-<text x="126.0" y="64" font-size="11" text-anchor="middle" class="muted">mad-add-model, /mad-validate-model</text>
+<text x="126.0" y="48" font-size="12" text-anchor="middle" class="b">4.1 Register &amp; validate</text>
+<text x="126.0" y="64" font-size="11" text-anchor="middle" class="muted">/mad-validate-model</text>
 <text x="126.0" y="78" font-size="11" text-anchor="middle" class="muted">pinned vLLM nightly + 3 entries</text>
 <line x1="246" y1="59" x2="258" y2="59" stroke="#c45911" stroke-width="2" marker-end="url(#arrow)"/>
 <rect x="260" y="30" width="240" height="58" rx="7" fill="#f4f7fb" stroke="#1f4e79" stroke-width="1.5"/>
-<text x="380.0" y="48" font-size="12" text-anchor="middle" class="b">4.3 Benchmark</text>
-<text x="380.0" y="64" font-size="11" text-anchor="middle" class="muted">mad-run.sh and madengine</text>
-<text x="380.0" y="78" font-size="11" text-anchor="middle" class="muted">5.26 ms/tok, 0.11% spread (3 runs)</text>
+<text x="380.0" y="48" font-size="12" text-anchor="middle" class="b">4.2 Benchmark</text>
+<text x="380.0" y="64" font-size="11" text-anchor="middle" class="muted">/mad-benchmark (3 runs)</text>
+<text x="380.0" y="78" font-size="11" text-anchor="middle" class="muted">5.26 ms/tok, 0.11% spread</text>
 <line x1="500" y1="59" x2="512" y2="59" stroke="#c45911" stroke-width="2" marker-end="url(#arrow)"/>
 <rect x="514" y="30" width="240" height="58" rx="7" fill="#f4f7fb" stroke="#1f4e79" stroke-width="1.5"/>
-<text x="634.0" y="48" font-size="12" text-anchor="middle" class="b">4.4 Profile</text>
-<text x="634.0" y="64" font-size="11" text-anchor="middle" class="muted">kernel-tools.py, dispatch depth</text>
+<text x="634.0" y="48" font-size="12" text-anchor="middle" class="b">4.3 Profile</text>
+<text x="634.0" y="64" font-size="11" text-anchor="middle" class="muted">/mad-profile --depth dispatch</text>
 <text x="634.0" y="78" font-size="11" text-anchor="middle" class="muted">wvSplitK 27.8%, fused_moe 11.1%</text>
 <rect x="6" y="106" width="240" height="58" rx="7" fill="#f4f7fb" stroke="#1f4e79" stroke-width="1.5"/>
-<text x="126.0" y="124" font-size="12" text-anchor="middle" class="b">4.5 Tune: AITER lever</text>
-<text x="126.0" y="140" font-size="11" text-anchor="middle" class="muted">keep rule on TPOT + TTFT check</text>
-<text x="126.0" y="154" font-size="11" text-anchor="middle" class="muted">TPOT -19.1%, TTFT +19.0%</text>
+<text x="126.0" y="124" font-size="12" text-anchor="middle" class="b">4.4 Tune-search</text>
+<text x="126.0" y="140" font-size="11" text-anchor="middle" class="muted">mad-tune-search (AITER)</text>
+<text x="126.0" y="154" font-size="11" text-anchor="middle" class="muted">E2EL -18.6%, TTFT +19.0%</text>
 <line x1="246" y1="135" x2="258" y2="135" stroke="#c45911" stroke-width="2" marker-end="url(#arrow)"/>
 <rect x="260" y="106" width="240" height="58" rx="7" fill="#f4f7fb" stroke="#1f4e79" stroke-width="1.5"/>
-<text x="380.0" y="124" font-size="12" text-anchor="middle" class="b">4.6 Workflows executed</text>
-<text x="380.0" y="140" font-size="11" text-anchor="middle" class="muted">tune-search &amp; optimize (--kernel)</text>
-<text x="380.0" y="154" font-size="11" text-anchor="middle" class="muted">AITER +18.6%, GEAK config +6.2%</text>
+<text x="380.0" y="124" font-size="12" text-anchor="middle" class="b">4.5 Optimize (GEAK)</text>
+<text x="380.0" y="140" font-size="11" text-anchor="middle" class="muted">mad-optimize --kernel fused_moe</text>
+<text x="380.0" y="154" font-size="11" text-anchor="middle" class="muted">E2EL -6.2%, TTFT flat</text>
 <line x1="500" y1="135" x2="512" y2="135" stroke="#c45911" stroke-width="2" marker-end="url(#arrow)"/>
 <rect x="514" y="106" width="240" height="58" rx="7" fill="#f4f7fb" stroke="#1f4e79" stroke-width="1.5"/>
-<text x="634.0" y="124" font-size="12" text-anchor="middle" class="b">4.7 Accuracy (gsm8k)</text>
-<text x="634.0" y="140" font-size="11" text-anchor="middle" class="muted">lm-eval via accuracy registry entry</text>
-<text x="634.0" y="154" font-size="11" text-anchor="middle" class="muted">all 3 configs within 1 std error</text>
-<text x="6" y="192" font-size="11.5" text-anchor="start" class="muted">4.1 introduces the Qwen4-35B-A3B-FP8 workload. Every step (4.2 to 4.7) ran on one AMD Instinct MI350X.</text>
+<text x="634.0" y="124" font-size="12" text-anchor="middle" class="b">4.6 Accuracy (gsm8k)</text>
+<text x="634.0" y="140" font-size="11" text-anchor="middle" class="muted">/mad-benchmark ..._fp8_gsm8k</text>
+<text x="634.0" y="154" font-size="11" text-anchor="middle" class="muted">all 3 configs within 1 std err</text>
+<text x="6" y="192" font-size="11.5" text-anchor="start" class="muted">Every step (4.1 to 4.6) ran on one AMD Instinct MI350X (gfx950) with copy-pasteable Claude Code prompts.</text>
 </svg>

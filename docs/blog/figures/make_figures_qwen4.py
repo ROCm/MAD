@@ -49,22 +49,22 @@ def roadmap() -> None:
     p = header(w, h, "The hands-on walkthrough, section by section",
                "Six steps on Qwen4-35B-A3B-FP8: register, benchmark, profile, tune by hand, execute workflows, and check accuracy on gsm8k.")
     steps = [
-        ("4.2 Register & validate", ["mad-add-model, /mad-validate-model", "pinned vLLM nightly + 3 entries"]),
-        ("4.3 Benchmark", ["mad-run.sh and madengine", "5.26 ms/tok, 0.11% spread (3 runs)"]),
-        ("4.4 Profile", ["kernel-tools.py, dispatch depth", "wvSplitK 27.8%, fused_moe 11.1%"]),
-        ("4.5 Tune: AITER lever", ["keep rule on TPOT + TTFT check", "TPOT -19.1%, TTFT +19.0%"]),
-        ("4.6 Workflows executed", ["tune-search & optimize (--kernel)", "AITER +18.6%, GEAK config +6.2%"]),
-        ("4.7 Accuracy (gsm8k)", ["lm-eval via accuracy registry entry", "all 3 configs within 1 std error"]),
+        ("4.1 Register & validate", ["/mad-validate-model", "pinned vLLM nightly + 3 entries"]),
+        ("4.2 Benchmark", ["/mad-benchmark (3 runs)", "5.26 ms/tok, 0.11% spread"]),
+        ("4.3 Profile", ["/mad-profile --depth dispatch", "wvSplitK 27.8%, fused_moe 11.1%"]),
+        ("4.4 Tune-search", ["mad-tune-search (AITER)", "E2EL -18.6%, TTFT +19.0%"]),
+        ("4.5 Optimize (GEAK)", ["mad-optimize --kernel fused_moe", "E2EL -6.2%, TTFT flat"]),
+        ("4.6 Accuracy (gsm8k)", ["/mad-benchmark ..._fp8_gsm8k", "all 3 configs within 1 std err"]),
     ]
     bw, gap, x0 = 240, 14, 6
-    p.append(text(6, 18, "Each box: the section, the MAD piece, and the Qwen4-35B-A3B-FP8 result", 12, "start", "b"))
+    p.append(text(6, 18, "Each box: the section, the Claude Code skill/workflow, and the Qwen4-35B-A3B-FP8 result", 12, "start", "b"))
     for i, (t, ls) in enumerate(steps):
         r, c = divmod(i, 3)
         x, y = x0 + c * (bw + gap), 30 + r * 76
         p.extend(card(x, y, bw, 58, t, ls, dash=False))
         if c < 2:
             p.append(arrow(x + bw, y + 29, x + bw + gap - 2, y + 29))
-    p.append(text(6, 192, "4.1 introduces the Qwen4-35B-A3B-FP8 workload. Every step (4.2 to 4.7) ran on one AMD Instinct MI350X.", 11.5, "start", "muted"))
+    p.append(text(6, 192, "Every step (4.1 to 4.6) ran on one AMD Instinct MI350X (gfx950) with copy-pasteable Claude Code prompts.", 11.5, "start", "muted"))
     write("qwen4-roadmap.svg", p)
 
 
@@ -177,7 +177,7 @@ def e2el_workflows() -> None:
                 p.append(text(left + bw + 10, y + 16, f"{med:.1f} ms  (-{gain:.2f}%, PASS)", 11.5, "start", "b"))
             y += 30
         y += 16
-    p.append(text(16, h - 12, "Concurrency 1, 1024 in / 1024 out on MI350X. Optimize numbers are from the clean interleaved check (section 4.6.3).", 10.5, "start", "muted"))
+    p.append(text(16, h - 12, "Concurrency 1, 1024 in / 1024 out on MI350X. Optimize numbers are from the clean interleaved check (section 4.5).", 10.5, "start", "muted"))
     write("qwen4-e2el-workflows.svg", p)
 
 

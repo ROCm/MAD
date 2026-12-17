@@ -27,5 +27,5 @@
 <circle cx="498.3" cy="215" r="3.5" fill="#fff" stroke="#1a1a1a" stroke-width="1.2"/>
 <circle cx="498.0" cy="215" r="3.5" fill="#fff" stroke="#1a1a1a" stroke-width="1.2"/>
 <text x="508.1360292151609" y="220" font-size="11.5" text-anchor="start" class="b">5123.9 ms  (-6.23%, PASS)</text>
-<text x="16" y="256" font-size="10.5" text-anchor="start" class="muted">Concurrency 1, 1024 in / 1024 out on MI350X. Optimize numbers are from the clean interleaved check (section 4.6.3).</text>
+<text x="16" y="256" font-size="10.5" text-anchor="start" class="muted">Concurrency 1, 1024 in / 1024 out on MI350X. Optimize numbers are from the clean interleaved check (section 4.5).</text>
 </svg>
