@@ -1,0 +1,146 @@
+{
+  "dispatches": 14706526,
+  "busy_us": 78966673.3,
+  "kernels": [
+    {
+      "kernel": "void wvSplitK_hf_sml_<__hip_bfloat16, 64, 2, 16, 8, 2, 1>(int, int, int, int, int, int, __hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16*, int, int)",
+      "dispatches": 2077512,
+      "total_us": 13566501.4,
+      "avg_us": 6.53,
+      "share_pct": 17.2
+    },
+    {
+      "kernel": "void wvSplitK_hf_sml_<__hip_bfloat16, 64, 1, 16, 8, 4, 1>(int, int, int, int, int, int, __hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16*, int, int)",
+      "dispatches": 2466404,
+      "total_us": 10149903.5,
+      "avg_us": 4.12,
+      "share_pct": 12.9
+    },
+    {
+      "kernel": "fused_moe_kernel",
+      "dispatches": 828240,
+      "total_us": 9639299.7,
+      "avg_us": 11.64,
+      "share_pct": 12.2
+    },
+    {
+      "kernel": "void vllm::moe::topkGating<8, 256, 4, 16, 64, int, __hip_bfloat16, (vllm::moe::ScoringFunc)0, false, false>(__hip_bfloat16 const*, bool const*, float*, int, int*, int*, int, int, int, bool, float const*, double, bool const*, int, long)",
+      "dispatches": 414120,
+      "total_us": 4240746.9,
+      "avg_us": 10.24,
+      "share_pct": 5.4
+    },
+    {
+      "kernel": "_hc_combine_norm_kernel",
+      "dispatches": 817887,
+      "total_us": 3602996.2,
+      "avg_us": 4.41,
+      "share_pct": 4.6
+    },
+    {
+      "kernel": "_hc_silu_kernel",
+      "dispatches": 838593,
+      "total_us": 3420903.3,
+      "avg_us": 4.08,
+      "share_pct": 4.3
+    },
+    {
+      "kernel": "_hc_gate_mix_kernel",
+      "dispatches": 838593,
+      "total_us": 3344911.9,
+      "avg_us": 3.99,
+      "share_pct": 4.2
+    },
+    {
+      "kernel": "__amd_rocclr_copyBuffer",
+      "dispatches": 594177,
+      "total_us": 2256384.2,
+      "avg_us": 3.8,
+      "share_pct": 2.9
+    },
+    {
+      "kernel": "void at::native::vectorized_elementwise_kernel<8, at::native::sigmoid_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda()#4}::operator()() const::{lambda(c10::BFloat16)#1}, std::array<char*, 2ul> >(int, at::native::sigmoid_kernel_cuda(at::TensorIteratorBase&)::{lambda()#2}::operator()() const::{lambda()#4}::operator()() const::{lambda(c10::BFloat16)#1}, std::array<char*, 2ul>)",
+      "dispatches": 517650,
+      "total_us": 2228331.0,
+      "avg_us": 4.3,
+      "share_pct": 2.8
+    },
+    {
+      "kernel": "void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<int>, std::array<char*, 1ul> >(int, at::native::FillFunctor<int>, std::array<char*, 1ul>)",
+      "dispatches": 443708,
+      "total_us": 2174015.6,
+      "avg_us": 4.9,
+      "share_pct": 2.8
+    },
+    {
+      "kernel": "void vllm::silu_and_mul_per_block_quant_kernel<c10::BFloat16, c10::Float8_e4m3fn, false, 128>(c10::Float8_e4m3fn*, float*, c10::BFloat16 const*, float const*, int)",
+      "dispatches": 410480,
+      "total_us": 1963414.4,
+      "avg_us": 4.78,
+      "share_pct": 2.5
+    },
+    {
+      "kernel": "_ZN4vllm18act_and_mul_kernelIN3c108BFloat16E15__hip_bfloat162TnPFT_RKS4_fEXadL_ZNS_11silu_kernelIS2_EES4_S6_fEETnPFT0_RKSA_fEXadL_ZNS_18packed_silu_kernelIS3_EES4_S6_fEELb1ELb1ELb0ELb0EEEvPS4_PS5_ifff",
+      "dispatches": 414120,
+      "total_us": 1879606.0,
+      "avg_us": 4.54,
+      "share_pct": 2.4
+    },
+    {
+      "kernel": "void vllm::moe::moe_sum_vec_kernel<c10::BFloat16, int, 8, false>(c10::BFloat16*, c10::BFloat16 const*, long, int, long, long, int const*, int const*, long, long)",
+      "dispatches": 414120,
+      "total_us": 1835091.5,
+      "avg_us": 4.43,
+      "share_pct": 2.3
+    },
+    {
+      "kernel": "void per_token_group_quant_8bit_register_kernel<c10::BFloat16, c10::Float8_e4m3fn, false, false, 128>(c10::BFloat16 const*, void*, float*, long, float, float, float, int, int)",
+      "dispatches": 414120,
+      "total_us": 1799623.7,
+      "avg_us": 4.35,
+      "share_pct": 2.3
+    },
+    {
+      "kernel": "fused_recurrent_gated_delta_rule_packed_decode_kernel",
+      "dispatches": 311640,
+      "total_us": 1681584.1,
+      "avg_us": 5.4,
+      "share_pct": 2.1
+    },
+    {
+      "kernel": "void at::native::elementwise_kernel_manual_unroll<128, 8, at::native::gpu_kernel_impl_nocast<at::native::BinaryFunctor<c10::BFloat16, c10::BFloat16, c10::BFloat16, at::native::binary_internal::MulFunctor<float> > >(at::TensorIteratorBase&, at::native::BinaryFunctor<c10::BFloat16, c10::BFloat16, c10::BFloat16, at::native::binary_internal::MulFunctor<float> > const&)::{lambda(int, bool)#1}>(int, at::native::gpu_kernel_impl_nocast<at::native::BinaryFunctor<c10::BFloat16, c10::BFloat16, c10::BFloat16, at::native::binary_internal::MulFunctor<float> > >(at::TensorIteratorBase&, at::native::BinaryFunctor<c10::BFloat16, c10::BFloat16, c10::BFloat16, at::native::binary_internal::MulFunctor<float> > const&)::{lambda(int, bool)#1})",
+      "dispatches": 424473,
+      "total_us": 1539675.2,
+      "avg_us": 3.63,
+      "share_pct": 1.9
+    },
+    {
+      "kernel": "_causal_conv1d_update_kernel",
+      "dispatches": 311640,
+      "total_us": 1426826.6,
+      "avg_us": 4.58,
+      "share_pct": 1.8
+    },
+    {
+      "kernel": "layer_norm_fwd_kernel",
+      "dispatches": 310590,
+      "total_us": 1333820.5,
+      "avg_us": 4.29,
+      "share_pct": 1.7
+    },
+    {
+      "kernel": "_ZN7ck_tile6kentryINS_8gfx950_tELi2ENS_13FmhaFwdKernelINS_28BlockFmhaPipelineQRKSVSAsyncINS_24BlockFmhaPipelineProblemIDF16bDF16bDF16bffDF16bhfDF16bfDF16bNS_13TileFmhaShapeINS_8sequenceIJLi128ELi128ELi32ELi128ELi32ELi128EEEENS6_IJLi4ELi1ELi1EEEENS6_IJLi32ELi32ELi16EEEES8_S9_Lb1EEELb1ENS_17ComposedAttentionILj0ELb1EEENS_30SimplifiedGenericAttentionMaskILb0EEELb0ENS_14TileFmhaTraitsILb1ELb1ELb1ELb1ELb0ELNS_22BlockAttentionBiasEnumE0ELb0ELb1ELb0ELNS_28BlockAttentionQuantScaleEnumE0ELin1ELb0ELb0EEEEENS_35BlockFmhaPipelineQXKSVSCustomPolicyILb1ELb1ELi3ELi3EEEEENS_17Default2DEpilogueINS_24Default2DEpilogueProblemIfDF16bLb1ELb1ELb1EEEvEEEEJNSR_21FmhaFwdGroupModeKargsEEEENSt9enable_ifIXnt26kattr_no_packed_fp32_ops_vIT_EEvE4typeEDpT2_",
+      "dispatches": 27,
+      "total_us": 1285664.3,
+      "avg_us": 47617.2,
+      "share_pct": 1.6
+    },
+    {
+      "kernel": "_qsa_sparse_paged_gqa_splitk_kernel",
+      "dispatches": 104030,
+      "total_us": 978241.3,
+      "avg_us": 9.4,
+      "share_pct": 1.2
+    }
+  ]
+}

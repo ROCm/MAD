@@ -1,0 +1,5 @@
+{
+  "kernel": "wvSplitK_hf_sml_",
+  "status": "no code object",
+  "note": "No .amdgcn or .hsaco with this name under /var/tmp/mad-kernel/opt_vllm_pyt_vllm_qwen4-35b-a3b_fp8_kernel/co. Library kernels (hipBLASLt, rocBLAS, CK) ship inside shared libraries; use PC sampling for them."
+}
