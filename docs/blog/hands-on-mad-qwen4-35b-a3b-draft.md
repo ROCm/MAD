@@ -275,6 +275,8 @@ With the host copy `/home/ysha/qwen4_src/vllm` mounted over the container's vLLM
 
 GEAK's tuned config gives a clean **6.23%** end-to-end gain against the 1% noise floor **without** AITER's +19% TTFT penalty. Raw files: `results/qwen4/optimize_fused_moe_patched/`.
 
+![End-to-end latency before and after for both executed workflows: mad-tune-search (-18.57% with AITER) and mad-optimize --kernel fused_moe_kernel (-6.23% with GEAK's tuned MoE config).](figures/qwen4-e2el-workflows.svg)
+
 *(Two additional harness bugs turned up while running the accuracy and workflow jobs: putting the gsm8k row inside `extended.yaml` caused `all`-mode serving runs to attempt gsm8k afterward, which we fixed by moving accuracy into `configs/qwen4_accuracy.yaml`; and `accuracy_runner_vllm.py` waited on `vllm serve` with `kill -0`, which treats a zombie process as alive for 90 minutes, fixed in `4892740`.)*
 
 ### 4.7 Accuracy check: gsm8k across all three configs
@@ -288,6 +290,8 @@ Because both AITER (different MoE/attention kernels) and the GEAK-tuned config (
 | AITER on | `AiterFp8BlockExperts` | `0.8643 ± 0.0094` | `0.8795 ± 0.0090` | `accuracy_aiter_gsm8k.log` |
 | GEAK-tuned MoE | `TritonExperts` (`E=256,N=512` JSON) | `0.8575 ± 0.0096` | `0.8757 ± 0.0091` | `accuracy_tuned_fused_moe_gsm8k.log` |
 
+![5-shot gsm8k exact-match scores (flexible-extract and strict-match) with ±1 standard error bars across all four runs.](figures/qwen4-accuracy-gsm8k.svg)
+
 The default configuration itself varied by `0.0023` between two runs. AITER is indistinguishable from baseline, and the GEAK-tuned config sits within one standard error (`±0.0096`), though at the lower edge. No Qwen4 run produced NaN, Inf, or garbage text, so Numeric Doctor (`mad-debug-numeric`) was not needed.
 
 ### 4.8 Putting the results together, limits, and reproducibility
@@ -297,6 +301,8 @@ The default configuration itself varied by `0.0023` between two runs. AITER is i
 | Baseline | 5.26 | 74.3 | 5453.7 | `0.8666` / `0.8643` | 4.3 (`madengine`) |
 | GEAK-tuned `fused_moe` | 4.93 (−6.4%) | 76.2 (flat) | 5123.9 (−6.2%) | `0.8575 ± 0.0096` | 4.6.3 (`mad-optimize --kernel fused_moe_kernel`) |
 | `VLLM_ROCM_USE_AITER=1` | 4.26 (−19.1%) | 88.4 (+19.0%) | 4442.4 (−18.6%) | `0.8643 ± 0.0094` | 4.5 & 4.6.2 (`mad-tune-search`) |
+
+![Decode latency (TPOT) vs time to first token (TTFT) across all three Qwen4 configurations. Lower-left is better.](figures/qwen4-summary-tradeoff.svg)
 
 **What was not done:**
 - Concurrency > 1, tensor parallel > 1, and the BF16 checkpoint (registered and validated, not run).

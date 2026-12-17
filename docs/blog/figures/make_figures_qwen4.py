@@ -1,21 +1,24 @@
 #!/usr/bin/env python3
 """Figures for the Qwen4-35B-A3B tech blog (December 2026).
 
-Writes three SVGs next to this file:
+Writes six SVGs next to this file:
 
-  qwen4-roadmap.svg       the sections of the hands-on part, with one result each
-  qwen4-kernel-share.svg  top kernels of one dispatch capture (rocprofv3 kernel trace)
-  qwen4-gate.svg          median TPOT and TTFT: baseline vs GEAK-tuned fused_moe vs AITER
+  qwen4-roadmap.svg         the sections of the hands-on part, with one result each
+  qwen4-kernel-share.svg    top kernels of one dispatch capture (rocprofv3 kernel trace)
+  qwen4-gate.svg            median TPOT and TTFT: baseline vs GEAK-tuned fused_moe vs AITER
+  qwen4-e2el-workflows.svg  end-to-end latency before/after for both executed workflows
+  qwen4-accuracy-gsm8k.svg  5-shot gsm8k exact-match with ±1 SE error bars across all 4 runs
+  qwen4-summary-tradeoff.svg TPOT vs TTFT trade-off across all 3 Qwen4 configurations
 
-The two charts read results/qwen4/profile/kernel_rank.json, results/qwen4/gate/*.csv,
-and results/qwen4/optimize_fused_moe_patched/il_patched_*.csv and fail loudly if a
-kernel name or metric is missing. Shared drawing helpers come from make_figures_2026-12.py.
+Every chart reads directly from docs/blog/results/qwen4/ and fails loudly if a
+metric or log entry is missing. Shared helpers come from make_figures_2026-12.py.
 """
 from __future__ import annotations
 
 import csv
 import importlib.util
 import json
+import re
 import statistics as st
 from pathlib import Path
 
@@ -32,6 +35,13 @@ QWEN4 = HERE.parent / "results" / "qwen4"
 
 def write(name, parts):
     mf.write(name, parts)
+
+
+def last_metric(path: Path, name: str) -> float:
+    rows = [float(r["performance"]) for r in csv.DictReader(open(path)) if r["metric"] == name]
+    if not rows:
+        raise SystemExit(f"metric {name!r} not found in {path}")
+    return rows[-1]
 
 
 def roadmap() -> None:
@@ -95,10 +105,6 @@ def kernel_share() -> None:
     write("qwen4-kernel-share.svg", p)
 
 
-def metric(path: Path, name: str) -> float:
-    return float(next(r["performance"] for r in csv.DictReader(open(path)) if r["metric"] == name))
-
-
 def gate() -> None:
     base = [QWEN4 / "gate" / f for f in ("base_r1.csv", "base_r2.csv", "base_r3.csv")]
     geak = [QWEN4 / "optimize_fused_moe_patched" / f for f in ("il_patched_1.csv", "il_patched_2.csv")]
@@ -121,7 +127,7 @@ def gate() -> None:
         x0 = 16 + j * 350
         p.append(text(x0, 72, title, 12.5, "start", "b"))
         for i, (label, files, color) in enumerate(series):
-            vals = [metric(f, m) for f in files]
+            vals = [last_metric(f, m) for f in files]
             med = st.median(vals)
             y = 88 + i * 66
             bw = med / top * 210
@@ -135,7 +141,163 @@ def gate() -> None:
     write("qwen4-gate.svg", p)
 
 
+def e2el_workflows() -> None:
+    tb = [last_metric(QWEN4 / "tune_rerun" / f"perf_tune_baseline_r{i}.csv", "median_e2el") for i in (1, 2)]
+    tc = [last_metric(QWEN4 / "tune_rerun" / f"perf_tune_c1-aiter-moe_r{i}.csv", "median_e2el") for i in (1, 2)]
+    ob = [last_metric(QWEN4 / "optimize_fused_moe_patched" / f"il_baseline_{i}.csv", "median_e2el") for i in (1, 2)]
+    op = [last_metric(QWEN4 / "optimize_fused_moe_patched" / f"il_patched_{i}.csv", "median_e2el") for i in (1, 2)]
+
+    w, h = 720, 268
+    p = header(w, h, "End-to-end latency in both executed workflows",
+               "mad-tune-search cut median E2EL by 18.57% with AITER; mad-optimize (--kernel fused_moe_kernel) cut median E2EL by 6.23% with GEAK's tuned MoE config.")
+    p.append(text(16, 24, "Executed workflows: median end-to-end latency (ms, lower is better)", 16, "start", "b"))
+    p.append(text(16, 44, "Two clean runs per side; both pass the 1% + max-spread keep gate. Dots mark individual runs.", 12, "start", "muted"))
+
+    groups = [
+        ("mad-tune-search (AITER)", [("Baseline", tb, BLUE), ("c1-aiter-moe", tc, ORANGE)]),
+        ("mad-optimize (--kernel fused_moe_kernel)", [("Baseline", ob, BLUE), ("GEAK MoE JSON", op, GREEN)]),
+    ]
+    left, scale = 148, 410 / 6000.0
+    y = 70
+    for gtitle, rows in groups:
+        p.append(text(16, y, gtitle, 12.5, "start", "b"))
+        y += 14
+        bm = st.median(rows[0][1])
+        for idx, (label, vals, color) in enumerate(rows):
+            med = st.median(vals)
+            bw = med * scale
+            p.append(text(16, y + 16, label, 11.5))
+            p.append(f'<rect x="{left}" y="{y}" width="{bw:.1f}" height="22" fill="{color}"/>')
+            for v in vals:
+                p.append(f'<circle cx="{left + v * scale:.1f}" cy="{y + 11}" r="3.5" fill="#fff" stroke="#1a1a1a" stroke-width="1.2"/>')
+            if idx == 0:
+                p.append(text(left + bw + 10, y + 16, f"{med:.1f} ms", 11.5))
+            else:
+                gain = (bm - med) / bm * 100
+                p.append(text(left + bw + 10, y + 16, f"{med:.1f} ms  (-{gain:.2f}%, PASS)", 11.5, "start", "b"))
+            y += 30
+        y += 16
+    p.append(text(16, h - 12, "Concurrency 1, 1024 in / 1024 out on MI350X. Optimize numbers are from the clean interleaved check (section 4.6.3).", 10.5, "start", "muted"))
+    write("qwen4-e2el-workflows.svg", p)
+
+
+def parse_gsm8k(fname: str) -> tuple[tuple[float, float], tuple[float, float]]:
+    txt = (QWEN4 / fname).read_text(errors="ignore")
+    flex = re.search(r"flexible-extract\s*\|\s*5\|exact_match\|[^|]+\|\s*([0-9.]+)\|[^|]+\|\s*([0-9.]+)", txt)
+    strict = re.search(r"strict-match\s*\|\s*5\|exact_match\|[^|]+\|\s*([0-9.]+)\|[^|]+\|\s*([0-9.]+)", txt)
+    if not (flex and strict):
+        raise SystemExit(f"gsm8k scores not found in {fname}")
+    return (float(flex.group(1)), float(flex.group(2))), (float(strict.group(1)), float(strict.group(2)))
+
+
+def accuracy_gsm8k() -> None:
+    runs = [
+        ("Baseline (run 1)", "accuracy_base_gsm8k.log", BLUE),
+        ("Baseline (rerun)", "accuracy_base_gsm8k_rerun_after_registry_fix.log", BLUE),
+        ("AITER on", "accuracy_aiter_gsm8k.log", ORANGE),
+        ("GEAK MoE JSON", "accuracy_tuned_fused_moe_gsm8k.log", GREEN),
+    ]
+    parsed = [(lbl, *parse_gsm8k(fn), col) for lbl, fn, col in runs]
+    w, h = 720, 278
+    p = header(w, h, "5-shot gsm8k accuracy across all Qwen4 configurations",
+               "Flexible-extract and strict-match exact-match scores with ±1 SE error bars. All configurations fall within one standard error of baseline.")
+    p.append(text(16, 24, "Accuracy check: 5-shot gsm8k exact-match (±1 SE error bars)", 16, "start", "b"))
+    p.append(text(16, 44, "Higher is better. Dashed vertical line marks Baseline (run 1). All differences sit within ±1 standard error.", 12, "start", "muted"))
+
+    lo, hi = 0.835, 0.905
+    panels = [("Flexible-extract", 1, 140), ("Strict-match", 2, 435)]
+    pw = 250
+    for title, idx, x0 in panels:
+        p.append(text(x0, 72, title, 12.5, "start", "b"))
+        ref = parsed[0][idx][0]
+        rx = x0 + (ref - lo) / (hi - lo) * pw
+        p.append(f'<line x1="{rx:.1f}" y1="80" x2="{rx:.1f}" y2="218" stroke="#999" stroke-dasharray="4,3" stroke-width="1"/>')
+        # axis ticks
+        for tick in (0.84, 0.86, 0.88, 0.90):
+            tx = x0 + (tick - lo) / (hi - lo) * pw
+            p.append(f'<line x1="{tx:.1f}" y1="218" x2="{tx:.1f}" y2="223" stroke="#666" stroke-width="1"/>')
+            p.append(text(tx, 236, f"{tick:.2f}", 10.5, "middle", "muted"))
+        p.append(f'<line x1="{x0}" y1="218" x2="{x0 + pw}" y2="218" stroke="#666" stroke-width="1"/>')
+
+        for i, row in enumerate(parsed):
+            lbl, col = row[0], row[3]
+            val, se = row[idx]
+            y = 98 + i * 32
+            if idx == 1:
+                p.append(text(16, y + 4, lbl, 11.5))
+            cx = x0 + (val - lo) / (hi - lo) * pw
+            lx = x0 + (val - se - lo) / (hi - lo) * pw
+            hx = x0 + (val + se - lo) / (hi - lo) * pw
+            p.append(f'<line x1="{lx:.1f}" y1="{y}" x2="{hx:.1f}" y2="{y}" stroke="{col}" stroke-width="2.2"/>')
+            p.append(f'<line x1="{lx:.1f}" y1="{y - 4}" x2="{lx:.1f}" y2="{y + 4}" stroke="{col}" stroke-width="1.5"/>')
+            p.append(f'<line x1="{hx:.1f}" y1="{y - 4}" x2="{hx:.1f}" y2="{y + 4}" stroke="{col}" stroke-width="1.5"/>')
+            p.append(f'<circle cx="{cx:.1f}" cy="{y}" r="4.5" fill="{col}" stroke="#fff" stroke-width="1.2"/>')
+            p.append(text(hx + 6, y + 4, f"{val:.4f}", 10.5))
+
+    p.append(text(16, h - 12, "lm-eval local-completions, 5-shot gsm8k, max_gen_toks=2048. Default config itself varied by 0.0023 between runs.", 10.5, "start", "muted"))
+    write("qwen4-accuracy-gsm8k.svg", p)
+
+
+def summary_tradeoff() -> None:
+    base_files = [QWEN4 / "gate" / f for f in ("base_r1.csv", "base_r2.csv", "base_r3.csv")]
+    geak_files = [QWEN4 / "optimize_fused_moe_patched" / f for f in ("il_patched_1.csv", "il_patched_2.csv")]
+    aiter_files = [QWEN4 / "gate" / f for f in ("aiter_r1.csv", "aiter_r2.csv")]
+
+    pts = [
+        ("Baseline", st.median(last_metric(f, "median_tpot") for f in base_files),
+         st.median(last_metric(f, "median_ttft") for f in base_files), BLUE, (6, 20), "end"),
+        ("GEAK MoE JSON (-6.2% E2EL)", st.median(last_metric(f, "median_tpot") for f in geak_files),
+         st.median(last_metric(f, "median_ttft") for f in geak_files), GREEN, (-12, 18), "end"),
+        ("AITER on (-18.6% E2EL)", st.median(last_metric(f, "median_tpot") for f in aiter_files),
+         st.median(last_metric(f, "median_ttft") for f in aiter_files), ORANGE, (12, 4), "start"),
+    ]
+
+    w, h = 720, 290
+    p = header(w, h, "Decode speed vs time to first token across Qwen4 configurations",
+               "Scatter plot of median TPOT vs median TTFT. Lower-left is better. GEAK MoE improves TPOT without raising TTFT; AITER cuts TPOT further at a +19% TTFT cost.")
+    p.append(text(16, 24, "Latency trade-off: decode (TPOT) vs prefill (TTFT)", 16, "start", "b"))
+    p.append(text(16, 44, "Lower-left is better on both axes. Concurrency 1, 1024 in / 1024 out on one MI350X.", 12, "start", "muted"))
+
+    x0, y0, pw, ph = 90, 68, 570, 165
+    xlo, xhi = 4.0, 5.5
+    ylo, yhi = 70.0, 92.0
+
+    # light grid
+    for xt in (4.0, 4.5, 5.0, 5.5):
+        px = x0 + (xt - xlo) / (xhi - xlo) * pw
+        p.append(f'<line x1="{px:.1f}" y1="{y0}" x2="{px:.1f}" y2="{y0 + ph}" stroke="#eee" stroke-width="1"/>')
+        p.append(text(px, y0 + ph + 16, f"{xt:.1f} ms", 10.5, "middle", "muted"))
+    for yt in (70, 75, 80, 85, 90):
+        py = y0 + ph - (yt - ylo) / (yhi - ylo) * ph
+        p.append(f'<line x1="{x0}" y1="{py:.1f}" x2="{x0 + pw}" y2="{py:.1f}" stroke="#eee" stroke-width="1"/>')
+        p.append(text(x0 - 8, py + 4, f"{yt} ms", 10.5, "end", "muted"))
+
+    p.append(f'<rect x="{x0}" y="{y0}" width="{pw}" height="{ph}" fill="none" stroke="#888" stroke-width="1"/>')
+    p.append(text(x0 + pw / 2, y0 + ph + 34, "Median time per output token (TPOT, ms) — lower is faster decode", 11.5, "middle", "b"))
+    p.append(text(20, y0 + ph / 2, "TTFT", 11.5, "start", "b"))
+
+    # arrows from baseline to each optimization
+    bx = x0 + (pts[0][1] - xlo) / (xhi - xlo) * pw
+    by = y0 + ph - (pts[0][2] - ylo) / (yhi - ylo) * ph
+    for _, tpot, ttft, col, _, _ in pts[1:]:
+        px = x0 + (tpot - xlo) / (xhi - xlo) * pw
+        py = y0 + ph - (ttft - ylo) / (yhi - ylo) * ph
+        p.append(f'<line x1="{bx:.1f}" y1="{by:.1f}" x2="{px:.1f}" y2="{py:.1f}" stroke="{col}" stroke-dasharray="4,3" stroke-width="1.5"/>')
+
+    for lbl, tpot, ttft, col, (dx, dy), anchor in pts:
+        px = x0 + (tpot - xlo) / (xhi - xlo) * pw
+        py = y0 + ph - (ttft - ylo) / (yhi - ylo) * ph
+        p.append(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="7" fill="{col}" stroke="#fff" stroke-width="1.8"/>')
+        p.append(text(px + dx, py + dy, f"{lbl} ({tpot:.2f} ms, {ttft:.1f} ms)", 11, anchor, "b"))
+
+    p.append(text(16, h - 10, "GEAK MoE moves almost horizontally left (faster decode, flat TTFT); AITER moves left and up (fastest decode, +14.1 ms TTFT).", 10.5, "start", "muted"))
+    write("qwen4-summary-tradeoff.svg", p)
+
+
 if __name__ == "__main__":
     roadmap()
     kernel_share()
     gate()
+    e2el_workflows()
+    accuracy_gsm8k()
+    summary_tradeoff()
