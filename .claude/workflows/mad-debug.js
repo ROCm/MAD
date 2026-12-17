@@ -194,6 +194,7 @@ const maxSec = Math.round(maxHours * 3600)
 const maxGpus = Math.max(1, Math.trunc(positive(cfg.maxGpus, 8)))
 const maxUsd = positive(cfg.maxUsd, 20)
 const gpusFallback = Math.min(maxGpus, Math.max(1, Math.trunc(positive(cfg.gpus, 1))))
+let gpus = gpusFallback
 const nodes = Math.max(1, Math.trunc(positive(cfg.nodes, 1)))
 const probe = cfg.probe === true
 const tokensPerStep = cfg.tokensPerStep ? Math.trunc(positive(cfg.tokensPerStep, 0)) : 0
@@ -215,9 +216,14 @@ const RUN_HOW = `Each Bash call runs exactly one command. A call that joins two 
 Run every madengine command through the run helper, never in the foreground (a tool call ends after 10 minutes).`
 
 // Context without the profiler: a clean run is never measured under a profiler.
+// For local Docker runs, pin docker_gpus to the leased GPU count so models with
+// n_gpus="-1" do not grab all host GPUs when --gpus 1 was requested.
 function withoutTools() {
   const obj = { ...(ctxObj || {}) }
   delete obj.tools
+  if (obj.docker_gpus == null && !obj.slurm && !obj.k8s && !obj.kubernetes && gpus > 0) {
+    obj.docker_gpus = Array.from({ length: gpus }, (_, i) => i).join(',')
+  }
   return Object.keys(obj).length ? obj : null
 }
 function baseJson() {
@@ -508,7 +514,6 @@ if (!execute) log('Plan mode: resolve and triage only read. Pass --execute to ru
 
 phase('Resolve')
 let model = null
-let gpus = gpusFallback
 if (tag) {
   const resolved = await agent(
     `Resolve one MAD model for mad-debug. Run from the MAD repo root.
@@ -600,8 +605,8 @@ Do not edit files outside tools/numeric-doctor/artifacts/ and ${RUN}.`,
     `Verify the Numeric Doctor finding for ${modelName || scriptPath} in a fresh context. You have no notes from the session that found it. Run from the MAD repo root. ${RUN_HOW}
 Artifact directory: ${nd.artifact}
 1. Find the reproducer under that directory: a tarball or folder with its own run script (report.md names it). If there is none, return reproduced null and say so in notes.
-2. Unpack it in a new directory outside the repo (for example /var/tmp/mad-debug-verify-${runId}) and run its run script exactly as its README says. One command per call.
-3. reproduced is true only if it prints the same non-finite value again.
+2. Unpack it in a fresh directory under the run folder (\`mkdir -p ${RUN}/verify-numeric\`) and run its run script exactly as its README says. One command per call.
+3. reproduced is true only if it prints the same non-finite or wrong value again.
 4. If the artifact has a fix package with validate.sh, run validate.sh; fixValidated is true when it exits 0, false when it does not, null when there is no fix package.
 Return reproduced, fixValidated, and notes (what you ran and what you saw).`,
     { label: 'verify-numeric', phase: 'Numeric', schema: VERIFY_N_SCHEMA, agentType: 'mad-debug-runner' }

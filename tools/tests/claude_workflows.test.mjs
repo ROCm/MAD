@@ -808,6 +808,16 @@ test('debug: with the probe on, every curve command can fall back to the probe',
   assert.doesNotMatch(off.calls.find(c => c.opts.label === 'sample').prompt, /--probe/)
 })
 
+test('debug: --gpus pins docker_gpus in local context unless already set', async () => {
+  const anyGpu = debugAgent({ resolve: { preflightOk: true, resolvedModels: ['vllm/x'], model: 'vllm/x', nGpus: null, dockerfile: '', url: '', args: '' } })
+  const { calls } = await run(DEBUG, '--tag vllm/x --symptom "slows" --gpus 1 --execute', anyGpu)
+  const sample = calls.find(c => c.opts.label === 'sample').prompt
+  assert.match(sample, /"docker_gpus":"0"/)
+  const explicit = await run(DEBUG, `--tag vllm/x --symptom "slows" --gpus 1 -c '{"docker_gpus":"2,3"}' --execute`, anyGpu)
+  const sample2 = explicit.calls.find(c => c.opts.label === 'sample').prompt
+  assert.match(sample2, /"docker_gpus":"2,3"/)
+})
+
 test('debug: the probe context is written with the repo path and the probe mounts', async () => {
   const { calls } = await run(DEBUG, '--tag vllm/x --symptom "slows" --probe --tokens-per-step 4096 --execute', debugAgent())
   const sample = calls.find(c => c.opts.label === 'sample').prompt
