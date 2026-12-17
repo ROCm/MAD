@@ -287,9 +287,10 @@ def run_accuracy_vllm(model: str, config: Dict[str, Any], _kill_server_fn) -> Li
     server = subprocess.Popen(server_cmd, shell=True)
 
     try:
-        # wait for server to start; timeout after 30 minutes (fail fast if the server exits)
+        # wait for server to start; timeout after 90 minutes. Fail fast when the server has exited: kill -0
+        # still succeeds on a zombie (exited, not yet reaped by this process), so test the process state
         status = subprocess.run(
-            f"timeout 5400 bash -c 'until curl -s http://localhost:8000/v1/models; do kill -0 {server.pid} 2>/dev/null || exit 1; sleep 30; done' || exit 1",
+            f"timeout 5400 bash -c 'until curl -s http://localhost:8000/v1/models; do ps -o stat= -p {server.pid} 2>/dev/null | grep -qv ^Z || exit 1; sleep 30; done' || exit 1",
             shell=True,
         )
         if status.returncode != 0:

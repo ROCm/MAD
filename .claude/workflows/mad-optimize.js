@@ -156,10 +156,17 @@ function stats(samples) {
   return { n: xs.length, median: med, spreadPct }
 }
 const MIN_NOISE_PCT = 1
+// The metric name and its unit, without annotations: "median_e2el (ms)" and
+// "median_e2el (ms, lower is better)" are the same metric, "median_e2el" in ms.
+function metricKey(label) {
+  const s = String(label).trim().toLowerCase()
+  const m = s.match(/^([^(]*?)\s*\(\s*([^,)]*)/)
+  return m ? `${m[1].trim()}|${m[2].trim()}` : s
+}
 function gate(base, cand, baseMetric, candMetric, higherIsBetter) {
   if (base.n < 2 || cand.n < 2)
     return { pass: false, deltaPct: null, noisePct: null, reason: `needs >= 2 samples on both sides (baseline ${base.n}, candidate ${cand.n})` }
-  if (baseMetric && candMetric && baseMetric.trim().toLowerCase() !== candMetric.trim().toLowerCase())
+  if (baseMetric && candMetric && metricKey(baseMetric) !== metricKey(candMetric))
     return { pass: false, deltaPct: null, noisePct: null, reason: `metric differs (baseline "${baseMetric}", candidate "${candMetric}")` }
   const deltaPct = (cand.median - base.median) / Math.abs(base.median) * 100
   const improvementPct = higherIsBetter ? deltaPct : -deltaPct

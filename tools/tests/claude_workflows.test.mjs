@@ -203,6 +203,16 @@ test('tune-search: stats and the noise gate', async () => {
   assert.equal(gate(base, stats([90, 91, 89]), 'ms', 'ms', false).pass, true, 'latency: lower wins')
 })
 
+test('tune-search: the gate ignores a note in the metric label, not a different metric or unit', async () => {
+  const { stats, gate } = await helpersOf(TUNE)
+  const base = stats([5452.33, 5472.91])
+  const cand = stats([4450.33, 4443.52])
+  assert.equal(gate(base, cand, 'median_e2el (ms)', 'median_e2el (ms, lower is better)', false).pass, true, 'same metric, same unit')
+  assert.equal(gate(base, cand, 'median_e2el (ms)', 'Median_E2EL (ms)', false).pass, true, 'case')
+  assert.equal(gate(base, cand, 'median_e2el (ms)', 'median_tpot (ms)', false).pass, false, 'different metric')
+  assert.equal(gate(base, cand, 'median_e2el (ms)', 'median_e2el (s)', false).pass, false, 'different unit')
+})
+
 test('tune-search: parseCli defaults to plan mode', async () => {
   const { parseCli } = await helpersOf(TUNE)
   const cfg = parseCli('--tag a,b --repeats 2 --expect')
@@ -455,6 +465,14 @@ test('optimize: the latency gate matches tune-search', async () => {
   const mild = stats([98.25, 98.35])
   assert.ok(Math.abs(wide.spreadPct - 2.3) < 1e-9)
   assert.equal(gate(wide, mild, 'ms', 'ms', false).pass, false, '1.7% improvement loses to a 2.3% spread')
+})
+
+test('optimize: the gate ignores a note in the metric label', async () => {
+  const { stats, gate } = await helpersOf(OPT)
+  const base = stats([5452.33, 5472.91])
+  const cand = stats([4450.33, 4443.52])
+  assert.equal(gate(base, cand, 'median_e2el (ms)', 'median_e2el (ms, lower is better)', false).pass, true)
+  assert.equal(gate(base, cand, 'median_e2el (ms)', 'median_tpot (ms)', false).pass, false)
 })
 
 test('optimize: plan mode prints the GEAK handoff and does not clone or run', async () => {
