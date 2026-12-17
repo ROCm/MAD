@@ -2,7 +2,7 @@
 
 `mad-debug` is a Claude Code workflow (`.claude/workflows/mad-debug.js`) for one MAD model that misbehaves in training. It takes a symptom and a log, decides the route in code, and either runs Numeric Doctor (NaN, Inf, wrong values) or finds which of six known causes explains a slowdown that appears after training has run for a while. It writes one report with the evidence level of every finding, a draft Jira ticket and draft PR text. Nothing is posted.
 
-It is lightweight on purpose. It reuses the helpers that already exist (Numeric Doctor, `madengine`, `mad-run.sh`, `kernel-tools.py`, `geak-run.sh`'s pattern) and adds four small ones: `debug-tools.py`, `gpu-monitor.sh`, `nd-session.sh` and an opt-in probe. Inference slowdowns are out of scope for v1 (see [Limits](#limits)).
+It is lightweight on purpose. It reuses the helpers that already exist (Numeric Doctor, `madengine`, `mad-run.sh`, `kernel-tools.py`, `geak-run.sh`'s pattern) and adds four small ones: `debug-tools.py`, `gpu-monitor.sh`, `nd-session.sh` and an opt-in probe. It covers both training slowdowns and vLLM/SGLang inference serving slowdowns.
 
 ## Usage
 
@@ -169,7 +169,7 @@ Problems the validation found, now fixed:
 
 ## Limits
 
-- **Training only.** The slowdown route uses a per-step series, the training-loop probe, and training checkpoint and eval arguments. Serving slowdowns (inference) are a follow-up. They need request-level metrics, a baseline matched to the request mix, and a fixed request trace.
+- **Inference serving slowdowns.** When a log contains vLLM (`Avg generation throughput`, `GPU KV cache usage`, `Waiting`/`Swapped`, `Prefix cache hit rate`) or SGLang (`gen throughput (token/s)`, `token usage`, `#queue-req`, `#token`) engine stats instead of training `step N` lines, `curve` automatically tags it `workload_kind: "serving"` and `score` switches to six serving causes: `kv_cache`, `throttle`, `memory`, `host_cpu`, `request_mix`, and `slow_rank`. The opt-in `Optimizer.step` probe is training-only and is not needed for serving logs.
 - **Long runs cost time.** The sample must be long enough to show the drop. `curve` reports `needed_steps`; the workflow does not extend a run by itself. Pass a model argument such as `--arg steps=<n>` to a run you size yourself.
 - **Probe for PyTorch only.** Without it, the fragmentation, data, GC and recompile checks have no data and the cause stays `no_data`.
 - **amd-smi field names vary.** The monitor reads `amd-smi metric --json` and fails with a message naming the missing field.

@@ -131,6 +131,8 @@ function positive(v, fallback) {
 function ownerFor(cause) {
   if (cause === 'throttle') return 'node owner (cooling and power cap)'
   if (cause === 'slow_rank') return 'cluster or node owner (the slow rank)'
+  if (cause === 'kv_cache' || cause === 'host_cpu') return 'serving owner (engine and scheduler config)'
+  if (cause === 'request_mix') return 'workload owner (request mix and prefix cache)'
   return 'model owner'
 }
 
@@ -163,6 +165,9 @@ function causeNote(cause) {
     periodic: 'intervention: a longer checkpoint or eval interval (--arg)',
     workload: 'test: two profiled windows, before and after the drop',
     slow_rank: 'test: two profiled windows on each rank',
+    kv_cache: 'intervention: lower concurrency or raise KV cache budget (--arg)',
+    host_cpu: 'intervention: adjust batch/scheduler limits (--arg)',
+    request_mix: 'intervention: replay with a fixed request trace (--arg)',
   }[cause] || ''
 }
 const CAUSES = ['memory', 'throttle', 'data', 'periodic', 'workload', 'slow_rank']
@@ -433,7 +438,7 @@ async function scoreRun(stage, id, withMonitor, out) {
   return agent(
     `Score the ${stage} run of "${tag}" for mad-debug. Run from the MAD repo root. One command per call:
 1. ${DBG} curve --log .mad-runs/${id}/log${probe ? ` --probe ${MDIR}/probe.jsonl` : ''} --out ${MDIR}/curve.json
-2. ${DBG} score --curve ${MDIR}/curve.json${monitorFlag}${probeFlag} --out ${out}
+2. ${DBG} score --curve ${MDIR}/curve.json --log .mad-runs/${id}/log${monitorFlag}${probeFlag} --out ${out}
 Read ${out}. Return status "ok", ranked (copy the "ranked" list exactly), causes (one entry per cause, copied exactly: cause, title, status, score, numbers), dropStep and dropPct (from the curve), and reason ("not_determined" with the note when ranked is empty, else empty).
 Do not interpret the numbers; the code decided them.`,
     { label: `score-${stage}`, phase: 'Slowdown', schema: SCORE_SCHEMA, agentType: 'mad-debug-runner' }

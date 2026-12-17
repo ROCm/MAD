@@ -808,6 +808,24 @@ test('debug: with the probe on, every curve command can fall back to the probe',
   assert.doesNotMatch(off.calls.find(c => c.opts.label === 'sample').prompt, /--probe/)
 })
 
+test('debug: serving slowdown passes --log to score and tests kv_cache intervention', async () => {
+  const servingAgent = debugAgent({
+    score: {
+      status: 'ok',
+      ranked: ['kv_cache'],
+      causes: [{ cause: 'kv_cache', title: 'KV cache saturation, preemption or swapping', status: 'supported', score: 1.0, numbers: { kv_cache_post_pct: 96.5 } }],
+      dropStep: 30, dropPct: -60, reason: '',
+    },
+  })
+  const { result, calls } = await run(DEBUG, '--tag vllm/pyt_vllm_qwen3-8b --symptom "vllm TTFT degrades" --arg max_num_seqs=16 --execute', servingAgent)
+  assert.equal(result.status, 'reported')
+  const scorePrompt = calls.find(c => c.opts.label === 'score-sample').prompt
+  assert.match(scorePrompt, /debug-tools\.py score --curve \S+ --log \.mad-runs\/\S+-sample\/log/)
+  const testPrompt = calls.find(c => c.opts.label === 'test-kv_cache').prompt
+  assert.match(testPrompt, /intervention --cause kv_cache/)
+  assert.match(testPrompt, /--arg 'max_num_seqs=16'/)
+})
+
 test('debug: --gpus pins docker_gpus in local context unless already set', async () => {
   const anyGpu = debugAgent({ resolve: { preflightOk: true, resolvedModels: ['vllm/x'], model: 'vllm/x', nGpus: null, dockerfile: '', url: '', args: '' } })
   const { calls } = await run(DEBUG, '--tag vllm/x --symptom "slows" --gpus 1 --execute', anyGpu)

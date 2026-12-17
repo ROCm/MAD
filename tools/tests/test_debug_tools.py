@@ -461,6 +461,106 @@ class DebugToolsTest(unittest.TestCase):
         self.assertTrue(result["out_of_scope"])
         self.assertIn("Out of scope", result["summary"])
 
+    # ------------------------------------------------- inference / serving
+
+    def test_vllm_serving_curve_and_kv_cache_cause(self) -> None:
+        log = self.tmp / "vllm.log"
+        lines = []
+        for i in range(1, 61):
+            if i < 30:
+                lines.append(
+                    "INFO metrics: Avg prompt throughput: 1200.0 tokens/s, "
+                    "Avg generation throughput: 800.0 tokens/s, Running: 32 reqs, "
+                    "Swapped: 0 reqs, Waiting: 0 reqs, GPU KV cache usage: 42.0%, "
+                    "Prefix cache hit rate: 50.0%\n"
+                )
+            else:
+                lines.append(
+                    "INFO metrics: Avg prompt throughput: 1180.0 tokens/s, "
+                    "Avg generation throughput: 320.0 tokens/s, Running: 16 reqs, "
+                    "Swapped: 3 reqs, Waiting: 14 reqs, GPU KV cache usage: 96.5%, "
+                    "Prefix cache hit rate: 48.0%\n"
+                )
+        log.write_text("".join(lines))
+        curve_path = self.tmp / "vllm_curve.json"
+        curve = jtool("curve", "--log", str(log), "--out", str(curve_path))
+        self.assertEqual(curve["workload_kind"], "serving")
+        self.assertEqual(curve["metric"], "gen_tokens_per_s (vllm)")
+        self.assertEqual(curve["points"], 60)
+        self.assertIsNotNone(curve["drop_step"])
+
+        score = jtool("score", "--curve", str(curve_path), "--log", str(log))
+        self.assertEqual(score["workload_kind"], "serving")
+        self.assertEqual(score["ranked"][0], "kv_cache")
+        by_cause = {c["cause"]: c for c in score["causes"]}
+        self.assertEqual(by_cause["kv_cache"]["status"], "supported")
+        self.assertEqual(by_cause["request_mix"]["status"], "contradicted")
+
+    def test_sglang_serving_curve_and_request_mix_cause(self) -> None:
+        log = self.tmp / "sglang.log"
+        lines = []
+        for i in range(1, 61):
+            if i < 30:
+                lines.append(
+                    "Decode batch. #running-req: 16, #token: 4096, token usage: 0.40, "
+                    "gen throughput (token/s): 950.0, #queue-req: 0\n"
+                )
+            else:
+                lines.append(
+                    "Decode batch. #running-req: 16, #token: 12288, token usage: 0.48, "
+                    "gen throughput (token/s): 420.0, #queue-req: 0\n"
+                )
+        log.write_text("".join(lines))
+        curve_path = self.tmp / "sglang_curve.json"
+        curve = jtool("curve", "--log", str(log), "--out", str(curve_path))
+        self.assertEqual(curve["workload_kind"], "serving")
+        self.assertEqual(curve["metric"], "gen_tokens_per_s (sglang)")
+
+        score = jtool("score", "--curve", str(curve_path))
+        self.assertEqual(score["workload_kind"], "serving")
+        by_cause = {c["cause"]: c for c in score["causes"]}
+        self.assertEqual(by_cause["request_mix"]["status"], "supported")
+        self.assertEqual(by_cause["kv_cache"]["status"], "contradicted")
+
+    def test_serving_host_cpu_cause(self) -> None:
+        log = self.tmp / "vllm_cpu.log"
+        lines = []
+        for i in range(1, 61):
+            tps = 900.0 if i < 30 else 450.0
+            lines.append(
+                f"Avg prompt throughput: 1000.0 tokens/s, Avg generation throughput: {tps} tokens/s, "
+                "Running: 16 reqs, Waiting: 0 reqs, GPU KV cache usage: 35.0%, Prefix cache hit rate: 40.0%\n"
+            )
+        log.write_text("".join(lines))
+        curve_path = self.tmp / "cpu_curve.json"
+        jtool("curve", "--log", str(log), "--out", str(curve_path))
+
+        mon = self.tmp / "mon.csv"
+        rows = ["t,gpu,sclk_mhz,temp_c,power_w,util_pct,vram_pct,throttle,ecc_uncorrectable,iowait_pct,proc_rss_mb"]
+        for i in range(60):
+            util = 92 if i < 30 else 58
+            iow = 1.0 if i < 30 else 18.0
+            rows.append(f"{1000 + i * 5},0,1800,65,300,{util},50.0,0,0,{iow},2048")
+        mon.write_text("\n".join(rows) + "\n")
+
+        score = jtool("score", "--curve", str(curve_path), "--monitor", str(mon), "--log", str(log))
+        by_cause = {c["cause"]: c for c in score["causes"]}
+        self.assertEqual(by_cause["host_cpu"]["status"], "supported")
+        self.assertEqual(by_cause["kv_cache"]["status"], "contradicted")
+        self.assertEqual(by_cause["throttle"]["status"], "contradicted")
+
+    def test_serving_interventions(self) -> None:
+        need = jtool("intervention", "--cause", "kv_cache")
+        self.assertEqual(need["status"], "needs_arg")
+        ready = jtool("intervention", "--cause", "kv_cache", "--arg", "max_num_seqs=16")
+        self.assertEqual(ready["status"], "ready")
+        self.assertEqual(ready["tag_suffix"], ":max_num_seqs=16")
+
+        h_need = jtool("intervention", "--cause", "host_cpu")
+        self.assertEqual(h_need["status"], "needs_arg")
+        rm = jtool("intervention", "--cause", "request_mix")
+        self.assertEqual(rm["status"], "ready")
+
 
 if __name__ == "__main__":
     unittest.main()
