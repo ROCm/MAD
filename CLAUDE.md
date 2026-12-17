@@ -40,6 +40,11 @@ Claude Code does.
     `node --test tools/tests/*.test.mjs`. `kernel-tools.py` has its own
     GPU-free test on recorded rocprofv3 and Triton output:
     `python3 -m unittest discover -s tools/tests -p 'test_*.py'`.
+- **mad-debug** (`.claude/workflows/mad-debug.js`, see `docs/mad-debug.md`)
+ triages one symptom from its log, then runs Numeric Doctor (NaN, Inf, wrong
+ values) or scores a slowdown after N steps against six causes and tests the
+ top two. Plan by default, `--execute` to run. Its helpers are
+ `debug-tools.py`, `gpu-monitor.sh`, `nd-session.sh` and an opt-in probe.
 - **Hook.** `.claude/settings.json` registers a PostToolUse hook
   (`.claude/hooks/validate-models-json.sh`) that validates any
   `scripts/**/models.json` Claude edits and reports errors back immediately.

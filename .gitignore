@@ -115,6 +115,9 @@ madengine_build_*
 # madengine runs started by .claude/skills/mad-common/mad-run.sh
 .mad-runs/
 
+# mad-debug run folders, sampler output and the incident log (.claude/workflows/mad-debug.js)
+.mad-debug/
+
 # Kernel-profile run directories (kernel-tools.py --run-dir)
 runs/
 

@@ -23,6 +23,7 @@ const HELPERS = {
   'mad-benchmark-sweep.js': ['tokenize', 'parseCli', 'pyLiteralToJson', 'normalizeContext'],
   'mad-tune-search.js': ['tokenize', 'parseCli', 'pyLiteralToJson', 'normalizeContext', 'stats', 'gate', 'leverFits', 'regexEscape'],
   'mad-optimize.js': ['tokenize', 'parseCli', 'pyLiteralToJson', 'normalizeContext', 'stats', 'gate', 'geakTaskFor', 'kernelGroupFor'],
+  'mad-debug.js': ['tokenize', 'parseCli', 'pyLiteralToJson', 'normalizeContext', 'shellQuote', 'findingFor', 'ownerFor'],
 }
 
 function load(name) {
@@ -620,4 +621,293 @@ test('both workflows hold a counter run to the same stall rule', async () => {
   ])
   const rule = r => r.calls.find(c => c.opts.phase === 'Kernel' || c.opts.label === 'kernel').prompt.match(STALL_RULE)[0]
   assert.equal(rule(tune).replace(/such as \S+,/, ''), rule(opt).replace(/such as \S+,/, ''))
+})
+
+// ── mad-debug ─────────────────────────────────────────────────────────────
+
+const DEBUG = 'mad-debug.js'
+const DEBUG_TRIAGE_SLOW = {
+  route: 'slowdown', ambiguous: false, routes: ['slowdown'], reasons: ['log shows a lasting drop of -20% from step 120'],
+  dropStep: 120, dropPct: -20, shape: 'step', neededSteps: 156, baseline: 1000, priorsCount: 0,
+}
+const DEBUG_SCORE = {
+  status: 'ok', ranked: ['memory', 'periodic'], dropStep: 120, dropPct: -20,
+  causes: [
+    { cause: 'memory', title: 'Memory growth or fragmentation', status: 'supported', score: 0.8, numbers: {} },
+    { cause: 'periodic', title: 'Periodic work that gets more expensive', status: 'supported', score: 0.67, numbers: {} },
+    { cause: 'throttle', title: 'Thermal or power throttling', status: 'contradicted', score: 0.2, numbers: {} },
+    { cause: 'data', title: 'Data loading stalls', status: 'no_data', score: 0, numbers: {} },
+    { cause: 'workload', title: 'Changes in the workload', status: 'contradicted', score: 0.1, numbers: {} },
+    { cause: 'slow_rank', title: 'Communication or synchronization with one slow rank', status: 'no_data', score: 0, numbers: {} },
+  ],
+}
+
+// A mock for mad-debug: `over` replaces any stage's answer by label.
+function debugAgent(over = {}) {
+  return (prompt, opts) => {
+    const label = opts.label || ''
+    if (label === 'resolve') return over.resolve || {
+      preflightOk: true, resolvedModels: ['vllm/pyt_vllm_qwen3-8b'], model: 'vllm/pyt_vllm_qwen3-8b', nGpus: 8,
+      dockerfile: '../../docker/pyt_vllm', url: '', args: '',
+    }
+    if (label === 'triage') return over.triage || DEBUG_TRIAGE_SLOW
+    if (label === 'intake') return { status: 'ok' }
+    if (label === 'bridge') return over.bridge || { status: 'ok', scriptPath: '.mad-debug/x/run.sh', reason: '' }
+    if (label === 'nd') return over.nd || { status: 'succeeded', artifact: 'tools/numeric-doctor/artifacts/x', title: 'NaN in the loss', claim: 'The loss went NaN at step 150.' }
+    if (label === 'verify-numeric') return over.verifyNumeric || { reproduced: true, fixValidated: null, notes: 'ran the reproducer' }
+    if (label === 'sample') return over.sample || { status: 'succeeded', tagName: 'vllm/pyt_vllm_qwen3-8b', log: '.mad-runs/x/log', curve: '.mad-debug/x/curve.json', reason: '' }
+    if (label === 'score-sample') return over.score || DEBUG_SCORE
+    if (label.startsWith('score-second')) return over.secondScore || { ...DEBUG_SCORE, ranked: ['throttle'], causes: [{ cause: 'throttle', title: 'Thermal or power throttling', status: 'supported', score: 1, numbers: {} }] }
+    if (label.startsWith('test-') || label === 'second-throttle') return over[label] || over.test || { status: 'succeeded', tagName: 'x', log: '.mad-runs/x/log', curve: 'c.json', reason: '' }
+    if (label.startsWith('verify-')) return over.verify || { verified: true, method: 'intervention removes or shrinks the drop', numbers: {} }
+    if (label.startsWith('windows-')) return over.windows || { status: 'ran', diffPath: 'k.json', newKernels: ['triton_new'], slowerKernels: [], idleShareDelta: 0.1, reason: '' }
+    if (label === 'card') return { status: 'ok', summary: 'Confirmed: memory' }
+    return null
+  }
+}
+
+const labelsOf = calls => calls.map(c => c.opts.label)
+
+test('debug: a target or a script is required, and a symptom too', async () => {
+  const none = await run(DEBUG, '--symptom "loss NaN"', debugAgent())
+  assert.match(none.error.message, /needs --tag <model>/)
+  const both = await run(DEBUG, '--tag a --script b.sh --symptom x', debugAgent())
+  assert.match(both.error.message, /not both/)
+  const nosym = await run(DEBUG, '--tag a', debugAgent())
+  assert.match(nosym.error.message, /needs --symptom/)
+  assert.equal(none.calls.length + both.calls.length + nosym.calls.length, 0)
+})
+
+test('debug: parseCli reads the flags and defaults to plan mode', async () => {
+  const { parseCli } = await helpersOf(DEBUG)
+  const cfg = parseCli(`--tag vllm/x --symptom "loss NaN at step 3k" --log t.log --max-hours 2 --max-gpus 4 --max-usd 5 --probe --arg num_workers=8 -c "{'k': 1}"`)
+  assert.equal(cfg.tag, 'vllm/x')
+  assert.equal(cfg.symptom, 'loss NaN at step 3k')
+  assert.equal(cfg.maxHours, '2')
+  assert.equal(cfg.probe, true)
+  assert.equal(cfg.arg, 'num_workers=8')
+  assert.equal(cfg.additionalContext, "{'k': 1}")
+  assert.equal(cfg.execute, false)
+  assert.equal(parseCli('--tag a --symptom s --execute').execute, true)
+})
+
+test('debug: the owner of a throttling cause is the node, of the rest the model', async () => {
+  const { ownerFor } = await helpersOf(DEBUG)
+  assert.match(ownerFor('throttle'), /node owner/)
+  assert.match(ownerFor('slow_rank'), /cluster or node owner/)
+  assert.equal(ownerFor('memory'), 'model owner')
+})
+
+test('debug: a finding records the score as a percentage and starts unverified', async () => {
+  const { findingFor } = await helpersOf(DEBUG)
+  const f = findingFor('memory', { title: 'Memory growth or fragmentation', score: 0.8 })
+  assert.match(f.claim, /80% of its checks passed/)
+  assert.equal(f.self_check, true)
+  assert.equal(f.verification.reproduced, false)
+  assert.equal(f.owner, 'model owner')
+  assert.equal(findingFor('x', null, { reproduced: true, multiNode: true }).multi_node, true)
+})
+
+test('debug: plan mode resolves and triages, then prints the numeric route and runs nothing else', async () => {
+  const { result, calls, logs } = await run(DEBUG, '--tag vllm/pyt_vllm_qwen3-8b --symptom "loss NaN at step 3k"',
+    debugAgent({ triage: { route: 'numeric', ambiguous: false, routes: ['numeric'], reasons: ['log lines show NaN'], priorsCount: 0 } }))
+  assert.equal(result.status, 'planned')
+  assert.equal(result.route, 'numeric')
+  assert.deepEqual(labelsOf(calls), ['resolve', 'triage'])
+  assert.match(logs.join('\n'), /nd-session\.sh start dbg-/)
+  assert.match(result.plan.join('\n'), /bridge --discover/)
+})
+
+test('debug: plan mode prints the slowdown plan with all six causes', async () => {
+  const { result, calls } = await run(DEBUG, '--tag vllm/pyt_vllm_qwen3-8b --symptom "slows after 2k steps" --log t.log', debugAgent())
+  assert.equal(result.status, 'planned')
+  assert.equal(result.route, 'slowdown')
+  assert.deepEqual(labelsOf(calls), ['resolve', 'triage'])
+  const text = result.plan.join('\n')
+  for (const c of ['memory:', 'throttle:', 'data:', 'periodic:', 'workload:', 'slow_rank:']) assert.match(text, new RegExp(c))
+  assert.match(text, /gpu-monitor\.sh start/)
+})
+
+test('debug: an ambiguous route stops and asks for --kind, with no GPU step', async () => {
+  const { result, calls } = await run(DEBUG, '--tag a --symptom "weird" --execute', debugAgent({
+    triage: { route: 'unknown', ambiguous: true, routes: ['numeric', 'slowdown'], reasons: [] },
+  }))
+  assert.equal(result.status, 'stopped')
+  assert.match(result.reason, /--kind numeric or --kind slowdown/)
+  assert.equal(calls.some(c => ['nd', 'sample', 'bridge'].includes(c.opts.label)), false)
+})
+
+test('debug: a hang or a crash is out of scope and gets a card, not a run', async () => {
+  const { result, calls } = await run(DEBUG, '--tag a --symptom "hangs at step 10" --execute', debugAgent({
+    triage: { route: 'out_of_scope', ambiguous: false, routes: ['out_of_scope'], reasons: ['hang evidence'] },
+  }))
+  assert.equal(result.status, 'reported')
+  assert.equal(result.route, 'out_of_scope')
+  assert.deepEqual(labelsOf(calls).filter(l => l !== 'resolve' && l !== 'triage' && l !== 'intake'), ['card'])
+  assert.match(calls.find(c => c.opts.label === 'card').prompt, /--route out_of_scope/)
+})
+
+test('debug: numeric with a script runs Numeric Doctor, verifies it and writes a card', async () => {
+  const { result, calls } = await run(DEBUG, { script: 'repro/run.sh', symptom: 'loss NaN at step 150', execute: true },
+    debugAgent({ triage: { route: 'numeric', ambiguous: false, routes: ['numeric'], reasons: ['NaN'] } }))
+  assert.equal(result.status, 'reported')
+  const labels = labelsOf(calls)
+  assert.ok(labels.includes('nd') && labels.includes('verify-numeric') && labels.includes('card'))
+  assert.equal(labels.includes('bridge'), false, 'a script skips the bridge')
+  assert.match(calls.find(c => c.opts.label === 'nd').prompt, /nd-session\.sh start dbg-script-\S+-nd repro\/run\.sh/)
+  const card = calls.find(c => c.opts.label === 'card').prompt
+  assert.match(card, /"id": "numeric"/)
+  assert.match(card, /"self_check": true/)
+  assert.match(card, /"reproduced": true/)
+})
+
+test('debug: numeric with a tag bridges the model and passes the bridge script to Numeric Doctor', async () => {
+  const { calls } = await run(DEBUG, '--tag vllm/pyt_vllm_qwen3-8b --symptom "loss NaN" --execute',
+    debugAgent({ triage: { route: 'numeric', ambiguous: false, routes: ['numeric'], reasons: [] },
+      bridge: { status: 'ok', scriptPath: '.mad-debug/RUN/run.sh', reason: '' } }))
+  assert.ok(labelsOf(calls).includes('bridge'))
+  assert.match(calls.find(c => c.opts.label === 'bridge').prompt, /bridge --discover .* --tag 'vllm\/pyt_vllm_qwen3-8b'/)
+  assert.match(calls.find(c => c.opts.label === 'nd').prompt, /nd-session\.sh start \S+-nd \.mad-debug\/RUN\/run\.sh/)
+})
+
+test('debug: a refused Numeric Doctor lease ends the route with the reason on the card', async () => {
+  const { result, calls } = await run(DEBUG, { script: 'run.sh', symptom: 'NaN', execute: true },
+    debugAgent({ triage: { route: 'numeric', ambiguous: false, routes: ['numeric'], reasons: [] },
+      nd: { status: 'refused', artifact: null, reason: 'runtime budget exhausted' } }))
+  assert.equal(result.status, 'reported')
+  assert.match(result.reason, /refused by the lease/)
+  assert.equal(labelsOf(calls).includes('verify-numeric'), false)
+  assert.match(calls.find(c => c.opts.label === 'card').prompt, /exactly this content:\n\[\]\n/)
+})
+
+test('debug: a slowdown runs a monitored sample, scores it and tests the top two causes', async () => {
+  const { result, calls } = await run(DEBUG, '--tag vllm/pyt_vllm_qwen3-8b --symptom "slows after 2k steps" --log t.log --execute',
+    debugAgent())
+  assert.equal(result.status, 'reported')
+  const labels = labelsOf(calls)
+  for (const l of ['sample', 'score-sample', 'test-memory', 'verify-memory', 'test-periodic', 'verify-periodic', 'card']) assert.ok(labels.includes(l), l)
+  assert.equal(labels.includes('test-throttle'), false, 'only the top two are tested')
+  const sample = calls.find(c => c.opts.label === 'sample').prompt
+  assert.match(sample, /gpu-monitor\.sh start dbg-\S+-sample 5/)
+  assert.match(sample, /mad-run\.sh start dbg-\S+-sample -- madengine run/)
+  assert.match(sample, /lease admit/)
+  assert.doesNotMatch(sample, /PYTHONPATH/, 'no probe unless asked')
+  const card = calls.find(c => c.opts.label === 'card').prompt
+  assert.match(card, /"cause": "memory"/)
+  assert.match(card, /"reproduced": true/)
+  assert.match(card, /--score .*score\.json/)
+})
+
+test('debug: with the probe on, every curve command can fall back to the probe', async () => {
+  const { calls } = await run(DEBUG, '--tag vllm/x --symptom "slows" --probe --execute', debugAgent())
+  const sample = calls.find(c => c.opts.label === 'sample').prompt
+  assert.match(sample, /debug-tools\.py curve --log \.mad-runs\/\S+-sample\/log --probe \.mad-debug\/\S+-sample\/probe\.jsonl --out/)
+  const score = calls.find(c => c.opts.label === 'score-sample').prompt
+  assert.match(score, /curve --log \S+ --probe \S+\/probe\.jsonl --out/)
+  const off = await run(DEBUG, '--tag vllm/x --symptom "slows" --execute', debugAgent())
+  assert.doesNotMatch(off.calls.find(c => c.opts.label === 'sample').prompt, /--probe/)
+})
+
+test('debug: the probe context is written with the repo path and the probe mounts', async () => {
+  const { calls } = await run(DEBUG, '--tag vllm/x --symptom "slows" --probe --tokens-per-step 4096 --execute', debugAgent())
+  const sample = calls.find(c => c.opts.label === 'sample').prompt
+  assert.match(sample, /MAD_DEBUG_PROBE/)
+  assert.match(sample, /"PYTHONPATH":"\/mad_debug_probe"/)
+  assert.match(sample, /__REPO__\/\.claude\/skills\/mad-common\/debug-probe/)
+  assert.match(sample, /"MAD_DEBUG_TOKENS_PER_STEP":"4096"/)
+})
+
+// The mock agent does not enforce tool lists, so a prompt can ask for a tool its agent type lacks
+// (a real run did: "With the Write tool" sent to an agent that had no Write). Check every step.
+function agentTools(type) {
+  const text = readFileSync(path.join(ROOT, '.claude', 'agents', `${type}.md`), 'utf8')
+  const m = text.match(/^tools:\s*(.+)$/m)
+  assert.ok(m, `${type} has a tools line`)
+  return m[1].split(',').map(t => t.trim())
+}
+
+test('debug: every agent step uses an agent type that has the tools its prompt asks for', async () => {
+  const runs = [
+    [{ tag: 'vllm/pyt_vllm_qwen3-8b', symptom: 'slows after 2k steps', log: 't.log', execute: true, probe: true }, debugAgent(), 'sample'],
+    [{ script: 'repro/run.sh', symptom: 'loss NaN at step 150', execute: true },
+      debugAgent({ triage: { route: 'numeric', ambiguous: false, routes: ['numeric'], reasons: ['NaN'] } }), 'nd'],
+  ]
+  for (const [args, agentFn, reached] of runs) {
+    const { calls } = await run(DEBUG, args, agentFn)
+    assert.ok(labelsOf(calls).includes(reached), `the run reached ${reached}: ${labelsOf(calls)}`)
+    for (const c of calls) {
+      const tools = agentTools(c.opts.agentType)
+      if (/Write tool/.test(c.prompt)) assert.ok(tools.includes('Write'), `${c.opts.label}: prompt asks for Write, ${c.opts.agentType} has ${tools}`)
+      assert.ok(tools.includes('Bash'), c.opts.label)
+    }
+  }
+})
+
+test('debug: a slowdown with no supported cause stops at not determined, with a card', async () => {
+  const { result, calls } = await run(DEBUG, '--tag vllm/x --symptom "slows" --execute', debugAgent({
+    score: { ...DEBUG_SCORE, ranked: [], reason: 'not_determined' },
+  }))
+  assert.equal(result.status, 'reported')
+  assert.match(result.reason, /not_determined|not determined/)
+  assert.equal(labelsOf(calls).some(l => l.startsWith('test-')), false)
+})
+
+test('debug: a sample run that the lease refuses ends the slowdown with the reason', async () => {
+  const { result, calls } = await run(DEBUG, '--tag vllm/x --symptom "slows" --execute', debugAgent({
+    sample: { status: 'refused', reason: 'runtime budget exhausted' },
+  }))
+  assert.match(result.reason, /sample run did not finish: runtime budget exhausted/)
+  assert.equal(labelsOf(calls).includes('score-sample'), false)
+  assert.equal(labelsOf(calls).includes('card'), true)
+})
+
+test('debug: a workload change is tested with two profiled windows, not a madengine intervention', async () => {
+  const { calls } = await run(DEBUG, '--tag vllm/x --symptom "slows" --execute', debugAgent({
+    score: { ...DEBUG_SCORE, ranked: ['workload'], causes: [{ cause: 'workload', title: 'Changes in the workload', status: 'supported', score: 0.75, numbers: {} }] },
+  }))
+  const windows = calls.find(c => c.opts.label === 'windows-workload').prompt
+  assert.match(windows, /kernel-tools\.py context --mode dispatch --window <start_ms>:<duration_ms>/)
+  assert.match(windows, /kernel-tools\.py diff --before/)
+  assert.equal(labelsOf(calls).includes('test-workload'), false)
+  const card = calls.find(c => c.opts.label === 'card').prompt
+  assert.match(card, /"newKernels": \[\n\s+"triton_new"/)
+})
+
+test('debug: throttling is tested by a second run after a cool-down, and verified with --second-supports', async () => {
+  const { calls } = await run(DEBUG, '--tag vllm/x --symptom "slows" --execute', debugAgent({
+    score: { ...DEBUG_SCORE, ranked: ['throttle'], causes: [{ cause: 'throttle', title: 'Thermal or power throttling', status: 'supported', score: 1, numbers: {} }] },
+  }))
+  const second = calls.find(c => c.opts.label === 'second-throttle').prompt
+  assert.match(second, /sleep 600/)
+  assert.match(second, /gpu-monitor\.sh start dbg-\S+-second-throttle/)
+  const verify = calls.find(c => c.opts.label === 'verify-throttle').prompt
+  assert.match(verify, /--second \.mad-debug\/dbg-\S+-second-throttle\/curve\.json --second-supports/)
+  assert.doesNotMatch(verify, /--intervention/)
+})
+
+test('debug: a data test without --arg is reported as needs_arg, not verified', async () => {
+  const { result, calls } = await run(DEBUG, '--tag vllm/x --symptom "slows" --execute', debugAgent({
+    score: { ...DEBUG_SCORE, ranked: ['data', 'memory'], causes: [{ cause: 'data', title: 'Data loading stalls', status: 'supported', score: 1, numbers: {} }, { cause: 'memory', title: 'Memory growth or fragmentation', status: 'supported', score: 0.5, numbers: {} }] },
+    'test-data': { status: 'needs_arg', reason: 'pass --arg num_workers=<n>' },
+  }))
+  assert.equal(labelsOf(calls).includes('verify-data'), false)
+  const card = calls.find(c => c.opts.label === 'card').prompt
+  assert.match(card, /Not tested: pass --arg num_workers=<n>/)
+  assert.equal(result.status, 'reported')
+})
+
+test('debug: a slow rank on several nodes is a multi-node finding and stays claimed', async () => {
+  const { calls } = await run(DEBUG, '--tag vllm/x --symptom "slows" --nodes 2 --execute', debugAgent({
+    score: { ...DEBUG_SCORE, ranked: ['slow_rank'], causes: [{ cause: 'slow_rank', title: 'Communication or synchronization with one slow rank', status: 'supported', score: 0.6, numbers: {} }] },
+  }))
+  const card = calls.find(c => c.opts.label === 'card').prompt
+  assert.match(card, /"multi_node": true/)
+})
+
+test('debug: every intervention runs under the lease, and nothing runs with the profiler on the sample', async () => {
+  const { calls } = await run(DEBUG, '--tag vllm/x --symptom "slows" --execute', debugAgent())
+  for (const c of calls.filter(c => ['sample', 'test-memory', 'test-periodic'].includes(c.opts.label))) {
+    assert.match(c.prompt, /lease admit/)
+    assert.doesNotMatch(c.prompt, /rocprofv3|kernel-tools\.py context/)
+  }
 })
