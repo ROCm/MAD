@@ -264,7 +264,7 @@ My own recomputation from the CSVs (`results/qwen4/tune_rerun/gate_e2el.py`) giv
 - **Kernel card:** it lists eight dispatch shapes of `wvSplitK`, with mixed bounds. Three are latency-bound at 7% to 8% of peak bandwidth, and five are bandwidth-bound at 17% to 62%. The assembly step reports `no code object`, because the kernel is in a prebuilt library and no code object was kept.
 - **GEAK:** budget 1, one round. It tried per-shape dispatch and CU-count tuning in the Python layer, and everything was within 2% noise. `wvSplitKrc` does not support batch sizes below 10, and `LLMM1` and a plain `torch` linear were slower (6.8 and 7.4 µs against 4.6 µs). `final_patch.diff` is empty, so the workflow returned `status: error` and ran no gate. No patch was kept. GEAK's report calls the bottleneck memory, while the card shows both latency-bound and bandwidth-bound shapes.
 
-A patch needs the C++ source and a rebuild of vLLM, which this setup cannot do, or a target in the Python tree such as the Triton `fused_moe_kernel`. The workflow picks the top kernel by rank, so a different target means changing the workflow's target rule. Files: `results/qwen4/optimize/` and `transcripts/18-qwen4-2026-12-16/exec/e4-optimize-rerun.json`.
+A patch for `wvSplitK` needs the C++ source and a rebuild of vLLM, which this setup cannot do. To target an editable Triton kernel in the mounted Python tree instead, I added a `--kernel` option to `mad-optimize.js` (`e9c2257`, with a unit test; all 53 workflow tests pass) and ran it with `kernel: "fused_moe_kernel"` (defined in `vllm/model_executor/layers/fused_moe/fused_moe.py`). The profile phase selected `fused_moe_kernel` (#3 overall, 12.2% of traced GPU time, 828,240 dispatches, avg 11.6 µs), and the counter run produced a kernel card for three variants (7.40, 4.16, and 3.04 µs; `bound: unknown`, `wait_share` 0.46 to 0.72, assembly `ambiguous`). GEAK then stopped before starting because its fixed `eval_dir` (`~/.mad-optimize/vllm_pyt_vllm_qwen4-35b-a3b_fp8/geak_eval`) still held the earlier `wvSplitK` run, and the agent refused to overwrite it. No patch was produced and the gate had nothing to judge. Moving that directory aside and resuming from `wf_957fa6de-d4e` would run GEAK on `fused_moe_kernel` without repeating the 2.75-hour counter pass. Files: `results/qwen4/optimize/`, `results/qwen4/optimize_fused_moe/`, and `transcripts/18-qwen4-2026-12-16/exec/e4-optimize-rerun.json` and `e5-optimize-fused-moe.json`.
 
 **A side effect in my own config.** The first execute attempts also showed that the accuracy row I had put in the serving config, `extended.yaml`, made every serving run for this model run gsm8k afterward, and gsm8k needs the network while the profiled runs are offline. Serving medians are unaffected, but those profiled runs included the accuracy traffic, and the offline dataset fetch printed a traceback in those logs. The fix moves the row into `scripts/vllm/configs/qwen4_accuracy.yaml`, with its own registry entry, `pyt_vllm_qwen4-35b-a3b_fp8_gsm8k`, which passes `--benchmark accuracy`. A run of that entry made no serving pass and scored 0.8643. The profiled runs of the reruns have no `lm_eval` lines in their logs. The dispatch profile in section 4.4 came from a run that started before the row existed, so it is clean.
 
@@ -299,7 +299,7 @@ For Qwen4 the case to watch is the AITER setting from section 4.5: it swaps the 
 - A tuned `fused_moe` config for `E=256,N=512` on MI350X.
 - Multi-token prediction. vLLM's model registry lists `Qwen4ExpMTP`, but I did not enable it.
 - A kept GEAK patch for `wvSplitK`: GEAK ran and made none, because the kernel's C++ source is not in the mounted tree. A patch would need that source and a rebuild of vLLM.
-- `mad-optimize` aimed at a kernel in the Python tree, such as the Triton `fused_moe_kernel`.
+- A GEAK patch on `fused_moe_kernel`: `--kernel fused_moe_kernel` reached the GEAK phase and stopped on the non-empty `geak_eval` directory from the prior `wvSplitK` run (section 4.6).
 - The `c2` candidate of `mad-tune-search`, which needs a `run.sh` and config change.
 - MI300X (gfx942). Everything here is gfx950.
 
@@ -315,7 +315,7 @@ For Qwen4 the case to watch is the AITER setting from section 4.5: it swaps the 
 | vLLM, PyTorch | `0.35.0rc1.dev928+g44d15cc43`, `2.14.0+rocm10.1.0`, Python 3.14, Triton `3.8.0`, `amd-aiter` `0.1.31.post1` |
 | Weights | `Qwen/Qwen4-35B-A3B-FP8`, snapshot `96ea0a8503cae69ab63ba4710bce595e50d2998e`, mounted from a host directory, offline |
 | Headless session | Claude Code 2.1.332, one continuous session for the four plan prompts |
-| Raw files | `docs/blog/results/qwen4/` (`gate/`, `profile/`, `tune/`, `tune_rerun/`, `optimize/`, the gsm8k logs), `docs/blog/transcripts/18-qwen4-2026-12-16/` |
+| Raw files | `docs/blog/results/qwen4/` (`gate/`, `profile/`, `tune/`, `tune_rerun/`, `optimize/`, `optimize_fused_moe/`, the gsm8k logs), `docs/blog/transcripts/18-qwen4-2026-12-16/` |
 
 Each timing is a single `madengine run` of ten requests, so a run has no spread of its own. The spread in this post is across runs. Run 1 came first, the dispatch profile second, and the other four alternated baseline and AITER on the same GPU. `rocm-smi` showed 0% use on all eight GPUs before the profile run. The profile run used rocprofv3 and is not a benchmark.
 

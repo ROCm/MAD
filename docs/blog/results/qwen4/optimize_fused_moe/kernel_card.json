@@ -1,0 +1,130 @@
+{
+  "arch": "gfx950",
+  "peaks": {
+    "product": "AMD Instinct MI350X",
+    "hbm_tbps": 8.0,
+    "bf16_tflops": 2306.9,
+    "source": "public spec sheet"
+  },
+  "kernels": [
+    {
+      "kernel": "fused_moe_kernel",
+      "dispatches_profiled": 67654,
+      "duration_us": 7.401,
+      "grid": 32768.0,
+      "workgroup": 256.0,
+      "vgpr": 64.0,
+      "agpr": 0.0,
+      "sgpr": 64.0,
+      "lds_bytes": 0.0,
+      "scratch_bytes": 0.0,
+      "counters": {
+        "GRBM_GUI_ACTIVE": 349513.4,
+        "SQ_INSTS_LDS": 21060.5,
+        "SQ_INSTS_VALU_MFMA_MOPS_BF16": 0.0,
+        "SQ_INSTS_VALU_MFMA_MOPS_F16": 0.0,
+        "SQ_INSTS_VMEM_RD": 24319.9,
+        "SQ_INSTS_VMEM_WR": 791.8,
+        "SQ_LDS_BANK_CONFLICT": 0.0,
+        "SQ_LDS_IDX_ACTIVE": 61440.0,
+        "SQ_WAIT_ANY": 1332706.6,
+        "SQ_WAVES": 415.7,
+        "SQ_WAVE_CYCLES": 1846934.1,
+        "WRITE_SIZE": 24.7
+      },
+      "mfma_flops": 0.0,
+      "achieved_mfma_tflops": 0.0,
+      "pct_peak_mfma": 0.0,
+      "per_wave": {
+        "lds": 50.7,
+        "vmem_rd": 58.5,
+        "vmem_wr": 1.9
+      },
+      "wait_share": 0.722,
+      "lds_bank_conflict_ratio": 0.0,
+      "bound": "unknown",
+      "bound_reason": "FETCH_SIZE/WRITE_SIZE or the duration is missing",
+      "total_us": 500707.3,
+      "variants_with_this_name": 3
+    },
+    {
+      "kernel": "fused_moe_kernel",
+      "dispatches_profiled": 7040,
+      "duration_us": 4.16,
+      "grid": 4710400.0,
+      "workgroup": 256.0,
+      "vgpr": 124.0,
+      "agpr": 4.0,
+      "sgpr": 64.0,
+      "lds_bytes": 0.0,
+      "scratch_bytes": 0.0,
+      "counters": {
+        "GRBM_GUI_ACTIVE": 530342.1,
+        "SQ_INSTS_LDS": 377434.5,
+        "SQ_INSTS_VALU_MFMA_MOPS_BF16": 0.0,
+        "SQ_INSTS_VALU_MFMA_MOPS_F16": 0.0,
+        "SQ_INSTS_VMEM_RD": 304044.4,
+        "SQ_INSTS_VMEM_WR": 15726.4,
+        "SQ_LDS_BANK_CONFLICT": 0.0,
+        "SQ_LDS_IDX_ACTIVE": 2749225.5,
+        "SQ_WAIT_ANY": 14860733.0,
+        "SQ_WAVES": 17206.9,
+        "SQ_WAVE_CYCLES": 32278498.9,
+        "WRITE_SIZE": 14598.4
+      },
+      "mfma_flops": 0.0,
+      "achieved_mfma_tflops": 0.0,
+      "pct_peak_mfma": 0.0,
+      "per_wave": {
+        "lds": 21.9,
+        "vmem_rd": 17.7,
+        "vmem_wr": 0.9
+      },
+      "wait_share": 0.46,
+      "lds_bank_conflict_ratio": 0.0,
+      "bound": "unknown",
+      "bound_reason": "FETCH_SIZE/WRITE_SIZE or the duration is missing",
+      "total_us": 29286.4,
+      "variants_with_this_name": 3
+    },
+    {
+      "kernel": "fused_moe_kernel",
+      "dispatches_profiled": 1120,
+      "duration_us": 3.04,
+      "grid": 557056.0,
+      "workgroup": 256.0,
+      "vgpr": 60.0,
+      "agpr": 4.0,
+      "sgpr": 64.0,
+      "lds_bytes": 0.0,
+      "scratch_bytes": 0.0,
+      "counters": {
+        "GRBM_GUI_ACTIVE": 186808.6,
+        "SQ_INSTS_LDS": 0.0,
+        "SQ_INSTS_VALU_MFMA_MOPS_BF16": 0.0,
+        "SQ_INSTS_VALU_MFMA_MOPS_F16": 0.0,
+        "SQ_INSTS_VMEM_RD": 0.0,
+        "SQ_INSTS_VMEM_WR": 0.0,
+        "SQ_LDS_BANK_CONFLICT": 0.0,
+        "SQ_LDS_IDX_ACTIVE": 0.0,
+        "SQ_WAIT_ANY": 2225503.8,
+        "SQ_WAVES": 11245.7,
+        "SQ_WAVE_CYCLES": 4299321.2,
+        "WRITE_SIZE": 0.0
+      },
+      "mfma_flops": 0.0,
+      "achieved_mfma_tflops": 0.0,
+      "pct_peak_mfma": 0.0,
+      "per_wave": {
+        "lds": 0.0,
+        "vmem_rd": 0.0,
+        "vmem_wr": 0.0
+      },
+      "wait_share": 0.518,
+      "bound": "unknown",
+      "bound_reason": "FETCH_SIZE/WRITE_SIZE or the duration is missing",
+      "total_us": 3404.8,
+      "variants_with_this_name": 3
+    }
+  ]
+}
