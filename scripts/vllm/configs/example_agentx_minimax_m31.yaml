@@ -1,0 +1,25 @@
+- benchmark: agentic
+  hf_pipeline_tag: text-generation
+  model: MiniMaxAI/MiniMax-M3.1-Flash
+  tp: 4
+  dtype: auto
+  agentic_harness: agentx
+  result_dir: /myworkspace/agentx_results_minimax_m31
+  extra_args:
+    --max-model-len: 1048576
+  env:
+    VLLM_HTTP_TIMEOUT_KEEP_ALIVE: 900
+
+  agentic:
+    serving:
+      model: auto
+      port: 8000
+      max_model_len: 1048576
+      server_metrics: 127.0.0.1:8000
+    run:
+      concurrency: [2, 4, 8]
+      duration: 900
+    workloads:
+      - name: agentx_1m
+        source: hf
+        loader: semianalysis_cc_traces_weka_062126

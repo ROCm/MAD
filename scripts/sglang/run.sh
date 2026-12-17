@@ -88,8 +88,8 @@ echo "CONFIG=$CONFIG"
 echo "BENCHMARK=$BENCHMARK"
 echo "=hyper params end="
 
-# install lm-eval for accuracy testing
-pip install -qqq lm-eval[api] hf-transfer
+# install lm-eval for accuracy testing (ifeval/math extras; >=0.4.13: think_end_token on chat completions)
+pip install -qqq "lm-eval[api,ifeval,math]>=0.4.13" hf-transfer
 
 # In older SGLang images (e.g. v0.5.10.post1, before upstream commit a392ae8879)
 # the metrics code has an unguarded comparison. When the server reports
@@ -121,10 +121,9 @@ if $PROFILE; then
     fi
 
     apt install libsqlite3-dev g++
-    git clone https://github.com/amathews-amd/rocm-trace-lite.git
+    git clone https://github.com/sunway513/rocm-trace-lite.git
     cd rocm-trace-lite
-    git checkout amathews-amd/sig_handle
-    sed -i 's/sys.exit(result.returncode if result is not None else 0)/sys.exit(getattr(result, "returncode", 0) if "result" in dir() else 0)/g' rocm_trace_lite/cmd_trace.py
+    git checkout 0f8f6b6
     sed -i 's/    _generate_perfetto(output, json_file)/    pass  # perfetto JSON export disabled: 300+ GB penalty, unused (kernels read from the .db)/' rocm_trace_lite/cmd_trace.py
     make -j
     make install

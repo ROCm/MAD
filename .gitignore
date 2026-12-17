@@ -72,6 +72,9 @@ venv.bak/
 !models.json
 # rocprofv3 and Triton output the kernel-tools test reads.
 !tools/tests/fixtures/kernel/**
+# Eval datasets and fixtures that amd/skills vendors with each skill.
+!.claude/skills/*/evals/evals.json
+!.claude/skills/*/evals/files/**
 *.log
 *.out
 *.html

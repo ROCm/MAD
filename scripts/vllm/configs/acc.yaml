@@ -6,6 +6,11 @@
 #
 # Merge behavior: Model-level evaluation parameters are deep-merged into
 # task-level evaluations, so you only need to specify what differs.
+# Evaluations marked `suite` (an accuracy suite set by the caller) are used as-is: model-level
+# `evaluations` adjust the default task only, except trust_remote_code, which suites get too.
+# eval_model_args: lm_eval model_args for every evaluation (an evaluation's own keys win).
+# Read by the caller: accuracy_suite (a suite or task list to run instead of the default task)
+# and suite_variant (base: the base-model suites).
 
 # ── Task-level defaults (by hf_pipeline_tag) ──
 - hf_pipeline_tag: text-generation
@@ -35,9 +40,16 @@
     moonshotai/Kimi-K2.5
     moonshotai/Kimi-K2-Thinking
     moonshotai/Kimi-K3
-    stepfun-ai/Step-3.5-Flash
   extra_args:
     --trust-remote-code: true
+  evaluations:
+    - trust_remote_code: true
+
+# Step-3.5-Flash: reasoning parser for chat tasks
+- model: stepfun-ai/Step-3.5-Flash
+  extra_args:
+    --trust-remote-code: true
+    --reasoning-parser: step3p5
   evaluations:
     - trust_remote_code: true
 
@@ -64,11 +76,61 @@
       base_url: http://localhost:8000/v1/chat/completions
       trust_remote_code: true
 
-# Base models: override num_fewshot to 3 (inherits framework and other params from task defaults)
+# Thinking models: a reasoning parser keeps the thinking out of chat answers (the /v1/completions
+# default task is unaffected)
+- model: >
+    Qwen/Qwen3.5-35B-A3B
+    Qwen/Qwen3.5-397B-A17B
+    Qwen/Qwen3.5-397B-A17B-FP8
+    amd/Qwen3.5-35B-A3B-MXFP4
+    amd/Qwen3.5-397B-A17B-MXFP4
+  extra_args:
+    --reasoning-parser: qwen3
+
+- model: >
+    deepseek-ai/DeepSeek-R1
+    deepseek-ai/DeepSeek-R1-0528
+    amd/DeepSeek-R1-MXFP4
+    amd/DeepSeek-R1-0528-MXFP4
+  extra_args:
+    --reasoning-parser: deepseek_r1
+
+- model: >
+    zai-org/GLM-5-FP8
+    zai-org/GLM-4.7-FP8
+  extra_args:
+    --reasoning-parser: glm45
+
+- model: >
+    MiniMaxAI/MiniMax-M2.7
+    amd/MiniMax-M2.7-MXFP4
+  extra_args:
+    --reasoning-parser: minimax_m2
+
+# MiniMax-M3: bound the 1M default context so the KV cache fits long chat answers
+- model: MiniMaxAI/MiniMax-M3-MXFP8
+  extra_args:
+    --reasoning-parser: minimax_m3
+    --max-model-len: 131072
+
+- model: amd/MiniMax-M3-MXFP4
+  extra_args:
+    --reasoning-parser: minimax_m3
+
+# gpt-oss: harmony reasoning parser for chat tasks; num_fewshot 3 for the default task
 - model: >
     openai/gpt-oss-120b
     amd/gpt-oss-120b-w-mxfp4-a-fp8
+  extra_args:
+    --reasoning-parser: openai_gptoss
+  evaluations:
+    - num_fewshot: 3
+
+# Base models: override num_fewshot to 3 (inherits framework and other params from task defaults);
+# suite_variant: base gives them the base-model suites
+- model: >
     meta-llama/Llama-3.1-405B
     deepseek-ai/DeepSeek-V3.1-Base
+  suite_variant: base
   evaluations:
     - num_fewshot: 3
