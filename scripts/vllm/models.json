@@ -1055,5 +1055,25 @@
         ],
         "timeout": -1,
         "args": "--model_repo Qwen/Qwen4-35B-A3B-FP8 --config configs/extended.yaml"
+    },
+    {
+        "name": "pyt_vllm_qwen4-35b-a3b_fp8_gsm8k",
+        "url": "",
+        "dockerfile": "../../docker/pyt_vllm_qwen4",
+        "scripts": "run.sh",
+        "data": "huggingface",
+        "n_gpus": "-1",
+        "owner": "mad.support@amd.com",
+        "training_precision": "",
+        "multiple_results": "perf_Qwen4-35B-A3B-FP8.csv",
+        "tags": [
+            "pyt",
+            "vllm",
+            "vllm_accuracy",
+            "inference",
+            "qwen4"
+        ],
+        "timeout": -1,
+        "args": "--model_repo Qwen/Qwen4-35B-A3B-FP8 --config configs/qwen4_accuracy.yaml --benchmark accuracy"
     }
 ]

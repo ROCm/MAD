@@ -1,0 +1,1856 @@
+╭─────────────────────────── Workflow Configuration ───────────────────────────╮
+│ 🔨🚀 Complete Workflow (Build + Run)                                         │
+│ Tags: vllm/pyt_vllm_qwen4-35b-a3b_fp8_gsm8k                                  │
+│ Registry: Local only                                                         │
+│ Timeout: 7200s (default)                                                     │
+╰──────────────────────────────────────────────────────────────────────────────╯
+Run additional context (CLI): (none)
+
+============================================================
+🚀 RUN PHASE
+============================================================
+
+No manifest found, building first...
+
+Build additional context
+
+╭────── Context (from --additional-context / --additional-context-file) ───────╮
+│ {                                                                            │
+│   "gpu_vendor": "AMD",                                                       │
+│   "guest_os": "UBUNTU"                                                       │
+│ }                                                                            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+Initializing build-only context...
+> if [ -f 'ctx_test' ]; then cat ctx_test; else echo 'None'; fi || true
+> if [ -f "$(which apt)" ]; then echo 'HOST_UBUNTU'; elif [ -f "$(which yum)" ];
+then echo 'HOST_CENTOS'; elif [ -f "$(which zypper)" ]; then echo 'HOST_SLES'; 
+elif [ -f "$(which tdnf)" ]; then echo 'HOST_AZURE'; else echo 'Unable to detect
+Host OS'; fi || true
+Detected host OS: HOST_UBUNTU
+Auto-detected GPU architecture for build: gfx950
+📋 Selected Models (1 models):
+[
+    {
+        "name": "vllm/pyt_vllm_qwen4-35b-a3b_fp8_gsm8k",
+        "url": "",
+        "dockerfile": "docker/pyt_vllm_qwen4",
+        "scripts": "scripts/vllm/run.sh",
+        "data": "huggingface",
+        "n_gpus": "-1",
+        "owner": "mad.support@amd.com",
+        "training_precision": "",
+        "multiple_results": "perf_Qwen4-35B-A3B-FP8.csv",
+        "tags": [
+            "pyt",
+            "vllm",
+            "vllm_accuracy",
+            "inference",
+            "qwen4"
+        ],
+        "timeout": -1,
+        "args": "--model_repo Qwen/Qwen4-35B-A3B-FP8 --config 
+configs/qwen4_accuracy.yaml --benchmark accuracy",
+        "_fs_rel_path": "vllm"
+    }
+]
+
+============================================================
+🔨 BUILD PHASE
+(Build-only mode - no GPU detection)
+============================================================
+
+🔍 Discovering models...
+✓ Found 1 models
+
+> ls docker/pyt_vllm_qwen4.*
+docker/pyt_vllm_qwen4.ubuntu.amd.Dockerfile
+> head -n5 docker/pyt_vllm_qwen4.ubuntu.amd.Dockerfile | grep '# CONTEXT ' | sed
+'s/# CONTEXT //g'
+{'gpu_vendor': 'AMD', 'guest_os': 'UBUNTU'}
+✓ MAD_SYSTEM_GPU_ARCHITECTURE resolved: gfx950
+
+🏗️  Building Docker images...
+Building Docker images for 1 models...
+Single architecture build mode
+Info: MAD_SYSTEM_GPU_ARCHITECTURE provided in additional_context, disabling 
+--target-archs and using default flow for model 
+vllm/pyt_vllm_qwen4-35b-a3b_fp8_gsm8k
+> ls docker/pyt_vllm_qwen4.*
+docker/pyt_vllm_qwen4.ubuntu.amd.Dockerfile
+> head -n5 docker/pyt_vllm_qwen4.ubuntu.amd.Dockerfile | grep '# CONTEXT ' | sed
+'s/# CONTEXT //g'
+{'gpu_vendor': 'AMD', 'guest_os': 'UBUNTU'}
+
+🔨 Starting Docker build for model: vllm/pyt_vllm_qwen4-35b-a3b_fp8_gsm8k
+📁 Dockerfile: docker/pyt_vllm_qwen4.ubuntu.amd.Dockerfile
+🏷️  Target image: 
+ci-vllm_pyt_vllm_qwen4-35b-a3b_fp8_gsm8k_pyt_vllm_qwen4.ubuntu.amd
+📝 Build log: 
+vllm_pyt_vllm_qwen4-35b-a3b_fp8_gsm8k_pyt_vllm_qwen4.ubuntu.amd.build.live.log
+================================================================================
+> grep '^ARG BASE_DOCKER=' docker/pyt_vllm_qwen4.ubuntu.amd.Dockerfile | sed -E 's/ARG BASE_DOCKER=//g'
+vllm/vllm-openai-rocm:nightly-44d15cc43dd72c1ef9eca8e37ff08704897eb7b8
+🔨 Executing build command...
+> 
+================================================================================
+🔨 DOCKER BUILD OPERATION: docker build  --network=host -t ci-vllm_pyt_vllm_qwen4-35b-a3b_fp8_gsm8k_pyt_vllm_qwen4.ubuntu.amd --pull -f docker/pyt_vllm_qwen4.ubuntu.amd.Dockerfile --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx950  ./docker
+================================================================================
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+Sending build context to Docker daemon  183.3kB
+
+Step 1/8 : ARG BASE_DOCKER=vllm/vllm-openai-rocm:nightly-44d15cc43dd72c1ef9eca8e37ff08704897eb7b8
+Step 2/8 : FROM $BASE_DOCKER
+nightly-44d15cc43dd72c1ef9eca8e37ff08704897eb7b8: Pulling from vllm/vllm-openai-rocm
+Digest: sha256:ea5b6b6861252c8fc048353626b7df3809ecea01918f60ba8caec72014d1adac
+Status: Image is up to date for vllm/vllm-openai-rocm:nightly-44d15cc43dd72c1ef9eca8e37ff08704897eb7b8
+ ---> dee9ea43219b
+Step 3/8 : USER root
+ ---> Using cache
+ ---> 850efb87b488
+Step 4/8 : ENV WORKSPACE_DIR=/workspace
+ ---> Using cache
+ ---> 32c921c4648a
+Step 5/8 : RUN mkdir -p $WORKSPACE_DIR
+ ---> Using cache
+ ---> 98c858f02276
+Step 6/8 : WORKDIR $WORKSPACE_DIR
+ ---> Using cache
+ ---> 8eb747d1292a
+Step 7/8 : RUN pip3 list
+ ---> Using cache
+ ---> 11aed2bb606b
+Step 8/8 : ENTRYPOINT [""]
+ ---> Running in 12db619bd3e7
+Removing intermediate container 12db619bd3e7
+ ---> 598148342d0f
+[Warning] One or more build-args [MAD_SYSTEM_GPU_ARCHITECTURE] were not consumed
+Successfully built 598148342d0f
+Successfully tagged ci-vllm_pyt_vllm_qwen4-35b-a3b_fp8_gsm8k_pyt_vllm_qwen4.ubuntu.amd:latest
+✅ DOCKER BUILD COMPLETED SUCCESSFULLY
+================================================================================
+
+⏱️  Build Duration: 0.74 seconds
+🏷️  MAD_CONTAINER_IMAGE is ci-vllm_pyt_vllm_qwen4-35b-a3b_fp8_gsm8k_pyt_vllm_qwen4.ubuntu.amd
+✅ Docker build completed successfully
+================================================================================
+BASE DOCKER is vllm/vllm-openai-rocm:nightly-44d15cc43dd72c1ef9eca8e37ff08704897eb7b8
+> docker manifest inspect vllm/vllm-openai-rocm:nightly-44d15cc43dd72c1ef9eca8e37ff08704897eb7b8 | grep digest | head -n 1 | cut -d \" -f 4
+sha256:638860f73bfa53b8bb8d761ae68227946834c2d439431f392c149d5cc6faf9a4
+BASE DOCKER SHA is sha256:638860f73bfa53b8bb8d761ae68227946834c2d439431f392c149d5cc6faf9a4
+> docker image inspect -f '{{.Size}}' 
+ci-vllm_pyt_vllm_qwen4-35b-a3b_fp8_gsm8k_pyt_vllm_qwen4.ubuntu.amd
+29480334886
+Successfully built image: 
+ci-vllm_pyt_vllm_qwen4-35b-a3b_fp8_gsm8k_pyt_vllm_qwen4.ubuntu.amd
+
+✓ Built 1 images
+
+📄 Generating build manifest...
+Build manifest exported to: build_manifest.json
+✓ Saved deployment config to build_manifest.json
+✓ Build complete: build_manifest.json
+============================================================
+
+Loaded manifest with 1 images
+Build manifest breakdown
+
+╭────────────── Manifest context (from build additional context) ──────────────╮
+│ {                                                                            │
+│   "docker_env_vars": {},                                                     │
+│   "docker_mounts": {},                                                       │
+│   "docker_build_arg": {                                                      │
+│     "MAD_SYSTEM_GPU_ARCHITECTURE": "gfx950"                                  │
+│   },                                                                         │
+│   "gpu_vendor": "AMD",                                                       │
+│   "guest_os": "UBUNTU",                                                      │
+│   "docker_gpus": ""                                                          │
+│ }                                                                            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭───────────────────────── Manifest deployment_config ─────────────────────────╮
+│ {                                                                            │
+│   "target": "local",                                                         │
+│   "env_vars": {},                                                            │
+│   "debug": false                                                             │
+│ }                                                                            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+Deployment target: local
+
+Executing locally...
+
+Using Docker containers with built-in GPU support
+
+Initializing runtime context with system and GPU detection...
+Detecting system configuration...
+> if [ -f 'ctx_test' ]; then cat ctx_test; else echo 'None'; fi || true
+> if [ -f "$(which apt)" ]; then echo 'HOST_UBUNTU'; elif [ -f "$(which yum)" ];
+then echo 'HOST_CENTOS'; elif [ -f "$(which zypper)" ]; then echo 'HOST_SLES'; 
+elif [ -f "$(which tdnf)" ]; then echo 'HOST_AZURE'; else echo 'Unable to detect
+Host OS'; fi || true
+Detected host OS: HOST_UBUNTU
+> cat /proc/sys/kernel/numa_balancing || true
+Warning: numa balancing is ON ...
+Detecting GPU configuration...
+> /opt/rocm/bin/amd-smi list > /dev/null 2>&1 && echo 'AMD' || echo ''
+Detected GPU vendor: AMD
+> /opt/rocm/bin/rocminfo |grep -o -m 1 'gfx.*'
+> grep -r drm_render_minor /sys/devices/virtual/kfd/kfd/topology/nodes
+> /opt/rocm/bin/amd-smi list -e --json 2>/dev/null || /opt/rocm/bin/amd-smi list
+-e --json 2>&1
+> echo 'MAD Run Models'
+MAD Run Models
+> timeout 10 apt show rocm-libs -a
+
+WARNING: apt does not have a stable CLI interface. Use with caution in scripts.
+
+E: No packages found
+WARNING: apt does not have a stable CLI interface. Use with caution in scripts.
+
+E: No packages found
+> /opt/rocm/bin/amd-smi list > /dev/null 2>&1 && echo 'AMD' || echo ''
+> /opt/rocm/bin/rocminfo |grep -o -m 1 'gfx.*'
+Runtime GPU vendor: AMD
+Runtime GPU architecture detected: gfx950
+Filtering Docker images by runtime GPU compatibility...
+Filtered to 1 compatible images
+
+> /opt/rocm/bin/rocminfo |grep -o -m 1 'gfx.*'
+Checking skip_gpu_arch model restrictions...
+After skip_gpu_arch filtering: 1 images to run
+
+Found madengine scripts in installed package: 
+/home/ysha/Public/madengine/src/madengine/scripts/common
+Copying madengine common scripts from 
+/home/ysha/Public/madengine/src/madengine/scripts/common to scripts/common
+  Copied pre_scripts
+  Copied post_scripts
+  Copied tools
+  Copied entrypoints
+  Copied tools.json
+  Copied test_echo.sh
+📦 Loading manifest: build_manifest.json
+Loaded build manifest from: build_manifest.json
+Found 1 image(s) to run
+
+🏃 Running model: vllm/pyt_vllm_qwen4-35b-a3b_fp8_gsm8k in container 
+ci-vllm_pyt_vllm_qwen4-35b-a3b_fp8_gsm8k_pyt_vllm_qwen4.ubuntu.amd
+Run log will be written to: 
+vllm_pyt_vllm_qwen4-35b-a3b_fp8_gsm8k_pyt_vllm_qwen4.ubuntu.amd.run.live.log
+> hostname
+smci350-rck-g03-b07-03
+MACHINE NAME is smci350-rck-g03-b07-03
+ROCm container ROCM_PATH from image OCI config 
+(ci-vllm_pyt_vllm_qwen4-35b-a3b_fp8_gsm8k_pyt_vllm_qwen4.ubuntu.amd): 
+/usr/local/lib/python3.14/dist-packages/_rocm_sdk_devel
+MAD_DATA_PROVIDER::huggingface: reordered list of data provider types to: 
+{'local': {'path': '/datasets/MAD/huggingface/'}} ...
+MAD_DATA_PROVIDER::huggingface: searching in local. 
+DataProviderFactory failed with type =  local
+MAD_DATA_PROVIDER::huggingface: not found.
+MAD_DATA_PROVIDER::huggingface: searched for previously. Reusing ...
+MAD_DATA_PROVIDER::huggingface: searched for previously. Reusing ...
+pre encap post scripts: {'pre_scripts': [{'path': 
+'scripts/common/pre_scripts/run_rocenv_tool.sh', 'args': 
+'vllm_pyt_vllm_qwen4-35b-a3b_fp8_gsm8k_env lite UBUNTU'}], 'encapsulate_script':
+'', 'post_scripts': []}
+NGPUS requested is ALL (0,1,2,3,4,5,6,7).
+NGPUS requested is 8 out of 8
+GPU arguments: --device=/dev/kfd --device=/dev/dri/renderD136 
+--device=/dev/dri/renderD152 --device=/dev/dri/renderD144 
+--device=/dev/dri/renderD128 --device=/dev/dri/renderD168 
+--device=/dev/dri/renderD184 --device=/dev/dri/renderD176 
+--device=/dev/dri/renderD160 
+ℹ️  Set MAD_MULTI_NODE_RUNNER for local deployment (launcher=torchrun): torchrun
+--standalone --nproc_per_node=8
+Docker options: --network host -u root --group-add video --cap-add=SYS_PTRACE 
+--security-opt seccomp=unconfined --security-opt apparmor=unconfined --ipc=host 
+--env MAD_MODEL_NAME='vllm/pyt_vllm_qwen4-35b-a3b_fp8_gsm8k' --env 
+MAD_OUTPUT_CSV='perf_Qwen4-35B-A3B-FP8.csv' --env JENKINS_BUILD_NUMBER='0' 
+--device=/dev/kfd --device=/dev/dri/renderD136 --device=/dev/dri/renderD152 
+--device=/dev/dri/renderD144 --device=/dev/dri/renderD128 
+--device=/dev/dri/renderD168 --device=/dev/dri/renderD184 
+--device=/dev/dri/renderD176 --device=/dev/dri/renderD160 --env 
+MAD_DATANAME=huggingface --env MAD_GPU_VENDOR=AMD --env MAD_SYSTEM_NGPUS=8 --env
+MAD_SYSTEM_GPU_ARCHITECTURE=gfx950 --env MAD_SYSTEM_HIP_VERSION=7.17 --env 
+MAD_SYSTEM_GPU_PRODUCT_NAME='AMD Instinct MI350X' --env MAD_GUEST_OS=UBUNTU 
+--env ROCM_PATH=/usr/local/lib/python3.14/dist-packages/_rocm_sdk_devel --env 
+MAD_RUNTIME_NGPUS=8 --env MAD_MULTI_NODE_RUNNER='torchrun --standalone 
+--nproc_per_node=8'  
+
+🏃 Starting Docker container execution...
+🏷️  Image: ci-vllm_pyt_vllm_qwen4-35b-a3b_fp8_gsm8k_pyt_vllm_qwen4.ubuntu.amd
+📦 Container: 
+container_ci-vllm_pyt_vllm_qwen4-35b-a3b_fp8_gsm8k_pyt_vllm_qwen4.ubuntu.amd
+📝 Log file: 
+vllm_pyt_vllm_qwen4-35b-a3b_fp8_gsm8k_pyt_vllm_qwen4.ubuntu.amd.run.live.log
+🎮 GPU Vendor: AMD
+================================================================================
+⏰ Setting timeout to -1 seconds.
+> id -u
+9720
+> id -g
+9720
+> docker container ps -aq --filter name='^/container_ci\-vllm_pyt_vllm_qwen4\-35b\-a3b_fp8_gsm8k_pyt_vllm_qwen4\.ubuntu\.amd$'
+> 
+================================================================================
+🏃 DOCKER RUN OPERATION: docker run -t -d --network host -u root --group-add video --cap-add=SYS_PTRACE --security-opt seccomp=unconfined --security-opt apparmor=unconfined --ipc=host --env MAD_MODEL_NAME='vllm/pyt_vllm_qwen4-35b-a3b_fp8_gsm8k' --env MAD_OUTPUT_CSV='perf_Qwen4-35B-A3B-FP8.csv' --env JENKINS_BUILD_NUMBER='0' --device=/dev/kfd --device=/dev/dri/renderD136 --device=/dev/dri/renderD152 --device=/dev/dri/renderD144 --device=/dev/dri/renderD128 --device=/dev/dri/renderD168 --device=/dev/dri/renderD184 --device=/dev/dri/renderD176 --device=/dev/dri/renderD160 --env MAD_DATANAME=huggingface --env MAD_GPU_VENDOR=AMD --env MAD_SYSTEM_NGPUS=8 --env MAD_SYSTEM_GPU_ARCHITECTURE=gfx950 --env MAD_SYSTEM_HIP_VERSION=7.17 --env MAD_SYSTEM_GPU_PRODUCT_NAME='AMD Instinct MI350X' --env MAD_GUEST_OS=UBUNTU --env ROCM_PATH=/usr/local/lib/python3.14/dist-packages/_rocm_sdk_devel --env MAD_RUNTIME_NGPUS=8 --env MAD_MULTI_NODE_RUNNER='torchrun --standalone --nproc_per_node=8'   -v /home/ysha/Public/MAD:/myworkspace/ --label madengine.session=dc5d105a2df0 --label madengine.owner_pid=747678 --workdir /myworkspace/ --name container_ci-vllm_pyt_vllm_qwen4-35b-a3b_fp8_gsm8k_pyt_vllm_qwen4.ubuntu.amd ci-vllm_pyt_vllm_qwen4-35b-a3b_fp8_gsm8k_pyt_vllm_qwen4.ubuntu.amd sh -c 'while [ -f /myworkspace/.madengine_heartbeat.container_ci-vllm_pyt_vllm_qwen4-35b-a3b_fp8_gsm8k_pyt_vllm_qwen4.ubuntu.amd ]; do hb=$(cat /myworkspace/.madengine_heartbeat.container_ci-vllm_pyt_vllm_qwen4-35b-a3b_fp8_gsm8k_pyt_vllm_qwen4.ubuntu.amd 2>/dev/null); case "$hb" in ""|*[!0-9]*) hb=0 ;; esac; if [ $(($(date +%s) - $hb)) -ge 120 ]; then echo "madengine heartbeat stale; stopping container"; break; fi; sleep 5; done' 
+================================================================================
+4b6f11b09e639fd9da896028a3cdd75afbb29dbeb0e476185dd20143cfe44c78
+✅ DOCKER RUN COMPLETED SUCCESSFULLY
+================================================================================
+
+> docker exec 4b6f11b09e639fd9da896028a3cdd75afbb29dbeb0e476185dd20143cfe44c78 bash -c whoami
+root
+👤 Running as user: root
+🎮 Checking AMD GPU status...
+> docker exec 4b6f11b09e639fd9da896028a3cdd75afbb29dbeb0e476185dd20143cfe44c78 bash -c 'amd-smi 2>/dev/null || rocm-smi 2>/dev/null || echo '"'"'GPU SMI tool not available in container PATH'"'"''
++------------------------------------------------------------------------------+
+| AMD-SMI            27.1.0+7da43026                                           |
+| amdgpu Version:    7.2.3.31700000                                            |
+| ROCm Version:      10.1.0                                                    |
+| VBIOS Version:     00193068                                                  |
+| FW PLDM:           00.26.01.03                                               |
+| Platform:          Linux Baremetal                                           |
+|-------------------------------------+----------------------------------------|
+| BDF                        GPU-Name | Mem-Uti   Temp   UEC       Power-Usage |
+| GPU  HIP-ID  OAM-ID  Partition-Mode | GFX-Uti    Fan               Mem-Usage |
+|=====================================+========================================|
+| 0000:05:00.0    AMD Instinct MI350X | 0 %      45 °C   0          280/1000 W |
+|   0       1       6        SPX/NPS1 | 0 %        N/A           285/294896 MB |
+|-------------------------------------+----------------------------------------|
+| 0000:15:00.0    AMD Instinct MI350X | 0 %      49 °C   0          282/1000 W |
+|   1       3       7        SPX/NPS1 | 0 %        N/A           285/294896 MB |
+|-------------------------------------+----------------------------------------|
+| 0000:65:00.0    AMD Instinct MI350X | 0 %      44 °C   0          266/1000 W |
+|   2       2       5        SPX/NPS1 | 0 %        N/A           285/294896 MB |
+|-------------------------------------+----------------------------------------|
+| 0000:75:00.0    AMD Instinct MI350X | 0 %      47 °C   0          270/1000 W |
+|   3       0       4        SPX/NPS1 | 0 %        N/A           285/294896 MB |
+|-------------------------------------+----------------------------------------|
+| 0000:85:00.0    AMD Instinct MI350X | 0 %      45 °C   0          270/1000 W |
+|   4       5       2        SPX/NPS1 | 0 %        N/A           285/294896 MB |
+|-------------------------------------+----------------------------------------|
+| 0000:95:00.0    AMD Instinct MI350X | 0 %      48 °C   0          271/1000 W |
+|   5       7       3        SPX/NPS1 | 0 %        N/A           285/294896 MB |
+|-------------------------------------+----------------------------------------|
+| 0000:e5:00.0    AMD Instinct MI350X | 0 %      45 °C   0          262/1000 W |
+|   6       6       1        SPX/NPS1 | 0 %        N/A           285/294896 MB |
+|-------------------------------------+----------------------------------------|
+| 0000:f5:00.0    AMD Instinct MI350X | 0 %      46 °C   0          277/1000 W |
+|   7       4       0        SPX/NPS1 | 0 %        N/A           285/294896 MB |
++-------------------------------------+----------------------------------------+
++------------------------------------------------------------------------------+
+| Processes:                                                                   |
+|  GPU      PID  Process Name     GTT_MEM  VRAM_MEM  MEM_USAGE   CU %     SDMA |
+|==============================================================================|
+|  No running processes found                                                  |
++------------------------------------------------------------------------------+
+
+🖥️   RUN PHASE ENVIRONMENT
+================================================================================
+                              HOST                                  CONTAINER                           
+  ------------------------------------------------------------------------------------------------------
+> docker exec 4b6f11b09e639fd9da896028a3cdd75afbb29dbeb0e476185dd20143cfe44c78 bash -c 'if command -v rocm-sdk >/dev/null 2>&1 && rocm-sdk path --root >/dev/null 2>&1; then echo therock; elif [ -f /opt/rocm/.info/version ]; then echo '"'"'apt install'"'"'; else echo unknown; fi'
+therock
+> docker exec 4b6f11b09e639fd9da896028a3cdd75afbb29dbeb0e476185dd20143cfe44c78 bash -c 'rocm-sdk path --root 2>/dev/null || echo "${ROCM_PATH:-/opt/rocm}"'
+/usr/local/lib/python3.14/dist-packages/_rocm_sdk_devel
+> docker exec 4b6f11b09e639fd9da896028a3cdd75afbb29dbeb0e476185dd20143cfe44c78 bash -c 'rocm-sdk version 2>/dev/null || cat "${ROCM_PATH:-/opt/rocm}/.info/version" 2>/dev/null || rocminfo 2>/dev/null | grep -i '"'"'ROCm Version'"'"' | head -n1 | sed '"'"'s/.*[Vv]ersion:[[:space:]]*//;s/[[:space:]].*//;s/[^0-9.]//g'"'"' 2>/dev/null || echo unknown'
+10.1.0
+  GPU Vendor                  AMD                                   AMD                                 
+  Installation Type           therock                               therock                             
+  ROCm Root                   /opt/rocm                             /usr/local/lib/python3.14/dist-packages/_rocm_sdk_devel
+  ROCm Version                7.17.26434                            10.1.0                              
+  ------------------------------------------------------------------------------------------------------
+================================================================================
+
+> docker exec 4b6f11b09e639fd9da896028a3cdd75afbb29dbeb0e476185dd20143cfe44c78 bash -c 'rm -rf run_directory'
+> docker exec 4b6f11b09e639fd9da896028a3cdd75afbb29dbeb0e476185dd20143cfe44c78 bash -c 'rm -f -- perf_Qwen4-35B-A3B-FP8.csv 2>/dev/null; if [ -e perf_Qwen4-35B-A3B-FP8.csv ]; then echo MAD_STALE_RESULTS_LEFT; fi'
+> docker exec 4b6f11b09e639fd9da896028a3cdd75afbb29dbeb0e476185dd20143cfe44c78 bash -c 'if command -v git >/dev/null 2>&1; then git -C / config --global --add safe.directory /myworkspace; fi'
+> docker exec 4b6f11b09e639fd9da896028a3cdd75afbb29dbeb0e476185dd20143cfe44c78 bash -c 'mkdir -p run_directory'
+> docker exec 4b6f11b09e639fd9da896028a3cdd75afbb29dbeb0e476185dd20143cfe44c78 bash -c 'cp -vLR --preserve=all scripts/common/pre_scripts/run_rocenv_tool.sh run_directory'
+'scripts/common/pre_scripts/run_rocenv_tool.sh' -> 'run_directory/run_rocenv_tool.sh'
+> docker exec 4b6f11b09e639fd9da896028a3cdd75afbb29dbeb0e476185dd20143cfe44c78 bash -c 'cd run_directory && bash run_rocenv_tool.sh vllm_pyt_vllm_qwen4-35b-a3b_fp8_gsm8k_env lite UBUNTU'
+Installation Type: therock
+ROCm Root: /usr/local/lib/python3.14/dist-packages/_rocm_sdk_devel
+GPU Device Type: Unknown
+WARNING: Install lshw to get hardware information
+         (TheRock images may not include this by default)
+WARNING: Unknown GPU device detected
+OK: finished dumping the system env details in .vllm_pyt_vllm_qwen4-35b-a3b_fp8_gsm8k_env folder
+> /opt/rocm/bin/rocm-smi || true
+> nvidia-smi -L || true
+
+============================================================
+✅ SUCCESS: System config data dumped to vllm_pyt_vllm_qwen4-35b-a3b_fp8_gsm8k_env.csv
+============================================================
+
+
+================================================================================
+📋 SYSTEM CONFIG INFO - ENVIRONMENT VARIABLES
+================================================================================
+📌 ------- Section: os_information ----------
+🔹 Distribution                  : Linux
+🔹 Node name                     : smci350-rck-g03-b07-03
+🔹 Kernel version                :  6.8.0-38-generic
+🔹 OS version                    : Ubuntu 22.04.5 LTS
+📌 ------- Section: cpu_information ----------
+🔹 Architecture                  : x86_64
+🔹 CPU op-mode(s)                : 32-bit, 64-bit
+🔹 Address sizes                 : 52 bits physical, 57 bits virtual
+🔹 Byte Order                    : Little Endian
+🔹 CPU(s)                        : 256
+🔹 On-line CPU(s) list           : 0-255
+🔹 Vendor ID                     : AuthenticAMD
+🔹 Model name                    : AMD EPYC 9575F 64-Core Processor
+🔹 CPU family                    : 26
+🔹 Model                         : 2
+🔹 Thread(s) per core            : 2
+🔹 Core(s) per socket            : 64
+🔹 Socket(s)                     : 2
+🔹 Stepping                      : 1
+🔹 Frequency boost               : enabled
+🔹 CPU max MHz                   : 5008.0068
+🔹 CPU min MHz                   : 1500.0000
+🔹 BogoMIPS                      : 6600.20
+🔹 Flags                         : fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ht syscall nx mmxext fxsr_opt pdpe1gb rdtscp lm constant_tsc rep_good amd_lbr_v2 nopl nonstop_tsc cpuid extd_apicid aperfmperf rapl pni pclmulqdq monitor ssse3 fma cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt aes xsave avx f16c rdrand lahf_lm cmp_legacy svm extapic cr8_legacy abm sse4a misalignsse 3dnowprefetch osvw ibs skinit wdt tce topoext perfctr_core perfctr_nb bpext perfctr_llc mwaitx cpb cat_l3 cdp_l3 hw_pstate ssbd mba perfmon_v2 ibrs ibpb stibp ibrs_enhanced vmmcall fsgsbase tsc_adjust bmi1 avx2 smep bmi2 erms invpcid cqm rdt_a avx512f avx512dq rdseed adx smap avx512ifma clflushopt clwb avx512cd sha_ni avx512bw avx512vl xsaveopt xsavec xgetbv1 xsaves cqm_llc cqm_occup_llc cqm_mbm_total cqm_mbm_local user_shstk avx_vnni avx512_bf16 clzero irperf xsaveerptr rdpru wbnoinvd amd_ppin cppc arat npt lbrv svm_lock nrip_save tsc_scale vmcb_clean flushbyasid decodeassists pausefilter pfthreshold avic v_vmsave_vmload vgif x2avic v_spec_ctrl vnmi avx512vbmi umip pku ospke avx512_vbmi2 gfni vaes vpclmulqdq avx512_vnni avx512_bitalg avx512_vpopcntdq la57 rdpid bus_lock_detect movdiri movdir64b overflow_recov succor smca fsrm avx512_vp2intersect flush_l1d debug_swap
+🔹 Virtualization                : AMD-V
+🔹 L1d cache                     : 6 MiB (128 instances)
+🔹 L1i cache                     : 4 MiB (128 instances)
+🔹 L2 cache                      : 128 MiB (128 instances)
+🔹 L3 cache                      : 512 MiB (16 instances)
+🔹 NUMA node(s)                  : 2
+🔹 NUMA node0 CPU(s)             : 0-63,128-191
+🔹 NUMA node1 CPU(s)             : 64-127,192-255
+🔹 Vulnerability Gather data sampling: Not affected
+🔹 Vulnerability Itlb multihit   : Not affected
+🔹 Vulnerability L1tf            : Not affected
+🔹 Vulnerability Mds             : Not affected
+🔹 Vulnerability Meltdown        : Not affected
+🔹 Vulnerability Mmio stale data : Not affected
+🔹 Vulnerability Reg file data sampling: Not affected
+🔹 Vulnerability Retbleed        : Not affected
+🔹 Vulnerability Spec rstack overflow: Not affected
+🔹 Vulnerability Spec store bypass: Mitigation; Speculative Store Bypass disabled via prctl
+🔹 Vulnerability Spectre v1      : Mitigation; usercopy/swapgs barriers and __user pointer sanitization
+🔹 Vulnerability Spectre v2      : Mitigation; Enhanced / Automatic IBRS; IBPB conditional; STIBP always-on; RSB filling; PBRSB-eIBRS Not affected; BHI Not affected
+🔹 Vulnerability Srbds           : Not affected
+🔹 Vulnerability Tsx async abort : Not affected
+📌 ------- Section: gpu_information ----------
+🔹 Name                          : 
+🔹 Uuid                          : 
+🔹 Num GPU                       : 0
+📌 ------- Section: memory_information ----------
+🔹 Memory block size             : 2G
+🔹 Total online memory           : 3T
+🔹 Total offline memory          : 0B
+📌 ------- Section: pip_list ----------
+🔹 accelerate                    : 1.13.0
+🔹 aiofile                       : 3.12.3
+🔹 aiofiles                      : 25.1.0
+🔹 aiohappyeyeballs              : 2.6.1
+🔹 aiohttp                       : 3.14.5
+🔹 aiosignal                     : 1.4.0
+🔹 amd-aiter                     : 0.1.31.post1
+🔹 amd-kernels                   : 20261207.3+84f1871
+🔹 amd_mori                      : 1.2.4
+🔹 amd-quark                     : 0.12.post1
+🔹 amd-torch-device-gfx1100      : 2.14.0+rocm10.1.0
+🔹 amd-torch-device-gfx1101      : 2.14.0+rocm10.1.0
+🔹 amd-torch-device-gfx110x      : 2.14.0+rocm10.1.0
+🔹 amd-torch-device-gfx1150      : 2.14.0+rocm10.1.0
+🔹 amd-torch-device-gfx1151      : 2.14.0+rocm10.1.0
+🔹 amd-torch-device-gfx115x      : 2.14.0+rocm10.1.0
+🔹 amd-torch-device-gfx12-0      : 2.14.0+rocm10.1.0
+🔹 amd-torch-device-gfx1200      : 2.14.0+rocm10.1.0
+🔹 amd-torch-device-gfx1201      : 2.14.0+rocm10.1.0
+🔹 amd-torch-device-gfx90a       : 2.14.0+rocm10.1.0
+🔹 amd-torch-device-gfx942       : 2.14.0+rocm10.1.0
+🔹 amd-torch-device-gfx950       : 2.14.0+rocm10.1.0
+🔹 amd-torchvision-device-gfx1100: 0.29.2+rocm10.1.0
+🔹 amd-torchvision-device-gfx1101: 0.29.2+rocm10.1.0
+🔹 amd-torchvision-device-gfx1150: 0.29.2+rocm10.1.0
+🔹 amd-torchvision-device-gfx1151: 0.29.2+rocm10.1.0
+🔹 amd-torchvision-device-gfx1200: 0.29.2+rocm10.1.0
+🔹 amd-torchvision-device-gfx1201: 0.29.2+rocm10.1.0
+🔹 amd-torchvision-device-gfx90a : 0.29.2+rocm10.1.0
+🔹 amd-torchvision-device-gfx942 : 0.29.2+rocm10.1.0
+🔹 amd-torchvision-device-gfx950 : 0.29.2+rocm10.1.0
+🔹 amdsmi                        : 27.1.0+7da43026
+🔹 annotated-doc                 : 0.0.4
+🔹 annotated-types               : 0.7.0
+🔹 anthropic                     : 0.93.0
+🔹 anyio                         : 4.14.2
+🔹 apache-tvm-ffi                : 0.1.12
+🔹 astor                         : 0.8.1
+🔹 attrs                         : 26.1.0
+🔹 awscrt                        : 0.38.3
+🔹 azure-core                    : 1.39.0
+🔹 azure-identity                : 1.25.3
+🔹 azure-storage-blob            : 12.28.0
+🔹 blake3                        : 1.0.8
+🔹 blinker                       : 1.9.0
+🔹 boto3                         : 1.42.74
+🔹 botocore                      : 1.42.74
+🔹 cachetools                    : 7.0.5
+🔹 caio                          : 0.12.10
+🔹 cbor2                         : 5.9.0
+🔹 certifi                       : 2026.10.19
+🔹 cffi                          : 2.1.1
+🔹 charset-normalizer            : 3.4.6
+🔹 click                         : 8.4.2
+🔹 cloudpickle                   : 3.1.2
+🔹 cmake                         : 3.31.10
+🔹 colorama                      : 0.4.6
+🔹 compressed-tensors            : 0.20.1
+🔹 conch-triton-kernels          : 1.2.1
+🔹 cryptography                  : 50.0.1
+🔹 cupy-rocm-7-0                 : 14.2.0
+🔹 Cython                        : 3.3.2
+🔹 datasets                      : 5.2.0
+🔹 dbus-python                   : 1.2.18
+🔹 depyf                         : 0.20.0
+🔹 dill                          : 0.4.1
+🔹 distro                        : 1.9.0
+🔹 distro-info                   : 1.1+ubuntu0.3
+🔹 dnspython                     : 2.8.0
+🔹 docstring_parser              : 0.17.0
+🔹 einops                        : 0.8.2
+🔹 email-validator               : 2.3.0
+🔹 evaluate                      : 0.4.6
+🔹 fastapi                       : 0.135.2
+🔹 fastapi-cli                   : 0.0.24
+🔹 fastapi-cloud-cli             : 0.16.1
+🔹 fastar                        : 0.10.0
+🔹 fastsafetensors               : 0.3.3
+🔹 filelock                      : 4.2.6
+🔹 flash_attn                    : 2.8.4
+🔹 Flask                         : 3.1.3
+🔹 flydsl                        : 0.5.5
+🔹 frozenlist                    : 1.8.0
+🔹 fsspec                        : 2025.3.0
+🔹 google-api-core               : 2.30.0
+🔹 google-auth                   : 2.49.1
+🔹 google-cloud-bigtable         : 2.51.1
+🔹 google-cloud-core             : 2.5.0
+🔹 google-cloud-monitoring       : 2.32.0
+🔹 google-cloud-storage          : 3.10.1
+🔹 google-crc32c                 : 1.8.0
+🔹 google-resumable-media        : 2.8.0
+🔹 googleapis-common-protos      : 1.73.0
+🔹 grpc-google-iam-v1            : 0.14.6
+🔹 grpcio                        : 1.78.0
+🔹 grpcio-observability          : 1.78.0
+🔹 grpcio-reflection             : 1.78.0
+🔹 grpcio-status                 : 1.78.0
+🔹 h11                           : 0.16.0
+🔹 h2                            : 4.4.1
+🔹 hf-xet                        : 1.8.0
+🔹 hiredis                       : 3.3.1
+🔹 hpack                         : 4.2.0
+🔹 httpcore                      : 1.0.9
+🔹 httpcore2                     : 2.12.0
+🔹 httplib2                      : 0.20.2
+🔹 httptools                     : 0.7.1
+🔹 httpx                         : 0.27.2
+🔹 httpx2                        : 2.12.0
+🔹 huggingface_hub               : 2.6.0
+🔹 humanize                      : 4.15.0
+🔹 Hypercorn                     : 0.18.0
+🔹 hyperframe                    : 6.1.0
+🔹 idna                          : 3.19
+🔹 ijson                         : 3.5.0
+🔹 importlib-metadata            : 4.6.4
+🔹 iniconfig                     : 2.3.0
+🔹 isodate                       : 0.7.2
+🔹 itsdangerous                  : 2.2.0
+🔹 jeepney                       : 0.7.1
+🔹 Jinja2                        : 3.1.6
+🔹 jiter                         : 0.14.0
+🔹 jmespath                      : 1.1.0
+🔹 joblib                        : 1.5.3
+🔹 jsonschema                    : 4.26.0
+🔹 jsonschema-specifications     : 2025.9.1
+🔹 kernels                       : 0.19.1
+🔹 keyring                       : 23.5.0
+🔹 lark                          : 1.2.2
+🔹 launchpadlib                  : 1.10.16
+🔹 lazr.restfulclient            : 0.14.4
+🔹 lazr.uri                      : 1.0.6
+🔹 libnacl                       : 2.1.0
+🔹 llguidance                    : 1.7.5
+🔹 llvmlite                      : 0.47.0
+🔹 lmcache                       : 0.5.8
+🔹 loguru                        : 0.7.3
+🔹 markdown-it-py                : 4.0.0
+🔹 MarkupSafe                    : 3.0.3
+🔹 mcp                           : 2.3.0
+🔹 mcp-types                     : 2.3.0
+🔹 mdurl                         : 0.1.2
+🔹 meteorjson                    : 3.13.0
+🔹 mistral_common                : 1.13.0
+🔹 ml_dtypes                     : 0.5.4
+🔹 model-hosting-container-standards: 0.1.14
+🔹 mooncake-transfer-engine-rocm : 0.3.14
+🔹 more-itertools                : 8.10.0
+🔹 mpmath                        : 1.3.0
+🔹 msal                          : 1.39.0
+🔹 msal-extensions               : 1.3.1
+🔹 msgpack                       : 1.2.3
+🔹 msgspec                       : 0.21.0
+🔹 multidict                     : 7.1.0
+🔹 multiprocess                  : 0.70.19
+🔹 narwhals                      : 2.18.0
+🔹 networkx                      : 3.6.1
+🔹 ninja                         : 1.13.0
+🔹 nixl-rocm                     : 1.5.0
+🔹 numba                         : 0.65.0
+🔹 numpy                         : 2.4.6
+🔹 oauthlib                      : 3.2.0
+🔹 onnx                          : 1.22.0
+🔹 onnx-ir                       : 1.2.0
+🔹 onnxscript                    : 0.7.2
+🔹 onnxslim                      : 0.1.99
+🔹 openai                        : 2.31.0
+🔹 opencv-python-headless        : 4.13.0.92
+🔹 opentelemetry-api             : 1.45.2
+🔹 opentelemetry-exporter-http-transport: 0.66b2
+🔹 opentelemetry-exporter-otlp   : 1.45.2
+🔹 opentelemetry-exporter-otlp-common: 0.66b2
+🔹 opentelemetry-exporter-otlp-proto-common: 1.45.2
+🔹 opentelemetry-exporter-otlp-proto-grpc: 1.45.2
+🔹 opentelemetry-exporter-otlp-proto-http: 1.45.2
+🔹 opentelemetry-exporter-prometheus: 0.66b2
+🔹 opentelemetry-proto           : 1.45.2
+🔹 opentelemetry-sdk             : 1.45.2
+🔹 opentelemetry-semantic-conventions: 0.66b2
+🔹 opentelemetry-semantic-conventions-ai: 0.5.1
+🔹 oss-harmony                   : 0.0.11
+🔹 outlines_core                 : 0.2.14
+🔹 packaging                     : 26.3
+🔹 pandas                        : 3.0.1
+🔹 partial-json-parser           : 0.2.1.1.post7
+🔹 peft                          : 0.22.0
+🔹 pillow                        : 13.0.0
+🔹 pip                           : 26.3
+🔹 plotly                        : 6.6.0
+🔹 pluggy                        : 1.6.0
+🔹 priority                      : 2.0.0
+🔹 prometheus_client             : 0.24.1
+🔹 prometheus-fastapi-instrumentator: 8.0.0
+🔹 propcache                     : 0.4.1
+🔹 proto-plus                    : 1.27.1
+🔹 protobuf                      : 6.33.6
+🔹 psutil                        : 7.2.2
+🔹 py-cpuinfo                    : 9.0.0
+🔹 pyarrow                       : 26.0.1
+🔹 pyasn1                        : 0.6.4
+🔹 pyasn1_modules                : 0.4.2
+🔹 pybase64                      : 1.4.3
+🔹 pybind11                      : 3.0.4
+🔹 pycountry                     : 26.2.16
+🔹 pycparser                     : 3.0
+🔹 pydantic                      : 2.14.3
+🔹 pydantic_core                 : 2.50.4
+🔹 pydantic-extra-types          : 2.11.1
+🔹 pydantic-settings             : 2.15.0
+🔹 Pygments                      : 2.21.0
+🔹 PyGObject                     : 3.42.1
+🔹 PyJWT                         : 2.15.1
+🔹 pyparsing                     : 2.4.7
+🔹 pytest                        : 9.2.0
+🔹 pytest-asyncio                : 1.4.0
+🔹 python-apt                    : 2.4.0+ubuntu4.1
+🔹 python-dateutil               : 2.9.0.post0
+🔹 python-dotenv                 : 1.2.2
+🔹 python-json-logger            : 4.1.0
+🔹 python-multipart              : 0.0.32
+🔹 PyYAML                        : 6.0.3
+🔹 pyzmq                         : 27.1.0
+🔹 Quart                         : 0.22.0
+🔹 redis                         : 7.3.0
+🔹 referencing                   : 0.37.0
+🔹 regex                         : 2026.2.28
+🔹 requests                      : 2.34.2
+🔹 rich                          : 14.3.3
+🔹 rich-toolkit                  : 0.19.7
+🔹 rignore                       : 0.7.6
+🔹 rocm                          : 10.1.0
+🔹 rocm-bindings-core            : 10.0.0.0.1.2
+🔹 rocm-bindings-hip             : 10.0.0.0.1.2
+🔹 rocm-bootstrap                : 0.3.0
+🔹 rocm-sdk-core                 : 10.1.0
+🔹 rocm-sdk-devel                : 10.1.0
+🔹 rocm-sdk-device-gfx1100       : 10.1.0
+🔹 rocm-sdk-device-gfx1101       : 10.1.0
+🔹 rocm-sdk-device-gfx1150       : 10.1.0
+🔹 rocm-sdk-device-gfx1151       : 10.1.0
+🔹 rocm-sdk-device-gfx1200       : 10.1.0
+🔹 rocm-sdk-device-gfx1201       : 10.1.0
+🔹 rocm-sdk-device-gfx90a        : 10.1.0
+🔹 rocm-sdk-device-gfx942        : 10.1.0
+🔹 rocm-sdk-device-gfx950        : 10.1.0
+🔹 rocm-sdk-libraries            : 10.1.0
+🔹 rpds-py                       : 0.30.0
+🔹 runai-model-streamer          : 0.17.1
+🔹 runai-model-streamer-azure    : 0.17.1
+🔹 runai-model-streamer-gcs      : 0.17.1
+🔹 runai-model-streamer-s3       : 0.17.1
+🔹 s3transfer                    : 0.16.0
+🔹 safetensors                   : 0.8.0
+🔹 scipy                         : 1.17.1
+🔹 SecretStorage                 : 3.3.1
+🔹 semantic-version              : 2.10.0
+🔹 sentencepiece                 : 0.2.1
+🔹 sentry-sdk                    : 2.55.0
+🔹 setproctitle                  : 1.3.7
+🔹 setuptools                    : 79.0.1
+🔹 setuptools-rust               : 1.13.0
+🔹 setuptools-scm                : 10.3.4
+🔹 shellingham                   : 1.5.4
+🔹 six                           : 1.17.0
+🔹 sniffio                       : 1.3.1
+🔹 sortedcontainers              : 2.4.0
+🔹 sse-starlette                 : 3.3.4
+🔹 starlette                     : 1.3.1
+🔹 supervisor                    : 4.3.0
+🔹 sympy                         : 1.14.0
+🔹 tensorizer                    : 2.12.1
+🔹 tiktoken                      : 0.12.0
+🔹 tilelang                      : 0.1.15
+🔹 timm                          : 1.0.30
+🔹 tokenizers                    : 0.23.3
+🔹 tomlkit                       : 0.15.3
+🔹 torch                         : 2.14.0+rocm10.1.0
+🔹 torchaudio                    : 2.11.1+rocm10.1.0
+🔹 torchcodec                    : 0.17.0+d9dc542
+🔹 torchvision                   : 0.29.2+rocm10.1.0
+🔹 tqdm                          : 4.67.3
+🔹 transformers                  : 5.27.0
+🔹 triton                        : 3.8.0+git669b31ac.rocm10.1.0
+🔹 truststore                    : 0.10.5
+🔹 typer                         : 0.24.1
+🔹 typing_extensions             : 4.16.0
+🔹 typing-inspection             : 0.4.5
+🔹 tzdata                        : 2026.6
+🔹 unattended-upgrades           : 0.1
+🔹 urllib3                       : 2.8.0
+🔹 uvicorn                       : 0.42.0
+🔹 uvloop                        : 0.22.1
+🔹 vcs-versioning                : 2.6.0
+🔹 vllm                          : 0.35.0rc1.dev928+g44d15cc43.rocm101
+🔹 wadllib                       : 1.3.6
+🔹 watchfiles                    : 1.1.1
+🔹 websockets                    : 16.0
+🔹 Werkzeug                      : 3.1.9
+🔹 wheel                         : 0.48.0
+🔹 wsproto                       : 1.3.2
+🔹 xgrammar                      : 0.2.9
+🔹 xxhash                        : 3.6.0
+🔹 yarl                          : 1.25.1
+🔹 z3-solver                     : 4.15.4.0
+🔹 zipp                          : 1.0.0
+🔹 zstandard                     : 0.26.0
+📌 ------- Section: numa_balancing ----------
+🔹 Numa Balacing                 : 1
+================================================================================
+
+> docker exec 4b6f11b09e639fd9da896028a3cdd75afbb29dbeb0e476185dd20143cfe44c78 bash -c 'cd scripts/vllm; git rev-parse HEAD || true'
+e01bf4facf36ed44d2a5f90baca507a4eab3a3ed
+======================================================
+MODEL REPO COMMIT:  e01bf4facf36ed44d2a5f90baca507a4eab3a3ed
+======================================================
+> docker exec 4b6f11b09e639fd9da896028a3cdd75afbb29dbeb0e476185dd20143cfe44c78 bash -c 'for f in scripts/vllm/*; do if [ -e "run_directory/$(basename $f)" ]; then echo "ERROR: $f already exists in run_directory"; exit 1; fi; done'
+> docker exec 4b6f11b09e639fd9da896028a3cdd75afbb29dbeb0e476185dd20143cfe44c78 bash -c 'cp -vLR --preserve=all scripts/vllm/. run_directory/'
+'scripts/vllm/./run.sh' -> 'run_directory/./run.sh'
+'scripts/vllm/./models.json' -> 'run_directory/./models.json'
+'scripts/vllm/./run_vllm.py' -> 'run_directory/./run_vllm.py'
+'scripts/vllm/./configs' -> 'run_directory/./configs'
+'scripts/vllm/./configs/default.yaml' -> 'run_directory/./configs/default.yaml'
+'scripts/vllm/./configs/extended.yaml' -> 'run_directory/./configs/extended.yaml'
+'scripts/vllm/./configs/unittest.yaml' -> 'run_directory/./configs/unittest.yaml'
+'scripts/vllm/./configs/acc.yaml' -> 'run_directory/./configs/acc.yaml'
+'scripts/vllm/./configs/example_agentx_minimax_m31.yaml' -> 'run_directory/./configs/example_agentx_minimax_m31.yaml'
+'scripts/vllm/./configs/qwen4_accuracy.yaml' -> 'run_directory/./configs/qwen4_accuracy.yaml'
+'scripts/vllm/./configs/perf.yaml' -> 'run_directory/./configs/perf.yaml'
+'scripts/vllm/./vllm_json_to_csv.py' -> 'run_directory/./vllm_json_to_csv.py'
+'scripts/vllm/./accuracy_runner_vllm.py' -> 'run_directory/./accuracy_runner_vllm.py'
+'scripts/vllm/./profiling' -> 'run_directory/./profiling'
+'scripts/vllm/./profiling/kernel_summary_payload.py' -> 'run_directory/./profiling/kernel_summary_payload.py'
+'scripts/vllm/./profiling/roctx_marker_client.py' -> 'run_directory/./profiling/roctx_marker_client.py'
+'scripts/vllm/./profiling/roctx_marker_daemon.py' -> 'run_directory/./profiling/roctx_marker_daemon.py'
+'scripts/vllm/./profiling/roctx_phase_markers.py' -> 'run_directory/./profiling/roctx_phase_markers.py'
+'scripts/vllm/./profiling/sitecustomize.py' -> 'run_directory/./profiling/sitecustomize.py'
+MAD_DATA_PROVIDER::huggingface: searched for previously. Reusing ...
+> docker exec 4b6f11b09e639fd9da896028a3cdd75afbb29dbeb0e476185dd20143cfe44c78 bash -c 'chmod -R a+rw run_directory'
+Running model...
+> docker exec 4b6f11b09e639fd9da896028a3cdd75afbb29dbeb0e476185dd20143cfe44c78 bash -c 'cd run_directory &&  bash run.sh --model_repo Qwen/Qwen4-35B-A3B-FP8 --config configs/qwen4_accuracy.yaml --benchmark accuracy'
++ [[ -z '' ]]
++ export HF_HUB_CACHE=/myworkspace
++ HF_HUB_CACHE=/myworkspace
+++ echo vllm/pyt_vllm_qwen4-35b-a3b_fp8_gsm8k
+++ tr / _
++ MAD_MODEL_NAME=vllm_pyt_vllm_qwen4-35b-a3b_fp8_gsm8k
++ PROFILE=false
++ WARMUP=true
++ PERF_ARGS=
++ DCP_ARGS=
++ [[ 6 -gt 0 ]]
++ case $1 in
++ MODEL=Qwen/Qwen4-35B-A3B-FP8
++ shift
++ shift
++ [[ 4 -gt 0 ]]
++ case $1 in
++ CONFIG_ARG=configs/qwen4_accuracy.yaml
++ shift
++ shift
++ [[ 2 -gt 0 ]]
++ case $1 in
++ BENCHMARK_ARG=accuracy
++ shift
++ shift
++ [[ 0 -gt 0 ]]
+++ basename Qwen/Qwen4-35B-A3B-FP8
++ MODEL_NAME=Qwen4-35B-A3B-FP8
++ [[ -z '' ]]
++ [[ vllm_pyt_vllm_qwen4-35b-a3b_fp8_gsm8k == *\-\a\c\c\u\r\a\c\y* ]]
++ [[ vllm_pyt_vllm_qwen4-35b-a3b_fp8_gsm8k == *\a\g\e\n\t\i\c* ]]
++ [[ vllm_pyt_vllm_qwen4-35b-a3b_fp8_gsm8k == *\a\g\e\n\t\x* ]]
++ [[ vllm_pyt_vllm_qwen4-35b-a3b_fp8_gsm8k == *\-\p\e\r\f* ]]
++ BENCHMARK=accuracy
++ [[ -z '' ]]
++ CONFIG=configs/qwen4_accuracy.yaml
++ OUTPUT_CSV=perf_Qwen4-35B-A3B-FP8.csv
++ [[ ! -z perf_Qwen4-35B-A3B-FP8.csv ]]
++ OUTPUT_CSV=perf_Qwen4-35B-A3B-FP8.csv
++ pip install -qqq 'lm-eval[api,ifeval,math]>=0.4.13' hf-transfer
++ false
+++ false
+++ true
+++ echo --warmup
++ python3 -u run_vllm.py --config configs/qwen4_accuracy.yaml --model Qwen/Qwen4-35B-A3B-FP8 --benchmark accuracy --warmup
+Loading configs from configs/qwen4_accuracy.yaml
+No perf entries matched any model in configs/qwen4_accuracy.yaml; not writing /myworkspace/run_directory/configs/perf_config.yaml
+Expanding configs for the following keys: ['model', 'tp', 'inp', 'out', 'bs', 'num_prompts', 'max_concurrency'] into individual configs
+Filtering configs by model=Qwen/Qwen4-35B-A3B-FP8
+Filtering configs by benchmark=accuracy
+Running configs: 
+{'benchmark': 'accuracy', 'hf_pipeline_tag': 'text-generation', 'dtype': 'auto', 'extra_args': {'--trust-remote-code': True, '--tokenizer-mode': 'qwen4'}, 'evaluations': [{'framework': 'lm_eval', 'task': 'gsm8k', 'apply_chat_template': False, 'num_fewshot': 5, 'base_url': 'http://localhost:8000/v1/completions', 'lm_eval_model': 'local-completions', 'num_concurrent': 64, 'max_gen_toks': 2048, 'trust_remote_code': True}], 'model': 'Qwen/Qwen4-35B-A3B-FP8', 'tp': '1'}
+Warning: MAD_SECRETS_HFTOKEN is not set. If a gated model is used, please set MAD_SECRETS_HFTOKEN=<your-huggingface-token>
+Explicitly pre-downloading model from HF Hub
+hf_transfer enabled (accelerated HF download)
+/usr/local/lib/python3.14/dist-packages/huggingface_hub/constants.py:302: FutureWarning: The `HF_HUB_ENABLE_HF_TRANSFER` environment variable is deprecated as 'hf_transfer' is not used anymore. Please use `HF_XET_HIGH_PERFORMANCE` instead to enable high performance transfer with Xet. Visit https://huggingface.co/docs/huggingface_hub/package_reference/environment_variables#hfxethighperformance for more details.
+  warnings.warn(
+
+Fetching 55 files:   0%|          | 0/55 [00:00<?, ?it/s]Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+
+Fetching 55 files:   2%|▏         | 1/55 [00:00<00:11,  4.52it/s]Your IP address has downloaded a large amount without being logged in over the last 30 days. To protect our platform health, once it reaches the max quota for anonymous downloads, downloads will be throttled or blocked. Log in to use your account's own allowance.
+
+Fetching 55 files:   4%|▎         | 2/55 [00:00<00:09,  5.64it/s]
+Fetching 55 files:   5%|▌         | 3/55 [00:00<00:08,  6.13it/s]
+Fetching 55 files:   9%|▉         | 5/55 [00:00<00:05,  8.92it/s]
+Fetching 55 files:  13%|█▎        | 7/55 [00:00<00:04, 10.43it/s]
+Fetching 55 files:  16%|█▋        | 9/55 [00:18<02:44,  3.58s/it]
+Fetching 55 files:  18%|█▊        | 10/55 [00:20<02:22,  3.17s/it]
+Fetching 55 files:  20%|██        | 11/55 [00:21<01:57,  2.67s/it]
+Fetching 55 files:  22%|██▏       | 12/55 [00:21<01:27,  2.04s/it]
+Fetching 55 files:  24%|██▎       | 13/55 [00:22<01:14,  1.77s/it]
+Fetching 55 files:  25%|██▌       | 14/55 [00:23<00:59,  1.46s/it]
+Fetching 55 files:  27%|██▋       | 15/55 [00:23<00:45,  1.13s/it]
+Fetching 55 files:  29%|██▉       | 16/55 [00:25<00:51,  1.33s/it]
+Fetching 55 files:  31%|███       | 17/55 [00:26<00:51,  1.34s/it]
+Fetching 55 files:  33%|███▎      | 18/55 [00:28<00:51,  1.40s/it]
+Fetching 55 files:  35%|███▍      | 19/55 [00:30<00:53,  1.50s/it]
+Fetching 55 files:  36%|███▋      | 20/55 [00:32<00:55,  1.58s/it]
+Fetching 55 files:  38%|███▊      | 21/55 [00:33<00:53,  1.56s/it]
+Fetching 55 files:  40%|████      | 22/55 [00:34<00:46,  1.42s/it]
+Fetching 55 files:  42%|████▏     | 23/55 [00:36<00:52,  1.65s/it]
+Fetching 55 files:  44%|████▎     | 24/55 [00:37<00:39,  1.26s/it]
+Fetching 55 files:  45%|████▌     | 25/55 [00:38<00:39,  1.30s/it]
+Fetching 55 files:  47%|████▋     | 26/55 [00:39<00:32,  1.13s/it]
+Fetching 55 files:  49%|████▉     | 27/55 [00:39<00:25,  1.10it/s]
+Fetching 55 files:  51%|█████     | 28/55 [00:39<00:19,  1.39it/s]
+Fetching 55 files:  55%|█████▍    | 30/55 [00:40<00:10,  2.28it/s]
+Fetching 55 files:  60%|██████    | 33/55 [00:40<00:05,  3.90it/s]
+Fetching 55 files:  64%|██████▎   | 35/55 [00:40<00:04,  4.80it/s]
+Fetching 55 files:  65%|██████▌   | 36/55 [00:40<00:04,  4.43it/s]
+Fetching 55 files:  67%|██████▋   | 37/55 [00:41<00:04,  4.48it/s]
+Fetching 55 files:  69%|██████▉   | 38/55 [00:41<00:04,  4.12it/s]
+Fetching 55 files:  71%|███████   | 39/55 [00:41<00:03,  4.24it/s]
+Fetching 55 files:  73%|███████▎  | 40/55 [00:41<00:03,  4.35it/s]
+Fetching 55 files:  75%|███████▍  | 41/55 [00:42<00:05,  2.74it/s]
+Fetching 55 files:  76%|███████▋  | 42/55 [00:43<00:05,  2.20it/s]
+Fetching 55 files:  78%|███████▊  | 43/55 [00:44<00:07,  1.68it/s]
+Fetching 55 files:  80%|████████  | 44/55 [00:44<00:06,  1.62it/s]
+Fetching 55 files:  82%|████████▏ | 45/55 [00:46<00:09,  1.04it/s]
+Fetching 55 files:  84%|████████▎ | 46/55 [00:48<00:09,  1.07s/it]
+Fetching 55 files:  85%|████████▌ | 47/55 [00:48<00:07,  1.12it/s]
+Fetching 55 files:  87%|████████▋ | 48/55 [00:49<00:05,  1.26it/s]
+Fetching 55 files:  89%|████████▉ | 49/55 [00:52<00:09,  1.52s/it]
+Fetching 55 files:  91%|█████████ | 50/55 [00:52<00:06,  1.21s/it]
+Fetching 55 files:  93%|█████████▎| 51/55 [00:54<00:05,  1.43s/it]
+Fetching 55 files:  95%|█████████▍| 52/55 [00:54<00:03,  1.06s/it]
+Fetching 55 files:  96%|█████████▋| 53/55 [00:56<00:02,  1.33s/it]
+Fetching 55 files:  98%|█████████▊| 54/55 [01:24<00:09,  9.12s/it]
+Fetching 55 files: 100%|██████████| 55/55 [01:24<00:00,  6.60s/it]
+Fetching 55 files: 100%|██████████| 55/55 [01:24<00:00,  1.54s/it]
+
+=== Running accuracy benchmark for Qwen/Qwen4-35B-A3B-FP8 ===
+  No model-specific entry, using task-level defaults only
+vllm serve Qwen/Qwen4-35B-A3B-FP8 --dtype auto -tp 1 --no-enable-prefix-caching --disable-uvicorn-access-log   --trust-remote-code --tokenizer-mode qwen4
+/usr/local/lib/python3.14/dist-packages/huggingface_hub/constants.py:302: FutureWarning: The `HF_HUB_ENABLE_HF_TRANSFER` environment variable is deprecated as 'hf_transfer' is not used anymore. Please use `HF_XET_HIGH_PERFORMANCE` instead to enable high performance transfer with Xet. Visit https://huggingface.co/docs/huggingface_hub/package_reference/environment_variables#hfxethighperformance for more details.
+  warnings.warn(
+(MainProcess pid=715) INFO 12-17 00:54:32 [frontend_selection.py:266] Frontend selection: frontend=python mode=forced
+(APIServer pid=715) INFO 12-17 00:54:32 [startup.py:38] 
+(APIServer pid=715) INFO 12-17 00:54:32 [startup.py:38]        █     █     █▄   ▄█
+(APIServer pid=715) INFO 12-17 00:54:32 [startup.py:38]  ▄▄ ▄█ █     █     █ ▀▄▀ █  version 0.35.0rc1.dev928+g44d15cc43
+(APIServer pid=715) INFO 12-17 00:54:32 [startup.py:38]   █▄█▀ █     █     █     █  model   Qwen/Qwen4-35B-A3B-FP8
+(APIServer pid=715) INFO 12-17 00:54:32 [startup.py:38]    ▀▀  ▀▀▀▀▀ ▀▀▀▀▀ ▀     ▀
+(APIServer pid=715) INFO 12-17 00:54:32 [startup.py:38] 
+(APIServer pid=715) INFO 12-17 00:54:32 [startup.py:96] non-default args: {'model_tag': 'Qwen/Qwen4-35B-A3B-FP8', 'disable_uvicorn_access_log': True, 'model': 'Qwen/Qwen4-35B-A3B-FP8', 'tokenizer_mode': 'qwen4', 'trust_remote_code': True, 'enable_prefix_caching': False}
+(APIServer pid=715) INFO 12-17 00:54:39 [model.py:800] Resolved architecture: Qwen4MoeForConditionalGeneration
+(APIServer pid=715) INFO 12-17 00:54:39 [model.py:2474] Using max model len 1048576
+[transformers] A new version of the following files was downloaded from https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8:
+- encoding_qwen4.py
+. Make sure to double-check they do not contain any added malicious code. To avoid downloading new versions of the code file, you can pin a revision.
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+(APIServer pid=715) WARNING 12-17 00:54:41 [registry.py:296] Using a slow tokenizer. This might cause a significant slowdown. Consider using a fast tokenizer instead.
+(APIServer pid=715) INFO 12-17 00:54:41 [scheduler.py:422] Chunked prefill is enabled with max_num_batched_tokens=16384.
+(APIServer pid=715) INFO 12-17 00:54:41 [vllm.py:1762] Resolved Engram configuration: EngramConfig(cpu_offload=True, disk_offload=False, embedding_across_dp=False, dp_shared_memory=False, use_thp=False, peer_group_size=0, peer_group_transport='nvlink', peer_group_fetch='sync', peer_group_rdma_inflight=8, peer_group_thp_dir=None, peer_group_store=None)
+(APIServer pid=715) INFO 12-17 00:54:41 [vllm.py:982] Auto-enabling VLLM_USE_BREAKABLE_CUDAGRAPH=1. Set VLLM_USE_BREAKABLE_CUDAGRAPH=0 to opt out.
+(APIServer pid=715) INFO 12-17 00:54:41 [kernel.py:703] Final IR op priority after setting platform defaults: IrOpPriorityConfig(rms_norm=['vllm_c', 'native'], fused_add_rms_norm=['vllm_c', 'native'], gelu_and_mul_sparse=['native'], rotary_embedding=['vllm_c', 'native'], rotary_embedding_query_only=['vllm_c', 'native'])
+(APIServer pid=715) INFO 12-17 00:54:41 [compilation.py:427] Enabled custom fusions: norm_quant, act_quant
+
+Fetching 22 files:   0%|          | 0/22 [00:00<?, ?it/s]
+Fetching 22 files: 100%|██████████| 22/22 [00:00<00:00, 3316.97it/s]
+(APIServer pid=715) INFO 12-17 00:54:42 [numa_utils.py:576] Automatic NUMA binding unavailable on this host; starting unbound. Enable debug logging for the skip reason.
+[transformers] Qwen3VL video processing does not apply the per-frame pixel cap the reference implementation (qwen-vl-utils) applies, so some videos cost far more tokens than they would there. In v5.22 the capped behavior will become the default and `cap_pixels_per_frame` will be removed. Pass `cap_pixels_per_frame=True` to adopt the reference behavior now, or `False` to keep the current behavior and silence this warning.
+(APIServer pid=715) INFO 12-17 00:54:42 [base.py:332] Multi-modal warmup completed in 0.401s
+/usr/local/lib/python3.14/dist-packages/huggingface_hub/constants.py:302: FutureWarning: The `HF_HUB_ENABLE_HF_TRANSFER` environment variable is deprecated as 'hf_transfer' is not used anymore. Please use `HF_XET_HIGH_PERFORMANCE` instead to enable high performance transfer with Xet. Visit https://huggingface.co/docs/huggingface_hub/package_reference/environment_variables#hfxethighperformance for more details.
+  warnings.warn(
+(EngineCore pid=1466) INFO 12-17 00:54:46 [core.py:162] Initializing a V1 LLM engine (v0.35.0rc1.dev928+g44d15cc43) with config: model='Qwen/Qwen4-35B-A3B-FP8', speculative_config=None, tokenizer='Qwen/Qwen4-35B-A3B-FP8', skip_tokenizer_init=False, tokenizer_mode=qwen4, revision=main, tokenizer_revision=main, trust_remote_code=True, dtype=torch.bfloat16, max_seq_len=1048576, download_dir=None, load_format=auto, tensor_parallel_size=1, pipeline_parallel_size=1, data_parallel_size=1, decode_context_parallel_size=1, dcp_comm_backend=ag_rs, disable_custom_all_reduce=False, quantization=fp8, quantization_config=None, enforce_eager=False, aux_output_config=AuxOutputConfig(enable_return_routed_experts=False, max_bytes=None, object_key_prefix=None, object_store='mooncake', object_store_extra_config={}), kv_cache_dtype=auto, device_config=cuda, structured_outputs_config=StructuredOutputsConfig(backend='auto', disable_any_whitespace=False, disable_additional_properties=False, reasoning_parser='', reasoning_parser_plugin='', enable_in_reasoning=False), observability_config=ObservabilityConfig(show_hidden_metrics_for_version=None, otlp_traces_endpoint=None, collect_detailed_traces=None, per_request_spec_decode_metrics='none', kv_cache_metrics=False, kv_cache_metrics_sample=0.01, custom_histogram_buckets=None, cudagraph_metrics=False, enable_layerwise_nvtx_tracing=False, enable_mfu_metrics=False, enable_mm_processor_stats=False, enable_logging_iteration_details=False, jit_monitor_mode='warn', jit_monitor_verbose=False), seed=0, served_model_name=Qwen/Qwen4-35B-A3B-FP8, enable_prefix_caching=False, enable_chunked_prefill=True, pooler_config=None, compilation_config={'mode': <CompilationMode.NONE: 0>, 'debug_dump_path': None, 'cache_dir': '', 'compile_cache_save_format': 'binary', 'backend': 'inductor', 'custom_ops': ['+quant_fp8', '+sparse_attn_indexer', 'all'], 'ir_enable_torch_wrap': False, 'splitting_ops': [], 'compile_mm_encoder': False, 'cudagraph_mm_encoder': False, 'encoder_cudagraph_token_budgets': [], 'encoder_cudagraph_max_token_budget': 5120, 'encoder_cudagraph_max_vision_items_per_batch': 0, 'encoder_cudagraph_max_frames_per_batch': None, 'cudagraph_decoder_replay': True, 'decoder_replay_cudagraph_capture_sizes': [], 'decoder_replay_trim_threshold': 768, 'compile_sizes': [], 'compile_ranges_endpoints': [16384], 'inductor_compile_config': {'enable_auto_functionalized_v2': False, 'combo_kernels': True, 'benchmark_combo_kernel': True}, 'inductor_passes': {}, 'cudagraph_mode': <CUDAGraphMode.FULL_AND_PIECEWISE: (2, 1)>, 'use_breakable_cudagraph': True, 'cudagraph_num_of_warmups': 1, 'cudagraph_capture_sizes': [1, 2, 4, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128, 136, 144, 152, 160, 168, 176, 184, 192, 200, 208, 216, 224, 232, 240, 248, 256, 272, 288, 304, 320, 336, 352, 368, 384, 400, 416, 432, 448, 464, 480, 496, 512], 'prefill_cudagraph_capture_token_sizes': [1, 2, 4, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128, 136, 144, 152, 160, 168, 176, 184, 192, 200, 208, 216, 224, 232, 240, 248, 256, 272, 288, 304, 320, 336, 352, 368, 384, 400, 416, 432, 448, 464, 480, 496, 512], 'max_prefill_cudagraph_capture_tokens': 512, 'decode_cudagraph_capture_request_sizes': [1, 2, 4, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128, 136, 144, 152, 160, 168, 176, 184, 192, 200, 208, 216, 224, 232, 240, 248, 256, 272, 288, 304, 320, 336, 352, 368, 384, 400, 416, 432, 448, 464, 480, 496, 512], 'max_decode_cudagraph_capture_requests': 512, 'max_decode_cudagraph_capture_tokens': None, 'cudagraph_copy_inputs': False, 'cudagraph_specialize_lora': True, 'use_inductor_graph_partition': False, 'pass_config': {'fuse_norm_quant': True, 'fuse_act_quant': True, 'fuse_attn_quant': False, 'fuse_allreduce_rms': False, 'enable_qk_norm_rope_fusion': False, 'fuse_rope_kvcache_cat_mla': False, 'fuse_act_padding': False, 'fuse_mla_dual_rms_norm': False, 'fuse_rope_kvcache': False, 'fuse_qk_norm_rope_kvcache': False}, 'max_cudagraph_capture_size': 512, 'dynamic_shapes_config': {'type': <DynamicShapesType.BACKED: 'backed'>, 'evaluate_guards': False, 'assume_32_bit_indexing': False}, 'local_cache_dir': None, 'fast_moe_cold_start': False, 'static_all_moe_layers': []}, kernel_config=KernelConfig(ir_op_priority=IrOpPriorityConfig(rms_norm=['vllm_c', 'native'], fused_add_rms_norm=['vllm_c', 'native'], gelu_and_mul_sparse=['native'], rotary_embedding=['vllm_c', 'native'], rotary_embedding_query_only=['vllm_c', 'native']), enable_flashinfer_autotune=True, enable_flashinfer_mm_encoder_autotune=False, enable_rocm_segmented_attn_autotune=False, enable_rocm_aiter_gemm_warmup=False, enable_cutedsl_warmup=True, enable_jit_warmup=True, deepep_v2_do_expand=False, deepep_v2_do_cpu_sync=False, monokernel=False, amd_kernels=AmdKernelsConfig(enabled=True, serving_transient_gib=None, disabled_routes=[], indexer_max_ctx=0, prefill_warmup=True), moe_backend='auto', step5_attention_backend='native', sparse_indexer_topk_backend='auto', flashinfer_sparse_mla_kernel='auto', linear_backend='auto', linear_backend_per_quant=None, rdna_hybrid_w4a16_prefill_dequant='disable', b12x_moe_uncompressed_scales=False)
+W1217 00:54:47.208782    1466 queue_controller.cpp:213] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 329732896 (priority and CU-mask from the descriptor are not preserved)
+W1217 00:54:47.377553    1466 queue_controller.cpp:213] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 329732896 (priority and CU-mask from the descriptor are not preserved)
+(EngineCore pid=1466) INFO 12-17 00:54:47 [parallel_state.py:1978] world_size=1 rank=0 local_rank=0 distributed_init_method=file:///tmp/vllm_dist_721c08d8d5a6454c946f9170056cac3d backend=nccl
+(EngineCore pid=1466) INFO 12-17 00:54:47 [parallel_state.py:2466] rank 0 in world size 1 is assigned as DP rank 0, PP rank 0, PCP rank 0, TP rank 0, ETP rank 0, EP rank 0, EPLB rank N/A
+(EngineCore pid=1466) INFO 12-17 00:54:51 [model_runner.py:428] Loading model from scratch...
+(EngineCore pid=1466) WARNING 12-17 00:54:52 [registry.py:296] Using a slow tokenizer. This might cause a significant slowdown. Consider using a fast tokenizer instead.
+(EngineCore pid=1466) WARNING 12-17 00:54:53 [activation.py:816] [ROCm] PyTorch's native GELU with tanh approximation is unstable. Falling back to GELU(approximate='none').
+(EngineCore pid=1466) INFO 12-17 00:54:53 [qwen_gdn_linear_attn.py:550] Using Triton/FLA GDN prefill kernel (requested=auto, head_k_dim=128).
+(EngineCore pid=1466) INFO 12-17 00:54:57 [ple_layer.py:284] Initialized AMD PLE embedding language_model.model.layers.1.ple.ple_embedding.ngram_embedding: quantization_config=Fp8Config, quantization_method=Qwen4ExpPLEFp8EmbeddingMethod, weight_dtype=torch.float8_e4m3fn, weight_device=cpu, pinned=True
+(EngineCore pid=1466) WARNING 12-17 00:54:57 [compilation.py:1506] Op 'quant_fp8' not present in model, enabling with '+quant_fp8' has no effect
+(EngineCore pid=1466) WARNING 12-17 00:54:57 [compilation.py:1506] Op 'sparse_attn_indexer' doesn't exist (or wasn't imported/registered), enabling with '+sparse_attn_indexer' has no effect
+(EngineCore pid=1466) INFO 12-17 00:54:57 [base_loader.py:149] Initializing model took 5.282569 seconds
+(EngineCore pid=1466) INFO 12-17 00:54:57 [weight_utils.py:1136] Filesystem type for checkpoints: EXT4. Checkpoint size: 56.03 GiB. Available RAM: 2889.45 GiB.
+(EngineCore pid=1466) INFO 12-17 00:54:57 [weight_utils.py:1159] Auto-prefetch is disabled because the filesystem (EXT4) is not a recognized network FS (NFS/Lustre). If you want to force prefetching, start vLLM with --safetensors-load-strategy=prefetch.
+
+Loading safetensors checkpoint shards:   0% Completed | 0/33 [00:00<?, ?it/s]
+
+Loading safetensors checkpoint shards:  12% Completed | 4/33 [00:00<00:00, 29.58it/s]
+
+Loading safetensors checkpoint shards:  21% Completed | 7/33 [00:00<00:01, 24.19it/s]
+
+Loading safetensors checkpoint shards:  30% Completed | 10/33 [00:00<00:01, 22.43it/s]
+
+Loading safetensors checkpoint shards:  39% Completed | 13/33 [00:01<00:02,  6.95it/s]
+
+Loading safetensors checkpoint shards:  45% Completed | 15/33 [00:01<00:03,  5.38it/s]
+
+Loading safetensors checkpoint shards:  52% Completed | 17/33 [00:02<00:03,  4.56it/s]
+
+Loading safetensors checkpoint shards:  55% Completed | 18/33 [00:02<00:03,  4.06it/s]
+
+Loading safetensors checkpoint shards:  58% Completed | 19/33 [00:03<00:03,  3.67it/s]
+
+Loading safetensors checkpoint shards:  61% Completed | 20/33 [00:03<00:03,  3.41it/s]
+
+Loading safetensors checkpoint shards:  64% Completed | 21/33 [00:04<00:03,  3.26it/s]
+
+Loading safetensors checkpoint shards:  67% Completed | 22/33 [00:04<00:03,  3.21it/s]
+
+Loading safetensors checkpoint shards:  70% Completed | 23/33 [00:04<00:03,  3.20it/s]
+
+Loading safetensors checkpoint shards:  73% Completed | 24/33 [00:05<00:02,  3.01it/s]
+
+Loading safetensors checkpoint shards:  76% Completed | 25/33 [00:05<00:02,  2.71it/s]
+
+Loading safetensors checkpoint shards:  79% Completed | 26/33 [00:06<00:02,  2.49it/s]
+
+Loading safetensors checkpoint shards:  82% Completed | 27/33 [00:06<00:02,  2.32it/s]
+
+Loading safetensors checkpoint shards:  85% Completed | 28/33 [00:07<00:02,  2.25it/s]
+
+Loading safetensors checkpoint shards:  88% Completed | 29/33 [00:07<00:01,  2.09it/s]
+
+Loading safetensors checkpoint shards:  91% Completed | 30/33 [00:08<00:01,  2.11it/s]
+
+Loading safetensors checkpoint shards:  94% Completed | 31/33 [00:08<00:00,  2.20it/s]
+
+Loading safetensors checkpoint shards:  97% Completed | 32/33 [00:08<00:00,  2.19it/s]
+
+Loading safetensors checkpoint shards: 100% Completed | 33/33 [00:09<00:00,  2.37it/s]
+
+Loading safetensors checkpoint shards: 100% Completed | 33/33 [00:09<00:00,  3.57it/s]
+
+(EngineCore pid=1466) INFO 12-17 00:55:07 [default_loader.py:581] Loading weights took 9.27 seconds
+(EngineCore pid=1466) INFO 12-17 00:55:07 [base.py:396] Using MoEPrepareAndFinalizeNoDPEPModular
+(EngineCore pid=1466) INFO 12-17 00:55:07 [utils.py:486] Backends selected for Qwen4ExpForConditionalGeneration (Qwen/Qwen4-35B-A3B-FP8):
+(EngineCore pid=1466) INFO 12-17 00:55:07 [utils.py:486]   layer     | count | backend                                          | modules
+(EngineCore pid=1466) INFO 12-17 00:55:07 [utils.py:486]   attention |    27 | FLASH_ATTN                                       | visual.blocks.[0-26].attn.attn
+(EngineCore pid=1466) INFO 12-17 00:55:07 [utils.py:486]   attention |    30 | GDN_ATTN                                         | language_model.model.layers.[0-38 (30)].linear_attn
+(EngineCore pid=1466) INFO 12-17 00:55:07 [utils.py:486]   attention |     1 | PLE_SHORT_CONV_ATTN                              | language_model.model.layers.[1].ple
+(EngineCore pid=1466) INFO 12-17 00:55:07 [utils.py:486]   attention |    10 | QWEN4_EXP_QSA_TRITON                             | language_model.model.layers.[3-39 (10)].self_attn
+(EngineCore pid=1466) INFO 12-17 00:55:07 [utils.py:486]   attention |    20 | QWEN4_EXP_QSA_INDEXER                            | language_model.model.layers.[3-39 (10)].self_attn.indexer.{raw_key_cache,compressed_key_cache}
+(EngineCore pid=1466) INFO 12-17 00:55:07 [utils.py:486]   linear    |   585 | unquantized [w=bfloat16]                         | visual.merger.{linear_fc1,linear_fc2}, visual.blocks.[0-26].attn.{qkv,proj}, visual.blocks.[0-26].mlp.{linear_fc1,linear_fc2}, language_model.model.embed_tokens, language_model.model.layers.[0-38 (30)].linear_attn.{conv1d,in_proj_qkvz,in_proj_ba,out_proj}, language_model.model.layers.[0-39].mlp.{gate,shared_expert_gate}, language_model.model.layers.[0-39].mlp.shared_expert.{gate_up_proj,down_proj}, language_model.model.layers.[0-39].attn_hyper_connection.{input_mix_weight_down_block_inject,input_mix_weight_up}, language_model.model.layers.[0-39].mlp_hyper_connection.{input_mix_weight_down_block_inject,input_mix_weight_up}, language_model.model.layers.[1].ple.kv_proj, language_model.model.layers.[3-39 (10)].self_attn.{qkv_proj,o_proj}, language_model.model.layers.[3-39 (10)].self_attn.indexer.index_qk_proj, language_model.model.hyper_connection_mixer.{input_mix_weight_down,input_mix_weight_up}, language_model.lm_head
+(EngineCore pid=1466) INFO 12-17 00:55:07 [utils.py:486]   linear    |     1 | Qwen4ExpPLEFp8EmbeddingMethod                    | language_model.model.layers.[1].ple.ple_embedding.ngram_embedding
+(EngineCore pid=1466) INFO 12-17 00:55:07 [utils.py:486]   moe       |    40 | TritonExperts [w=float8_e4m3fn, a=float8_e4m3fn] | language_model.model.layers.[0-39].mlp.experts.routed_experts
+(EngineCore pid=1466) INFO 12-17 00:55:07 [model_runner.py:468] Model loading took 37.53 GiB memory and 15.294380 seconds
+(EngineCore pid=1466) INFO 12-17 00:55:10 [torch_utils.py:302] Reducing Torch threads from 128 to 1 for serving. Set OMP_NUM_THREADS in the external environment to override.
+(EngineCore pid=1466) INFO 12-17 00:55:10 [interface.py:1215] Setting attention block size to 1088 tokens to ensure that attention page size is >= mamba page size.
+(EngineCore pid=1466) INFO 12-17 00:55:10 [interface.py:1242] Padding mamba page size by 3.82% to ensure that mamba page size and attention page size are exactly equal.
+(EngineCore pid=1466) INFO 12-17 00:55:10 [utils.py:496] Using BLNHC KV cache layout.
+
+Fetching 22 files:   0%|          | 0/22 [00:00<?, ?it/s]
+Fetching 22 files: 100%|██████████| 22/22 [00:00<00:00, 2701.25it/s]
+(EngineCore pid=1466) INFO 12-17 00:55:10 [encoder_runner.py:133] Encoder cache will be initialized with a budget of 16384 tokens, and profiled with 1 image items.
+(EngineCore pid=1466) INFO 12-17 00:55:11 [encoder_runner.py:176] Encoder cache can hold 16384 tokens of image embeddings across requests (0.06 GiB, taken from the KV cache).
+(EngineCore pid=1466) WARNING 12-17 00:55:57 [fused_moe.py:1350] Using default MoE config. Performance might be sub-optimal! Config file not found at /usr/local/lib/python3.14/dist-packages/vllm/model_executor/layers/fused_moe/configs/E=256,N=512,device_name=AMD_Instinct_MI350X,dtype=fp8_w8a8,block_shape=[128,128].json
+(EngineCore pid=1466) INFO 12-17 00:56:06 [gpu_worker.py:900] Available KV cache memory: 245.46 GiB
+(EngineCore pid=1466) INFO 12-17 00:56:06 [kv_cache_utils.py:907] kv cache group sizes (1048576, 1048576, 1048576, 1048576, 4, 1088)
+(EngineCore pid=1466) INFO 12-17 00:56:06 [kv_cache_utils.py:908] kv lcm block sizes 17825792
+(EngineCore pid=1466) INFO 12-17 00:56:06 [kernel_warmup.py:298] JIT kernel warmup starting.
+
+JIT kernel warmup (2 compile keys):   0%|          | 0/2 [00:00<?, ?kernel/s]
+JIT kernel warmup (2 compile keys): 100%|██████████| 2/2 [00:00<00:00, 4440.77kernel/s, _DecoratedTritonJitKernel (1 keys)]
+(EngineCore pid=1466) INFO 12-17 00:56:06 [kernel_warmup.py:308] JIT kernel warmup finished in 0.00s.
+(EngineCore pid=1466) INFO 12-17 00:56:06 [qwen_triton_warmup.py:630] Warming up Qwen GDN Triton kernels for model_type=qwen4_exp_text.
+(EngineCore pid=1466) INFO 12-17 00:56:08 [qwen_vl_triton_warmup.py:57] Warmed position embedding and vision rotary kernels on grids=[(1, 16, 16), (1, 16, 2), (1, 2, 16), (1, 2, 2)].
+(EngineCore pid=1466) INFO 12-17 00:56:08 [qwen_vl_triton_warmup.py:102] Warmed M-RoPE Triton kernels.
+(EngineCore pid=1466) INFO 12-17 00:56:08 [_ll_router_common.py:28] cuteDSL (CUTLASS Python) not available, ll_bf16_gemm disabled
+W1217 00:56:10.701353    1466 queue_controller.cpp:213] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 329732896 (priority and CU-mask from the descriptor are not preserved)
+W1217 00:56:11.398516    1466 queue_controller.cpp:213] [queue-intercept] device-memory ring-buffer requested but profiling requires system-memory InterceptQueue; falling back to system-memory ring for agent 329732896 (priority and CU-mask from the descriptor are not preserved)
+(EngineCore pid=1466) WARNING 12-17 00:56:12 [utils.py:467] lm_head skinny-GEMM guard engaged: weight (248320, 2048) (1017118720 bytes) exceeds the weight cap 268435456 (VLLM_SKINNY_GEMM_MAX_WEIGHT_BYTES, or the hardware memory-side cache size when unset) at n=2; skipping wvSplitK for the generic GEMM fall-through
+(EngineCore pid=1466) INFO 12-17 00:56:18 [breakable_cudagraph.py:302] Breakable CUDA graph enabled
+
+Capturing CUDA graphs (PIECEWISE):   0%|          | 0/51 [00:00<?, ?it/s]
+Capturing CUDA graphs (PIECEWISE):   2%|▏         | 1/51 [00:00<00:23,  2.13it/s]
+Capturing CUDA graphs (PIECEWISE):   4%|▍         | 2/51 [00:00<00:21,  2.27it/s]
+Capturing CUDA graphs (PIECEWISE):   6%|▌         | 3/51 [00:00<00:13,  3.46it/s]
+Capturing CUDA graphs (PIECEWISE):   8%|▊         | 4/51 [00:01<00:10,  4.63it/s]
+Capturing CUDA graphs (PIECEWISE):  10%|▉         | 5/51 [00:01<00:08,  5.70it/s]
+Capturing CUDA graphs (PIECEWISE):  12%|█▏        | 6/51 [00:01<00:06,  6.59it/s]
+Capturing CUDA graphs (PIECEWISE):  14%|█▎        | 7/51 [00:01<00:05,  7.36it/s]
+Capturing CUDA graphs (PIECEWISE):  16%|█▌        | 8/51 [00:01<00:05,  7.93it/s]
+Capturing CUDA graphs (PIECEWISE):  18%|█▊        | 9/51 [00:01<00:05,  8.35it/s]
+Capturing CUDA graphs (PIECEWISE):  20%|█▉        | 10/51 [00:01<00:04,  8.67it/s]
+Capturing CUDA graphs (PIECEWISE):  22%|██▏       | 11/51 [00:01<00:04,  8.88it/s]
+Capturing CUDA graphs (PIECEWISE):  24%|██▎       | 12/51 [00:01<00:04,  9.03it/s]
+Capturing CUDA graphs (PIECEWISE):  25%|██▌       | 13/51 [00:02<00:04,  9.12it/s]
+Capturing CUDA graphs (PIECEWISE):  27%|██▋       | 14/51 [00:02<00:04,  9.22it/s]
+Capturing CUDA graphs (PIECEWISE):  29%|██▉       | 15/51 [00:02<00:03,  9.27it/s]
+Capturing CUDA graphs (PIECEWISE):  31%|███▏      | 16/51 [00:02<00:03,  9.26it/s]
+Capturing CUDA graphs (PIECEWISE):  33%|███▎      | 17/51 [00:02<00:04,  7.73it/s]
+Capturing CUDA graphs (PIECEWISE):  35%|███▌      | 18/51 [00:03<00:09,  3.36it/s]
+Capturing CUDA graphs (PIECEWISE):  37%|███▋      | 19/51 [00:03<00:11,  2.81it/s]
+Capturing CUDA graphs (PIECEWISE):  39%|███▉      | 20/51 [00:03<00:09,  3.30it/s]
+Capturing CUDA graphs (PIECEWISE):  41%|████      | 21/51 [00:04<00:07,  3.76it/s]
+Capturing CUDA graphs (PIECEWISE):  43%|████▎     | 22/51 [00:04<00:06,  4.16it/s]
+Capturing CUDA graphs (PIECEWISE):  45%|████▌     | 23/51 [00:04<00:06,  4.49it/s]
+Capturing CUDA graphs (PIECEWISE):  47%|████▋     | 24/51 [00:04<00:05,  4.73it/s]
+Capturing CUDA graphs (PIECEWISE):  49%|████▉     | 25/51 [00:04<00:05,  4.92it/s]
+Capturing CUDA graphs (PIECEWISE):  51%|█████     | 26/51 [00:05<00:04,  5.05it/s]
+Capturing CUDA graphs (PIECEWISE):  53%|█████▎    | 27/51 [00:05<00:04,  5.10it/s]
+Capturing CUDA graphs (PIECEWISE):  55%|█████▍    | 28/51 [00:05<00:04,  5.15it/s]
+Capturing CUDA graphs (PIECEWISE):  57%|█████▋    | 29/51 [00:05<00:04,  5.18it/s]
+Capturing CUDA graphs (PIECEWISE):  59%|█████▉    | 30/51 [00:05<00:04,  5.20it/s]
+Capturing CUDA graphs (PIECEWISE):  61%|██████    | 31/51 [00:05<00:03,  5.20it/s]
+Capturing CUDA graphs (PIECEWISE):  63%|██████▎   | 32/51 [00:06<00:03,  5.15it/s]
+Capturing CUDA graphs (PIECEWISE):  65%|██████▍   | 33/51 [00:06<00:05,  3.45it/s]
+Capturing CUDA graphs (PIECEWISE):  67%|██████▋   | 34/51 [00:07<00:06,  2.80it/s]
+Capturing CUDA graphs (PIECEWISE):  69%|██████▊   | 35/51 [00:07<00:06,  2.48it/s]
+Capturing CUDA graphs (PIECEWISE):  71%|███████   | 36/51 [00:07<00:05,  2.92it/s]
+Capturing CUDA graphs (PIECEWISE):  73%|███████▎  | 37/51 [00:08<00:04,  3.35it/s]
+Capturing CUDA graphs (PIECEWISE):  75%|███████▍  | 38/51 [00:08<00:03,  3.70it/s]
+Capturing CUDA graphs (PIECEWISE):  76%|███████▋  | 39/51 [00:08<00:02,  4.00it/s]
+Capturing CUDA graphs (PIECEWISE):  78%|███████▊  | 40/51 [00:08<00:02,  4.24it/s]
+Capturing CUDA graphs (PIECEWISE):  80%|████████  | 41/51 [00:09<00:03,  2.84it/s]
+Capturing CUDA graphs (PIECEWISE):  82%|████████▏ | 42/51 [00:09<00:03,  2.82it/s]
+Capturing CUDA graphs (PIECEWISE):  84%|████████▍ | 43/51 [00:10<00:02,  2.80it/s]
+Capturing CUDA graphs (PIECEWISE):  86%|████████▋ | 44/51 [00:10<00:02,  3.19it/s]
+Capturing CUDA graphs (PIECEWISE):  88%|████████▊ | 45/51 [00:10<00:01,  3.51it/s]
+Capturing CUDA graphs (PIECEWISE):  90%|█████████ | 46/51 [00:10<00:01,  3.01it/s]
+Capturing CUDA graphs (PIECEWISE):  92%|█████████▏| 47/51 [00:11<00:01,  2.24it/s]
+Capturing CUDA graphs (PIECEWISE):  94%|█████████▍| 48/51 [00:11<00:01,  2.65it/s]
+Capturing CUDA graphs (PIECEWISE):  96%|█████████▌| 49/51 [00:12<00:00,  3.09it/s]
+Capturing CUDA graphs (PIECEWISE):  98%|█████████▊| 50/51 [00:12<00:00,  3.49it/s]
+Capturing CUDA graphs (PIECEWISE): 100%|██████████| 51/51 [00:12<00:00,  2.80it/s]
+Capturing CUDA graphs (PIECEWISE): 100%|██████████| 51/51 [00:12<00:00,  3.99it/s]
+
+Capturing CUDA graphs (FULL):   0%|          | 0/51 [00:00<?, ?it/s]
+Capturing CUDA graphs (FULL):   2%|▏         | 1/51 [00:02<01:41,  2.04s/it]
+Capturing CUDA graphs (FULL):   4%|▍         | 2/51 [00:02<00:45,  1.08it/s]
+Capturing CUDA graphs (FULL):   6%|▌         | 3/51 [00:02<00:27,  1.74it/s]
+Capturing CUDA graphs (FULL):   8%|▊         | 4/51 [00:02<00:19,  2.46it/s]
+Capturing CUDA graphs (FULL):  10%|▉         | 5/51 [00:02<00:14,  3.20it/s]
+Capturing CUDA graphs (FULL):  12%|█▏        | 6/51 [00:02<00:11,  3.90it/s]
+Capturing CUDA graphs (FULL):  14%|█▎        | 7/51 [00:02<00:09,  4.54it/s]
+Capturing CUDA graphs (FULL):  16%|█▌        | 8/51 [00:03<00:08,  5.09it/s]
+Capturing CUDA graphs (FULL):  18%|█▊        | 9/51 [00:03<00:07,  5.54it/s]
+Capturing CUDA graphs (FULL):  20%|█▉        | 10/51 [00:03<00:06,  5.88it/s]
+Capturing CUDA graphs (FULL):  22%|██▏       | 11/51 [00:03<00:06,  6.03it/s]
+Capturing CUDA graphs (FULL):  24%|██▎       | 12/51 [00:03<00:06,  6.24it/s]
+Capturing CUDA graphs (FULL):  25%|██▌       | 13/51 [00:03<00:05,  6.41it/s]
+Capturing CUDA graphs (FULL):  27%|██▋       | 14/51 [00:03<00:05,  6.54it/s]
+Capturing CUDA graphs (FULL):  29%|██▉       | 15/51 [00:04<00:05,  6.63it/s]
+Capturing CUDA graphs (FULL):  31%|███▏      | 16/51 [00:04<00:05,  6.71it/s]
+Capturing CUDA graphs (FULL):  33%|███▎      | 17/51 [00:04<00:05,  6.54it/s]
+Capturing CUDA graphs (FULL):  35%|███▌      | 18/51 [00:04<00:08,  3.94it/s]
+Capturing CUDA graphs (FULL):  37%|███▋      | 19/51 [00:05<00:07,  4.44it/s]
+Capturing CUDA graphs (FULL):  39%|███▉      | 20/51 [00:05<00:06,  4.87it/s]
+Capturing CUDA graphs (FULL):  41%|████      | 21/51 [00:05<00:05,  5.23it/s]
+Capturing CUDA graphs (FULL):  43%|████▎     | 22/51 [00:05<00:05,  5.52it/s]
+Capturing CUDA graphs (FULL):  45%|████▌     | 23/51 [00:05<00:04,  5.72it/s]
+Capturing CUDA graphs (FULL):  47%|████▋     | 24/51 [00:05<00:04,  5.85it/s]
+Capturing CUDA graphs (FULL):  49%|████▉     | 25/51 [00:06<00:04,  5.97it/s]
+Capturing CUDA graphs (FULL):  51%|█████     | 26/51 [00:06<00:04,  6.06it/s]
+Capturing CUDA graphs (FULL):  53%|█████▎    | 27/51 [00:06<00:03,  6.11it/s]
+Capturing CUDA graphs (FULL):  55%|█████▍    | 28/51 [00:06<00:03,  6.15it/s]
+Capturing CUDA graphs (FULL):  57%|█████▋    | 29/51 [00:06<00:03,  6.19it/s]
+Capturing CUDA graphs (FULL):  59%|█████▉    | 30/51 [00:06<00:03,  6.21it/s]
+Capturing CUDA graphs (FULL):  61%|██████    | 31/51 [00:06<00:03,  6.22it/s]
+Capturing CUDA graphs (FULL):  63%|██████▎   | 32/51 [00:07<00:03,  6.23it/s]
+Capturing CUDA graphs (FULL):  65%|██████▍   | 33/51 [00:07<00:02,  6.24it/s]
+Capturing CUDA graphs (FULL):  67%|██████▋   | 34/51 [00:07<00:02,  6.26it/s]
+Capturing CUDA graphs (FULL):  69%|██████▊   | 35/51 [00:07<00:02,  6.25it/s]
+Capturing CUDA graphs (FULL):  71%|███████   | 36/51 [00:07<00:02,  6.26it/s]
+Capturing CUDA graphs (FULL):  73%|███████▎  | 37/51 [00:07<00:02,  6.26it/s]
+Capturing CUDA graphs (FULL):  75%|███████▍  | 38/51 [00:08<00:02,  6.26it/s]
+Capturing CUDA graphs (FULL):  76%|███████▋  | 39/51 [00:08<00:01,  6.26it/s]
+Capturing CUDA graphs (FULL):  78%|███████▊  | 40/51 [00:08<00:01,  6.22it/s]
+Capturing CUDA graphs (FULL):  80%|████████  | 41/51 [00:08<00:01,  6.15it/s]
+Capturing CUDA graphs (FULL):  82%|████████▏ | 42/51 [00:08<00:01,  6.12it/s]
+Capturing CUDA graphs (FULL):  84%|████████▍ | 43/51 [00:08<00:01,  6.16it/s]
+Capturing CUDA graphs (FULL):  86%|████████▋ | 44/51 [00:09<00:01,  6.19it/s]
+Capturing CUDA graphs (FULL):  88%|████████▊ | 45/51 [00:09<00:00,  6.20it/s]
+Capturing CUDA graphs (FULL):  90%|█████████ | 46/51 [00:09<00:00,  6.21it/s]
+Capturing CUDA graphs (FULL):  92%|█████████▏| 47/51 [00:09<00:00,  6.08it/s]
+Capturing CUDA graphs (FULL):  94%|█████████▍| 48/51 [00:09<00:00,  6.16it/s]
+Capturing CUDA graphs (FULL):  96%|█████████▌| 49/51 [00:09<00:00,  6.50it/s]
+Capturing CUDA graphs (FULL):  98%|█████████▊| 50/51 [00:09<00:00,  6.76it/s]
+Capturing CUDA graphs (FULL): 100%|██████████| 51/51 [00:10<00:00,  4.12it/s]
+Capturing CUDA graphs (FULL): 100%|██████████| 51/51 [00:10<00:00,  4.88it/s]
+(EngineCore pid=1466) INFO 12-17 00:56:41 [model_runner.py:1266] Graph capturing finished in 24 secs, took 10.73 GiB
+(EngineCore pid=1466) INFO 12-17 00:56:41 [gpu_worker.py:1271] Free memory on device (286.42/287.98 GiB) on startup. Desired GPU memory utilization is (1.0, 287.98 GiB). Actual usage is 40.97 GiB for consumed memory (weights + non-torch), 1.56 GiB for peak activation, and 10.73 GiB for CUDAGraph memory. Replace gpu_memory_utilization config with `--kv-cache-memory=251878764032` (234.58 GiB) to fit into requested memory, or `--kv-cache-memory=250196848128` (233.01 GiB) to fully utilize gpu memory. Current kv cache memory in use is 245.46 GiB.
+(EngineCore pid=1466) INFO 12-17 00:56:42 [jit_monitor.py:87] Kernel JIT monitor activated; monitored JIT compilations during inference will use mode=warn.
+(EngineCore pid=1466) INFO 12-17 00:56:42 [rocm_device_memory.py:174] Free device memory: 234.36 GiB reported, 3.60 GiB more by the exact VRAM count.
+(EngineCore pid=1466) INFO 12-17 00:56:42 [extensible_kv_cache.py:742] Memory after warmup: 237.96 GiB free, 0.04 GiB committed to the KV cache, 9.18 GiB kept for transient activations (7.45 GiB allocated at peak, 9.18 GiB of torch reservation growth); 10431 KV cache blocks (223.23 GiB) fit within the requested 287.98 GiB. Torch may reserve up to 54.25 GiB.
+(EngineCore pid=1466) INFO 12-17 00:56:42 [kv_cache_utils.py:1200] GPU KV cache size: 11,287,612 tokens, Maximum concurrency for 1,048,576 tokens per request: 10.76x
+(EngineCore pid=1466) INFO 12-17 00:56:43 [extensible_kv_cache.py:585] Extended KV cache to 10431 blocks (223.23 GiB).
+(EngineCore pid=1466) INFO 12-17 00:56:43 [core.py:440] init engine (profile, create kv cache, warmup model) took 93.11 s
+(EngineCore pid=1466) INFO 12-17 00:56:43 [vllm.py:1762] Resolved Engram configuration: EngramConfig(cpu_offload=True, disk_offload=False, embedding_across_dp=False, dp_shared_memory=False, use_thp=False, peer_group_size=0, peer_group_transport='nvlink', peer_group_fetch='sync', peer_group_rdma_inflight=8, peer_group_thp_dir=None, peer_group_store=None)
+(EngineCore pid=1466) INFO 12-17 00:56:43 [vllm.py:982] Auto-enabling VLLM_USE_BREAKABLE_CUDAGRAPH=1. Set VLLM_USE_BREAKABLE_CUDAGRAPH=0 to opt out.
+(EngineCore pid=1466) INFO 12-17 00:56:43 [kernel.py:703] Final IR op priority after setting platform defaults: IrOpPriorityConfig(rms_norm=['vllm_c', 'native'], fused_add_rms_norm=['vllm_c', 'native'], gelu_and_mul_sparse=['native'], rotary_embedding=['vllm_c', 'native'], rotary_embedding_query_only=['vllm_c', 'native'])
+(EngineCore pid=1466) INFO 12-17 00:56:43 [compilation.py:427] Enabled custom fusions: norm_quant, act_quant
+(APIServer pid=715) INFO 12-17 00:56:43 [entry.py:135] Supported tasks: ['generate']
+(APIServer pid=715) INFO 12-17 00:56:43 [factories.py:109] Scale-out endpoints are disabled. Restart vllm serve with --enable-scale-out to enable them.
+(APIServer pid=715) WARNING 12-17 00:56:43 [model.py:2202] Default vLLM sampling parameters have been overridden by the model's `generation_config.json`: `{'temperature': 1.0, 'top_k': 20, 'top_p': 0.95}`. If this is not intended, please relaunch vLLM instance with `--generation-config vllm`.
+(APIServer pid=715) INFO 12-17 00:56:43 [entry.py:139] Starting vLLM server on http://0.0.0.0:8000
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:210] Available routes are:
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /openapi.json, Methods: HEAD, GET
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /docs, Methods: HEAD, GET
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /docs/oauth2-redirect, Methods: HEAD, GET
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /redoc, Methods: HEAD, GET
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /load, Methods: GET
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /version, Methods: GET
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /kv_event_sources, Methods: GET
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /health, Methods: GET
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /health_generate, Methods: GET
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /metrics, Methods: GET
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /tokenize, Methods: POST
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /detokenize, Methods: POST
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /v1/models, Methods: GET
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /v1/systemone, Methods: POST
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /v1/decisions, Methods: POST
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /ping, Methods: GET
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /ping, Methods: POST
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /invocations, Methods: POST
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /v1/chat/completions, Methods: POST
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /v1/chat/completions/batch, Methods: POST
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /v1/responses, Methods: POST
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /v1/responses/{response_id}, Methods: GET
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /v1/responses/{response_id}/cancel, Methods: POST
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /v1/completions, Methods: POST
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /v1/messages, Methods: POST
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /v1/messages/count_tokens, Methods: POST
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /generative_scoring, Methods: POST
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /scale_elastic_ep, Methods: POST
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /is_scaling_elastic_ep, Methods: POST
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /v1/chat/completions/render, Methods: POST (disabled)
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /v1/messages/render, Methods: POST (disabled)
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /v1/completions/render, Methods: POST (disabled)
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /v1/responses/render, Methods: POST (disabled)
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /v1/chat/completions/derender, Methods: POST (disabled)
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /v1/completions/derender, Methods: POST (disabled)
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /inference/v1/generate, Methods: POST (disabled)
+(APIServer pid=715) INFO 12-17 00:56:43 [launcher.py:220] Route: /inference/v1/abort_requests, Methods: POST (disabled)
+INFO:     Started server process [715]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+{"object":"list","data":[{"id":"Qwen/Qwen4-35B-A3B-FP8","object":"model","created":1797469014,"owned_by":"vllm","root":"Qwen/Qwen4-35B-A3B-FP8","parent":null,"max_model_len":1048576,"permission":[{"id":"modelperm-aed7e70578566b55","object":"model_permission","created":1797469014,"allow_create_engine":false,"allow_sampling":true,"allow_logprobs":true,"allow_search_indices":false,"allow_view":true,"allow_fine_tuning":false,"organization":"*","group":null,"is_blocking":false}]}]}Server at 713 contacted successfully
+Running lm_eval evaluation for model Qwen4-35B-A3B-FP8
+lm_eval --model local-completions --model_args model=Qwen/Qwen4-35B-A3B-FP8,max_gen_toks=2048,num_concurrent=64,max_retries=3,base_url=http://localhost:8000/v1/completions,tokenized_requests=False --tasks gsm8k --num_fewshot 5 --output_path ./tmp --trust_remote_code 
+2026-12-17:00:56:58 INFO     [_cli.run:392] Selected Tasks: ['gsm8k']
+2026-12-17:00:56:58 INFO     [evaluator:214] Setting random seed to 0 | Setting numpy seed to 1234 | Setting torch manual seed to 1234 | Setting fewshot manual seed to 1234
+2026-12-17:00:56:58 INFO     [evaluator:239] Initializing local-completions model, with arguments: {'model': 'Qwen/Qwen4-35B-A3B-FP8', 'max_gen_toks': 2048, 'num_concurrent': 64, 'max_retries': 3, 'base_url': 'http://localhost:8000/v1/completions', 'tokenized_requests': False, 'trust_remote_code': True}
+2026-12-17:00:56:58 INFO     [models.openai_completions:42] Remote tokenizer not supported. Using huggingface tokenizer backend.
+2026-12-17:00:56:58 INFO     [models.api_models:176] Using max length 2048 - 1
+2026-12-17:00:56:58 INFO     [models.api_models:197] Using tokenizer huggingface
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Your IP address has downloaded a large amount without being logged in over the last 30 days. To protect our platform health, once it reaches the max quota for anonymous downloads, downloads will be throttled or blocked. Log in to use your account's own allowance.
+
+Generating train split:   0%|          | 0/7473 [00:00<?, ? examples/s]
+Generating train split: 100%|██████████| 7473/7473 [00:00<00:00, 912649.48 examples/s]
+
+Generating test split:   0%|          | 0/1319 [00:00<?, ? examples/s]
+Generating test split: 100%|██████████| 1319/1319 [00:00<00:00, 751669.43 examples/s]
+2026-12-17:00:57:05 INFO     [evaluator_utils:472] Selected tasks:
+2026-12-17:00:57:05 INFO     [evaluator_utils:506] Task: gsm8k (gsm8k/gsm8k.yaml)
+2026-12-17:00:57:05 INFO     [evaluator:314] gsm8k: Using gen_kwargs: {'until': ['Question:', '</s>', '<|im_end|>'], 'do_sample': False, 'temperature': 0.0}
+2026-12-17:00:57:05 WARNING  [evaluator:335] Overwriting default num_fewshot of gsm8k from 5 to 5
+2026-12-17:00:57:05 INFO     [api.task:312] Building contexts for gsm8k on rank 0...
+
+  0%|          | 0/1319 [00:00<?, ?it/s]
+  6%|▌         | 77/1319 [00:00<00:01, 767.99it/s]
+ 12%|█▏        | 155/1319 [00:00<00:01, 771.33it/s]
+ 18%|█▊        | 233/1319 [00:00<00:01, 771.79it/s]
+ 24%|██▎       | 311/1319 [00:00<00:01, 771.53it/s]
+ 29%|██▉       | 389/1319 [00:00<00:01, 774.20it/s]
+ 35%|███▌      | 467/1319 [00:00<00:01, 770.31it/s]
+ 41%|████▏     | 545/1319 [00:00<00:01, 772.95it/s]
+ 47%|████▋     | 623/1319 [00:00<00:00, 770.99it/s]
+ 53%|█████▎    | 701/1319 [00:00<00:00, 772.14it/s]
+ 59%|█████▉    | 779/1319 [00:01<00:00, 772.09it/s]
+ 65%|██████▍   | 857/1319 [00:01<00:00, 773.02it/s]
+ 71%|███████   | 935/1319 [00:01<00:00, 771.97it/s]
+ 77%|███████▋  | 1013/1319 [00:01<00:00, 773.04it/s]
+ 83%|████████▎ | 1091/1319 [00:01<00:00, 773.50it/s]
+ 89%|████████▊ | 1169/1319 [00:01<00:00, 774.17it/s]
+ 95%|█████████▍| 1247/1319 [00:01<00:00, 774.48it/s]
+100%|██████████| 1319/1319 [00:01<00:00, 771.94it/s]
+2026-12-17:00:57:07 INFO     [evaluator:589] Running generate_until requests
+2026-12-17:00:57:07 INFO     [models.api_models:752] Tokenized requests are disabled. Context + generation length is not checked.
+
+Requesting API:   0%|          | 0/1319 [00:00<?, ?it/s](EngineCore pid=1466) WARNING 12-17 00:57:07 [jit_monitor.py:143] Triton kernel JIT compilation during inference: _qsa_mqa_paged_kernel. This causes a latency spike; consider extending warmup to cover this shape/config.
+(EngineCore pid=1466) WARNING 12-17 00:57:07 [jit_monitor.py:143] Triton kernel JIT compilation during inference: _qsa_sparse_paged_gqa_splitk_kernel. This causes a latency spike; consider extending warmup to cover this shape/config.
+
+Requesting API:   0%|          | 1/1319 [00:02<1:05:31,  2.98s/it]
+Requesting API:   0%|          | 3/1319 [00:03<18:21,  1.20it/s]  
+Requesting API:   0%|          | 6/1319 [00:03<09:55,  2.21it/s](EngineCore pid=1466) WARNING 12-17 00:57:11 [jit_monitor.py:143] Triton kernel JIT compilation during inference: fused_moe_kernel. This causes a latency spike; consider extending warmup to cover this shape/config.
+
+Requesting API:   1%|          | 7/1319 [00:04<09:59,  2.19it/s]
+Requesting API:   1%|          | 10/1319 [00:04<05:44,  3.80it/s]
+Requesting API:   1%|          | 15/1319 [00:04<03:14,  6.69it/s]
+Requesting API:   1%|▏         | 17/1319 [00:04<02:45,  7.86it/s]
+Requesting API:   1%|▏         | 19/1319 [00:04<02:26,  8.87it/s]
+Requesting API:   2%|▏         | 22/1319 [00:05<01:56, 11.09it/s]
+Requesting API:   2%|▏         | 25/1319 [00:05<01:43, 12.49it/s]
+Requesting API:   2%|▏         | 28/1319 [00:05<02:00, 10.73it/s]
+Requesting API:   2%|▏         | 30/1319 [00:05<01:57, 11.02it/s]
+Requesting API:   3%|▎         | 33/1319 [00:05<01:41, 12.61it/s]
+Requesting API:   3%|▎         | 35/1319 [00:06<01:43, 12.41it/s]
+Requesting API:   3%|▎         | 37/1319 [00:06<01:46, 12.01it/s]
+Requesting API:   3%|▎         | 40/1319 [00:06<01:44, 12.21it/s](APIServer pid=715) INFO 12-17 00:57:14 [loggers.py:347] Engine 000: Avg prompt throughput: 13731.9 tokens/s, Avg generation throughput: 892.5 tokens/s, Running: 64 reqs, Waiting: 0 reqs, Finished: 41 reqs, GPU KV cache usage: 4.3%
+
+Requesting API:   3%|▎         | 42/1319 [00:06<01:59, 10.70it/s]
+Requesting API:   3%|▎         | 44/1319 [00:07<02:19,  9.11it/s]
+Requesting API:   3%|▎         | 46/1319 [00:07<02:45,  7.69it/s]
+Requesting API:   4%|▍         | 50/1319 [00:07<01:46, 11.88it/s]
+Requesting API:   4%|▍         | 53/1319 [00:07<01:33, 13.56it/s]
+Requesting API:   4%|▍         | 57/1319 [00:08<01:28, 14.28it/s]
+Requesting API:   5%|▍         | 60/1319 [00:08<01:21, 15.44it/s]
+Requesting API:   5%|▍         | 65/1319 [00:08<01:13, 17.12it/s]
+Requesting API:   5%|▌         | 67/1319 [00:08<01:22, 15.12it/s]
+Requesting API:   5%|▌         | 69/1319 [00:08<01:25, 14.63it/s]
+Requesting API:   5%|▌         | 71/1319 [00:08<01:32, 13.50it/s]
+Requesting API:   6%|▌         | 76/1319 [00:09<01:17, 16.10it/s]
+Requesting API:   6%|▌         | 78/1319 [00:09<01:22, 14.96it/s]
+Requesting API:   6%|▌         | 80/1319 [00:09<01:27, 14.14it/s]
+Requesting API:   6%|▋         | 83/1319 [00:09<01:22, 14.98it/s]
+Requesting API:   7%|▋         | 90/1319 [00:09<01:01, 19.99it/s]
+Requesting API:   7%|▋         | 94/1319 [00:10<00:58, 20.97it/s]
+Requesting API:   7%|▋         | 97/1319 [00:10<01:22, 14.83it/s]
+Requesting API:   8%|▊         | 101/1319 [00:10<01:11, 17.12it/s]
+Requesting API:   8%|▊         | 107/1319 [00:10<01:00, 19.99it/s]
+Requesting API:   8%|▊         | 110/1319 [00:11<01:03, 19.06it/s]
+Requesting API:   9%|▊         | 113/1319 [00:11<00:58, 20.56it/s]
+Requesting API:   9%|▉         | 116/1319 [00:11<01:15, 15.97it/s]
+Requesting API:   9%|▉         | 119/1319 [00:11<01:21, 14.67it/s]
+Requesting API:   9%|▉         | 123/1319 [00:12<01:22, 14.55it/s]
+Requesting API:  10%|▉         | 126/1319 [00:12<01:28, 13.55it/s]
+Requesting API:  10%|▉         | 129/1319 [00:12<01:20, 14.83it/s]
+Requesting API:  10%|█         | 132/1319 [00:12<01:29, 13.25it/s]
+Requesting API:  10%|█         | 135/1319 [00:12<01:22, 14.32it/s]
+Requesting API:  10%|█         | 137/1319 [00:13<01:22, 14.26it/s]
+Requesting API:  11%|█         | 139/1319 [00:13<01:26, 13.65it/s]
+Requesting API:  11%|█         | 142/1319 [00:13<01:11, 16.55it/s]
+Requesting API:  11%|█         | 144/1319 [00:13<01:15, 15.62it/s]
+Requesting API:  11%|█         | 146/1319 [00:13<01:18, 14.89it/s]
+Requesting API:  11%|█         | 148/1319 [00:13<01:14, 15.62it/s]
+Requesting API:  11%|█▏        | 150/1319 [00:13<01:23, 13.93it/s]
+Requesting API:  12%|█▏        | 153/1319 [00:14<01:16, 15.20it/s]
+Requesting API:  12%|█▏        | 155/1319 [00:14<01:20, 14.54it/s]
+Requesting API:  12%|█▏        | 159/1319 [00:14<01:06, 17.48it/s]
+Requesting API:  12%|█▏        | 161/1319 [00:14<01:10, 16.52it/s]
+Requesting API:  12%|█▏        | 163/1319 [00:14<01:12, 15.96it/s]
+Requesting API:  13%|█▎        | 167/1319 [00:14<01:02, 18.50it/s]
+Requesting API:  13%|█▎        | 169/1319 [00:15<01:13, 15.59it/s]
+Requesting API:  13%|█▎        | 175/1319 [00:15<00:51, 22.17it/s]
+Requesting API:  13%|█▎        | 178/1319 [00:15<01:00, 18.86it/s]
+Requesting API:  14%|█▎        | 181/1319 [00:15<01:06, 17.01it/s]
+Requesting API:  14%|█▍        | 186/1319 [00:15<01:01, 18.33it/s]
+Requesting API:  14%|█▍        | 190/1319 [00:16<01:01, 18.26it/s]
+Requesting API:  15%|█▍        | 192/1319 [00:16<01:10, 15.95it/s]
+Requesting API:  15%|█▍        | 194/1319 [00:16<01:12, 15.60it/s]
+Requesting API:  15%|█▍        | 196/1319 [00:16<01:20, 13.98it/s](APIServer pid=715) INFO 12-17 00:57:24 [loggers.py:347] Engine 000: Avg prompt throughput: 18209.5 tokens/s, Avg generation throughput: 2007.0 tokens/s, Running: 64 reqs, Waiting: 0 reqs, Finished: 156 reqs, GPU KV cache usage: 4.3%
+
+Requesting API:  15%|█▌        | 198/1319 [00:16<01:26, 12.94it/s]
+Requesting API:  15%|█▌        | 202/1319 [00:16<01:02, 17.92it/s]
+Requesting API:  16%|█▌        | 205/1319 [00:17<01:16, 14.61it/s]
+Requesting API:  16%|█▌        | 207/1319 [00:17<01:33, 11.94it/s]
+Requesting API:  16%|█▌        | 210/1319 [00:17<01:19, 13.95it/s]
+Requesting API:  16%|█▌        | 212/1319 [00:17<01:20, 13.76it/s]
+Requesting API:  16%|█▌        | 214/1319 [00:17<01:21, 13.53it/s]
+Requesting API:  16%|█▋        | 217/1319 [00:18<01:14, 14.81it/s]
+Requesting API:  17%|█▋        | 219/1319 [00:18<01:09, 15.83it/s]
+Requesting API:  17%|█▋        | 221/1319 [00:18<01:15, 14.54it/s]
+Requesting API:  17%|█▋        | 223/1319 [00:18<01:19, 13.82it/s]
+Requesting API:  17%|█▋        | 226/1319 [00:18<01:04, 16.89it/s]
+Requesting API:  17%|█▋        | 228/1319 [00:18<01:07, 16.19it/s]
+Requesting API:  18%|█▊        | 232/1319 [00:18<01:02, 17.39it/s]
+Requesting API:  18%|█▊        | 234/1319 [00:19<01:09, 15.65it/s]
+Requesting API:  18%|█▊        | 236/1319 [00:19<01:14, 14.45it/s]
+Requesting API:  18%|█▊        | 238/1319 [00:19<01:09, 15.57it/s]
+Requesting API:  18%|█▊        | 240/1319 [00:19<01:12, 14.95it/s]
+Requesting API:  18%|█▊        | 242/1319 [00:19<01:26, 12.49it/s]
+Requesting API:  19%|█▊        | 246/1319 [00:20<01:31, 11.70it/s]
+Requesting API:  19%|█▉        | 249/1319 [00:20<01:29, 12.00it/s]
+Requesting API:  19%|█▉        | 253/1319 [00:20<01:08, 15.67it/s]
+Requesting API:  19%|█▉        | 256/1319 [00:20<01:05, 16.25it/s]
+Requesting API:  20%|█▉        | 258/1319 [00:20<01:06, 15.87it/s]
+Requesting API:  20%|█▉        | 260/1319 [00:20<01:10, 15.03it/s]
+Requesting API:  20%|█▉        | 262/1319 [00:21<01:12, 14.59it/s]
+Requesting API:  20%|██        | 264/1319 [00:21<01:31, 11.51it/s]
+Requesting API:  20%|██        | 268/1319 [00:21<01:10, 14.85it/s]
+Requesting API:  20%|██        | 270/1319 [00:21<01:14, 14.08it/s]
+Requesting API:  21%|██        | 272/1319 [00:21<01:14, 14.07it/s]
+Requesting API:  21%|██        | 275/1319 [00:22<01:16, 13.60it/s]
+Requesting API:  21%|██        | 277/1319 [00:22<01:24, 12.39it/s]
+Requesting API:  21%|██        | 279/1319 [00:22<01:15, 13.76it/s]
+Requesting API:  21%|██▏       | 283/1319 [00:22<01:04, 15.99it/s]
+Requesting API:  22%|██▏       | 286/1319 [00:22<01:12, 14.22it/s]
+Requesting API:  22%|██▏       | 289/1319 [00:23<01:01, 16.69it/s]
+Requesting API:  22%|██▏       | 291/1319 [00:23<01:08, 14.96it/s]
+Requesting API:  22%|██▏       | 294/1319 [00:23<01:04, 15.83it/s]
+Requesting API:  23%|██▎       | 300/1319 [00:23<00:47, 21.59it/s]
+Requesting API:  23%|██▎       | 303/1319 [00:23<00:50, 20.03it/s]
+Requesting API:  23%|██▎       | 307/1319 [00:23<00:43, 23.35it/s]
+Requesting API:  24%|██▎       | 310/1319 [00:23<00:47, 21.07it/s]
+Requesting API:  24%|██▎       | 313/1319 [00:24<00:57, 17.50it/s]
+Requesting API:  24%|██▍       | 315/1319 [00:24<01:08, 14.67it/s]
+Requesting API:  24%|██▍       | 321/1319 [00:24<00:48, 20.66it/s]
+Requesting API:  25%|██▍       | 324/1319 [00:24<00:48, 20.32it/s]
+Requesting API:  25%|██▍       | 327/1319 [00:25<00:57, 17.11it/s]
+Requesting API:  25%|██▌       | 330/1319 [00:25<00:56, 17.36it/s]
+Requesting API:  25%|██▌       | 332/1319 [00:25<00:55, 17.83it/s]
+Requesting API:  25%|██▌       | 334/1319 [00:25<00:58, 16.90it/s]
+Requesting API:  26%|██▌       | 337/1319 [00:25<01:05, 14.96it/s]
+Requesting API:  26%|██▌       | 339/1319 [00:25<01:07, 14.58it/s]
+Requesting API:  26%|██▌       | 341/1319 [00:26<01:18, 12.53it/s]
+Requesting API:  26%|██▌       | 343/1319 [00:26<01:13, 13.35it/s]
+Requesting API:  26%|██▌       | 345/1319 [00:26<01:28, 11.04it/s]
+Requesting API:  26%|██▋       | 349/1319 [00:26<01:05, 14.86it/s](APIServer pid=715) INFO 12-17 00:57:34 [loggers.py:347] Engine 000: Avg prompt throughput: 16740.8 tokens/s, Avg generation throughput: 2001.2 tokens/s, Running: 64 reqs, Waiting: 0 reqs, Finished: 152 reqs, GPU KV cache usage: 4.2%
+
+Requesting API:  27%|██▋       | 351/1319 [00:26<01:20, 12.05it/s]
+Requesting API:  27%|██▋       | 353/1319 [00:27<01:21, 11.79it/s]
+Requesting API:  27%|██▋       | 357/1319 [00:27<01:13, 13.02it/s]
+Requesting API:  27%|██▋       | 359/1319 [00:27<01:13, 13.05it/s]
+Requesting API:  27%|██▋       | 361/1319 [00:27<01:08, 14.03it/s]
+Requesting API:  28%|██▊       | 363/1319 [00:27<01:07, 14.12it/s]
+Requesting API:  28%|██▊       | 367/1319 [00:27<01:02, 15.12it/s]
+Requesting API:  28%|██▊       | 369/1319 [00:28<01:11, 13.33it/s]
+Requesting API:  28%|██▊       | 371/1319 [00:28<01:17, 12.24it/s]
+Requesting API:  29%|██▊       | 378/1319 [00:28<00:45, 20.59it/s]
+Requesting API:  29%|██▉       | 381/1319 [00:28<00:59, 15.82it/s]
+Requesting API:  29%|██▉       | 385/1319 [00:29<00:56, 16.44it/s]
+Requesting API:  29%|██▉       | 387/1319 [00:29<01:00, 15.28it/s]
+Requesting API:  30%|██▉       | 390/1319 [00:29<01:07, 13.80it/s]
+Requesting API:  30%|███       | 397/1319 [00:29<00:44, 20.55it/s]
+Requesting API:  30%|███       | 400/1319 [00:29<00:48, 18.84it/s]
+Requesting API:  31%|███       | 403/1319 [00:30<00:46, 19.50it/s]
+Requesting API:  31%|███       | 406/1319 [00:30<00:55, 16.51it/s]
+Requesting API:  31%|███       | 410/1319 [00:30<00:48, 18.87it/s]
+Requesting API:  31%|███▏      | 414/1319 [00:30<00:47, 18.86it/s]
+Requesting API:  32%|███▏      | 417/1319 [00:30<00:45, 19.99it/s]
+Requesting API:  32%|███▏      | 420/1319 [00:30<00:44, 20.42it/s]
+Requesting API:  32%|███▏      | 423/1319 [00:31<00:51, 17.37it/s](EngineCore pid=1466) WARNING 12-17 00:57:38 [jit_monitor.py:143] Triton kernel JIT compilation during inference: _qsa_merge_splitk_kernel. This causes a latency spike; consider extending warmup to cover this shape/config.
+
+Requesting API:  32%|███▏      | 425/1319 [00:31<01:33,  9.59it/s]
+Requesting API:  32%|███▏      | 428/1319 [00:31<01:20, 11.03it/s]
+Requesting API:  33%|███▎      | 430/1319 [00:32<01:22, 10.83it/s]
+Requesting API:  33%|███▎      | 433/1319 [00:32<01:12, 12.24it/s]
+Requesting API:  33%|███▎      | 435/1319 [00:32<01:09, 12.73it/s]
+Requesting API:  33%|███▎      | 437/1319 [00:32<01:07, 13.10it/s]
+Requesting API:  34%|███▎      | 442/1319 [00:32<00:47, 18.36it/s]
+Requesting API:  34%|███▎      | 445/1319 [00:32<00:58, 15.03it/s]
+Requesting API:  34%|███▍      | 448/1319 [00:33<00:55, 15.82it/s]
+Requesting API:  34%|███▍      | 450/1319 [00:33<00:56, 15.51it/s]
+Requesting API:  34%|███▍      | 453/1319 [00:33<00:53, 16.15it/s]
+Requesting API:  34%|███▍      | 455/1319 [00:33<00:57, 15.02it/s]
+Requesting API:  35%|███▍      | 457/1319 [00:33<01:00, 14.15it/s]
+Requesting API:  35%|███▍      | 459/1319 [00:33<00:56, 15.32it/s]
+Requesting API:  35%|███▌      | 462/1319 [00:34<00:53, 16.13it/s]
+Requesting API:  35%|███▌      | 466/1319 [00:34<00:45, 18.68it/s]
+Requesting API:  36%|███▌      | 469/1319 [00:34<00:44, 19.14it/s]
+Requesting API:  36%|███▌      | 472/1319 [00:34<00:49, 17.02it/s]
+Requesting API:  36%|███▌      | 474/1319 [00:34<01:00, 13.90it/s]
+Requesting API:  36%|███▌      | 476/1319 [00:34<01:02, 13.41it/s]
+Requesting API:  36%|███▋      | 480/1319 [00:35<00:56, 14.87it/s]
+Requesting API:  37%|███▋      | 482/1319 [00:35<01:00, 13.78it/s]
+Requesting API:  37%|███▋      | 484/1319 [00:35<01:01, 13.57it/s]
+Requesting API:  37%|███▋      | 488/1319 [00:35<00:54, 15.13it/s]
+Requesting API:  37%|███▋      | 490/1319 [00:35<00:56, 14.63it/s]
+Requesting API:  37%|███▋      | 494/1319 [00:36<00:46, 17.62it/s]
+Requesting API:  38%|███▊      | 498/1319 [00:36<00:44, 18.49it/s]
+Requesting API:  38%|███▊      | 502/1319 [00:36<00:40, 20.42it/s](APIServer pid=715) INFO 12-17 00:57:44 [loggers.py:347] Engine 000: Avg prompt throughput: 16221.3 tokens/s, Avg generation throughput: 1918.2 tokens/s, Running: 64 reqs, Waiting: 0 reqs, Finished: 155 reqs, GPU KV cache usage: 4.0%
+
+Requesting API:  38%|███▊      | 505/1319 [00:36<00:55, 14.54it/s]
+Requesting API:  39%|███▊      | 510/1319 [00:36<00:43, 18.57it/s]
+Requesting API:  39%|███▉      | 513/1319 [00:37<00:47, 16.96it/s]
+Requesting API:  39%|███▉      | 515/1319 [00:37<00:54, 14.73it/s]
+Requesting API:  39%|███▉      | 519/1319 [00:37<00:47, 17.01it/s]
+Requesting API:  39%|███▉      | 521/1319 [00:37<00:49, 16.02it/s]
+Requesting API:  40%|███▉      | 524/1319 [00:37<00:55, 14.34it/s]
+Requesting API:  40%|███▉      | 527/1319 [00:38<00:58, 13.53it/s]
+Requesting API:  40%|████      | 529/1319 [00:38<00:55, 14.32it/s]
+Requesting API:  40%|████      | 533/1319 [00:38<00:46, 16.86it/s]
+Requesting API:  41%|████      | 536/1319 [00:38<00:45, 17.08it/s]
+Requesting API:  41%|████      | 538/1319 [00:38<00:49, 15.71it/s]
+Requesting API:  41%|████      | 542/1319 [00:39<00:46, 16.60it/s]
+Requesting API:  41%|████      | 544/1319 [00:39<00:50, 15.35it/s]
+Requesting API:  42%|████▏     | 550/1319 [00:39<00:40, 18.88it/s]
+Requesting API:  42%|████▏     | 552/1319 [00:39<00:44, 17.32it/s]
+Requesting API:  42%|████▏     | 554/1319 [00:39<00:47, 16.16it/s]
+Requesting API:  42%|████▏     | 556/1319 [00:39<00:54, 13.99it/s]
+Requesting API:  42%|████▏     | 560/1319 [00:40<00:44, 17.18it/s]
+Requesting API:  43%|████▎     | 562/1319 [00:40<00:51, 14.70it/s]
+Requesting API:  43%|████▎     | 564/1319 [00:40<00:48, 15.68it/s]
+Requesting API:  43%|████▎     | 569/1319 [00:40<00:42, 17.77it/s]
+Requesting API:  43%|████▎     | 571/1319 [00:40<00:46, 16.15it/s]
+Requesting API:  44%|████▎     | 574/1319 [00:41<00:53, 13.82it/s]
+Requesting API:  44%|████▎     | 577/1319 [00:41<00:48, 15.24it/s]
+Requesting API:  44%|████▍     | 579/1319 [00:41<00:45, 16.09it/s]
+Requesting API:  44%|████▍     | 581/1319 [00:41<00:54, 13.59it/s]
+Requesting API:  44%|████▍     | 583/1319 [00:41<00:58, 12.53it/s]
+Requesting API:  44%|████▍     | 586/1319 [00:42<01:01, 11.90it/s]
+Requesting API:  45%|████▍     | 592/1319 [00:42<01:00, 11.99it/s]
+Requesting API:  45%|████▌     | 594/1319 [00:42<01:00, 11.95it/s]
+Requesting API:  45%|████▌     | 597/1319 [00:42<00:53, 13.52it/s]
+Requesting API:  45%|████▌     | 599/1319 [00:43<00:54, 13.31it/s]
+Requesting API:  46%|████▌     | 602/1319 [00:43<00:51, 13.88it/s]
+Requesting API:  46%|████▌     | 605/1319 [00:43<00:53, 13.30it/s]
+Requesting API:  46%|████▌     | 608/1319 [00:43<00:55, 12.86it/s]
+Requesting API:  46%|████▋     | 612/1319 [00:43<00:50, 14.11it/s]
+Requesting API:  47%|████▋     | 614/1319 [00:44<00:54, 12.86it/s]
+Requesting API:  47%|████▋     | 618/1319 [00:44<00:53, 13.02it/s]
+Requesting API:  47%|████▋     | 620/1319 [00:44<00:57, 12.11it/s]
+Requesting API:  47%|████▋     | 622/1319 [00:44<00:56, 12.37it/s]
+Requesting API:  47%|████▋     | 625/1319 [00:45<00:52, 13.20it/s]
+Requesting API:  48%|████▊     | 629/1319 [00:45<00:43, 15.97it/s]
+Requesting API:  48%|████▊     | 634/1319 [00:45<00:34, 19.83it/s]
+Requesting API:  48%|████▊     | 637/1319 [00:45<00:38, 17.64it/s]
+Requesting API:  49%|████▊     | 640/1319 [00:45<00:38, 17.73it/s]
+Requesting API:  49%|████▊     | 642/1319 [00:45<00:44, 15.15it/s]
+Requesting API:  49%|████▉     | 644/1319 [00:46<00:42, 16.02it/s]
+Requesting API:  49%|████▉     | 646/1319 [00:46<00:43, 15.59it/s]
+Requesting API:  49%|████▉     | 648/1319 [00:46<00:45, 14.84it/s]
+Requesting API:  49%|████▉     | 652/1319 [00:46<00:35, 18.66it/s]
+Requesting API:  50%|████▉     | 654/1319 [00:46<00:45, 14.64it/s](APIServer pid=715) INFO 12-17 00:57:54 [loggers.py:347] Engine 000: Avg prompt throughput: 14981.9 tokens/s, Avg generation throughput: 1969.4 tokens/s, Running: 62 reqs, Waiting: 0 reqs, Finished: 151 reqs, GPU KV cache usage: 3.8%
+
+Requesting API:  50%|█████     | 660/1319 [00:46<00:35, 18.35it/s]
+Requesting API:  50%|█████     | 662/1319 [00:47<00:40, 16.27it/s]
+Requesting API:  50%|█████     | 664/1319 [00:47<00:45, 14.49it/s]
+Requesting API:  50%|█████     | 666/1319 [00:47<00:49, 13.27it/s]
+Requesting API:  51%|█████     | 669/1319 [00:47<00:46, 13.89it/s]
+Requesting API:  51%|█████     | 672/1319 [00:47<00:42, 15.38it/s]
+Requesting API:  51%|█████     | 674/1319 [00:47<00:40, 15.86it/s]
+Requesting API:  51%|█████▏    | 676/1319 [00:48<00:44, 14.44it/s]
+Requesting API:  51%|█████▏    | 678/1319 [00:48<00:46, 13.69it/s]
+Requesting API:  52%|█████▏    | 680/1319 [00:48<00:50, 12.61it/s]
+Requesting API:  52%|█████▏    | 682/1319 [00:48<00:51, 12.35it/s]
+Requesting API:  52%|█████▏    | 686/1319 [00:48<00:37, 16.70it/s]
+Requesting API:  52%|█████▏    | 688/1319 [00:48<00:41, 15.16it/s]
+Requesting API:  53%|█████▎    | 695/1319 [00:49<00:26, 23.36it/s]
+Requesting API:  53%|█████▎    | 698/1319 [00:49<00:31, 19.69it/s]
+Requesting API:  53%|█████▎    | 701/1319 [00:49<00:31, 19.40it/s]
+Requesting API:  53%|█████▎    | 704/1319 [00:49<00:35, 17.36it/s]
+Requesting API:  54%|█████▎    | 707/1319 [00:49<00:34, 17.93it/s]
+Requesting API:  54%|█████▍    | 711/1319 [00:50<00:30, 19.77it/s]
+Requesting API:  54%|█████▍    | 714/1319 [00:50<00:33, 18.26it/s]
+Requesting API:  54%|█████▍    | 716/1319 [00:50<00:35, 16.87it/s]
+Requesting API:  55%|█████▍    | 719/1319 [00:50<00:39, 15.01it/s]
+Requesting API:  55%|█████▍    | 721/1319 [00:50<00:42, 13.93it/s]
+Requesting API:  55%|█████▍    | 725/1319 [00:51<00:34, 17.09it/s]
+Requesting API:  55%|█████▌    | 727/1319 [00:51<00:45, 12.91it/s]
+Requesting API:  55%|█████▌    | 729/1319 [00:51<00:45, 13.03it/s]
+Requesting API:  55%|█████▌    | 732/1319 [00:51<00:45, 12.92it/s]
+Requesting API:  56%|█████▌    | 734/1319 [00:51<00:43, 13.57it/s]
+Requesting API:  56%|█████▌    | 739/1319 [00:51<00:31, 18.16it/s]
+Requesting API:  56%|█████▌    | 741/1319 [00:52<00:34, 16.77it/s]
+Requesting API:  56%|█████▋    | 743/1319 [00:52<00:40, 14.36it/s]
+Requesting API:  56%|█████▋    | 745/1319 [00:52<00:40, 14.06it/s]
+Requesting API:  57%|█████▋    | 749/1319 [00:52<00:34, 16.68it/s]
+Requesting API:  57%|█████▋    | 754/1319 [00:52<00:30, 18.23it/s]
+Requesting API:  57%|█████▋    | 756/1319 [00:53<00:34, 16.22it/s]
+Requesting API:  58%|█████▊    | 759/1319 [00:53<00:36, 15.33it/s]
+Requesting API:  58%|█████▊    | 763/1319 [00:53<00:28, 19.32it/s]
+Requesting API:  58%|█████▊    | 766/1319 [00:53<00:28, 19.39it/s]
+Requesting API:  58%|█████▊    | 769/1319 [00:53<00:28, 19.41it/s]
+Requesting API:  59%|█████▊    | 772/1319 [00:53<00:28, 19.51it/s]
+Requesting API:  59%|█████▉    | 775/1319 [00:54<00:33, 16.16it/s]
+Requesting API:  59%|█████▉    | 777/1319 [00:54<00:32, 16.50it/s]
+Requesting API:  59%|█████▉    | 780/1319 [00:54<00:34, 15.80it/s]
+Requesting API:  59%|█████▉    | 784/1319 [00:54<00:28, 18.55it/s]
+Requesting API:  60%|█████▉    | 788/1319 [00:54<00:28, 18.81it/s]
+Requesting API:  60%|█████▉    | 791/1319 [00:55<00:32, 16.35it/s]
+Requesting API:  60%|██████    | 793/1319 [00:55<00:37, 14.08it/s]
+Requesting API:  60%|██████    | 796/1319 [00:55<00:33, 15.44it/s]
+Requesting API:  61%|██████    | 798/1319 [00:55<00:34, 15.15it/s]
+Requesting API:  61%|██████    | 800/1319 [00:55<00:43, 12.02it/s]
+Requesting API:  61%|██████    | 803/1319 [00:55<00:34, 14.82it/s]
+Requesting API:  61%|██████    | 805/1319 [00:56<00:40, 12.75it/s]
+Requesting API:  61%|██████▏   | 808/1319 [00:56<00:37, 13.56it/s]
+Requesting API:  61%|██████▏   | 810/1319 [00:56<00:35, 14.47it/s]
+Requesting API:  62%|██████▏   | 812/1319 [00:56<00:36, 14.07it/s](APIServer pid=715) INFO 12-17 00:58:04 [loggers.py:347] Engine 000: Avg prompt throughput: 15277.7 tokens/s, Avg generation throughput: 2128.0 tokens/s, Running: 64 reqs, Waiting: 0 reqs, Finished: 157 reqs, GPU KV cache usage: 3.9%
+
+Requesting API:  62%|██████▏   | 814/1319 [00:56<00:39, 12.85it/s]
+Requesting API:  62%|██████▏   | 819/1319 [00:57<00:28, 17.61it/s]
+Requesting API:  62%|██████▏   | 823/1319 [00:57<00:25, 19.71it/s]
+Requesting API:  63%|██████▎   | 826/1319 [00:57<00:30, 16.37it/s]
+Requesting API:  63%|██████▎   | 830/1319 [00:57<00:26, 18.41it/s]
+Requesting API:  63%|██████▎   | 832/1319 [00:57<00:31, 15.35it/s]
+Requesting API:  63%|██████▎   | 836/1319 [00:58<00:29, 16.23it/s]
+Requesting API:  64%|██████▎   | 838/1319 [00:58<00:29, 16.48it/s]
+Requesting API:  64%|██████▍   | 841/1319 [00:58<00:28, 16.89it/s]
+Requesting API:  64%|██████▍   | 846/1319 [00:58<00:25, 18.76it/s]
+Requesting API:  64%|██████▍   | 849/1319 [00:58<00:28, 16.32it/s]
+Requesting API:  65%|██████▍   | 851/1319 [00:58<00:28, 16.31it/s]
+Requesting API:  65%|██████▍   | 853/1319 [00:59<00:29, 15.75it/s]
+Requesting API:  65%|██████▍   | 855/1319 [00:59<00:28, 16.27it/s]
+Requesting API:  65%|██████▍   | 857/1319 [00:59<00:38, 12.04it/s]
+Requesting API:  65%|██████▌   | 861/1319 [00:59<00:32, 14.06it/s]
+Requesting API:  65%|██████▌   | 863/1319 [00:59<00:33, 13.52it/s]
+Requesting API:  66%|██████▌   | 865/1319 [01:00<00:34, 13.08it/s]
+Requesting API:  66%|██████▌   | 867/1319 [01:00<00:32, 14.11it/s]
+Requesting API:  66%|██████▌   | 870/1319 [01:00<00:31, 14.16it/s]
+Requesting API:  66%|██████▌   | 873/1319 [01:00<00:28, 15.51it/s]
+Requesting API:  67%|██████▋   | 878/1319 [01:00<00:22, 19.71it/s]
+Requesting API:  67%|██████▋   | 881/1319 [01:00<00:21, 20.22it/s]
+Requesting API:  67%|██████▋   | 884/1319 [01:01<00:30, 14.23it/s]
+Requesting API:  67%|██████▋   | 887/1319 [01:01<00:30, 14.26it/s]
+Requesting API:  68%|██████▊   | 892/1319 [01:01<00:23, 18.50it/s]
+Requesting API:  68%|██████▊   | 895/1319 [01:01<00:22, 19.10it/s]
+Requesting API:  68%|██████▊   | 898/1319 [01:01<00:25, 16.57it/s]
+Requesting API:  68%|██████▊   | 901/1319 [01:02<00:24, 16.83it/s]
+Requesting API:  69%|██████▊   | 905/1319 [01:02<00:25, 16.47it/s]
+Requesting API:  69%|██████▉   | 907/1319 [01:02<00:26, 15.29it/s]
+Requesting API:  69%|██████▉   | 909/1319 [01:02<00:25, 15.79it/s]
+Requesting API:  69%|██████▉   | 911/1319 [01:02<00:30, 13.27it/s]
+Requesting API:  69%|██████▉   | 913/1319 [01:03<00:32, 12.63it/s]
+Requesting API:  69%|██████▉   | 916/1319 [01:03<00:28, 14.24it/s]
+Requesting API:  70%|██████▉   | 919/1319 [01:03<00:25, 15.74it/s]
+Requesting API:  70%|██████▉   | 921/1319 [01:03<00:26, 15.20it/s]
+Requesting API:  70%|███████   | 924/1319 [01:03<00:26, 14.90it/s]
+Requesting API:  70%|███████   | 926/1319 [01:03<00:28, 13.98it/s]
+Requesting API:  70%|███████   | 929/1319 [01:04<00:25, 15.18it/s]
+Requesting API:  71%|███████   | 931/1319 [01:04<00:26, 14.58it/s]
+Requesting API:  71%|███████   | 933/1319 [01:04<00:24, 15.65it/s]
+Requesting API:  71%|███████   | 937/1319 [01:04<00:18, 21.08it/s]
+Requesting API:  71%|███████▏  | 941/1319 [01:04<00:16, 23.36it/s]
+Requesting API:  72%|███████▏  | 944/1319 [01:04<00:20, 18.32it/s]
+Requesting API:  72%|███████▏  | 947/1319 [01:04<00:20, 18.12it/s]
+Requesting API:  72%|███████▏  | 949/1319 [01:05<00:21, 17.17it/s]
+Requesting API:  72%|███████▏  | 951/1319 [01:05<00:21, 17.24it/s]
+Requesting API:  72%|███████▏  | 953/1319 [01:05<00:27, 13.30it/s]
+Requesting API:  72%|███████▏  | 956/1319 [01:05<00:24, 15.01it/s]
+Requesting API:  73%|███████▎  | 958/1319 [01:05<00:27, 13.13it/s]
+Requesting API:  73%|███████▎  | 960/1319 [01:06<00:28, 12.69it/s]
+Requesting API:  73%|███████▎  | 963/1319 [01:06<00:26, 13.50it/s]
+Requesting API:  73%|███████▎  | 965/1319 [01:06<00:26, 13.41it/s]
+Requesting API:  73%|███████▎  | 967/1319 [01:06<00:31, 11.33it/s](APIServer pid=715) INFO 12-17 00:58:14 [loggers.py:347] Engine 000: Avg prompt throughput: 14155.7 tokens/s, Avg generation throughput: 1988.3 tokens/s, Running: 63 reqs, Waiting: 0 reqs, Finished: 157 reqs, GPU KV cache usage: 3.7%
+
+Requesting API:  74%|███████▎  | 970/1319 [01:06<00:29, 12.02it/s]
+Requesting API:  74%|███████▎  | 972/1319 [01:06<00:26, 13.07it/s]
+Requesting API:  74%|███████▍  | 975/1319 [01:07<00:25, 13.52it/s]
+Requesting API:  74%|███████▍  | 977/1319 [01:07<00:23, 14.35it/s]
+Requesting API:  75%|███████▍  | 983/1319 [01:07<00:17, 19.01it/s]
+Requesting API:  75%|███████▍  | 987/1319 [01:07<00:17, 18.56it/s]
+Requesting API:  75%|███████▍  | 989/1319 [01:07<00:17, 18.75it/s]
+Requesting API:  75%|███████▌  | 991/1319 [01:08<00:21, 15.59it/s]
+Requesting API:  75%|███████▌  | 993/1319 [01:08<00:21, 15.34it/s]
+Requesting API:  76%|███████▌  | 997/1319 [01:08<00:19, 16.58it/s]
+Requesting API:  76%|███████▌  | 1002/1319 [01:08<00:17, 17.82it/s]
+Requesting API:  76%|███████▌  | 1004/1319 [01:08<00:19, 15.91it/s]
+Requesting API:  76%|███████▋  | 1006/1319 [01:08<00:21, 14.81it/s]
+Requesting API:  76%|███████▋  | 1008/1319 [01:09<00:20, 15.07it/s]
+Requesting API:  77%|███████▋  | 1011/1319 [01:09<00:21, 14.12it/s]
+Requesting API:  77%|███████▋  | 1014/1319 [01:09<00:20, 14.74it/s]
+Requesting API:  77%|███████▋  | 1019/1319 [01:09<00:17, 16.97it/s]
+Requesting API:  77%|███████▋  | 1021/1319 [01:09<00:17, 17.47it/s]
+Requesting API:  78%|███████▊  | 1023/1319 [01:10<00:18, 16.20it/s]
+Requesting API:  78%|███████▊  | 1025/1319 [01:10<00:21, 13.43it/s]
+Requesting API:  78%|███████▊  | 1027/1319 [01:10<00:21, 13.36it/s]
+Requesting API:  78%|███████▊  | 1029/1319 [01:10<00:25, 11.58it/s]
+Requesting API:  78%|███████▊  | 1031/1319 [01:10<00:25, 11.43it/s]
+Requesting API:  78%|███████▊  | 1034/1319 [01:10<00:22, 12.85it/s]
+Requesting API:  79%|███████▊  | 1037/1319 [01:11<00:19, 14.20it/s]
+Requesting API:  79%|███████▉  | 1039/1319 [01:11<00:19, 14.22it/s]
+Requesting API:  79%|███████▉  | 1044/1319 [01:11<00:15, 17.24it/s]
+Requesting API:  79%|███████▉  | 1048/1319 [01:11<00:14, 18.98it/s]
+Requesting API:  80%|███████▉  | 1052/1319 [01:11<00:13, 20.21it/s]
+Requesting API:  80%|███████▉  | 1055/1319 [01:11<00:12, 21.07it/s]
+Requesting API:  80%|████████  | 1058/1319 [01:12<00:12, 20.55it/s]
+Requesting API:  80%|████████  | 1061/1319 [01:12<00:15, 17.00it/s]
+Requesting API:  81%|████████  | 1063/1319 [01:12<00:15, 16.06it/s]
+Requesting API:  81%|████████  | 1066/1319 [01:12<00:16, 15.43it/s]
+Requesting API:  81%|████████  | 1070/1319 [01:12<00:14, 17.70it/s]
+Requesting API:  82%|████████▏ | 1075/1319 [01:13<00:11, 21.40it/s]
+Requesting API:  82%|████████▏ | 1078/1319 [01:13<00:13, 18.14it/s]
+Requesting API:  82%|████████▏ | 1082/1319 [01:13<00:16, 14.63it/s]
+Requesting API:  82%|████████▏ | 1085/1319 [01:13<00:15, 15.57it/s]
+Requesting API:  83%|████████▎ | 1089/1319 [01:14<00:14, 15.79it/s]
+Requesting API:  83%|████████▎ | 1094/1319 [01:14<00:11, 19.08it/s]
+Requesting API:  83%|████████▎ | 1097/1319 [01:14<00:12, 17.30it/s]
+Requesting API:  83%|████████▎ | 1099/1319 [01:14<00:13, 16.28it/s]
+Requesting API:  83%|████████▎ | 1101/1319 [01:14<00:13, 16.24it/s]
+Requesting API:  84%|████████▎ | 1103/1319 [01:14<00:15, 14.28it/s]
+Requesting API:  84%|████████▍ | 1106/1319 [01:15<00:14, 14.98it/s]
+Requesting API:  84%|████████▍ | 1109/1319 [01:15<00:13, 15.77it/s]
+Requesting API:  84%|████████▍ | 1111/1319 [01:15<00:15, 13.31it/s]
+Requesting API:  84%|████████▍ | 1113/1319 [01:15<00:15, 12.90it/s]
+Requesting API:  85%|████████▍ | 1115/1319 [01:15<00:15, 13.03it/s]
+Requesting API:  85%|████████▍ | 1119/1319 [01:16<00:12, 16.10it/s]
+Requesting API:  85%|████████▌ | 1122/1319 [01:16<00:10, 18.81it/s]
+Requesting API:  85%|████████▌ | 1125/1319 [01:16<00:11, 16.69it/s]
+Requesting API:  86%|████████▌ | 1130/1319 [01:16<00:09, 20.40it/s]
+Requesting API:  86%|████████▌ | 1133/1319 [01:16<00:09, 20.15it/s](APIServer pid=715) INFO 12-17 00:58:24 [loggers.py:347] Engine 000: Avg prompt throughput: 14212.7 tokens/s, Avg generation throughput: 2202.7 tokens/s, Running: 63 reqs, Waiting: 0 reqs, Finished: 164 reqs, GPU KV cache usage: 3.7%
+
+Requesting API:  86%|████████▌ | 1136/1319 [01:16<00:11, 16.28it/s]
+Requesting API:  86%|████████▋ | 1138/1319 [01:17<00:11, 15.41it/s]
+Requesting API:  86%|████████▋ | 1140/1319 [01:17<00:12, 14.81it/s]
+Requesting API:  87%|████████▋ | 1142/1319 [01:17<00:12, 13.62it/s]
+Requesting API:  87%|████████▋ | 1144/1319 [01:17<00:14, 12.25it/s]
+Requesting API:  87%|████████▋ | 1148/1319 [01:17<00:10, 15.75it/s]
+Requesting API:  87%|████████▋ | 1150/1319 [01:18<00:13, 13.00it/s]
+Requesting API:  87%|████████▋ | 1152/1319 [01:18<00:12, 13.37it/s]
+Requesting API:  87%|████████▋ | 1154/1319 [01:18<00:12, 13.27it/s]
+Requesting API:  88%|████████▊ | 1157/1319 [01:18<00:11, 14.63it/s]
+Requesting API:  88%|████████▊ | 1160/1319 [01:18<00:10, 14.50it/s]
+Requesting API:  88%|████████▊ | 1163/1319 [01:18<00:08, 17.39it/s]
+Requesting API:  88%|████████▊ | 1165/1319 [01:18<00:09, 16.52it/s]
+Requesting API:  89%|████████▊ | 1169/1319 [01:19<00:09, 16.14it/s]
+Requesting API:  89%|████████▉ | 1171/1319 [01:19<00:09, 15.27it/s]
+Requesting API:  89%|████████▉ | 1176/1319 [01:19<00:07, 18.91it/s]
+Requesting API:  90%|████████▉ | 1182/1319 [01:19<00:06, 21.08it/s]
+Requesting API:  90%|████████▉ | 1185/1319 [01:19<00:06, 20.54it/s]
+Requesting API:  90%|█████████ | 1188/1319 [01:20<00:06, 20.88it/s]
+Requesting API:  90%|█████████ | 1191/1319 [01:20<00:08, 14.92it/s]
+Requesting API:  91%|█████████ | 1197/1319 [01:20<00:06, 17.68it/s]
+Requesting API:  91%|█████████ | 1200/1319 [01:20<00:06, 17.66it/s]
+Requesting API:  91%|█████████ | 1203/1319 [01:21<00:06, 17.61it/s]
+Requesting API:  91%|█████████▏| 1206/1319 [01:21<00:06, 17.85it/s]
+Requesting API:  92%|█████████▏| 1208/1319 [01:21<00:06, 17.02it/s]
+Requesting API:  92%|█████████▏| 1210/1319 [01:21<00:07, 14.39it/s]
+Requesting API:  92%|█████████▏| 1212/1319 [01:21<00:08, 12.56it/s]
+Requesting API:  92%|█████████▏| 1216/1319 [01:21<00:06, 15.48it/s]
+Requesting API:  92%|█████████▏| 1220/1319 [01:22<00:05, 17.70it/s]
+Requesting API:  93%|█████████▎| 1222/1319 [01:22<00:05, 16.49it/s]
+Requesting API:  93%|█████████▎| 1225/1319 [01:22<00:05, 15.72it/s]
+Requesting API:  93%|█████████▎| 1227/1319 [01:22<00:06, 14.60it/s]
+Requesting API:  93%|█████████▎| 1233/1319 [01:22<00:04, 18.36it/s]
+Requesting API:  94%|█████████▎| 1235/1319 [01:23<00:05, 16.51it/s]
+Requesting API:  94%|█████████▍| 1238/1319 [01:23<00:04, 17.24it/s]
+Requesting API:  94%|█████████▍| 1240/1319 [01:23<00:04, 16.42it/s]
+Requesting API:  94%|█████████▍| 1242/1319 [01:23<00:04, 17.07it/s]
+Requesting API:  94%|█████████▍| 1244/1319 [01:23<00:06, 10.90it/s]
+Requesting API:  95%|█████████▍| 1247/1319 [01:24<00:05, 12.89it/s]
+Requesting API:  95%|█████████▍| 1251/1319 [01:24<00:04, 14.95it/s]
+Requesting API:  95%|█████████▍| 1253/1319 [01:24<00:05, 12.04it/s]
+Requesting API:  95%|█████████▌| 1256/1319 [01:24<00:04, 13.72it/s]
+Requesting API:  96%|█████████▌| 1261/1319 [01:24<00:03, 18.38it/s]
+Requesting API:  96%|█████████▌| 1267/1319 [01:24<00:02, 25.35it/s]
+Requesting API:  96%|█████████▋| 1272/1319 [01:25<00:01, 30.37it/s]
+Requesting API:  97%|█████████▋| 1277/1319 [01:25<00:01, 32.46it/s]
+Requesting API:  97%|█████████▋| 1281/1319 [01:25<00:01, 29.90it/s]
+Requesting API:  98%|█████████▊| 1288/1319 [01:25<00:00, 37.94it/s]
+Requesting API:  98%|█████████▊| 1293/1319 [01:25<00:00, 35.12it/s]
+Requesting API:  98%|█████████▊| 1298/1319 [01:25<00:00, 35.86it/s]
+Requesting API:  99%|█████████▊| 1302/1319 [01:25<00:00, 34.67it/s]
+Requesting API:  99%|█████████▉| 1307/1319 [01:26<00:00, 32.91it/s](APIServer pid=715) INFO 12-17 00:58:34 [loggers.py:347] Engine 000: Avg prompt throughput: 9458.3 tokens/s, Avg generation throughput: 2126.2 tokens/s, Running: 11 reqs, Waiting: 0 reqs, Finished: 175 reqs, GPU KV cache usage: 0.8%
+
+Requesting API:  99%|█████████▉| 1311/1319 [01:28<00:01,  6.12it/s](EngineCore pid=1466) WARNING 12-17 00:58:41 [utils.py:467] lm_head skinny-GEMM guard engaged: weight (248320, 2048) (1017118720 bytes) exceeds the weight cap 268435456 (VLLM_SKINNY_GEMM_MAX_WEIGHT_BYTES, or the hardware memory-side cache size when unset) at n=5; skipping wvSplitK for the generic GEMM fall-through
+
+Requesting API: 100%|█████████▉| 1314/1319 [01:34<00:02,  1.67it/s](EngineCore pid=1466) WARNING 12-17 00:58:42 [utils.py:467] lm_head skinny-GEMM guard engaged: weight (248320, 2048) (1017118720 bytes) exceeds the weight cap 268435456 (VLLM_SKINNY_GEMM_MAX_WEIGHT_BYTES, or the hardware memory-side cache size when unset) at n=4; skipping wvSplitK for the generic GEMM fall-through
+(APIServer pid=715) INFO 12-17 00:58:44 [loggers.py:347] Engine 000: Avg prompt throughput: 0.0 tokens/s, Avg generation throughput: 904.3 tokens/s, Running: 4 reqs, Waiting: 0 reqs, Finished: 7 reqs, GPU KV cache usage: 0.3%
+(EngineCore pid=1466) WARNING 12-17 00:58:44 [utils.py:467] lm_head skinny-GEMM guard engaged: weight (248320, 2048) (1017118720 bytes) exceeds the weight cap 268435456 (VLLM_SKINNY_GEMM_MAX_WEIGHT_BYTES, or the hardware memory-side cache size when unset) at n=3; skipping wvSplitK for the generic GEMM fall-through
+
+Requesting API: 100%|█████████▉| 1316/1319 [01:37<00:02,  1.38it/s]
+Requesting API: 100%|█████████▉| 1318/1319 [01:38<00:00,  1.47it/s]
+Requesting API: 100%|██████████| 1319/1319 [01:39<00:00,  1.37it/s]
+Requesting API: 100%|██████████| 1319/1319 [01:39<00:00, 13.27it/s]
+2026-12-17:00:58:47 INFO     [loggers.evaluation_tracker:247] Saving results aggregated
+local-completions ({'model': 'Qwen/Qwen4-35B-A3B-FP8', 'max_gen_toks': 2048, 'num_concurrent': 64, 'max_retries': 3, 'base_url': 'http://localhost:8000/v1/completions', 'tokenized_requests': False}), gen_kwargs: ({}), limit: None, num_fewshot: 5, batch_size: 1
+|Tasks|Version|     Filter     |n-shot|  Metric   |   |Value |   |Stderr|
+|-----|------:|----------------|-----:|-----------|---|-----:|---|-----:|
+|gsm8k|      3|flexible-extract|     5|exact_match|↑  |0.8643|±  |0.0094|
+|     |       |strict-match    |     5|exact_match|↑  |0.8779|±  |0.0090|
+
+(APIServer pid=715) INFO 12-17 00:58:49 [launcher.py:267] [shutdown] API server: shutdown triggered
+(APIServer pid=715) INFO 12-17 00:58:49 [launcher.py:302] [shutdown] API server: stopping engine client mode=abort timeout=0s
+(EngineCore pid=1466) INFO 12-17 00:58:49 [core.py:1752] [shutdown] EngineCore: trigger received signal=SIGINT
+(APIServer pid=715) INFO 12-17 00:58:49 [core_client.py:839] [shutdown] MPClient: start timeout=0s
+(EngineCore pid=1466) INFO 12-17 00:58:49 [core.py:1982] [shutdown] EngineCore: start mode=abort timeout=0s
+(APIServer pid=715) INFO 12-17 00:58:49 [core_client.py:841] [shutdown] MPClient: stopping engine manager
+(EngineCore pid=1466) INFO 12-17 00:58:49 [core.py:2015] [shutdown] EngineCore: request processing complete; starting resource teardown
+(EngineCore pid=1466) INFO 12-17 00:58:49 [core.py:1800] [shutdown] EngineCore: exiting busy loop
+(APIServer pid=715) INFO 12-17 00:58:49 [utils.py:369] [shutdown] EngineCore process manager: using 15.0s cleanup grace after immediate request abort
+(APIServer pid=715) INFO 12-17 00:58:49 [utils.py:753] [shutdown] Process manager: send sigterm to process EngineCore
+(APIServer pid=715) INFO 12-17 00:58:51 [core_client.py:843] [shutdown] MPClient: engine manager stopped
+(APIServer pid=715) INFO 12-17 00:58:51 [core_client.py:844] [shutdown] MPClient: cleaning up background resources
+(APIServer pid=715) INFO 12-17 00:58:51 [core_client.py:846] [shutdown] MPClient: complete
+(APIServer pid=715) INFO 12-17 00:58:51 [launcher.py:311] [shutdown] API server: engine client stopped
+(APIServer pid=715) INFO 12-17 00:58:51 [launcher.py:318] [shutdown] API server: signalling HTTP server shutdown
+(APIServer pid=715) INFO 12-17 00:58:51 [launcher.py:341] [shutdown] API server: shutting down FastAPI HTTP server
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+/usr/lib/python3.14/multiprocessing/resource_tracker.py:475: UserWarning: resource_tracker: There appear to be 1 leaked semaphore objects to clean up at shutdown: {'/mp-q2cuhz7m'}
+  warnings.warn(
++ '[' -f perf_Qwen4-35B-A3B-FP8.csv ']'
++ mv perf_Qwen4-35B-A3B-FP8.csv ../perf_Qwen4-35B-A3B-FP8.csv
+Test Duration: 363.7863698005676 seconds
+test_duration: 363.79s
+> docker exec 4b6f11b09e639fd9da896028a3cdd75afbb29dbeb0e476185dd20143cfe44c78 bash -c 'cp -- run_directory/perf_Qwen4-35B-A3B-FP8.csv . 2>/dev/null || true'
+Status: SUCCESS (performance metrics found, no errors)
+vllm/pyt_vllm_qwen4-35b-a3b_fp8_gsm8k performance is perf_Qwen4-35B-A3B-FP8.csv 
+ℹ️  Converted n_gpus=-1 to actual system GPU count: 8
+🚀 Launcher defaulted to 'docker' for local deployment
+✅ Final launcher selected: 'docker' (deployment_type: local)
+
+================================================================================
+📈 ATTACHING PERFORMANCE METRICS TO DATABASE
+================================================================================
+📂 Target file: perf.csv
+🔄 Processing multiple results...
+✅ Successfully updated: perf.csv
+================================================================================
+
+Updated perf.csv with multiple results for vllm/pyt_vllm_qwen4-35b-a3b_fp8_gsm8k
+
+================================================================================
+📊 UPDATING PERFORMANCE SUPERSET DATABASE
+================================================================================
+📂 Target file: perf_super.json
+🔄 Processing multiple results with configs...
+✅ Successfully updated: perf_super.json (added 5 entries)
+================================================================================
+
+
+================================================================================
+📄 GENERATING FILES FROM PERFORMANCE SUPERSET
+================================================================================
+✅ Generated entry JSON: perf_entry_super.json (5 entries)
+✅ Generated CSV: perf_entry_super.csv (5 entries)
+✅ Generated CSV: perf_super.csv (213 entries)
+================================================================================
+
+> docker exec 4b6f11b09e639fd9da896028a3cdd75afbb29dbeb0e476185dd20143cfe44c78 bash -c 'cp -- run_directory/*_profiler_output.csv . 2>/dev/null || true'
+> docker exec 4b6f11b09e639fd9da896028a3cdd75afbb29dbeb0e476185dd20143cfe44c78 bash -c 'cp -- run_directory/*_output.csv . 2>/dev/null || true'
+> docker exec 4b6f11b09e639fd9da896028a3cdd75afbb29dbeb0e476185dd20143cfe44c78 bash -c 'cp -- run_directory/*_trace.csv . 2>/dev/null || true'
+> docker exec 4b6f11b09e639fd9da896028a3cdd75afbb29dbeb0e476185dd20143cfe44c78 bash -c 'cp -- run_directory/library_trace.csv . 2>/dev/null || true'
+> docker exec 4b6f11b09e639fd9da896028a3cdd75afbb29dbeb0e476185dd20143cfe44c78 bash -c 'cp -- run_directory/perf_Qwen4-35B-A3B-FP8.csv . 2>/dev/null || true'
+> docker exec 4b6f11b09e639fd9da896028a3cdd75afbb29dbeb0e476185dd20143cfe44c78 bash -c 'rm -rf run_directory'
+   docker stop
+   docker kill -s KILL
+   docker rm -f
+Added docker_run_cmd to build_manifest.json
+
+📊 Execution Summary:
+  ✓ Successful: 1
+  ✗ Failed: 0
+
+✓ Local execution complete
+============================================================
+
+
+📝 Combining build and run logs...
+  Combined: 
+vllm_pyt_vllm_qwen4-35b-a3b_fp8_gsm8k_pyt_vllm_qwen4.ubuntu.amd.live.log
+✓ Combined 1 log file(s)
+
+🧹 Cleaning up madengine package files...
+  Cleaned up: scripts/common/tools.json
+  Cleaned up: scripts/common/test_echo.sh
+  Cleaned up: scripts/common/pre_scripts
+  Cleaned up: scripts/common/post_scripts
+  Cleaned up: scripts/common/tools
+  Cleaned up: scripts/common/entrypoints
+⠸ Workflow completed!
+
+                       ⚡ Build Results                       
+┏━━━━━━━┳━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Index ┃ Status     ┃ Model                                 ┃
+┡━━━━━━━╇━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│     1 │ ✅ Success │ vllm/pyt_vllm_qwen4-35b-a3b_fp8_gsm8k │
+└───────┴────────────┴───────────────────────────────────────┘
+                     ⚡ Execution Results                     
+┏━━━━━━━┳━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Index ┃ Status     ┃ Model                                 ┃
+┡━━━━━━━╇━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│     1 │ ✅ Success │ vllm/pyt_vllm_qwen4-35b-a3b_fp8_gsm8k │
+└───────┴────────────┴───────────────────────────────────────┘
+
+            📊 Performance Results (all 11 runs, 5 from current session)        
+┏━━━━━━┳━━━━┳━━━━┳━━━━┳━━━━┳━━━━┳━━━━┳━━━━┳━━━━┳━━━━┳━━━━┳━━━━┳━━━━━━━━━━┳━━━━┳━
+┃      ┃    ┃    ┃    ┃    ┃    ┃    ┃    ┃ G… ┃    ┃    ┃    ┃          ┃ D… ┃ 
+┃ Run  ┃ I… ┃ M… ┃ T… ┃ P… ┃ S… ┃ L… ┃ M… ┃ A… ┃ P… ┃ M… ┃ S… ┃ Duration ┃ N… ┃ 
+┡━━━━━━╇━━━━╇━━━━╇━━━━╇━━━━╇━━━━╇━━━━╇━━━━╇━━━━╇━━━━╇━━━━╇━━━━╇━━━━━━━━━━╇━━━━╇━
+│      │  0 │ v… │ 1… │ d… │ l… │ d… │    │ g… │ 5… │ t… │  … │     3.3m │ N… │ 
+│      │    │    │    │    │    │    │    │    │    │    │ S… │          │    │ 
+│      │  1 │ v… │ 1… │ d… │ l… │ d… │    │ g… │ 2… │ t… │  … │     3.3m │ N… │ 
+│      │    │    │    │    │    │    │    │    │    │    │ S… │          │    │ 
+│      │  2 │ v… │ 1… │ d… │ l… │ d… │    │ g… │ 3… │ m… │  … │     3.3m │ N… │ 
+│      │    │    │    │    │    │    │    │    │    │    │ S… │          │    │ 
+│      │  3 │ v… │ 1… │ d… │ l… │ d… │    │ g… │ 3… │ m… │  … │     3.3m │ N… │ 
+│      │    │    │    │    │    │    │    │    │    │    │ S… │          │    │ 
+│      │  4 │ v… │ 1… │ d… │ l… │ d… │    │ g… │ 3… │ m… │  … │     3.3m │ N… │ 
+│      │    │    │    │    │    │    │    │    │    │    │ S… │          │    │ 
+│      │  5 │ v… │ 1… │ d… │ l… │ d… │    │ g… │ 3… │ m… │  … │     3.3m │ N… │ 
+│      │    │    │    │    │    │    │    │    │    │    │ S… │          │    │ 
+│  ➤   │  6 │ v… │ 1… │ d… │ l… │ d… │    │ g… │ 1… │ s… │  … │     6.1m │ N… │ 
+│      │    │    │    │    │    │    │    │    │    │    │ S… │          │    │ 
+│  ➤   │  7 │ v… │ 1… │ d… │ l… │ d… │    │ g… │ 0… │ e… │  … │     6.1m │ N… │ 
+│      │    │    │    │    │    │    │    │    │    │    │ S… │          │    │ 
+│  ➤   │  8 │ v… │ 1… │ d… │ l… │ d… │    │ g… │ 0… │ e… │  … │     6.1m │ N… │ 
+│      │    │    │    │    │    │    │    │    │    │    │ S… │          │    │ 
+│  ➤   │  9 │ v… │ 1… │ d… │ l… │ d… │    │ g… │ 0… │ e… │  … │     6.1m │ N… │ 
+│      │    │    │    │    │    │    │    │    │    │    │ S… │          │    │ 
+│  ➤   │ 10 │ v… │ 1… │ d… │ l… │ d… │    │ g… │ 0… │ e… │  … │     6.1m │ N… │ 
+│      │    │    │    │    │    │    │    │    │    │    │ S… │          │    │ 
+└──────┴────┴────┴────┴────┴────┴────┴────┴────┴────┴────┴────┴──────────┴────┴─
+
+Summary: 11 total runs, 11 successful, 0 failed
+🎉 Complete workflow finished successfully!

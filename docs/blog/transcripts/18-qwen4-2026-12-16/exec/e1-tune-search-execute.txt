@@ -1,0 +1,7 @@
+Run the workflow in the foreground and wait for it to finish before you reply. Do not run it in the background: this session ends when you reply, and background workflow agents are then cancelled.
+
+Run mad-tune-search. Use the Workflow tool. scriptPath is .claude/workflows/mad-tune-search.js. args must be a JSON object:
+
+{"tag":"pyt_vllm_qwen4-35b-a3b_fp8","target":"latency","depth":"dispatch","repeats":2,"candidates":2,"execute":true,"additionalContext":{"docker_gpus":"0","docker_mounts":{"/hfcache":"/home/ysha/qwen4_cache"},"docker_env_vars":{"HF_HUB_CACHE":"/hfcache/hub","HF_HUB_OFFLINE":"1"}}}
+
+Execute mode is on, so the workflow measures on this host. Report the baseline and each candidate with the median, spread and gate verdict that the workflow computes. Say which metric from the multiple-results CSV the workflow used as the latency target. If a candidate's command failed, quote the error.

@@ -8,12 +8,12 @@ The model was new to MAD when this post was written. Registering it, benchmarkin
 
 ## Key takeaways
 
-- **The same harness ran a different kind of model.** MAD's vLLM registry already had the serving benchmark. Qwen4 needed two registry entries, one config row, and one new Dockerfile. No run script changed.
+- **The same harness ran a different kind of model.** MAD's vLLM registry already had the serving benchmark. Qwen4 needed three registry entries (two serving, one gsm8k accuracy), two config files, and one new Dockerfile. No run script changed.
 - **The pinned image could not serve it.** MAD's `pyt_vllm` image (vLLM v0.33.0) registers `Qwen4ExpForConditionalGeneration` but not `Qwen4MoeForConditionalGeneration`, the class in the checkpoint's `config.json`. A new Dockerfile pins a vLLM nightly that registers both. I checked the registry, not a failed load.
 - **Baseline: 5.26 ms per output token at concurrency 1.** Three runs gave 5.259, 5.253, and 5.258 ms, a 0.11% spread. Median time to first token is 74.3 ms.
 - **The profile pointed at the MoE path.** In a rocprofv3 kernel trace, two BF16 skinny-GEMM variants take 15.9% and 11.9% of kernel time and `fused_moe_kernel` 11.1%. The vLLM log warns that it has no tuned MoE config for this shape on MI350X.
-- **One lever passed the keep rule.** `VLLM_ROCM_USE_AITER=1` cut median time per output token from 5.26 to 4.26 ms (19.1%, against a 1% floor and a 0.24% spread). It also raised median time to first token from 74.3 to 88.4 ms. The rule reads only the metric you name, so that cost needed a human to see it. Accuracy was not checked, so the post does not recommend the setting.
-- **The workflows ran in plan mode only, and each plan showed something.** `mad-benchmark-sweep` planned both cells cleanly. `mad-tune-search` proposed a lever that the run script rejects, and could not tell which column of a serving CSV is the latency target. `mad-optimize` named no source for GEAK to edit on a vLLM image.
+- **One lever passed the keep rule, and accuracy did not separate the settings.** `VLLM_ROCM_USE_AITER=1` cut median time per output token from 5.26 to 4.26 ms (19.1%, against a 1% floor and a 0.24% spread). It also raised median time to first token from 74.3 to 88.4 ms. The rule reads only the metric you name, so that cost needed a human to see it. On gsm8k the two settings scored 0.8666 and 0.8643, inside a standard error of 0.0094, so the setting is not shown to cost accuracy. The first-token trade-off still stands.
+- **The workflows: one executed and was refused by its own gate, one did not finish.** `mad-benchmark-sweep` planned both cells cleanly. `mad-tune-search` was first planned, and its plan proposed a lever the run script rejects. When it was executed with the AITER setting, its gate refused a candidate that my recomputation from the raw CSVs keeps (18.59% gain). The cause is a label string mismatch in the workflow. `mad-optimize` ran through profiling and found a top kernel whose source is not in the tree. The GEAK step never ran, because the session ended first.
 
 Prompts and replies are in `docs/blog/transcripts/18-qwen4-2026-12-16/`.
 
@@ -233,18 +233,24 @@ The log says what changed. With AITER on, the MoE blocks use `AiterFp8BlockExper
 What the rule did not weigh:
 
 - **Time to first token rose.** The medians are 74.3 ms without AITER and 88.4 ms with it, 19% worse, in both candidate runs (89.5 and 87.3 ms). The gate was asked about time per token and passed. Whether the trade is acceptable depends on the workload: a longer generation gains more from a lower per-token time than it loses on the first token, and a short one may not.
-- **Accuracy was not checked.** A different MoE kernel changes the numerics. The MAD vLLM registry can run lm-eval accuracy suites, but this run set `HF_HUB_OFFLINE=1` and did not run one. Do not adopt the setting on this evidence.
+- **Accuracy was checked on gsm8k, and the difference is within noise.** A different MoE kernel can change the numerics, so I ran lm-eval gsm8k (5-shot, completions endpoint) through the MAD vLLM registry on the FP8 model. The flexible-extract scores were 0.8666 ± 0.0094 with the default MoE backend (`TritonExperts`) and 0.8643 ± 0.0094 with AITER (`AiterFp8BlockExperts`). The strict-match scores were 0.8832 and 0.8795. A later rerun of the default backend, through the accuracy-only registry entry, scored 0.8643. The same configuration moved by 0.0023 between runs, so the AITER difference is inside run-to-run noise. The check covers gsm8k at one setting and cannot rule out a small change elsewhere. Files: `results/qwen4/accuracy_base_gsm8k.log`, `accuracy_aiter_gsm8k.log`, and `accuracy_base_gsm8k_rerun_after_registry_fix.log`.
 - **Two candidate runs, one concurrency.** Two is the least the rule accepts. At higher concurrency the MoE path batches differently, and this result may not hold.
 
-### 4.6 The workflows, in plan mode
+### 4.6 The workflows: plan first, then execute
 
-The workflows plan by default, so I ran all three that way in one headless `claude -p` session, with `--allowedTools Workflow`, to see whether each could carry this model before spending GPU hours. No GPU job started. The prompts are `q1` to `q4` in `docs/blog/transcripts/18-qwen4-2026-12-16/prompts/`.
+The workflows plan by default, so I ran all three that way first, in one headless `claude -p` session with `--allowedTools Workflow`, to see whether each could carry this model before spending GPU hours. No GPU job started. The prompts are `q1` to `q4` in `docs/blog/transcripts/18-qwen4-2026-12-16/prompts/`. The execute runs came after, one workflow at a time.
 
 **`mad-benchmark-sweep` planned two cells cleanly.** With the BF16 and FP8 tags and `execute: false`, it returned `2 cells planned, 0 ran`, and printed one `madengine run` per cell with the mount and offline settings carried through. It also said what a plan does not show: the planning agents read the command text, and did not check the host or the weights.
 
 **`mad-tune-search` proposed a lever that cannot run, and could not name its metric.** Asked for a latency target at dispatch depth, it proposed `--max-num-batched-tokens 2048`. Its own plan notes that `run.sh` does not accept that flag (it prints `Unknown parameter passed` and exits 1) and that `extended.yaml` has no field for it. It also notes that at concurrency 1 a 1024-token prompt already fits under 2048, so the expected effect is small. The keep gate then failed on `needs >= 2 samples on both sides (baseline 0, candidate 0)`, and the headline said no candidate beat baseline. This is the gate working: nothing was measured, so nothing was kept. The second problem is the one section 4.3 predicted. The plan could not tell which metric in the multiple-results CSV is the latency target, so its baseline and candidate `metric` fields were null. Before the workflow can run on a serving model, it needs to be told `median_tpot`. A lever like `VLLM_ROCM_USE_AITER` is an environment variable, which fits `docker_env_vars`, and that is how section 4.5 set it by hand. I did not check whether the workflow would propose one.
 
-**`mad-optimize` has no kernel source for a vLLM image.** Its plan is complete for the measuring part: two baseline runs, a warm run and dispatch run, `rank`, a kernel card, a GEAK launch at a pinned GEAK commit with budget 1, and two patched runs. But `containerPath` is empty and the host path is a directory the plan does not fill. The plan says the source would have to come from vLLM's Python tree inside the container, which is how the reply put it: "That is my inference, not something the plan states." It also notes that GEAK edits a host directory, not the image, and that many hot kernels on a vLLM image are precompiled library kernels with no source. The candidates with source would be `fused_moe_kernel`, whose Python file the start-up warning names inside vLLM's package, and the QSA attention kernels, which are Triton by their backend name. The `wvSplitK` kernels at the top of the list are probably compiled HIP from vLLM's C++ build, with no source in the installed package. That is my inference. Running `mad-optimize` on this model first needs a copy of that Python tree on the host and a mount that puts the patched copy back. I did not try it.
+**Plan, `mad-optimize`: no kernel source for a vLLM image.** Its plan is complete for the measuring part: two baseline runs, a warm run and dispatch run, `rank`, a kernel card, a GEAK launch at a pinned GEAK commit with budget 1, and two patched runs. But `containerPath` is empty and the host path is a directory the plan does not fill. The plan says the source would have to come from vLLM's Python tree inside the container, which is how the reply put it: "That is my inference, not something the plan states." It also notes that GEAK edits a host directory, not the image, and that many hot kernels on a vLLM image are precompiled library kernels with no source. The candidates with source would be `fused_moe_kernel`, whose Python file the start-up warning names inside vLLM's package, and the QSA attention kernels, which are Triton by their backend name. The `wvSplitK` kernels at the top of the list are probably compiled HIP from vLLM's C++ build, with no source in the installed package. That is my inference. Running `mad-optimize` on this model first needs a copy of that Python tree on the host and a mount that puts the patched copy back. I did not try it.
+
+**`mad-tune-search` with `execute: true`: the gate refused a valid keep.** I ran it in the foreground, with `--target latency` at dispatch depth, two repeats per side. Baseline median end-to-end latency was 5462.62 ms, from two runs at 5452.33 and 5472.91 ms (spread 0.38%). The candidate was `VLLM_ROCM_USE_AITER=1`, with two runs at 4450.33 and 4443.52 ms (median 4446.92 ms, spread 0.15%). That is an 18.59% gain, against a gate of more than 1% and more than the spreads, so my verdict is keep. The workflow did not keep it. Its gate compared the metric label `median_e2el (ms)` with `median_e2el (ms, lower is better)` as strings, and reported "metric differs". This is a bug in `.claude/workflows/mad-tune-search.js`, and it is not fixed here. The candidate's ID, `c1-cudagraph-full`, does not describe the change: the only change was the AITER setting. The `c2` candidate, which tried `--max-num-batched-tokens` and `--max-num-seqs`, could not run without an edit to `run.sh` and the config, so it returned an error with no samples. Files: `results/qwen4/tune/` (the raw CSVs and `gate_e2el.py`, which recomputes the verdict) and `workflow_record/tune_search_execute.json`. The run's serving samples come from serving passes that finished before the accuracy pass in the same container, so they should be unaffected. The dispatch profile in the same tune run is not: its container ran the gsm8k pass as well (see the caveat below).
+
+**`mad-optimize` with `execute: true`: did not finish.** Resolve, Setup, Source, Baseline and Profile completed. The top kernel was `wvSplitK_hf_sml_<bf16,64,2,16,8,2,1>`, a skinny-GEMM kernel, at 16.4% of GPU busy time across 2,078,120 dispatches, about 6.5 µs each. The tree at `/home/ysha/qwen4_src/vllm` has Python call sites for this kernel but not its HIP definition, so GEAK had nothing to edit. The workflow then restarted its counter run four times. Each attempt served fine, and then the gsm8k pass failed, because the profiled runs set `HF_HUB_OFFLINE=1`. The session ended on the 10-minute background limit before GEAK started. I stopped the leftover run. Nothing was patched, and the gate has no verdict. The accuracy pass that caused the failure has since moved to its own entry (see below). A rerun needs a fresh GEAK step and a clean profile. The top kernel comes from a profile that ran the gsm8k pass, so its ranking is suspect as well. Files: `transcripts/18-qwen4-2026-12-16/exec/e2-optimize-execute.json`.
+
+**A side effect in my own config.** While the workflows ran, I found that the accuracy row I had put in the serving config, `extended.yaml`, also ran gsm8k after every serving run for this model. The serving medians are unaffected, but the profiled runs in the tune and optimize sessions include the accuracy traffic. The fix moves that row into `scripts/vllm/configs/qwen4_accuracy.yaml`, with its own registry entry `pyt_vllm_qwen4-35b-a3b_fp8_gsm8k` that passes `--benchmark accuracy`. A verification run of that entry ran no serving pass and reproduced 0.8643. The dispatch profile in section 4.4 came from a run that started before the row existed, so it is clean.
 
 ### 4.7 When the number is wrong, not slow
 
@@ -270,13 +276,15 @@ For Qwen4 the case to watch is the AITER setting from section 4.5: it swaps the 
 
 ### 4.8 What was not done
 
-- Accuracy, for either setting: no lm-eval run.
+- Accuracy at concurrency above 1, and for the BF16 checkpoint.
 - The BF16 checkpoint: registered, not run.
 - Concurrency above 1, and tensor parallel above 1.
 - The kernel card, assembly, and thread trace depths for any Qwen4 kernel.
 - A tuned `fused_moe` config for `E=256,N=512` on MI350X.
 - Multi-token prediction. vLLM's model registry lists `Qwen4ExpMTP`, but I did not enable it.
-- `mad-tune-search` and `mad-optimize` with `execute: true`. Their plans are in section 4.6.
+- `mad-optimize` through GEAK: the execute did not reach it (section 4.6). Its kernel source is not in the editable tree.
+- The `c2` candidate of `mad-tune-search`, which needs a `run.sh` and config change.
+- A fix for the workflow gate's label check. Reported, not changed.
 - MI300X (gfx942). Everything here is gfx950.
 
 ## 5. Setup and reproducibility
@@ -285,13 +293,13 @@ For Qwen4 the case to watch is the AITER setting from section 4.5: it swaps the 
 |---|---|
 | GPU | AMD Instinct MI350X (gfx950), GPU 0 of 8, with no other job running (`rocm-smi` showed 0% use before the runs) |
 | Host | `smci350-rck-g03-b07-03` |
-| MAD | branch `mad-skills-tech-blog` at `1330cc9`, plus the uncommitted Qwen4 registry entries, config row and Dockerfile from this draft |
+| MAD | branch `mad-skills-tech-blog`, with the Qwen4 registry entries, the accuracy entry and config, and the Dockerfile from this draft. The FastWAM reorganization and the Qwen4 registration are in one commit, `e01bf4f` |
 | madengine | `2.4.0.post211+g9fb22a9.d20261216`. The repo pins 2.3.0 |
 | Base image | `vllm/vllm-openai-rocm:nightly-44d15cc43dd72c1ef9eca8e37ff08704897eb7b8`, digest `sha256:ea5b6b6861252c8fc048353626b7df3809ecea01918f60ba8caec72014d1adac` |
 | vLLM, PyTorch | `0.35.0rc1.dev928+g44d15cc43`, `2.14.0+rocm10.1.0`, Python 3.14, Triton `3.8.0`, `amd-aiter` `0.1.31.post1` |
 | Weights | `Qwen/Qwen4-35B-A3B-FP8`, snapshot `96ea0a8503cae69ab63ba4710bce595e50d2998e`, mounted from a host directory, offline |
 | Headless session | Claude Code 2.1.332, one continuous session for the four plan prompts |
-| Raw files | `docs/blog/results/qwen4/` (`gate/`, `profile/`), `docs/blog/transcripts/18-qwen4-2026-12-16/` |
+| Raw files | `docs/blog/results/qwen4/` (`gate/`, `profile/`, `tune/`, the gsm8k logs), `docs/blog/transcripts/18-qwen4-2026-12-16/` |
 
 Each timing is a single `madengine run` of ten requests, so a run has no spread of its own. The spread in this post is across runs. Run 1 came first, the dispatch profile second, and the other four alternated baseline and AITER on the same GPU. `rocm-smi` showed 0% use on all eight GPUs before the profile run. The profile run used rocprofv3 and is not a benchmark.
 
@@ -304,6 +312,13 @@ bash .claude/skills/mad-common/mad-run.sh wait q4-base
 ```
 
 Add `"VLLM_ROCM_USE_AITER": "1"` to `docker_env_vars` for the candidate.
+
+To repeat the accuracy check, run the entry that has its own config:
+
+```bash
+bash .claude/skills/mad-common/mad-run.sh start q4-gsm8k -- madengine run --tags vllm/pyt_vllm_qwen4-35b-a3b_fp8_gsm8k --live-output
+bash .claude/skills/mad-common/mad-run.sh wait q4-gsm8k
+```
 
 ## 6. Does the recipe carry over?
 

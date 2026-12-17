@@ -1,0 +1,20 @@
+# Qwen4-35B-A3B-FP8 accuracy only (gsm8k via lm-eval). Separate from extended.yaml so serving runs
+# do not run gsm8k. Run with --tags vllm/pyt_vllm_qwen4-35b-a3b_fp8_gsm8k.
+- benchmark: accuracy
+  hf_pipeline_tag: text-generation
+  model: Qwen/Qwen4-35B-A3B-FP8
+  tp: 1
+  dtype: auto
+  extra_args:
+    --trust-remote-code: true
+    --tokenizer-mode: qwen4
+  evaluations:
+    - framework: lm_eval
+      task: gsm8k
+      apply_chat_template: false
+      num_fewshot: 5
+      base_url: http://localhost:8000/v1/completions
+      lm_eval_model: local-completions
+      num_concurrent: 64
+      max_gen_toks: 2048
+      trust_remote_code: true

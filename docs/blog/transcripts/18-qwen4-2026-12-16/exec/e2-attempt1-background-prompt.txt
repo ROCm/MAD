@@ -1,0 +1,5 @@
+Run the mad-optimize workflow in execute mode. Use the Workflow tool. scriptPath is .claude/workflows/mad-optimize.js. args must be a JSON object, not a string:
+
+{"tag":"pyt_vllm_qwen4-35b-a3b_fp8","budget":1,"repeats":2,"execute":true,"kernelPath":"/home/ysha/qwen4_src/vllm","mount":"/usr/local/lib/python3.14/dist-packages/vllm=/home/ysha/qwen4_src/vllm","additionalContext":{"docker_gpus":"0","docker_mounts":{"/hfcache":"/home/ysha/qwen4_cache"},"docker_env_vars":{"HF_HUB_CACHE":"/hfcache/hub","HF_HUB_OFFLINE":"1"}}}
+
+The kernel source is a host copy of the vLLM package from the image, mounted over the container path. Run the baseline, profile and GEAK phases as the workflow plans them. Report the top kernel the profile named, whether it was found in the source tree, what GEAK changed (if anything), and the gate verdict for any patch. Do not keep a patch that the gate does not pass.
