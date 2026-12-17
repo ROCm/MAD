@@ -46,6 +46,9 @@ image; the end of the build (rocm.py verify) checks the image holds its wheels' 
                                   {package, version, ties, url}); not verified
   rocm.py inspect --image NAME    (a developer tool, in an image) each wheel's entry as the image installs
                                   it, with its ties, and the packages tied to the stack it does not record
+  rocm.py docker --image NAME [--base IMAGE] [--gfx G] [--set PREFIX=VALUE ...]
+                                  the docker build command for an image (from the MAD root), and whether
+                                  it is verified
   rocm.py verify --out DIR        (at the end of the build) whether the image holds its stack
   rocm.py stack --image NAME [--base IMAGE] [--evidence TEXT]
                                   (in an image: a vLLM release image, or one MAD built) whether it holds
@@ -514,6 +517,44 @@ def status(sel):
         return f"VERIFIED if the image holds its stack (checked at the end): {sel['verified'].get('evidence')}"
     return ("NOT VERIFIED: no run in compat/rocm.yaml `verified` covers this selection"
             + (" (" + "; ".join(sel["overridden"]) + ")" if sel["overridden"] else ""))
+
+
+def docker_command(matrix, framework, image, gfx="", base=None, overrides=None, root=MAD):
+    """(the `docker build` command for an image, run from the MAD root; its status line): its framework's
+    Dockerfile, its base (its own, by digest, unless `base` names another: a plain OS), IMAGE, the GPU when
+    the build needs one (a source build, a base per GPU) or one is given, the Python a plain OS needs, the
+    build arguments in `overrides` ({PREFIX: value}), and the open-file limit a router built from source
+    needs. The same selection the build makes, so what it refuses is refused here."""
+    if framework not in DOCKERFILES:
+        raise RocmError(f"{framework}: no Dockerfile (have: {', '.join(DOCKERFILES)})")
+    rocm = release_for(matrix, framework, image=image)
+    if not rocm:
+        raise RocmError(f"no release in compat/rocm.yaml has {framework} image {image}")
+    path = DOCKERFILES[framework]
+    args = dockerfile_args(os.path.join(root, path))
+    per_gpu = any(f"BASE_DOCKER_{g.upper()}" in args for g in GPUS) and "BASE_DOCKER" not in args
+    own = own_base(matrix, framework, rocm, image, gfx)
+    try:
+        sel = select(matrix, framework, rocm, gfx, base or own, overrides, image)
+    except RocmError as e:
+        if "MAD_SYSTEM_GPU_ARCHITECTURE" in str(e):
+            raise RocmError(str(e).replace("set MAD_SYSTEM_GPU_ARCHITECTURE (--build-arg)", "pass --gfx")) from None
+        raise
+    build = [("BASE_DOCKER", base or own)] if not per_gpu and (base or own) else []
+    build.append(("IMAGE", image))
+    if gfx:
+        build.append(("MAD_SYSTEM_GPU_ARCHITECTURE", gfx))
+    py = supports([l for _, l in named_image(defaults(matrix, framework, rocm), image, rocm, framework)])[0]
+    if base and _name(base) != _name(own or "") and py and args.get("PYTHON_VERSION") not in (None, py):
+        build.append(("PYTHON_VERSION", py))                    # a plain OS: the image's Python
+    build += [(k, v) for k, v in (overrides or {}).items() if v]
+    router = any(c == "vllm-router" and e is not None and e.get("source") for c, (_, e) in sel["components"].items())
+    tag = f"mad/{framework.replace('_', '-')}:{image}" + (f"-{gfx}" if gfx else "")
+    lines = [f"docker build -f {path} -t {tag}"]
+    if router:
+        lines.append("--ulimit nofile=1048576:1048576")      # cargo builds the router with many open files
+    lines += [f"--build-arg {k}={shlex.quote(str(v))}" for k, v in build] + ["."]
+    return " \\\n  ".join(lines), status(sel)
 
 
 def env_text(sel):
@@ -1210,6 +1251,13 @@ def main(argv=None):
     s.add_argument("--matrix", default=MATRIX)
     s.add_argument("--framework", default="vllm", choices=sorted(COMPONENTS))
     s.add_argument("--image", required=True, help="the image in compat/rocm.yaml whose wheels these are")
+    s = sub.add_parser("docker", help="the docker build command for an image (run it from the MAD root)")
+    s.add_argument("--matrix", default=MATRIX)
+    s.add_argument("--image", required=True, help="an image of compat/ (vllm-0.34), or <framework>/<image>")
+    s.add_argument("--framework", default="vllm", choices=sorted(COMPONENTS))
+    s.add_argument("--gfx", default="", help="the GPU to build for (needed when the image builds from source)")
+    s.add_argument("--base", default="", help="another base: a plain OS (ubuntu:22.04) its release supports")
+    s.add_argument("--set", action="append", default=[], metavar="PREFIX=VALUE", help="a build argument (AITER=...)")
     s = sub.add_parser("verify", help="(at the end of a build) whether the image holds what was verified")
     s.add_argument("--out", required=True)
     s = sub.add_parser("links", help="(network) every recorded wheel file is there, and each wheel's pins agree")
@@ -1257,6 +1305,12 @@ def main(argv=None):
             for n, v, t in extra:
                 print(f"rocm.py inspect: {n} {v} is tied to the stack ({', '.join(t)}) but {a.image} does not record it",
                       file=sys.stderr)
+        elif a.cmd == "docker":
+            framework, image = a.image.split("/", 1) if "/" in a.image else (a.framework, a.image)
+            cmd, line = docker_command(load_matrix(a.matrix), framework, image, a.gfx, a.base or None,
+                                       dict(x.split("=", 1) for x in a.set))
+            print(f"# {line}", file=sys.stderr)
+            print(cmd)
         elif a.cmd == "verify":
             print(verify(a.out))
         elif a.cmd == "links":
