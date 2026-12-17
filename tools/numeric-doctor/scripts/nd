@@ -1,0 +1,452 @@
+#!/usr/bin/env bash
+# nd -- the one entry point to numeric-doctor's execution environment.
+#
+# Two independent layers, both chosen by the profile in ND_ENV (scripts/env/profiles/*.env, or
+# an investigation's <ARTIFACT_DIR>/env.sh written by `nd profile`):
+#   RUNTIME  docker | podman | apptainer | native   how a command runs in the model's image
+#   SCHED    slurm | local                          how a job gets GPUs and is tracked
+#
+#   nd run    [--gpus all|<id>|<id,id>] [--env K=V]... [--workdir DIR] [--name NAME] [--log FILE] -- <command>
+#             Run one command (bash -c) in the model's environment on THIS node.  Inside, ND_REPO and
+#             ND_ART are the repo and the artifact dir as that runtime sees them -- write commands with
+#             them (single-quoted), never with host paths.  Default --gpus 0.  Exit code = the command's.
+#   nd submit --name NAME [--gpus N (a count, per node)] [--nodes N] [--time HH:MM:SS] [--exclusive] [--step TAG] [--wait SEC]
+#             [--node HOST | --prefer-node HOST] [--exclude HOST[,HOST]] -- <job script> [args]
+#             Put a job script on GPUs (--node: on that node, e.g. where the bug reproduced;
+#             --prefer-node: there only if it is idle now, else anywhere;
+#             --exclude: never there, e.g. a node whose launch failed; neither --node nor
+#             --prefer-node, one node, docker/podman: an idle node that already holds IMAGE is pinned
+#             (<ART>/jobs/image_nodes; ND_IMAGE_NODES=0 off); --gpus per node; --nodes > 1 needs SCHED=slurm: a wave's
+#             `all` spec lines then span the nodes, wave.sh).  Log: <ART>/jobs/NAME_<time>.out
+#             (created first); the job sees
+#             ND_REPO_HOST, ND_ENV, ND_ART_HOST and calls `$ND_REPO_HOST/scripts/nd run`.  Prints
+#             ND_JOB=<sched>:<id> LOG=<file>; --step TAG also writes `ledger.py job TAG <id>`.
+#             Slurm's per-user submit limit: prints SUBMIT_LIMIT and ND_JOB=pending at once; a background copy
+#             retries (ND_SUBMIT_WAIT_MIN, 30) and writes the id (and the ledger line) when it is taken --
+#             nd status / wait / stop NAME follow it (STATE=SUBMIT_PENDING, then the job's states).
+#   nd adopt  NAME ID [--log FILE] [--step TAG]
+#                          record a job submitted outside nd (a package's `sbatch run.sh` / `sbatch
+#                          validate.sh`) as NAME, so nd status / wait / stop take it; the log
+#                          defaults to the scheduler's (Slurm StdOut).  ID: 144369 or slurm:144369
+#   nd status NAME|ID      state, start time, log path, the log's last line.  ID: <sched>:<id>, or the
+#                          bare id a ledger `job` line records (a record with it, else the scheduler's log)
+#   nd wait   NAME|ID [NAME|ID ...] [--max SEC] [--any]
+#                          (submit --wait SEC: the first wait in the submit's own call; several names: one call
+#                          until all have ended, --any: the first; then each one's state and last lines)
+#                          block until the job ends, then its last lines; --max: give up after SEC
+#                          seconds (exit 3, STATE= still running) -- the agent's cache-warm wait.
+#                          A held job (STATE=HELD: a hold, or `launch failed requeued held` on a job
+#                          submitted outside nd) ends the wait: exit 4.  nd submit passes --no-requeue:
+#                          a preempted job or failed launch ends FAILED, it never reruns by itself.
+#                          Still running with a log silent for ND_IDLE_WARN seconds (600): LOG_IDLE=
+#                          (a wave's trial logs, named with the job id, count as its output).
+#                          SINGLE_SESSION=1 refuses an unbounded wait (and --max over 300)
+#   nd stop   NAME|ID      cancel it (Slurm) / TERM then KILL its process groups (local)
+#   nd path   <host path>  the path as the runtime sees it
+#   nd prepare             make the image usable on this node (pull / load / build the SIF)
+#   nd profile <name|file> --art <ARTIFACT_DIR> [K=V ...]
+#             write <ARTIFACT_DIR>/env.sh = that profile + overrides (IMAGE=, RUNTIME=, ...);
+#             a name is looked up in $ND_PROFILE_DIR (default ~/.config/numeric-doctor/profiles),
+#             then in scripts/env/profiles;
+#             use it as ND_ENV for every later command of the investigation
+#   nd info                the resolved layers, image and paths; GPU_IDS (profile or env: the GPUs this run may use,
+#                          as runtime indexes or PCI addresses such as 0000:05:00.0) and a table of this node's
+#                          runtime index -> PCI address. The runtime's order is not rocm-smi / amd-smi's.
+set -uo pipefail
+ND_SELF=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+# shellcheck disable=SC1091
+source "$ND_SELF/env/lib.sh"
+
+usage() { awk 'NR > 1 && !/^#/ {exit} NR > 1' "$ND_SELF/nd" | sed 's/^# \{0,1\}//'; exit "${1:-2}"; }   # the header comment
+[ $# -ge 1 ] || usage
+sub=$1; shift
+
+case $sub in
+  -h|--help|help) usage 0 ;;
+
+  profile)
+    src=${1:-}; [ -n "$src" ] || nd_die "nd profile <name|file> --art <dir> [K=V ...]"; shift
+    site=${ND_PROFILE_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/numeric-doctor/profiles}   # this site's own, before the built-ins
+    [ -f "$src" ] || { [ -f "$site/$src.env" ] && src=$site/$src.env; } || src=$ND_SELF/env/profiles/$src.env
+    [ -f "$src" ] || nd_die "no profile $src (have: $(ls "$site" "$ND_SELF/env/profiles" 2>/dev/null | grep '\.env$' | sed 's/\.env$//' | sort -u | xargs))"
+    art=""; over=()
+    while [ $# -gt 0 ]; do case $1 in --art) art=$2; shift 2 ;; *=*) over+=("$1"); shift ;; *) nd_die "bad argument $1" ;; esac; done
+    [ -n "$art" ] || nd_die "--art <ARTIFACT_DIR> is required"
+    mkdir -p "$art" && art=$(cd "$art" && pwd -P)
+    { echo "# numeric-doctor environment for this investigation: nd profile $(basename "$src" .env) $(date -Is)"
+      echo "# use: ND_ENV=$art/env.sh $ND_SELF/nd ..."
+      grep -vE '^\s*(#|$)' "$src"
+      [ ${#over[@]} -gt 0 ] && { echo "# overrides"; printf '%s\n' "${over[@]}" | sed -E 's/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/\1="\2"/'; }
+      echo "ND_ART_HOST=$art"
+    } > "$art/env.sh"
+    echo "ND_ENV=$art/env.sh"
+    exit 0 ;;
+esac
+
+nd_load_profile
+
+case $sub in
+  info)
+    rt_init
+    echo "SCHED=$SCHED RUNTIME=$RUNTIME profile=${ND_ENV:-<none>}"
+    echo "IMAGE=${IMAGE:-} SIF=${SIF:-} IMAGE_TAR=${IMAGE_TAR:-} VENV=${VENV:-}"
+    case $RUNTIME in
+      apptainer) echo "APPTAINER_FLAGS=${APPTAINER_FLAGS:-}" ;;
+      docker) echo "DOCKER_ARGS=${DOCKER_ARGS:-}" ;;
+      podman) echo "PODMAN_ARGS=${PODMAN_ARGS:-}" ;;
+    esac
+    echo "EXTRA_ENV=${EXTRA_ENV:-} EXTRA_MOUNTS=${EXTRA_MOUNTS:-}"
+    rocr=
+    if [ -n "${GPU_IDS:-}" ]; then
+      rocr=$(nd_gpu_ids_resolved) || exit 2
+      echo "GPU_IDS=$GPU_IDS ($(nd_gpu_ids_count) devices)$([ "$rocr" != "$GPU_IDS" ] && echo " -> ROCR_VISIBLE_DEVICES=$rocr")"
+    fi
+    gpumap=$(nd_gpu_map)
+    if [ -n "$gpumap" ]; then
+      echo "GPUs of this node: ROCR/HIP index (what GPU_IDS and torch count) and PCI address -- amd-smi and rocm-smi number by PCI address, so their GPU <n> can be another index:"
+      while read -r i a; do
+        printf '  %s  %s%s\n' "$i" "$a" "$([[ ",$rocr," == *",$i,"* ]] && echo "  *")"
+      done <<<"$gpumap"
+    fi
+    echo "repo: host=$ND_REPO_HOST runtime=$(rt_path "$ND_REPO_HOST")"
+    [ -n "${ND_ART_HOST:-}" ] && echo "art:  host=$ND_ART_HOST runtime=$(rt_path "$ND_ART_HOST")"
+    ;;
+
+  path)
+    [ $# = 1 ] || nd_die "nd path <host path>"
+    rt_init; p=$1; [ -e "$p" ] && p=$(cd -- "$(dirname -- "$p")" && pwd -P)/$(basename -- "$p")
+    rt_path "$p" ;;
+
+  prepare) rt_init; rt_prepare; nd_note_image_node; echo "PREPARED runtime=$RUNTIME image=$(nd_image_desc)" ;;
+
+  run)
+    gpus=0 workdir="" name="" log="" envs=()
+    while [ $# -gt 0 ]; do
+      case $1 in
+        --gpus) gpus=$2; shift 2 ;;
+        --env) envs+=("$2"); shift 2 ;;
+        --workdir) workdir=$2; shift 2 ;;
+        --name) name=$2; shift 2 ;;
+        --log) log=$2; shift 2 ;;
+        --) shift; break ;;
+        *) nd_die "nd run: unknown option $1 (the command goes after --)" ;;
+      esac
+    done
+    [ $# -gt 0 ] || nd_die "nd run: no command after --"
+    # --gpus here is a device LIST (nd submit's is a count): `--gpus 8` would set HIP_VISIBLE_DEVICES=8
+    # and the command would see no GPU at all.
+    if [ "$gpus" != all ]; then
+      ng=$(nd_ngpus)
+      for g in ${gpus//,/ }; do
+        [[ $g =~ ^[0-9]+$ ]] && [ "$g" -lt "$ng" ] ||
+          nd_die "nd run --gpus $gpus: '$g' is not a device of this node (0..$((ng - 1))). --gpus takes device ids (0 / 0,1 / all), not a count -- every GPU is --gpus all"
+      done
+    fi
+    cmd=$(nd_join_cmd "$@")                        # several words: one with spaces stays one word
+    name=${name:-nd-$(hostname -s)-$$-$RANDOM}
+    workdir=${workdir:-${ND_ART_HOST:-$ND_REPO_HOST}}
+    if [ -n "$log" ]; then mkdir -p "$(dirname "$log")"; exec > >(tee -a "$log") 2>&1; fi
+    rt_init
+    rt_prepare
+    nd_note_image_node
+    nd_build_env "$name" "$gpus" "${envs[@]+"${envs[@]}"}"
+    trap 'rt_kill "$name"' EXIT
+    nd_say "run name=$name runtime=$RUNTIME gpus=$gpus host=$(hostname -s) image=$(nd_image_desc)"
+    rt_exec "$name" "$gpus" "$workdir" "$cmd"
+    rc=$?
+    nd_say "exit rc=$rc name=$name"
+    exit "$rc" ;;
+
+  submit)
+    orig=("$@")                                       # resubmitted as given by the submit-limit retrier
+    name="" gpus="" nodes=1 time="" excl=0 step="" prefer="" pinned="" swait=""; ND_NODELIST="" ND_EXCLUDE=""
+    while [ $# -gt 0 ]; do
+      case $1 in
+        --name) name=$2; shift 2 ;;
+        --gpus) gpus=$2; shift 2 ;;
+        --nodes) nodes=$2; shift 2 ;;
+        --time) time=$2; shift 2 ;;
+        --exclusive) excl=1; shift ;;
+        --step) step=$2; shift 2 ;;
+        --node) ND_NODELIST=$2; shift 2 ;;
+        --prefer-node) prefer=$2; shift 2 ;;
+        --exclude) ND_EXCLUDE=$2; shift 2 ;;
+        --wait) swait=$2; shift 2 ;;
+        --) shift; break ;;
+        *) nd_die "nd submit: unknown option $1 (the job script goes after --)" ;;
+      esac
+    done
+    [ -n "$name" ] || nd_die "nd submit: --name is required"
+    # --prefer-node: pinned only while that node is free -- queueing for a busy one cost 6.8 min
+    # of a step 8 (2026-11-14) -- else anywhere; the experiment's stock arm then says whether
+    # that node reproduces (clean stock: re-submit with --node)
+    if [ -n "$prefer" ] && [ -z "$ND_NODELIST" ]; then
+      pst=$(sch_node_state "$prefer")
+      # Right after our own job there ends (the usual case: step 7 on the 5b node) the node reads
+      # allocated/completing for a while: unpinned 3 of 3 times on 2026-11-20, so experiments ran on
+      # other nodes and re-loaded the image.  While only this investigation's jobs hold it, wait up to
+      # ND_PREFER_WAIT seconds (90) for it to free up; another user's job: unpinned at once.
+      if [ "$pst" != idle ] && [ -n "$pst" ] && [[ $pst != *down* && $pst != *drain* && $pst != *fail* ]] &&
+         sch_node_only_mine "$prefer"; then
+        echo "PREFER_WAIT $prefer is $pst with only your jobs: waiting up to ${ND_PREFER_WAIT:-90} s for it (ND_PREFER_WAIT)"
+        for _ in $(seq $(( ${ND_PREFER_WAIT:-90} / 5 ))); do
+          sleep 5; pst=$(sch_node_state "$prefer"); [ "$pst" = idle ] && break
+          sch_node_only_mine "$prefer" || break
+        done
+      fi
+      if [ "$pst" = idle ]; then ND_NODELIST=$prefer; pinned=$prefer; echo "PREFER_NODE $prefer: idle -- pinned"
+      else echo "PREFER_NODE $prefer: ${pst:-unknown} -- not pinned there (an image node, else anywhere; a clean stock arm = node-bound: --node $prefer)"; fi
+    fi
+    # No node asked for, or the --prefer-node one busy: pin an idle node that already holds the image
+    # (lib.sh nd_pick_image_node) -- a missed --prefer-node went fully unpinned and paid a 2-min pull
+    # (2026-12-07); ND_IMAGE_NODES=0 turns it off.  One-node jobs only -- a multi-node job takes what Slurm gives.
+    if [ -z "$ND_NODELIST" ] && [ "$nodes" = 1 ] && [ "${ND_IMAGE_NODES:-1}" = 1 ] &&
+       { [ "$RUNTIME" = docker ] || [ "$RUNTIME" = podman ]; } && [ -n "${ND_ART_HOST:-}" ]; then
+      if inode=$(nd_pick_image_node); then
+        ND_NODELIST=$inode; pinned=$inode; echo "IMAGE_NODE $inode: idle, the image is already there -- pinned (ND_IMAGE_NODES=0: off)"
+      else
+        echo "IMAGE_NODE no idle node known to hold the image -- submitted unpinned (a new node pulls it first)"
+      fi
+    fi
+    [ $# -gt 0 ] || nd_die "nd submit: no job script after --"
+    [[ $nodes =~ ^[1-9][0-9]*$ ]] || nd_die "nd submit: --nodes $nodes is not a positive integer"
+    job=$1; shift
+    [ -f "$job" ] || job=$ND_SELF/jobs/$job
+    [ -f "$job" ] || nd_die "no job script $job"
+    jd=$(nd_jobs_dir)
+    if [ -r "$jd/$name.job" ]; then
+      old=$(sed -n 's/^id=//p' "$jd/$name.job")
+      if [ "$old" = pending ]; then
+        # the submit-limit retrier replaces its own record; anyone else waits for it or stops it
+        opid=$(sed -n 's/^pid=//p' "$jd/$name.job")
+        [ "${ND_SUBMIT_BG:-0}" = 1 ] || { [ -n "$opid" ] && ! kill -0 "$opid" 2>/dev/null; } ||
+          nd_die "job $name is still waiting on the submit limit: nd wait $name, nd stop $name, or another --name"
+      else
+      case $(sch_state "$old") in
+        PENDING*|RUNNING*|HELD*)
+          # stopped with nd stop but still shutting down (TERM, then its trap): the name is free,
+          # the old record moves aside -- refusing it forced a new name (2026-11-20, sweep_t1)
+          grep -q '^stopped=' "$jd/$name.job" ||
+            nd_die "job $name ($old) is still active: nd stop $name, or another --name"
+          mv "$jd/$name.job" "$jd/$name.${old#*:}.job"
+          echo "NAME $name: the stopped job $old is still shutting down -- its record is now $name.${old#*:}.job" ;;
+      esac
+      fi
+    fi
+    stamp=$(date +%Y%m%d-%H%M%S)
+    log=$jd/${name}_$stamp.out
+    export ND_REPO_HOST ND_ART_HOST ND_ENV="${ND_ENV:-}" ND_NODELIST ND_EXCLUDE
+    export ND_STEP="$step"                            # --step: the job may ledger its own result under it
+    unset ND_JOB_TAG                                   # a new job gets its own tag
+    # the job's own top-level `${VAR:?...}` checks, here and not after the queue: a verify_nodes.sh submitted
+    # without PACKAGE= queued, landed and failed on the node (2026-12-01).  Unindented lines only -- a check
+    # inside a branch is the job's to make.
+    miss=""
+    for v in $(grep -oE '^[^[:space:]#].*' "$job" 2>/dev/null | grep -oE '\$\{[A-Z_][A-Z0-9_]*:\?' |
+               sed -E 's/^\$\{//; s/:\?$//' | sort -u); do
+      [ -n "${!v:-}" ] || miss+=" $v"
+    done
+    [ -z "$miss" ] || nd_die "nd submit: $(basename -- "$job") requires$miss -- set it on the submit line (VAR=... nd submit ...)"
+    # Submit limit (sch_submit 75): the job is recorded as pending and submitted by a background copy of
+    # this command, which retries until Slurm takes it -- this call returns at once.  nd status / wait /
+    # stop take the name; the copy writes the real id (and the --step ledger line) into the record.
+    go_pending() {
+      local rlog=$jd/$name.submit.log
+      printf 'id=pending\nlog=%s\njob=%s\nnodes=%s\nsubmitted=%s\nretry_log=%s\n' \
+        "$log" "$job $*" "$nodes" "$(date -Is)" "$rlog" > "$jd/$name.job"
+      setsid bash -c 'echo "pid=$$" >> "$1"; shift; exec "$@"' _ "$jd/$name.job" \
+        env ND_SUBMIT_BG=1 "$ND_SELF/nd" submit "${orig[@]}" </dev/null >>"$rlog" 2>&1 &
+      echo "SUBMIT_LIMIT: per-user submit limit reached -- not queued yet; a background copy retries every 30 s" \
+           "(up to ${ND_SUBMIT_WAIT_MIN:-30} min, log $rlog). nd wait $name / nd status $name follow it; it gets" \
+           "its id${step:+ and its ledger line} when Slurm takes it. Don't resubmit it."
+      echo "ND_JOB=pending LOG=$log"
+      [ -n "$swait" ] && exec "$ND_SELF/nd" wait "$name" --max "$swait"
+      exit 0
+    }
+    id=$(sch_submit "$name" "$log" "$time" "$excl" "$gpus" "$nodes" "$job" "$@"); rc=$?
+    [ $rc = 75 ] && go_pending "$@"
+    [ $rc = 0 ] || exit 1
+    # A node pinned because it looked idle (--prefer-node, IMAGE_NODE) can be taken by another job
+    # before ours starts; ours then queues behind it (a 4-hour estimate, 2026-11-19).  Not started
+    # within ND_PIN_WAIT seconds (30): cancel and resubmit unpinned.
+    if [ -n "$pinned" ]; then
+      for _ in $(seq $(( ${ND_PIN_WAIT:-30} / 3 ))); do
+        case $(sch_state "$id") in PENDING*) sleep 3 ;; *) pinned=""; break ;; esac
+      done
+      if [ -n "$pinned" ]; then
+        sch_stop "$id" >/dev/null 2>&1
+        echo "PINNED $pinned: not started in ${ND_PIN_WAIT:-30} s (taken by another job) -- resubmitted unpinned"
+        ND_NODELIST=""; export ND_NODELIST
+        id=$(sch_submit "$name" "$log" "$time" "$excl" "$gpus" "$nodes" "$job" "$@"); rc=$?
+        [ $rc = 75 ] && go_pending "$@"
+        [ $rc = 0 ] || exit 1
+      fi
+    fi
+    printf 'id=%s\nlog=%s\njob=%s\nnodes=%s\nsubmitted=%s\n' "$id" "$log" "$job $*" "$nodes" "$(date -Is)" > "$jd/$name.job"
+    if [ -n "$step" ] && [ -f "$ND_ART_HOST/ledger.md" ]; then
+      for d in $ND_PYDIRS; do
+        [ -f "$ND_REPO_HOST/$d/ledger.py" ] && { python3 "$ND_REPO_HOST/$d/ledger.py" "$ND_ART_HOST/ledger.md" job "$step" "${id#*:}" "$name"; break; }
+      done
+    fi
+    echo "ND_JOB=$id LOG=$log"
+    # --wait SEC: the first wait in the same call -- a separate status / wait call re-read the whole context to
+    # learn "still running" (2026-12-07-4: 158 wait/status calls, 22% of the batch's tokens).  The background
+    # submit-limit retrier never waits.
+    [ -n "$swait" ] && [ "${ND_SUBMIT_BG:-0}" != 1 ] && exec "$ND_SELF/nd" wait "$name" --max "$swait"
+    exit 0 ;;
+
+  adopt)
+    [ $# -ge 2 ] || nd_die "nd adopt NAME ID [--log FILE] [--step TAG]"
+    name=$1 id=$2 log="" step=""; shift 2
+    while [ $# -ge 2 ]; do case $1 in --log) log=$2; shift 2 ;; --step) step=$2; shift 2 ;; *) break ;; esac; done
+    [ $# = 0 ] || nd_die "nd adopt NAME ID [--log FILE] [--step TAG]"
+    case $id in *:*) ;; *[!0-9]*|"") nd_die "nd adopt: ID $id is not a scheduler id" ;; *) id=$SCHED:$id ;; esac
+    s=${id%%:*}; [ "$s" = "$SCHED" ] || { SCHED=$s; source "$ND_LIB_DIR/sched_$s.sh"; }
+    [ -n "$log" ] || log=$(sch_job_log "$id")
+    [ -n "$log" ] && log=$(cd -- "$(dirname -- "$log")" 2>/dev/null && pwd -P)/$(basename -- "$log")
+    jd=$(nd_jobs_dir)
+    [ -r "$jd/$name.job" ] && nd_die "nd adopt: $jd/$name.job exists -- another NAME"
+    printf 'id=%s\nlog=%s\njob=%s\nnodes=1\nsubmitted=%s\nadopted=1\n' "$id" "$log" "(submitted outside nd)" "$(date -Is)" > "$jd/$name.job"
+    # --step: ledgered as submit's is, so the step's time counts it (step6's verify jobs read
+    # 0m00s of compute without it, 2026-11-20)
+    if [ -n "$step" ] && [ -f "$ND_ART_HOST/ledger.md" ]; then
+      for d in $ND_PYDIRS; do
+        [ -f "$ND_REPO_HOST/$d/ledger.py" ] && { python3 "$ND_REPO_HOST/$d/ledger.py" "$ND_ART_HOST/ledger.md" job "$step" "${id#*:}" "$name"; break; }
+      done
+    fi
+    echo "ND_JOB=$id LOG=${log:--} STATE=$(sch_state "$id")" ;;
+
+  status|wait|stop)
+    # nd wait A B C [--max SEC] [--any]: every in-flight job in ONE call -- returns when all have ended (--any: the
+    # first), or at --max, then each job's state and last lines.  One wait call per job re-read the context per job.
+    if [ "$sub" = wait ]; then
+      names=() wmax="" anyj=0
+      while [ $# -gt 0 ]; do
+        case $1 in --max) wmax=$2; shift 2 ;; --any) anyj=1; shift ;;
+          --*) nd_die "nd wait: unknown option $1 (the options are --max SEC and --any)" ;;
+          *) names+=("$1"); shift ;; esac
+      done
+      [ ${#names[@]} -ge 1 ] || nd_die "nd wait NAME|ID [NAME|ID ...] [--max SEC] [--any]"
+      [ -z "$wmax" ] || [[ $wmax =~ ^[0-9]+$ ]] || nd_die "nd wait ... --max SEC: SEC must be whole seconds"
+      if [ ${#names[@]} -gt 1 ]; then
+        cb=${ND_CALL_BUDGET:-240}
+        if [ -n "$wmax" ] && [ "$cb" -gt 0 ]; then
+          pe=$(nd_call_age)
+          if [[ $pe =~ ^[0-9]+$ ]] && [ $((pe + wmax)) -gt "$cb" ]; then
+            nw=$((cb - pe)); [ $nw -lt 5 ] && nw=5; echo "nd wait: --max $wmax -> $nw (one call stays under ${cb}s)"; wmax=$nw
+          fi
+        fi
+        t0=$SECONDS; poll=${ND_WAIT_POLL:-20}; rc=0
+        while :; do
+          ended=0
+          for n in "${names[@]}"; do
+            st=$("$ND_SELF/nd" status "$n" 2>/dev/null | head -1 | sed -n 's/.*STATE=\([A-Z_]*\).*/\1/p')
+            case $st in DONE|FAILED|HELD|STOPPED|SUBMIT_FAILED) ended=$((ended + 1)) ;; esac
+          done
+          [ "$ended" = ${#names[@]} ] && break
+          [ "$anyj" = 1 ] && [ "$ended" -gt 0 ] && break
+          if [ -n "$wmax" ] && [ $((SECONDS - t0 + poll)) -gt "$wmax" ]; then rc=3; break; fi
+          sleep "$poll"
+        done
+        for n in "${names[@]}"; do echo "== $n"; ND_CALL_BUDGET=0 "$ND_SELF/nd" wait "$n" --max 0; done
+        echo "WAIT_ALL ended=$ended/${#names[@]}$([ $rc = 3 ] && echo ' (the rest still running: wait again)')"
+        exit $rc
+      fi
+      set -- "${names[0]}"; [ -n "$wmax" ] && set -- "${names[0]}" --max "$wmax"
+    fi
+    wmax=""
+    if [ "$sub" = wait ] && [ $# = 3 ] && [ "$2" = --max ]; then wmax=$3; set -- "$1"
+      [[ $wmax =~ ^[0-9]+$ ]] || nd_die "nd wait NAME|ID --max SEC: SEC must be whole seconds"; fi
+    [ $# = 1 ] || nd_die "nd $sub NAME|ID$( [ "$sub" = wait ] && echo ' [--max SEC]')"
+    [ -n "${ND_ART_HOST:-}" ] || nd_die "no artifact dir: ND_ENV=<ARTIFACT_DIR>/env.sh nd $sub $1 (a shell that does not keep exports needs it on every call)"
+    rec=$(nd_job_record "$1") || exit 1; id=$(sed -n 's/^id=//p' <<< "$rec"); log=$(sed -n 's/^log=//p' <<< "$rec")
+    # --max bounds the agent's whole tool call, not only this wait: a call that submitted (or built,
+    # or ran a probe) and then waited --max 240 took 5:12, the gap to the next API call passed the
+    # 5-min prompt cache, and the run re-wrote its whole 200k context (2026-12-06: 0.25M token-eq).
+    # So the wait ends by ND_CALL_BUDGET seconds after a shell that is still inside that budget
+    # (0: off). A shell already older than the budget is a persistent session; --max is kept
+    # (nd_call_age).
+    cb=${ND_CALL_BUDGET:-240}
+    if [ "$sub" = wait ] && [ -n "$wmax" ] && [ "$cb" -gt 0 ]; then
+      pe=$(nd_call_age)
+      if [[ $pe =~ ^[0-9]+$ ]] && [ $((pe + wmax)) -gt "$cb" ]; then
+        nw=$((cb - pe)); [ $nw -lt 5 ] && nw=5
+        echo "nd wait: --max $wmax -> $nw (this call has run ${pe}s; one call stays under ${cb}s)"; wmax=$nw
+      fi
+    fi
+    t0=$SECONDS
+    # A job nd submit left pending on the submit limit: its background copy is still retrying (alive, or
+    # just started and not yet in the record), gave up (its retry log says why), or got an id (the record
+    # was rewritten).  wait follows it to the id within --max, then waits on the job as usual.
+    while [ "$id" = pending ]; do
+      rpid=$(sed -n 's/^pid=//p' <<< "$rec"); rlog=$(sed -n 's/^retry_log=//p' <<< "$rec")
+      since=$(sed -n 's/^submitted=//p' <<< "$rec")
+      if [ -n "$rpid" ] && ! kill -0 "$rpid" 2>/dev/null; then
+        rec=$(nd_job_record "$1") || exit 1; id=$(sed -n 's/^id=//p' <<< "$rec")
+        [ "$id" = pending ] || { log=$(sed -n 's/^log=//p' <<< "$rec"); break; }
+        if grep -q '^stopped=' <<< "$rec"; then echo "ND_JOB=pending STATE=STOPPED (stopped before it was queued) LOG=-"; exit 0; fi
+        echo "ND_JOB=pending STATE=SUBMIT_FAILED (the retrier ended without a job) LOG=-"
+        [ -f "$rlog" ] && tail -n 3 "$rlog"
+        [ "$sub" = stop ] && { echo "stopped=$(date -Is)" >> "$(nd_jobs_dir)/$1.job"; exit 0; }
+        exit 1
+      fi
+      case $sub in
+        status) echo "ND_JOB=pending STATE=SUBMIT_PENDING (per-user submit limit; retrying since $since) LOG=-"; exit 0 ;;
+        stop) [ -n "$rpid" ] && { kill -- "-$rpid" 2>/dev/null || kill "$rpid" 2>/dev/null; }   # setsid: its group, sbatch subshell too
+              echo "stopped=$(date -Is)" >> "$(nd_jobs_dir)/$1.job"; echo "stopped the submit-limit retrier of $1 (never queued)"; exit 0 ;;
+      esac
+      poll=${ND_WAIT_POLL:-20}
+      if [ -n "$wmax" ] && [ $((SECONDS - t0 + poll)) -gt "$wmax" ]; then
+        echo "ND_JOB=pending STATE=SUBMIT_PENDING (per-user submit limit; retrying since $since) LOG=-"; exit 3
+      fi
+      sleep "$poll"
+      rec=$(nd_job_record "$1") || exit 1; id=$(sed -n 's/^id=//p' <<< "$rec"); log=$(sed -n 's/^log=//p' <<< "$rec")
+    done
+    case $id in slurm:*|local:*) ;; *) nd_die "bad job id '$id'" ;; esac
+    s=${id%%:*}; [ "$s" = "$SCHED" ] || { SCHED=$s; source "$ND_LIB_DIR/sched_$s.sh"; }
+    case $sub in
+      status)
+        echo "ND_JOB=$id STATE=$(sch_state "$id") LOG=${log:--}"
+        if [ -n "$log" ] && [ -f "$log" ]; then tail -n 1 "$log"; fi ;;   # rc 0 while PENDING too
+      wait)
+        if [ "${SINGLE_SESSION:-0}" = 1 ] && { [ -z "$wmax" ] || [ "$wmax" -gt 300 ]; }; then
+          nd_die "SINGLE_SESSION=1 (one SSH session): only a bounded foreground wait -- 'nd wait $1 --max 240'"
+        fi
+        poll=${ND_WAIT_POLL:-20}; rc=0          # t0: set before a pending job's wait, so --max covers both
+        while :; do
+          st=$(sch_state "$id"); case $st in DONE*|FAILED*|HELD*) break ;; esac
+          if [ -n "$wmax" ] && [ $((SECONDS - t0 + poll)) -gt "$wmax" ]; then
+            left=$((wmax - (SECONDS - t0))); [ $left -gt 0 ] && sleep $left
+            st=$(sch_state "$id"); case $st in DONE*|FAILED*) break ;; esac
+            rc=3; break
+          fi
+          sleep "$poll"
+        done
+        echo "ND_JOB=$id STATE=$st LOG=${log:--}"
+        if [[ $st == HELD* ]]; then
+          hn=$(sed -n 's/.* on \([^ )]*\))$/\1/p' <<<"$st")
+          echo "HELD: it will not start by itself -- nd stop $1, then resubmit${hn:+ with --exclude $hn}"
+          exit 4
+        fi
+        if [ -n "$log" ] && [ -f "$log" ]; then tail -n $([ $rc = 3 ] && echo 1 || echo 3) "$log"; fi
+        # Still running but silent: a job on a bad node printed nothing for 13 min after its banner
+        # while the same job elsewhere went on within seconds (2026-11-20, c15-18).  Said, not acted on:
+        # some phases (a long compile, a quiet sweep tier) are silent by design.
+        if [ $rc = 3 ] && [ -n "$log" ] && [ -f "$log" ]; then
+          # a wave's or sweep's job log is quiet while its trial logs run (<gpu>_<i>.<arm>.<jobid>.<host>.log,
+          # sweep.<jobid>.<host>/): the newest of them counts too (a false LOG_IDLE mid-wave, 2026-11-20)
+          jid=${id#*:}; last=$(stat -c %Y "$log")
+          t=$(find "${ND_ART_HOST:-/nonexistent}" -maxdepth 4 \( -name "*.$jid.*" -o -path "*.$jid.*/*" \) \
+                -type f -newermt "@$last" -printf '%T@\n' 2>/dev/null | sort -n | tail -1)
+          [ -n "$t" ] && last=${t%.*}
+          idle=$(( $(nd_fs_now "$log") - last ))
+          [ "$idle" -ge "${ND_IDLE_WARN:-600}" ] &&
+            echo "LOG_IDLE=${idle}s: no output for $((idle / 60)) min -- expected for this phase? else a stalled node: nd stop $1, resubmit with --exclude <its node>"
+        fi
+        exit $rc ;;
+      stop) sch_stop "$id"
+            f=$(nd_jobs_dir)/$1.job; [ -w "$f" ] && echo "stopped=$(date -Is)" >> "$f" ;;
+    esac ;;
+
+  *) nd_die "unknown subcommand $sub (nd --help)" ;;
+esac

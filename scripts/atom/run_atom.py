@@ -25,7 +25,9 @@
 #################################################################################
 
 import os
+import shlex
 import sys
+import tempfile
 import csv
 import glob
 import json
@@ -101,6 +103,8 @@ def _fill_missing(base, overrides):
 
 
 PARALLELISM_KEYS = ('tp', 'ep', 'dp', 'pp')
+# acc.yaml server flags that every benchmark gets, not only accuracy runs: the model needs them to load
+MODEL_SERVER_ARGS = ('--trust-remote-code',)
 
 
 def find_parallelism_override(overrides, cfg):
@@ -113,6 +117,11 @@ def find_parallelism_override(overrides, cfg):
 
 def deep_merge_evaluations(base_evals, model_evals):
     """Index-based merge: model evals override into corresponding base evals."""
+    if any(e.get('suite') for e in base_evals):
+        # an accuracy suite sets its own keys; model overrides are written for the default task, except
+        # trust_remote_code, which belongs to the model (the suite's own value wins)
+        carried = {'trust_remote_code': e['trust_remote_code'] for e in model_evals if 'trust_remote_code' in e}
+        return [{**carried, **e} for e in base_evals]
     merged = []
     for i, model_eval in enumerate(model_evals):
         if i < len(base_evals):
@@ -309,11 +318,24 @@ def parse_args():
                             required=False,
                             default=None,
                         )
+    parser.add_argument('--warmup',
+                            action='store_true',
+                            help='Enable pre-benchmark warmup: sends 1×concurrency requests with '
+                                 'OSL=1 to trigger Triton JIT compilation before measurement',
+                        )
     parser.add_argument('--profile',
                             action='store_true',
                             help='Kernel-profiling run: serve under rtl trace + roctx markers and aggregate a kernel payload',
                         )
+    parser.add_argument('--dcp',
+                            type=int,
+                            help='Optional decode context parallel size. Used only when the test config does not already set -dcp.',
+                            required=False,
+                            default=None,
+                        )
     args = parser.parse_args()
+    if args.dcp is not None and args.dcp < 1:
+        parser.error("--dcp must be a positive integer")
     return args
 
 def dict_to_args(args_dict: Dict) -> str:
@@ -380,6 +402,20 @@ def expand_configs(args, configs: List[Dict]):
         filtered_configs = [cfg for cfg in filtered_configs if cfg["benchmark"] == args.benchmark]
 
     return filtered_configs
+
+def apply_optional_dcp(config, dcp):
+    """Add -dcp from the optional CLI flag when this test did not set it."""
+    if dcp is None:
+        return
+    extra = config.get('extra_args')
+    if not isinstance(extra, dict):
+        extra = {}
+        config['extra_args'] = extra
+    if '-dcp' in extra:
+        print(f"Keeping -dcp {extra['-dcp']} from the test config")
+        return
+    extra['-dcp'] = dcp
+    print(f"Applying optional --dcp {dcp}")
 
 def adjust_glm_batched_tokens(config):
     """Adjust max-num-batched-tokens for GLM-5.x models with large ISL.
@@ -450,6 +486,54 @@ def _wait_for_server(server, port=8000, timeout=5400, poll_interval=30):
     print("Timed out waiting for server to start", flush=True)
     return False
 
+def _warmup(model, config):
+    """Send 1×concurrency warmup requests (OSL=2) to trigger Triton JIT and decode compilation."""
+    concurrency = int(config['max_concurrency'])
+    inp = int(config['inp'])
+    num_warmups = concurrency
+    print(f"Warmup: sending {num_warmups} requests "
+          f"(ISL={inp}, OSL=2, concurrency={concurrency})...")
+    warmup_script = (
+        "import asyncio, aiohttp, random, string, sys, time\n"
+        "VOCAB = [c + d for c in string.ascii_lowercase for d in string.ascii_lowercase]\n"
+        "failed = 0\n"
+        "async def send_one(session, model, inp):\n"
+        "    global failed\n"
+        "    words = ' '.join(random.choices(VOCAB, k=max(1, inp // 4)))\n"
+        "    payload = {'model': model, 'prompt': words, 'max_tokens': 2, 'temperature': 0, 'stream': False}\n"
+        "    try:\n"
+        "        async with session.post('http://localhost:8000/v1/completions', json=payload,\n"
+        "                                timeout=aiohttp.ClientTimeout(total=600)) as r:\n"
+        "            if r.status != 200:\n"
+        "                failed += 1\n"
+        "                body = await r.text()\n"
+        "                print(f'Warmup request failed (HTTP {r.status}): {body[:200]}', flush=True)\n"
+        "            else:\n"
+        "                await r.read()\n"
+        "    except Exception as e:\n"
+        "        failed += 1\n"
+        "        print(f'Warmup request exception: {e}', flush=True)\n"
+        "async def main():\n"
+        f"    conn = aiohttp.TCPConnector(limit={concurrency})\n"
+        "    async with aiohttp.ClientSession(connector=conn) as session:\n"
+        "        start = time.time()\n"
+        f"        tasks = [asyncio.create_task(send_one(session, '{model}', {inp})) for _ in range({num_warmups})]\n"
+        "        await asyncio.gather(*tasks, return_exceptions=True)\n"
+        f"        elapsed = time.time()-start\n"
+        f"        if failed == {num_warmups}:\n"
+        f"            print(f'WARNING: All {num_warmups} warmup requests failed — benchmark may measure cold performance', flush=True)\n"
+        f"            sys.exit(1)\n"
+        f"        elif failed > 0:\n"
+        f"            print(f'Warmup done with {{failed}}/{num_warmups} failures in {{elapsed:.1f}}s', flush=True)\n"
+        f"        else:\n"
+        f"            print(f'Warmup complete: {num_warmups} requests in {{elapsed:.1f}}s', flush=True)\n"
+        "asyncio.run(main())\n"
+    )
+    result = subprocess.run([sys.executable, "-c", warmup_script], check=False)
+    if result.returncode != 0:
+        print("WARNING: Warmup subprocess failed — proceeding with benchmark anyway")
+
+
 def run_serving(model, config):
     # num_prompts = multiplier * max_concurrency; multiplier from perf.yaml bench_serving (default 10), popped so it stays out of the CSV row
     multiplier = int((config.pop("bench_serving", {}) or {}).get("num_prompts_multiplier") or 10)
@@ -491,6 +575,10 @@ def run_serving(model, config):
             return [config]
         else:
             print(f"Server at {server.pid} contacted successfully", flush=True)
+
+        # warmup
+        if config.pop('warmup', False):
+            _warmup(model, config)
 
         # run benchmark
         bench_cmd = (
@@ -582,13 +670,13 @@ def run_serving_profile(model, config):
     os.makedirs(profile_dir, exist_ok=True)
     rtl_trace_path = os.path.join(profile_dir, "rtl_trace.db")
 
-    server_cmd = (
+    atom_cmd = (
         "python -m atom.entrypoints.openai_server "
         f"--model {model} "
         f"-tp {config['tp']} "
     )
     if 'kv_cache_dtype' in config and config['kv_cache_dtype']:
-        server_cmd += f"--kv_cache_dtype {config['kv_cache_dtype']} "
+        atom_cmd += f"--kv_cache_dtype {config['kv_cache_dtype']} "
 
     env_dict = config.pop('env', {})
     extra_args_dict = config.pop('extra_args', {})
@@ -599,8 +687,33 @@ def run_serving_profile(model, config):
     # spawned engine-core/worker processes (spawn start method); ATOM_ROCTX_PHASE_MARKERS arms it.
     profiling_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "profiling")
     roctx_env = f"PYTHONPATH={profiling_dir}${{PYTHONPATH:+:$PYTHONPATH}} ATOM_ROCTX_PHASE_MARKERS=1"
-    rtl_env = f"{roctx_env} rtl trace --mode full -o {rtl_trace_path}"
-    server_cmd = f"{env_str} {rtl_env} {server_cmd} {extra_args_str}".strip()
+    atom_cmd = f"{atom_cmd} {extra_args_str}".strip()
+
+    marker_socket = os.path.join(tempfile.mkdtemp(prefix="roctx_"), f"marker_{os.getpid()}.sock")
+    marker_ready = f"{marker_socket}.ready"
+    inner_env = f"ROCTX_MARKER_SOCKET={marker_socket} {env_str} {roctx_env}"
+
+    marker_daemon_script = os.path.join(profiling_dir, "roctx_marker_daemon.py")
+    inner_script = os.path.join(profile_dir, "_rtl_inner.sh")
+    q_ready = shlex.quote(marker_ready)
+    q_daemon = shlex.quote(marker_daemon_script)
+    with open(inner_script, "w") as f:
+        f.write("#!/bin/bash\n")
+        f.write(f"rm -f {q_ready}\n")
+        f.write(f"{inner_env} python3 {q_daemon} &\n")
+        f.write("DAEMON_PID=$!\n")
+        f.write(f"for i in $(seq 1 60); do [ -f {q_ready} ] && break; sleep 1; done\n")
+        f.write(f"if [ ! -f {q_ready} ]; then echo 'ERROR: roctx marker daemon did not start after 60s' >&2; kill $DAEMON_PID 2>/dev/null; exit 1; fi\n")
+        f.write(f"{inner_env} {atom_cmd}\n")
+        f.write("ATOM_RC=$?\n")
+        f.write("kill $DAEMON_PID 2>/dev/null; wait $DAEMON_PID 2>/dev/null\n")
+        f.write("exit $ATOM_RC\n")
+    server_cmd = f"rtl trace --mode full -o {shlex.quote(rtl_trace_path)} -- bash {shlex.quote(inner_script)}"
+
+    os.environ["ROCTX_MARKER_SOCKET"] = marker_socket
+    sys.path.insert(0, profiling_dir)
+    from roctx_marker_client import roctx_mark
+
     config["cmd"] = server_cmd
 
     print("=" * 60)
@@ -636,6 +749,10 @@ def run_serving_profile(model, config):
             _tail_server_log()
             return [config]
         print(f"Server at {server.pid} ready for profiling", flush=True)
+
+        _warmup(model, config)
+        if not roctx_mark("WARMUP_END"):
+            raise RuntimeError("WARMUP_END marker not sent — aborting profile run")
 
         bench_cmd = (
             "python -m atom.benchmarks.benchmark_serving "
@@ -773,7 +890,7 @@ def main():
             print(f"No perf.yaml found at {perf_path} (or empty); skipping perf merge")
 
     # Accuracy merge: two-level merge from acc.yaml (task defaults + model overrides).
-    # For atom-accuracy tag, always merge (tag implies accuracy, benchmark field irrelevant)
+    # For atom-accuracy tag, always merge (the tag implies --benchmark accuracy)
     # Only skip for benchmark=="all" (which does its own inline merge)
     if args.benchmark != "all":
         config_dir = os.path.dirname(os.path.abspath(args.config))
@@ -804,6 +921,11 @@ def main():
                 matched = next((p for p in model_entries if p['models'] & base_tokens), None)
 
                 if matched:
+                    if (args.benchmark or cfg.get('benchmark')) != 'accuracy':
+                        # acc.yaml is for accuracy runs: other benchmarks get only MODEL_SERVER_ARGS
+                        cfg['extra_args'] = _fill_missing(cfg.get('extra_args') or {}, {
+                            k: v for k, v in matched['extra_args'].items() if k in MODEL_SERVER_ARGS})
+                        continue
                     base_extra = cfg.get('extra_args') or {}
                     base_bench = cfg.get('bench_args') or {}
                     base_env = cfg.get('env') or {}
@@ -954,12 +1076,15 @@ def main():
             # Adjust max-num-batched-tokens for GLM-5.x models if needed
             adjust_glm_batched_tokens(config)
 
-            # Keep dict forms for potential acc.yaml merge (for benchmark: all)
-            env_vars = config.get("env", {})
-            extra_args = config.get("extra_args", {})
+            # Keep dict forms for potential acc.yaml merge (for benchmark: all).
+            # Copies so a -dcp fallback applied to serving cannot leak into accuracy.
+            env_vars = dict(config.get("env") or {})
+            extra_args = dict(config.get("extra_args") or {})
 
             config["env_dict"] = env_vars  # Preserve dict for acc.yaml merge
             config["extra_args_dict"] = extra_args  # Preserve dict for acc.yaml merge
+            if getattr(args, 'warmup', False):
+                config["warmup"] = True
 
             # run benchmark
             results = []
@@ -970,6 +1095,9 @@ def main():
                 print(f"\n=== Running serving benchmark for {model} ===")
                 serving_config = dict(config)
                 serving_config["benchmark"] = "serving"
+                serving_config["extra_args"] = dict(extra_args)
+                serving_config["env"] = dict(env_vars)
+                apply_optional_dcp(serving_config, args.dcp)
                 serving_results = run_serving_profile(model, serving_config) if profile else run_serving(model, serving_config)
 
                 # Write serving results
@@ -980,6 +1108,10 @@ def main():
                 print(f"\n=== Running accuracy benchmark for {model} ===")
                 acc_config = dict(config)
                 acc_config["benchmark"] = "accuracy"
+                acc_config["extra_args"] = dict(extra_args)
+                acc_config["extra_args_dict"] = dict(extra_args)
+                acc_config["env"] = dict(env_vars)
+                acc_config["env_dict"] = dict(env_vars)
 
                 # Load and merge acc.yaml for accuracy run
                 config_dir = os.path.dirname(os.path.abspath(args.config))
@@ -1011,6 +1143,8 @@ def main():
                                     acc_config.get('evaluations', []),
                                     matched['raw']['evaluations']
                                 )
+                            if 'eval_model_args' in matched['raw']:
+                                acc_config.setdefault('eval_model_args', matched['raw']['eval_model_args'])
 
                             # Apply parallelism-specific overrides
                             parallelism_overrides = matched['raw'].get('overrides', [])
@@ -1043,10 +1177,13 @@ def main():
                     acc_config['extra_args'] = acc_config.get('extra_args_dict', {})
                     acc_config['env'] = acc_config.get('env_dict', {})
 
+                apply_optional_dcp(acc_config, args.dcp)
                 results = run_accuracy(model, acc_config)
             elif benchmark == "serving":
+                apply_optional_dcp(config, args.dcp)
                 results = run_serving_profile(model, config) if profile else run_serving(model, config)
             elif benchmark == "accuracy":
+                apply_optional_dcp(config, args.dcp)
                 results = run_accuracy(model, config)
             else:
                 raise ValueError(f"Unknown benchmark: {benchmark}")

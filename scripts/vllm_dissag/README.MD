@@ -40,13 +40,13 @@ neither → combo 1.
 
 Use these exact `MODEL_NAME` values (defined in `models.yaml` + the slurm allowlists).
 The **Combos** column lists which of the 4 valid combos above each model may run in; the
-slurm gate rejects any other pairing. Dense models are TP-only; the DeepSeek family and
-`GLM-5.1-FP8` are **wideEP-only** (TP is rejected — their recipes need the wideEP serve
-path).
+slurm gate rejects any other pairing. Dense models are TP-only; the DeepSeek family,
+`GLM-5.1-FP8` and the `GLM-5.3-Flash-*-gfx942` cards are **wideEP-only** (TP is rejected — their
+recipes need the wideEP serve path).
 
 | Model | Type | Combos (by #) | Notes |
 |-------|------|---------------|-------|
-| `amd-Llama-3.3-70B-Instruct-FP8-KV` | dense | 1, 2 (TP) | validated serving (moriio+TP) |
+| `amd-Llama-3.3-70B-Instruct-FP8-KV` | dense | 1, 2 (TP) | validated serving (moriio+TP) on the `dsv4` image; the shared image returns incorrect output |
 | `Llama-3.1-405B-Instruct-FP8-KV` | dense | 1, 2 (TP) | |
 | `Qwen3-32B` | dense | 1, 2 (TP) | validated serving (MoRIIO + TP) |
 | `gpt-oss-120b` | MoE | 1, 2 (TP) | |
@@ -54,7 +54,13 @@ path).
 | `DeepSeek-V3` | MoE | 3, 4 (wideEP only) | validated serving (moriio+MoRI-EP) |
 | `DeepSeek-V3-5layer` | MoE | 3, 4 (wideEP only) | smoke/dev variant |
 | `DeepSeek-R1` | MoE | 3, 4 (wideEP only) | needs a co-versioned AITER image (see Caveats) |
+| `DeepSeek-V4-Flash-FP8` | MoE | 3 (moriio wideEP) | own image (`dsv4` Dockerfile); MoRI-EP only; submit via `run_wideep.sh` |
+| `DeepSeek-V4-Pro-FP8` | MoE | 3 (moriio wideEP) | own image (`dsv4` Dockerfile); MoRI-EP only; submit via `run_wideep.sh` |
 | `GLM-5.1-FP8` | MoE + DSA | 3 (moriio wideEP only) | own image (`glmv5.1` Dockerfile); 2P/2D EP16 and 4P/4D EP32 validated on the current pins (NIAH ~93-97%) |
+| `GLM-5.3-Flash-FP8-gfx942` | MoE + DSA + KDA | 3 (moriio wideEP only) | gfx942 (MI300X / MI325X); own image (`glmv53flash.gfx942` Dockerfile); 1P/1D EP8, MTP on both legs, FULL_AND_PIECEWISE decode; NIAH 256K / 512K / 750K |
+| `GLM-5.3-Flash-MXFP4-gfx942` | MoE + DSA + KDA | 3 (moriio wideEP only) | same image and recipe as the FP8 card; MXFP4 experts as exact FP8 blocks on prefill, 4-bit on decode |
+| `Kimi-K3.1-Pro-gfx942` | MoE + DSA + KDA | 2 (moriio TP only) | gfx942 (MI325X); own image (`kimik31pro.gfx942` Dockerfile); TP8 + DCP8 on every leg, MXFP4 experts as int4 per-group-32, prefill prefix-cache retention, sticky routing; run 2P/1D |
+| `Kimi-K3.1-Pro-gfx942-dspark` | MoE + DSA + KDA | 2 (moriio TP only) | the K3.1 card plus DSpark speculative decoding on both legs (draft next to the checkpoint) |
 
 ## Prerequisites
 
@@ -77,9 +83,12 @@ docker build -t <your-registry>/vllm-disagg:local \
 ```
 
 That image serves all connectors for every model in the table above **except**
-`GLM-5.1-FP8`. `WITH_NIXL=1` (default) builds every transport (moriio TP/wideEP + rixl
-NIXL TP + DeepEP wideEP); add `--build-arg WITH_NIXL=0` for a lean MoRI-EP-only image
-(moriio + deepep-from-base, faster build).
+`GLM-5.1-FP8`, the `GLM-5.3-Flash-*-gfx942` cards, `Kimi-K3.1-Pro-gfx942[-dspark]`, and
+`amd-Llama-3.3-70B-Instruct-FP8-KV`, which boots and benchmarks on it but answers incorrectly (see the `dsv4` image
+below). `WITH_NIXL=1` (default)
+builds every transport (moriio TP/wideEP + rixl NIXL TP + DeepEP wideEP); add
+`--build-arg WITH_NIXL=0` for a lean MoRI-EP-only image (moriio + deepep-from-base,
+faster build).
 
 `GLM-5.1-FP8` needs its own per-model image, because its vLLM/AITER/MoRI pins differ
 from the DeepSeek-V3/R1 stack the shared Dockerfile is pinned to:
@@ -90,10 +99,108 @@ docker build -t <your-registry>/vllm-disagg:glmv5.1 \
 ```
 
 That Dockerfile defaults to `WITH_NIXL=0` (MoRI-EP only, which is all GLM-5.1 uses) and
-its `VLLM_REF` is a hard requirement, not a preference — MAD ships no runtime patchers,
-so every GLM DSA fix has to be in-source in that image. Add a
+its `VLLM_REF` is a hard requirement, not a preference — MAD ships no runtime patchers
+for model fixes (the only patches are the two temporary, non-fatal KV-offload ones under
+`KV_OFFLOAD` below), so every GLM DSA fix has to be in-source in that image. Add a
 `vllm_disagg_inference.<model>.ubuntu.amd.Dockerfile` per future model that needs its
 own pins rather than repinning the shared one.
+
+`DeepSeek-V4-Flash-FP8` / `DeepSeek-V4-Pro-FP8` need their own image for the same
+reason, and follow the same per-model naming:
+
+```bash
+docker build -t <your-registry>/vllm-disagg:dsv4 \
+  -f docker/vllm_disagg_gfx942_inference.dsv4.ubuntu.amd.Dockerfile .
+```
+
+The DSV4 source patches are applied at image build, so nothing patches at job
+start; `connectors/moriio.sh` only checks that `/app/versions.txt` carries
+`DSV4_PATCHES_BAKED=`.
+
+The same image is the one to use for `amd-Llama-3.3-70B-Instruct-FP8-KV` on
+moriio + TP. On its newer vLLM, Llama answers the smoke curl correctly at
+2P/2D, where the shared image returns repetitive, off-topic text. Submit it the
+usual way, pointing at that image:
+
+```bash
+export DOCKER_IMAGE_NAME=<your-registry>/vllm-disagg:dsv4
+export CONNECTOR=moriio WIDE_EP=0 MODEL_NAME=amd-Llama-3.3-70B-Instruct-FP8-KV
+```
+
+### Launching DSV4 jobs
+
+DSV4 submits through `./run_wideep.sh <bench> <model> <topology>`, which
+derives every dependent knob from those three arguments. Set the image with
+`DOCKER_IMAGE_NAME` or `--image`:
+
+```bash
+cd MAD/scripts/vllm_dissag
+export DOCKER_IMAGE_NAME=<your-registry>/vllm-disagg:dsv4
+
+# curl + NIAH ladder + concurrency sweep in one allocation (the usual first run)
+./run_wideep.sh validate dsv4fls ep16
+
+# a single bench
+./run_wideep.sh niah  dsv4pro 2p2d
+./run_wideep.sh smoke dsv4fls 1p1d
+
+# print the sbatch line without submitting
+./run_wideep.sh validate dsv4fls ep32 --dry-run
+```
+
+`dsv4fls` / `dsv4pro` are shorthand for the two `MODEL_NAME` values; topology is
+`xPyD` (`2p2d`) or an EP width (`ep16`, `ep32`). Useful flags: `--time HH:MM:SS`,
+`--exclude <nodelist>`, `--after JOBID` to queue behind a running job. Site
+settings come from the environment: `PARTITION`, `ACCOUNT`, `QOS`.
+
+Prompt defaults are handled per model and should not be set by hand — the Flash
+NIAH branch primes the answer stem (`NIAH_LIST_PRIME=1.`) and the Pro branch runs
+unprimed. The MoRI dispatch trim and `DSV4_ENABLE_HMA=0` are hardcoded and cannot be overridden.
+
+`GLM-5.3-Flash-FP8-gfx942` and `GLM-5.3-Flash-MXFP4-gfx942` (MI300X / MI325X, gfx942) share their own
+image. Its vLLM, AITER and vllm-router come from `glm53-flash-gfx942*` fork branches that carry every
+GLM-5.3 fix in-source; the build fails if one is missing:
+
+```bash
+docker build --ulimit nofile=1048576:1048576 -t <your-registry>/vllm-disagg:glmv53flash-gfx942 \
+  -f docker/vllm_disagg_inference.glmv53flash.gfx942.ubuntu.amd.Dockerfile .
+```
+
+Their `models.yaml` entries run MoRIIO in READ mode (`MORIIO_READ_MODE=1`, an opt-in in
+`connectors/moriio.sh`), MTP on both legs, and route both legs with `consistent_hash`
+(`ROUTER_PREFILL_POLICY` / `ROUTER_DECODE_POLICY`, also opt-ins; the default is `round_robin`,
+and both can be overridden at submit time) so an agentic session stays on one DP rank and hits its prefix cache; aiperf
+sends the session header the router keys on via `AIPERF_HTTP_X_SESSION_ID_FROM_CORRELATION_ID`.
+`..._long_context` runs 256K/1K and 512K/1K at c=1 and c=8 with per-shape warm-ups. The checkpoint
+directory is `GLM-5.3-Flash-FP8`, not the recipe key: the `models.json` cards set
+`MODEL_WEIGHTS_NAME=GLM-5.3-Flash-FP8`, and a direct `sbatch` must export it too. On MI325X (Broadcom NICs) submit with `MORI_RDMA_DEVICES` and
+`NCCL_IB_HCA` set to `rdma0,...,rdma7` and `MORI_SOCKET_IFNAME=eno0` (not validated on these cards). The harness
+defaults match ConnectX-7 hosts.
+Short prompts (under ~2K tokens) need vLLM `6a0cb9395797` or later on the fork branch: earlier pins zeroed the decode
+leg's freshly allocated KV blocks after the MoRIIO READ had already filled them, so short requests looped or
+answered wrongly. Long-context results are unchanged.
+
+`GLM-5.3-Flash-MXFP4-gfx942` serves the AMD Quark MXFP4 checkpoint (`MODEL_WEIGHTS_NAME=GLM-5.3-Flash-MXFP4`)
+with the FP8 card's flags. gfx942 has no FP4 matrix math, so every MXFP4 expert converts exactly to FP8 128x128
+blocks at load: prefill runs routed and shared experts on the FP8 block paths, and decode keeps the routed experts
+4-bit (FlyDSL W4A16, exact e2m1 decode), which leaves more KV cache per GPU. The prefill-only switch goes through
+`PREFILL_EXTRA_ENV` (with `DECODE_EXTRA_ENV`, a per-leg `KEY=VAL ...` opt-in in `connectors/moriio.sh`).
+
+`Kimi-K3.1-Pro-gfx942[-dspark]` (gfx942) use their own image too:
+
+```bash
+docker build --ulimit nofile=1048576:1048576 -t <your-registry>/vllm-disagg:kimik31pro-gfx942 \
+  -f docker/vllm_disagg_inference.kimik31pro.gfx942.ubuntu.amd.Dockerfile .
+```
+
+It is the vLLM ROCm nightly with the Kimi K3.1 model split (vllm-project/vllm#66027) as a Python overlay, the gfx942
+K3.1 AITER build (fnuz `fp8_dsv32_mla` sparse MLA), two inline vLLM patches (`fp8_ds_mla` on gfx942; DSpark draft
+workspace lane) and vllm-router with vllm-project/router#540 (`VLLM_ROUTER_SLL_OVERFLOW_DELTA`). The build fails if a
+patch anchor or marker is missing. The checkpoint is `moonshotai/Kimi-K3.1-Pro`; the cards set
+`MODEL_WEIGHTS_NAME=Kimi-K3.1-Pro`, and the DSpark card expects `Inferact/Kimi-K3.1-Pro-DSpark-preview` at
+`<checkpoint>-DSpark-preview`. Weights load through mmap page faults, so warm the page cache on every node first
+(`cat <checkpoint>/*.safetensors > /dev/null`): from a cold cache loading exceeds `LOG_WAIT_TIMEOUT_SECONDS`.
+On Broadcom Thor2 NICs also export `MORI_IB_GID_INDEX=3 NCCL_IB_GID_INDEX=3`.
 
 Then `export DOCKER_IMAGE_NAME=<tag>` (or a published image) before submitting. The slurm
 `docker pull`s the image on every node, so a local-only tag must be pushed to a registry the nodes
@@ -135,6 +242,123 @@ Each followed by:
 export MODEL_NAME=<model> xP=<prefill_nodes> yD=<decode_nodes>
 sbatch -N $((xP+yD)) -n $((xP+yD)) --nodelist=<nodes> run_xPyD_models.slurm
 ```
+
+### Tiered prefix caching (`KV_OFFLOAD`)
+
+An orthogonal overlay that attaches a CPU-RAM KV tier (GPU KV → host, for prefix reuse)
+*on top of* the disagg P/D connector, by composing both via vLLM's `MultiConnector`. Two
+independent axes: the tier topology (`KV_OFFLOAD`) and the CPU-tier backend
+(`OFFLOAD_BACKEND`).
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `KV_OFFLOAD` | `none` | `none` (off) \| `cpu` (CPU-RAM tier) \| `fs` (CPU-RAM + filesystem tier) |
+| `OFFLOAD_BACKEND` | `OffloadingConnector` | `OffloadingConnector` (alias `native`) \| `SimpleCPUOffloadConnector` \| `LMCacheConnectorV1` (alias `lmcache`) |
+| `OFFLOAD_CPU_BYTES_PER_NODE` | `107374182400` (100 GiB) | **Single CPU-tier budget for all backends**: total host RAM for KV offload **per node** (bytes). The connector derives the per-rank (native) / per-worker (lmcache) value from this + node topology, so one budget means the same node footprint across native TP, native EP, and lmcache. See the conversion note in `connectors/offloading.inc.sh`. |
+| `OFFLOAD_DISK_PATH` | (unset) | required for `KV_OFFLOAD=fs`: base dir for the fs tier (NVMe or NFS, node-accessible). A per-host subdir is appended. |
+| `KV_CACHE_MEMORY_BYTES` | per-model (`models.yaml`) | Per-GPU HBM KV-cache cap in bytes, passed as `--kv-cache-memory-bytes` (also skips the boot profiling forward). Set it explicitly with offloading: a cap makes blocks evict into the CPU tier, and an uncapped KV pool can make the connector's extra KV-registration pass exceed the init timeout. |
+| `LMCACHE_MAX_LOCAL_DISK_SIZE` | `0.0` | `LMCacheConnectorV1` only: **per-worker** fs tier in GB |
+| `FORCE_FRESH_IMAGE` | `0` | Set to `1` to `docker pull` the image on every node and abort if the pull fails (never run a stale cached image). |
+| `DISABLE_HOST_RDMA_MOUNTS` | `0` | Set to `1` to skip host rdma-core bind-mounts (use when host and container rdma-core ABI versions differ). |
+| `MORIIO_READ_MODE` | `0` | MoRIIO only: set to `1` for READ mode (decode pulls KV from prefill instead of prefill pushing). |
+
+**Backend choice.** `OffloadingConnector` (native, default) is the general-purpose backend
+and supports the fs tier via `TieringOffloadingSpec`. `SimpleCPUOffloadConnector` is a
+lighter hash-driven CPU-only alternative (no fs tier). `LMCacheConnectorV1` (lmcache) is best
+for prefix-heavy workloads and supports the fs tier, using the `lmcache` package bundled in
+vLLM ROCm images v0.33.0 and later; it works under both rixl and MoRIIO. The `fs` tier is supported
+by `OffloadingConnector` and `LMCacheConnectorV1` only, not `SimpleCPUOffloadConnector`.
+
+Env for each recipe (submit with the same `MODEL_NAME`/`xP`/`yD`/`sbatch` command as above):
+
+```bash
+# Common to all offload runs
+export BENCHMARK_SCRIPT=multiturn
+export PROXY_TYPE=vllm_router ROUTER_BINARY=<path>/vllm-router
+export GPU_MEMORY_UTILIZATION=0.8
+export KV_CACHE_MEMORY_BYTES=25000000000          # per-GPU HBM KV cap so blocks evict into the CPU tier
+export OFFLOAD_CPU_BYTES_PER_NODE=644245094400    # 600 GiB/node; connector splits per rank/worker
+export CLEAN_STALE_JIT_LOCKS=1
+
+# ── native · CPU tier (moriio wideEP, DSV3) ──────────────────────────────────
+export CONNECTOR=moriio WIDE_EP=1 VLLM_ROCM_USE_AITER_MLA=1
+export KV_OFFLOAD=cpu OFFLOAD_BACKEND=OffloadingConnector
+
+# ── native · CPU tier (rixl TP, gpt-oss-120b) ────────────────────────────────
+export CONNECTOR=rixl WIDE_EP=0
+export KV_OFFLOAD=cpu OFFLOAD_BACKEND=OffloadingConnector
+
+# ── native · CPU tier (moriio TP, gpt-oss-120b) ──────────────────────────────
+export CONNECTOR=moriio WIDE_EP=0
+export MORIIO_READ_MODE=1                         # gpt-oss has sliding-window attn; WRITE unsupported
+export KV_OFFLOAD=cpu OFFLOAD_BACKEND=OffloadingConnector
+
+# ── native · CPU + fs tier ───────────────────────────────────────────────────
+export KV_OFFLOAD=fs OFFLOAD_BACKEND=OffloadingConnector
+export OFFLOAD_DISK_PATH=/mnt/kv_offload          # node-accessible storage (NVMe or NFS)
+
+# ── lmcache · CPU (+ optional fs) tier (rixl or moriio) ──────────────────────
+export KV_OFFLOAD=cpu OFFLOAD_BACKEND=LMCacheConnectorV1
+export PYTHONHASHSEED=0                           # fixed + identical across all vLLM procs, else lookups miss
+export DISABLE_HOST_RDMA_MOUNTS=1                 # if host rdma-core ABI differs from container
+```
+
+When `KV_OFFLOAD!=none` the launcher forces `--enable-prefix-caching` (offloading is
+meaningless without it). Pair it with a small `--kv-cache-memory-bytes` cap so HBM KV
+actually evicts into the CPU tier. These recipes assume a `vllm/vllm-openai-rocm` image at
+v0.33.0 or later (release or nightly, as in `docker/pyt_vllm.ubuntu.amd.Dockerfile`), which
+ships `OffloadingConnector`, `SimpleCPUOffloadConnector`, `MultiConnector` and `lmcache`; no
+custom image is needed.
+
+LMCache (`lmcache`) CPU and fs tiers are validated on the cluster with both `CONNECTOR=rixl` and
+`CONNECTOR=moriio`, alongside the native backend. Under moriio, LMCache relies on the temporary
+device-binding patch below.
+
+`CONNECTOR=moriio` + TP (`WIDE_EP=0`) with `KV_OFFLOAD` is newly wired and not yet validated end-to-end.
+`LMCACHE_MAX_LOCAL_CPU_SIZE` (GB/worker), if set explicitly, still overrides the value derived from
+`OFFLOAD_CPU_BYTES_PER_NODE`.
+
+**Temporary runtime patches** (`connectors/moriio.sh`, applied per worker at launch, idempotent).
+Each is non-fatal: if its anchor is missing (image already has the fix) it logs
+`WARN: patch could not be applied ... continuing without it` and the launch proceeds. Remove each
+once the images you use ship the upstream fix:
+
+| Patch | Upstream PR | Already in |
+|---|---|---|
+| MoRIIO sideline fix (MultiConnector + offload; WRITE-mode requests stranded in `WAITING_FOR_REMOTE_KVS`) | [vLLM #57705](https://github.com/vllm-project/vllm/pull/57705), merged 2026-10-12 | vLLM v0.33.0 and later (and nightlies from 0.32.1rc1.dev361 on), so the patch logs a no-op on supported images |
+| LMCache device-binding fix (`local_worker_id` -> `torch.cuda.current_device()`; every DP rank otherwise binds GPU 0) | [LMCache #5501](https://github.com/LMCache/LMCache/pull/5501), merged 2026-10-07 | LMCache v0.5.6 and later. vLLM v0.33.0 images still bundle LMCache 0.5.3, so they need it |
+| LMCache MLA broadcast device fix (retrieve broadcast copied KV chunks to `cuda:{worker_id}`, which is GPU 0 on every DP rank; non-DP0 ranks GPU-fault at the first LMCache hit under DP) | [LMCache #6109](https://github.com/LMCache/LMCache/pull/6109) (open), which supersedes the stale [#5515](https://github.com/LMCache/LMCache/pull/5515) | No release yet: still present in v0.5.6 and v0.5.7rc2 |
+
+The MLA broadcast fix only matters when `save_only_first_rank` is on (default for MLA models) and DP > 1.
+Setting `LMCACHE_EXTRA_CONFIG='{"save_only_first_rank":false}'` also avoids it, as it skips that path.
+
+**Multi-node roles (e.g. 2P2D EP16).** Each role is one DP group spanning its nodes; only the master
+registers with the router, and the router dispatches to every DP rank of the registered `dp_size`
+([vllm-project/router #386](https://github.com/vllm-project/router/pull/386)). For the MoRI-IO
+connector to reach DP ranks on the child nodes, the launcher gives every node's connector config the
+peer role's node IPs (`remote_hosts`, DP-rank order) and `remote_dp_size_local` (GPUs per node); the
+connector copies them into each request when the router sends none
+([vLLM #65098](https://github.com/vllm-project/vllm/pull/65098), merged 2026-11-14). This needs a
+vLLM image with that PR (`vllm/vllm-openai-rocm:nightly` from 2026-11-15 on). Older images cannot
+serve child-node ranks and the request hangs on the KV handshake. A stock `vllm-router` works; no
+router flags or runtime patch are involved. `MORIIO_CONFIG_PEER_HOSTS=0` drops the keys. READ mode
+is unsupported for multi-node roles (the connector's READ handshake ignores per-node hosts).
+
+**Router policy.** For MoRI-IO the router's prefill policy defaults to `cache_aware` when the engines run with
+prefix caching (KV offload, `ENABLE_PREFIX_CACHING=1` or the agentic benchmark) and to `round_robin` otherwise,
+since a returning conversation gains nothing from landing on the same rank without a prefix cache. Global and
+decode policies stay `round_robin`; override with `ROUTER_PREFILL_POLICY`, `ROUTER_POLICY`, `ROUTER_DECODE_POLICY`.
+With [vllm-project/router #386](https://github.com/vllm-project/router/pull/386) (v0.1.17+) each DP rank is
+its own worker, so a conversation's next turn returns to the rank that holds its prefix KV; the decode
+leg is pinned to the prefill rank. This needs a router with #386: an older router sees one worker per
+role and the policy has no effect. On 1P1D EP8/DP8 (DeepSeek-V3, 64 prompts) `cache_aware` gave a 94%
+prefill cache hit against 41% for `round_robin`. NIXL (`rixl.sh`) honours the same variables but keeps
+`round_robin` as its default.
+
+The router discovery port defaults to 31367 (`MORI_PROXY_PING_PORT`), below the ephemeral range,
+because the router starts after the vLLM servers and a random vLLM listener can otherwise take the
+port. If the router cannot bind it, or prefill and decode do not register in time, the launcher
+aborts the run instead of benchmarking into 503s.
 
 ### Back-compat
 
@@ -217,7 +441,7 @@ but each combo also needs the connector's transport built into the image:
 
 | Combo | Live-validated | Image requirement |
 |-------|----------------|-------------------|
-| moriio + TP | ✅ | MoRI (mori121 image) |
+| moriio + TP | ✅ | MoRI (`dsv4` image for Llama-3.3-70B; the mori121 image answers incorrectly) |
 | moriio + wideEP (mori) | ✅ 1P/1D + 2P/2D | MoRI (mori121 image) |
 | rixl + TP | needs a NIXL-validated image | NixlConnector + working NCCL TP path |
 | rixl + wideEP (deepep) | needs a DeepEP-validated image | DeepEP all2all kernels |
@@ -273,7 +497,7 @@ It is a drop-in alternative to the default `benchmark_xPyD.sh` concurrency sweep
 
 > **Breaking change:** the legacy `AGENTIC` env shorthand has been removed. Use `BENCHMARK_SCRIPT=agentic` instead.
 
-The four validated agentic configurations are declared as first-class, `agentic`-tagged `models.json` entries. Discover them with:
+The validated agentic configurations are declared as first-class, `agentic`-tagged `models.json` entries. Discover them with:
 
 ```bash
 madengine run --tags agentic
@@ -287,8 +511,12 @@ madengine run --tags agentic
 | sglang | DeepSeek-V3 | mori_dp | `pyt_sglang_disagg_mori_dp_agentic_deepseek-v3` |
 | vllm | DeepSeek-V3 | mori | `pyt_vllm_disagg_mori_agentic_deepseek-v3` |
 | vllm | DeepSeek-V3-5layer | mori | `pyt_vllm_disagg_mori_agentic_deepseek-v3-5layer` |
+| vllm | GLM-5.3-Flash-FP8-gfx942 | mori | `pyt_vllm_disagg_mori_agentic_glm-5.3-flash-fp8_gfx942` (conformance_256k) |
+| vllm | GLM-5.3-Flash-FP8-gfx942 | mori | `pyt_vllm_disagg_mori_agentic_glm-5.3-flash-fp8_gfx942_512k` (conformance_512k) |
+| vllm | GLM-5.3-Flash-MXFP4-gfx942 | mori | `pyt_vllm_disagg_mori_agentic_glm-5.3-flash-mxfp4_gfx942` (conformance_256k) |
+| vllm | GLM-5.3-Flash-MXFP4-gfx942 | mori | `pyt_vllm_disagg_mori_agentic_glm-5.3-flash-mxfp4_gfx942_512k` (conformance_512k) |
 
-**vLLM specifics.** aiperf targets `AGENTIC_PORT`, which the launcher auto-resolves to the proxy/router port `BENCHMARK_PORT` (set by `connector_start_proxy`: `ROUTER_PORT` for `vllm_router`, `PROXY_PORT` for the toy proxy). Because the vLLM PD router 503s on `GET /v1/models` under MoRIIO service discovery (empty HTTP worker registry) while the shared harness gates readiness/served-model on `/v1/models`, the launcher starts a tiny stdlib shim (`agentic_models_shim.py`) on `BENCHMARK_PORT+1` that answers `/v1/models` (gated on the router's `/health`) and stream-proxies everything else; `AGENTIC_PORT` is then pointed at the shim. Both are byte-for-byte no-ops for the default sweep (guarded by `BENCHMARK_SCRIPT=agentic`).
+**vLLM specifics.** aiperf targets `AGENTIC_PORT`, which the launcher auto-resolves to the proxy/router port `BENCHMARK_PORT` (set by `connector_start_proxy`: `ROUTER_PORT` for `vllm_router`, `PROXY_PORT` for the toy proxy). Because the vLLM PD router 503s on `GET /v1/models` under MoRIIO service discovery (empty HTTP worker registry) while the shared harness gates readiness/served-model on `/v1/models`, the launcher starts a tiny stdlib shim (`agentic_models_shim.py`) on `BENCHMARK_PORT+1` that answers `/v1/models` (gated on the router's `/health`) and stream-proxies everything else; `AGENTIC_PORT` is then pointed at the shim, while aiperf's requests go to the router directly (`AGENTIC_TRAFFIC_PORT=BENCHMARK_PORT`). Both are byte-for-byte no-ops for the default sweep (guarded by `BENCHMARK_SCRIPT=agentic`).
 
 ### Quick start (canonical DeepSeek-V3 1P/1D, MoRI-EP)
 
@@ -322,10 +550,10 @@ resolved from the prefill worker (the first `host:port` in
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `BENCHMARK_SCRIPT` | `sweep` | Set to `agentic` to run the agentic replay (`sweep`, `long_context`, `agentic`) |
+| `BENCHMARK_SCRIPT` | `sweep` | Selects the benchmark: `sweep`, `long_context`, `agentic`, `niah`, `multiturn` |
 | `DURATION` | `120` | Benchmark duration in seconds (use `>=900` for a canonical/valid submission) |
 | `AGENTIC_PORT` | `${BENCHMARK_PORT}` | Endpoint aiperf targets (auto-resolved to the proxy/router port, then the shim port) |
-| `ENABLE_SERVER_METRICS` | auto | `1` forces server Prometheus metrics on (auto-on for agentic) |
+| `ENABLE_SERVER_METRICS` | auto | `1` forces server Prometheus metrics on (auto-on for agentic and multiturn) |
 | `ENABLE_PREFIX_CACHE` | auto | `1` forces prefix cache on i.e. strips `--no-enable-prefix-caching` (auto-on for agentic) |
 | `SUITE_CORPUS_FORCE` | `0` | Set `1` to regenerate a cached corpus after editing a profile. |
 
@@ -433,6 +661,21 @@ The suite roll-up (`suite_summary.json`) has a `workloads[]` array; each entry c
 ```
 
 Thresholds: `AGENTIC_MAX_ERROR_RATE` (default `0.10`, gates PASS/WARN) and `AGENTIC_MIN_CACHE_HIT` (default `0.30`, warn-only). A low cache hit rate on `xP>1` usually indicates the router is not keeping a conversation's turns on the worker holding its prefix (session-affinity).
+### Multi-turn benchmark (for `KV_OFFLOAD`)
+
+`benchmark_multiturn.sh` is the benchmark for the offloading overlays (`export BENCHMARK_SCRIPT=multiturn`).
+Each conversation has a **unique** large prefix and runs as two passes on `vllm bench serve`:
+pass A primes the cache (`prefix + q1`, tiny output); pass B measures turn 2 (`prefix + q1 + q2`).
+Once the primed set exceeds the HBM KV cap, evicted prefixes reload from the CPU/fs tier with
+`KV_OFFLOAD` on (low turn-2 TTFT) or are recomputed with it off (high TTFT). Around each measure
+pass it scrapes the prefill `/metrics` (`PREFILL_METRICS_URL`, exported
+by the connector) and writes GPU prefix-cache and external (offload) hit-rate deltas to `perf.csv`.
+
+- `MT_SWEEP="con:np:isl ..."` is an explicit point list: `con` = in-flight requests (keep low), `np` =
+  distinct primed conversations (the HBM-pressure knob; raise it to cross the HBM -> CPU boundary),
+  `isl` = prefix length. Without it a legacy `MT_CON_LIST` x `MT_PREFIX_LEN_LIST` grid is used.
+- Other knobs: `MT_Q1_LEN`, `MT_Q2_LEN`, `MT_OSL1`, `MT_OSL2`, `MT_SEED`, `MT_DRYRUN`; see the header of
+  `benchmark_multiturn.sh` for defaults.
 
 ## Testing the launcher (no GPUs)
 

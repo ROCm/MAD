@@ -33,7 +33,9 @@ fi
 MAD_MODEL_NAME=$(echo $MAD_MODEL_NAME | tr "/" "_")
 
 PERF_ARGS=""
+DCP_ARGS=""
 PROFILE=false
+WARMUP=true
 while [[ "$#" -gt 0 ]]; do
     case $1 in
         --model_repo) MODEL="$2"; shift ;;
@@ -43,10 +45,12 @@ while [[ "$#" -gt 0 ]]; do
         --perf) PERF_ARGS="$PERF_ARGS --perf $2"; shift ;;
         --perf-output) PERF_ARGS="$PERF_ARGS --perf-output $2"; shift ;;
         --no-perf-merge) PERF_ARGS="$PERF_ARGS --no-perf-merge" ;;
+        --dcp) DCP_ARGS="--dcp $2"; shift ;;
         --profile) PROFILE=true ;;
+        --warmup) WARMUP=true ;;
+        --no-warmup) WARMUP=false ;;
         *)
             echo "Unknown parameter passed: $1" >&2
-            echo "Usage: run.sh --model_repo <repo> [--config <yaml>] [--benchmark <name>] [--output_csv <csv>] [--perf <yaml>] [--perf-output <yaml>] [--no-perf-merge]" >&2
             exit 1
             ;;
     esac
@@ -77,8 +81,8 @@ if [[ ! -z "$MAD_OUTPUT_CSV" ]]; then
     OUTPUT_CSV="$MAD_OUTPUT_CSV"
 fi
 
-# install lm-eval for accuracy testing
-pip install -qqq lm-eval[api] hf-transfer
+# install lm-eval for accuracy testing (ifeval/math extras; >=0.4.13: think_end_token on chat completions)
+pip install -qqq "lm-eval[api,ifeval,math]>=0.4.13" hf-transfer
 
 
 # install profiling dependencies (rocm-trace-lite) only when profiling; mirrors scripts/sglang/run.sh
@@ -94,11 +98,10 @@ if $PROFILE; then
         ( cd /tmp && (apt-get download libsqlite3-0=$SQV libsqlite3-dev=$SQV || apt-get download libsqlite3-0 libsqlite3-dev) \
           && for d in libsqlite3-0_*.deb libsqlite3-dev_*.deb; do [ -f "$d" ] && dpkg -x "$d" /; done && ldconfig )
     fi
-    git clone https://github.com/amathews-amd/rocm-trace-lite.git
+    git clone https://github.com/sunway513/rocm-trace-lite.git
     cd rocm-trace-lite
-    git checkout amathews-amd/sig_handle
+    git checkout 0f8f6b6
     sed -i 's/    _generate_perfetto(output, json_file)/    pass  # perfetto JSON export disabled: 300+ GB penalty, unused (kernels read from the .db)/' rocm_trace_lite/cmd_trace.py
-    sed -i 's/sys.exit(result.returncode if result is not None else 0)/sys.exit(getattr(result, "returncode", 0) if "result" in dir() else 0)/g' rocm_trace_lite/cmd_trace.py
     make -j
     make install
     pip install -e .
@@ -106,7 +109,7 @@ if $PROFILE; then
 fi
 
 # Run benchmark; use -u to make python prints unbuffered
-python3 -u run_atom.py --config $CONFIG --model $MODEL --benchmark $BENCHMARK $($PROFILE && echo --profile) $PERF_ARGS
+python3 -u run_atom.py --config $CONFIG --model $MODEL --benchmark $BENCHMARK $($PROFILE && echo --profile) $($WARMUP && echo --warmup) $DCP_ARGS $PERF_ARGS
 
 # move the output csv to parent directory
 mv "perf_${MODEL_NAME}.csv" ../$OUTPUT_CSV
