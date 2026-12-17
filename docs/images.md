@@ -141,6 +141,10 @@ the bases its release lists (`bases`).
 | another AITER on either | add `--build-arg AITER=git+https://github.com/ROCm/aiter.git@<commit> --build-arg FLYDSL=flydsl==<the version it pins>` (and `MAD_SYSTEM_GPU_ARCHITECTURE`) | only the AITER and FlyDSL steps install |
 | a vLLM image `rocm.yaml` does not record (a nightly, an older release) | `... --build-arg BASE_DOCKER=vllm/vllm-openai-rocm:<tag>` | that image as it ships; nothing installs; NOT VERIFIED |
 
+`rocm.py docker` prints the command for any image, as the build will select it, and says whether it
+is verified: `python3 scripts/common/rocm/rocm.py docker --image vllm-0.34 [--base ubuntu:22.04]
+[--gfx gfx942] [--set AITER=...]`.
+
 Two combinations stop the build with the fix: `IMAGE=vllm-0.34` on another stack's image (it would mix
 two stacks: pass `BASE_DOCKER=` its image, or a plain OS), and a plain OS without `IMAGE`.
 

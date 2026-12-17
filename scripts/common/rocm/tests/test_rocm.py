@@ -383,6 +383,45 @@ class TheWorkflowReadsTheImage(TempDir):
             V.merge_inspected(found, path, "3.14", ["https://x/"])             # another Python: not this image
 
 
+class TheDockerCommand(unittest.TestCase):
+    """rocm.py docker: the docker build command for an image, from compat/, as the build selects it."""
+
+    def test_an_image_on_its_own_base(self):
+        cmd, line = R.docker_command(M, "vllm", "vllm-0.34")
+        self.assertEqual(cmd.split(), ["docker", "build", "-f", "docker/vllm.ubuntu.amd.Dockerfile", "-t", "mad/vllm:vllm-0.34",
+                                       "\\", "--build-arg", f"BASE_DOCKER={V34}", "\\", "--build-arg", "IMAGE=vllm-0.34", "\\", "."])
+        self.assertTrue(line.startswith("VERIFIED"))
+
+    def test_on_a_plain_os_and_with_a_build_argument(self):
+        cmd, line = R.docker_command(M, "vllm", "vllm-0.34", base="ubuntu:22.04")      # a base release 10.0 supports
+        self.assertIn("--build-arg BASE_DOCKER=ubuntu:22.04", cmd)
+        self.assertNotIn("PYTHON_VERSION", cmd)                                          # 3.12: the Dockerfile's
+        self.assertTrue(line.startswith("VERIFIED"))
+        cmd, line = R.docker_command(M, "vllm", "vllm-0.35", base="ubuntu:22.04")
+        self.assertIn("--build-arg PYTHON_VERSION=3.14", cmd)
+        self.assertTrue(line.startswith("NOT VERIFIED"))                                 # 10.1 lists no bases
+        aiter = {"AITER": "git+https://github.com/ROCm/aiter.git@abc"}
+        with self.assertRaisesRegex(R.RocmError, "pass --gfx"):                          # a source build is for one GPU
+            R.docker_command(M, "vllm", "vllm-0.34", overrides=aiter)
+        cmd, line = R.docker_command(M, "vllm", "vllm-0.34", gfx="gfx942", overrides=aiter)
+        self.assertIn("--build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942", cmd)
+        self.assertIn("--build-arg AITER=git+https://github.com/ROCm/aiter.git@abc", cmd)
+        self.assertTrue(line.startswith("NOT VERIFIED"))
+        with self.assertRaisesRegex(R.RocmError, "another stack's image"):
+            R.docker_command(M, "vllm", "vllm-0.34", base=V33.split("@")[0])
+
+
+class TheDockerCommandForDI(unittest.TestCase):
+    def test_the_di_images(self):
+        cmd, _ = R.docker_command(M, "vllm_disagg", "kimi-k3.1-pro", gfx="gfx942")    # on the vLLM 0.35 stack
+        self.assertIn("-f docker/vllm_disagg.ubuntu.amd.Dockerfile", cmd)
+        self.assertIn("--build-arg BASE_DOCKER=vllm/vllm-openai-rocm:v0.35.0@sha256:", cmd)
+        self.assertIn("--ulimit nofile=1048576:1048576", cmd)                          # the router, from source
+        cmd, line = R.docker_command(M, "sglang_disagg", "sglang-di", gfx="gfx950")
+        self.assertNotIn("BASE_DOCKER", cmd)                                            # its Dockerfile picks the base per GPU
+        self.assertTrue(line.startswith("VERIFIED"))
+
+
 class TheFiles(TempDir):
     """compat/rocm.yaml lists each ROCm release as its own file, rocm-<rocm>.yaml (a sliding window: retiring
     a release is its file and its line), and keeps what is known to work."""
