@@ -240,7 +240,7 @@ if [[ -z "$DOCKER_IMAGE_NAME" ]]; then
     if [[ "$DRY_RUN" == "1" ]]; then
         DOCKER_IMAGE_NAME="<unset>"
     else
-        echo "Error: set DOCKER_IMAGE_NAME or pass --image (build from docker/vllm_disagg_inference.*.Dockerfile)." >&2
+        echo "Error: set DOCKER_IMAGE_NAME or pass --image (DeepSeek-V4: build docker/vllm_disagg_gfx942_inference.dsv4.ubuntu.amd.Dockerfile)." >&2
         exit 1
     fi
 fi
