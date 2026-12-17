@@ -284,3 +284,15 @@
     --reasoning-parser: mimo
   env:
     VLLM_ROCM_USE_AITER: 1
+
+## Qwen4-35B-A3B (AITER + Rust frontend, per-layer quantization config, monokernel; vllm qwen4 image)
+# --quantization comes from the issue's Quantization Type field (MXFP4), not from here.
+- model: Qwen/Qwen4-35B-A3B
+  docker_base: vllm/vllm-openai-rocm:qwen4
+  env:
+    VLLM_ROCM_USE_AITER: 1
+    VLLM_USE_RUST_FRONTEND: 1
+  extra_args:
+    --max-model-len: auto
+    --monokernel: true
+    --quantization-config: '{"linear":{"activation":null,"weight":null}}'
