@@ -1,0 +1,237 @@
+# Compatibility: per ROCm release, the stacks MAD builds and runs, and what each is made of.
+#
+# This file lists the ROCm releases, each in its own file (compat/rocm-<rocm>.yaml: its bases and the
+# images of each framework built on it), the builds images share (`components`), and what is known to
+# work (`verified`). The releases are a sliding window of the latest: retiring one is its file and its
+# line here.
+#
+# One Dockerfile per framework and use, each reading its own block under a release's `frameworks`:
+# vllm (docker/vllm.ubuntu.amd.Dockerfile, single node: the vLLM release images, below), vllm_disagg and
+# sglang_disagg (docker/<name>.ubuntu.amd.Dockerfile, disaggregated serving: named images of source
+# builds, keys under `components`). A disaggregated model's recipe (scripts/vllm_dissag/models.yaml,
+# scripts/sglang_disagg/models.yaml) names the image it runs on, and its card builds it (IMAGE).
+#
+# One entry per vLLM release (vllm-0.33, vllm-0.34, ...): the docker image vLLM ships (its `base`), its
+# Python, and its wheels: every foundational package of the stack (built against, or tied to, the ROCm
+# SDK or torch: what the workload runs on), each with its version, what it is tied to, and the exact
+# url of its file. Everything else the stack needs comes with these, by dependency. The versions and
+# ties are what `rocm.py inspect` finds in the vLLM image (a developer tool: see rocm.py). There is no
+# index: every wheel's url is the one installed, so when a file changes upstream the build fails on
+# it, and `rocm.py links` names it. (A release image installs vLLM from its own build of the same
+# commit; its url is that commit's published wheel, and its ties are that file's.)
+# docker/vllm.ubuntu.amd.Dockerfile spells out every command, a step per component; this file holds
+# only values, which scripts/common/rocm/rocm.py reads during the build (docs/images.md).
+#
+# The base picks the stack, with plain docker build arguments:
+#   BASE_DOCKER=vllm/vllm-openai-rocm:v0.34.0          vllm-0.34 as it ships: each step finds its
+#                                                       version there and installs nothing
+#   BASE_DOCKER=ubuntu:22.04 IMAGE=vllm-0.34           vllm-0.34 from its wheels, on a plain OS
+#   AITER=git+<repo>@<commit> (or VLLM=, TORCH=, ...)  one component replaced, on either
+# The Dockerfile's default base is the default stack. Another stack's image as the base is refused (it
+# would mix two stacks).
+#
+# The format, every key rocm.py reads:
+#
+#   releases:
+#     "<rocm>": rocm-<rocm>.yaml                # the ROCm release its stacks are built on, its own file:
+#
+#   # compat/rocm-<rocm>.yaml
+#   bases: [ubuntu:22.04]                       # the plain OS bases its stacks are supported on
+#   frameworks:
+#     vllm:                                     # docker/vllm.ubuntu.amd.Dockerfile
+#       images:
+#         <name>:                               # vllm-0.34
+#           base: <image>@sha256:<digest>       # the docker image that ships this stack
+#           python: "3.12"                      # its Python
+#           wheels:                             # each foundational package, installed by its step:
+#             - {package: torch, version: 2.13.0+rocm10.0.0, ties: [rocm, triton], url: https://...whl}
+#           components: {<component>: <build key>}   # a build that is no wheel (below)
+#           extends: <another image>            # (optional) its layers first; <framework>/<image>: that stack
+#           pip_constraints: [...]              # pins for every pip install
+#           build_env: {...}                    # environment of the build steps
+#           checks: [...]                       # the finished image must pass
+#
+#   # back in this file
+#   components:                                 # builds that are no wheel in the image
+#     <component>:
+#       <version or commit>@<origin>:
+#         source: {repo: https://github.com/ROCm/aiter.git, commit: <full sha>}   # built by its step
+#         note: "why; the upstream PR; what retires it"
+#
+#   verified:                                   # what is known to work (below)
+#     - {rocm, framework, image, evidence}
+#
+# What an image supports is read from it: its Python, the GPUs its ROCm SDK ships device libraries for
+# (its rocm-sdk-device-* packages), and its ROCm release (the ROCm SDK's version). A package's ties are
+# the packages of the image it loads (its compiled libraries), names to load while running, or pins
+# exactly; the ROCm SDK's parts are `rocm`, a torch device wheel `torch`.
+#
+# A build from a fork says in its note why, the upstream PR, and what retires it. MAD holds no patch files.
+
+releases:
+  "7.2": rocm-7.2.yaml
+  "10.0": rocm-10.0.yaml
+  "10.1": rocm-10.1.yaml
+
+components:
+  amd-aiter:
+    68e42f5f@di:
+      source:
+        repo: https://github.com/ROCm/aiter.git
+        commit: 68e42f5f461556596ae294200f1a3f13378c8582
+      note: needs aiter.ops.triton.conv
+    624e4358@glm51:
+      source:
+        repo: https://github.com/raviguptaamd/aiter.git
+        commit: 624e43586bbdb33617812ff1de5abce83d42db65
+      note: 'A fork commit, not upstream yet: AITER with the gqa64 fix GLM-5.1 needs. Upstream: ROCm/aiter#4957; retires when an AITER release with ROCm/aiter#4957.'
+    11a6be6e@glm53:
+      source:
+        repo: https://github.com/raviguptaamd/aiter.git
+        commit: 11a6be6ec51eeb11f2cb3ec773d302aae34da060
+      note: 'A fork commit, not upstream yet: ROCm/aiter b50066a9 with the GLM-5.3-Flash gfx942 changes: the fp8_mqa_logits LDS fit, int64 paged-MQA-logits offsets, ROCm/aiter#3913 (merged since), FlyDSL W4A16 exact e2m1 decode, and the tuned GLM-5.3-Flash fused_moe configs. Retires at an AITER release with them.'
+  vllm:
+    9e252c74@k31:
+      source:
+        repo: https://github.com/Cemberk/vllm.git
+        commit: 9e252c7449c391453e408b83e2bd16f0ac2f7471
+      note: 'A fork commit, not upstream yet: v0.35.0 with two fixes for Kimi-K3.1 on gfx942: fp8_ds_mla sparse MLA allowed on gfx942 when AITER reads fp8_dsv32_mla in fnuz (ROCm/aiter#7510), and the draft model''s attention built on its workspace lane (DSpark + DCP warm-up). Upstream: to be proposed; retires at the vLLM release with both.'
+    439eabe5@glm53:
+      source:
+        repo: https://github.com/raviguptaamd/vllm.git
+        commit: 439eabe5ca5ad82df3d54a3518a598196bd09448
+      requires: [mori, amd-aiter]
+      note: 'A fork commit, not upstream yet: glm5next with MoRI-IO and the GLM-5.3-Flash gfx942 fixes (DSA indexer, PD read barriers, MoRI-IO kbpb offsets, MXFP4 as FP8 blocks). Upstream: vllm-project/vllm#57192, #56734, #57317 merged; the rest not yet proposed. Retires at a vLLM release with them.'
+    862bfd8c@k3:
+      source:
+        repo: https://github.com/raviguptaamd/vllm.git
+        commit: 862bfd8ca4db78b9cbcbcf9ec6013638e3ae6543
+      requires: [mori, amd-aiter]
+      note: 'A fork commit, not upstream yet: Kimi-K3 serving (KDA gather OOB guard and others), one commit on upstream 9a7ae4b8. Upstream: not yet proposed upstream; retires when a vLLM release that carries the Kimi-K3 changes.'
+    1ba8a2a9@wide-ep:
+      source:
+        repo: https://github.com/shikamd123/vllm.git
+        commit: 1ba8a2a905a4dac96f74a6f0fba8f39ef8e94a31
+      requires: [mori, amd-aiter]
+      note: 'A fork commit, not upstream yet: Wide-EP multi-pod PD WRITE mode with the MoRI-IO disagg fixes (#39276 notify, #41751 LL split, DP-rank hash failsafe). Upstream: not yet proposed upstream; retires when a vLLM release with Wide-EP WRITE mode.'
+    094820b5@glm51:
+      source:
+        repo: https://github.com/raviguptaamd/vllm.git
+        commit: 094820b5deeb1b93733586ca8942589e385a25dc
+      requires: [mori, amd-aiter]
+      note: 'A fork commit, not upstream yet: vLLM for GLM-5.1 disaggregated serving. Upstream: not yet proposed upstream; retires when a vLLM release that carries the GLM-5.1 changes.'
+  mori:
+    78b7a5f3@upstream:
+      source:
+        repo: https://github.com/ROCm/mori.git
+        commit: 78b7a5f311c6e2ef4e3b929b7741ba3fed0d2fcf
+      note: 'MoRI at upstream''s commit, unmodified, replacing the base image''s'
+    fe12a11a@di:
+      source:
+        repo: https://github.com/ROCm/mori.git
+        commit: fe12a11a7d6c6acd0771b772366ed9ed5e0d3d44
+      note: 'MoRI at the commit, replacing the base image''s (UMBP off: it needs gRPC, unrelated to EP)'
+    e31d426a@di:
+      source:
+        repo: https://github.com/ROCm/mori.git
+        commit: e31d426a13e96e1cbff96a1c904d291aefe8c46a
+      note: 'MoRI at the commit, replacing the base image''s (UMBP off: it needs gRPC, unrelated to EP)'
+    624002c8@di:
+      source:
+        repo: https://github.com/ROCm/mori.git
+        commit: 624002c897a30928ec04c14fc167bf2b8a93f6ce
+      note: 'MoRI at the commit, replacing the base image''s (UMBP off: it needs gRPC, unrelated to EP)'
+    158c7e83@sglang:
+      source:
+        repo: https://github.com/ROCm/mori.git
+        commit: 158c7e8335a0b19b3f1f422ff134d7869252135e
+      gpu_arch: [gfx942]
+      note: MoRI editable in the SGLang image's /sgl-workspace/mori (gfx942; gfx950's image ships its own)
+
+  ucx:
+    da3fac2a@di:
+      source:
+        repo: https://github.com/ROCm/ucx.git
+        commit: da3fac2afcb55df7605f619ee19b37f4505bd4e4
+      note: UCX for the rixl connector (NIXL)
+
+  nixl:
+    1.5.0@vllm-0.34:
+      source:
+        repo: https://github.com/ai-dynamo/nixl.git
+        commit: 1683cf3b7f3d11674c03c5e861cea22339876c96
+      package: nixl-rocm
+      version: 1.5.0
+      env: {UCX_REPO: "https://github.com/openucx/ucx.git", UCX_COMMIT: 2ff0b47ce7626584cb9b56c647d08f712c6c3edf}
+      note: NIXL as vLLM 0.34's image builds it (its docker/Dockerfile.rocm), with UCX at that commit inside its wheel; no public file of the wheel
+
+  vllm-router:
+    82dc9811@di:
+      source:
+        repo: https://github.com/raviguptaamd/router.git
+        commit: 82dc9811af17412e6e24b5942a5486bc502df23a
+      env: {RUST_TOOLCHAIN: "1.88.0"}
+      note: 'A fork commit, not upstream yet: DP-rank round-robin and the 2P2D KV-notify fix (remote_dp_rank_override + remote_dp_size); without it 2P2D EP=16 wedges with "remote blocks never arrived". Upstream: vllm-project/router#181; retires when a vllm-router release with vllm-project/router#181.'
+    076800bf@glm53:
+      source:
+        repo: https://github.com/raviguptaamd/router.git
+        commit: 076800bf43304281818a5353e1037e788ef24249
+      env: {RUST_TOOLCHAIN: "1.91.0"}
+      note: 'A fork commit, not upstream yet: vllm-project/router main with vllm-project/router#313 (per-DP-rank prefill routing, open) and the cross-pod DP KV-notify fix; ROUTER_DECODE_DP_PIN=0 by default. Retires when both are upstream.'
+    0349cc26@k31:
+      source:
+        repo: https://github.com/vllm-project/router.git
+        commit: 0349cc260a6633084c44ff08b41895b83ba1301a
+      env: {RUST_TOOLCHAIN: "1.95.0"}
+      note: 'vllm-project/router#540 (sticky_least_loaded bounded overflow), open: retires when it merges and a router release has it.'
+
+
+  googletest:
+    1.14.0@di:
+      url: https://github.com/google/googletest/archive/refs/tags/v1.14.0.tar.gz
+
+  rixl:
+    f33a5599@di:
+      source:
+        repo: https://github.com/ROCm/RIXL.git
+        commit: f33a5599400eb8da47ecdad20111ccb35b41a709
+      requires: [ucx, googletest]
+
+  rocshmem:
+    9c43b232@di:
+      source:
+        repo: https://github.com/ROCm/rocm-systems.git
+        commit: 9c43b23229cf2f835b838f72c0d1af3d4876167c
+
+  deepep:
+    0f63d3e9@di-cx7:
+      source:
+        repo: https://github.com/ROCm/DeepEP.git
+        commit: 0f63d3e97f0e43b47926179d7f3f304b3bc9554e
+      env: {NIC: cx7}
+      requires: [rocshmem]
+
+
+
+
+
+# Known to work: one entry per image, with what ran. What an image supports (its Python, its GPUs, its
+# release's bases) and holds (its wheels, at their versions) is stated once, in the image. A build of the
+# image on its release image or a base of its release, for one of its GPUs, is verified; the end of the
+# build checks that the image holds its wheels' versions. `rocm.py stack` run in the image prints the
+# entry; a later run adds to its evidence.
+verified:
+  - {rocm: "7.2", framework: vllm_disagg, image: wide-ep,
+     evidence: "DeepSeek-V3/R1 and Llama FP8 disaggregated cards on MI300X (the vllm_disagg_inference image); on gfx942"}
+  - {rocm: "7.2", framework: vllm_disagg, image: glm-5.1,
+     evidence: "2P/2D EP16 and 4P/4D EP32, NIAH about 93-97% (the glmv5.1 image); on gfx942"}
+  - {rocm: "7.2", framework: vllm_disagg, image: kimi-k3,
+     evidence: "2P/2D NIAH 10K-900K (PR #193); built with this file 2026-12-03, Python packages identical to the vllm_kimi_k3 image; on gfx942"}
+  - {rocm: "7.2", framework: sglang_disagg, image: sglang-di,
+     evidence: "sglang_disagg cards on MI300X (the sglang_disagg_inference image) and on MI355X (SGLang release image for gfx950); on gfx942 and gfx950"}
+  - {rocm: "10.0", framework: vllm, image: vllm-0.33,
+     evidence: "release image: pyt_vllm_qwen3-8b through madengine (2026-12-08), its stack read from the image (2026-12-14), 30 vLLM model cards served with dummy weights (2026-12-14); from its wheels on ubuntu:22.04: pyt_vllm_llama-3.1-8b_fp8 through madengine and the standalone commands (2026-12-09), rebuilt from every recorded file and Llama-3.1-8B-Instruct-FP8-KV through the standalone commands (2026-12-15); all on gfx942"}
+  - {rocm: "10.0", framework: vllm, image: vllm-0.34,
+     evidence: "release image: pyt_vllm_qwen3-8b through madengine (2026-12-08), its stack read from the image (2026-12-14); from its wheels on ubuntu:22.04: pyt_vllm_llama-3.1-8b_fp8 through madengine and the standalone commands (2026-12-09), rebuilt from every recorded file and Llama-3.1-8B-Instruct-FP8-KV through the standalone commands (2026-12-15); all on gfx942"}
+  - {rocm: "10.1", framework: vllm, image: vllm-0.35,
+     evidence: "release image: its stack read from the image, Llama-3.1-8B-Instruct-FP8-KV through the standalone commands (2026-12-11/14); on gfx942"}

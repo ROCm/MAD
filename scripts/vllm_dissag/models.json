@@ -1,106 +1,161 @@
 [
     {
         "name": "pyt_vllm_disagg_nixl_deepseek-v3",
-        "dockerfile": "../../docker/vllm_disagg_inference",
+        "dockerfile": "../../docker/vllm_disagg",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "7.2",
+            "IMAGE": "wide-ep",
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
         "n_gpus": "-1",
         "owner": "mad.support@amd.com",
         "training_precision": "",
+        "multiple_results": "perf_DeepSeek-V3.csv",
         "tags": [
             "pyt",
             "vllm",
             "vllm_disagg",
             "nixl",
+            "deepep",
             "inference"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
-            "launcher": "slurm_multi"
+            "launcher": "slurm_multi",
+            "nnodes": 2
         },
         "env_vars": {
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-V3",
             "xP": "1",
             "yD": "1",
+            "WIDE_EP": "1",
             "RUN_MORI": "0",
             "RUN_DEEPEP": "0",
             "BENCHMARK_COMBINATIONS": "1024/1024"
         },
-        "args": "-N 2 -n 2"
+        "args": "-N 2 -n 2",
+        "slurm": {
+            "nodes": 2,
+            "gpus_per_node": 8,
+            "time": "24:00:00"
+        }
     },
     {
         "name": "pyt_vllm_disagg_nixl_deepseek-r1",
-        "dockerfile": "../../docker/vllm_disagg_inference",
+        "dockerfile": "../../docker/vllm_disagg",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "7.2",
+            "IMAGE": "wide-ep",
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
         "n_gpus": "-1",
         "owner": "mad.support@amd.com",
         "training_precision": "",
+        "multiple_results": "perf_DeepSeek-R1.csv",
         "tags": [
             "pyt",
             "vllm",
             "vllm_disagg",
             "nixl",
+            "deepep",
             "inference"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
-            "launcher": "slurm_multi"
+            "launcher": "slurm_multi",
+            "nnodes": 2
         },
         "env_vars": {
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-R1",
             "xP": "1",
             "yD": "1",
+            "WIDE_EP": "1",
             "RUN_MORI": "0",
             "RUN_DEEPEP": "0",
             "BENCHMARK_COMBINATIONS": "1024/1024"
         },
-        "args": "-N 2 -n 2"
+        "args": "-N 2 -n 2",
+        "slurm": {
+            "nodes": 2,
+            "gpus_per_node": 8,
+            "time": "24:00:00"
+        }
     },
     {
         "name": "pyt_vllm_disagg_nixl_deepseek-v3-5layer",
-        "dockerfile": "../../docker/vllm_disagg_inference",
+        "dockerfile": "../../docker/vllm_disagg",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "7.2",
+            "IMAGE": "wide-ep",
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
         "n_gpus": "-1",
         "owner": "mad.support@amd.com",
         "training_precision": "",
+        "multiple_results": "perf_DeepSeek-V3-5layer.csv",
         "tags": [
             "pyt",
             "vllm",
             "vllm_disagg",
             "nixl",
+            "deepep",
             "inference"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
-            "launcher": "slurm_multi"
+            "launcher": "slurm_multi",
+            "nnodes": 2
         },
         "env_vars": {
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-V3-5layer",
             "xP": "1",
             "yD": "1",
+            "WIDE_EP": "1",
             "RUN_MORI": "0",
             "RUN_DEEPEP": "0",
             "BENCHMARK_COMBINATIONS": "1024/1024"
         },
-        "args": "-N 2 -n 2"
+        "args": "-N 2 -n 2",
+        "slurm": {
+            "nodes": 2,
+            "gpus_per_node": 8,
+            "time": "24:00:00"
+        }
     },
     {
         "name": "pyt_vllm_disagg_nixl_llama-3.1-405b-fp8",
-        "dockerfile": "../../docker/vllm_disagg_inference",
+        "dockerfile": "../../docker/vllm_disagg",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "7.2",
+            "IMAGE": "wide-ep",
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
         "n_gpus": "-1",
         "owner": "mad.support@amd.com",
         "training_precision": "",
+        "multiple_results": "perf_Llama-3.1-405B-Instruct-FP8-KV.csv",
         "tags": [
             "pyt",
             "vllm",
@@ -109,8 +164,10 @@
             "inference"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
-            "launcher": "slurm_multi"
+            "launcher": "slurm_multi",
+            "nnodes": 2
         },
         "env_vars": {
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
@@ -121,17 +178,29 @@
             "RUN_DEEPEP": "0",
             "BENCHMARK_COMBINATIONS": "1024/1024"
         },
-        "args": "-N 2 -n 2"
+        "args": "-N 2 -n 2",
+        "slurm": {
+            "nodes": 2,
+            "gpus_per_node": 8,
+            "time": "24:00:00"
+        }
     },
     {
         "name": "pyt_vllm_disagg_nixl_llama-3.3-70b-fp8",
-        "dockerfile": "../../docker/vllm_disagg_inference",
+        "dockerfile": "../../docker/vllm_disagg",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "7.2",
+            "IMAGE": "wide-ep",
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
         "n_gpus": "-1",
         "owner": "mad.support@amd.com",
         "training_precision": "",
+        "multiple_results": "perf_amd-Llama-3.3-70B-Instruct-FP8-KV.csv",
         "tags": [
             "pyt",
             "vllm",
@@ -140,8 +209,10 @@
             "inference"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
-            "launcher": "slurm_multi"
+            "launcher": "slurm_multi",
+            "nnodes": 2
         },
         "env_vars": {
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
@@ -152,17 +223,29 @@
             "RUN_DEEPEP": "0",
             "BENCHMARK_COMBINATIONS": "1024/1024"
         },
-        "args": "-N 2 -n 2"
+        "args": "-N 2 -n 2",
+        "slurm": {
+            "nodes": 2,
+            "gpus_per_node": 8,
+            "time": "24:00:00"
+        }
     },
     {
         "name": "pyt_vllm_disagg_nixl_gpt-oss-120b",
-        "dockerfile": "../../docker/vllm_disagg_inference",
+        "dockerfile": "../../docker/vllm_disagg",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "7.2",
+            "IMAGE": "wide-ep",
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
         "n_gpus": "-1",
         "owner": "mad.support@amd.com",
         "training_precision": "",
+        "multiple_results": "perf_gpt-oss-120b.csv",
         "tags": [
             "pyt",
             "vllm",
@@ -171,8 +254,10 @@
             "inference"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
-            "launcher": "slurm_multi"
+            "launcher": "slurm_multi",
+            "nnodes": 2
         },
         "env_vars": {
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
@@ -183,17 +268,29 @@
             "RUN_DEEPEP": "0",
             "BENCHMARK_COMBINATIONS": "1024/1024"
         },
-        "args": "-N 2 -n 2"
+        "args": "-N 2 -n 2",
+        "slurm": {
+            "nodes": 2,
+            "gpus_per_node": 8,
+            "time": "24:00:00"
+        }
     },
     {
         "name": "pyt_vllm_disagg_mori_deepseek-v3",
-        "dockerfile": "../../docker/vllm_disagg_inference",
+        "dockerfile": "../../docker/vllm_disagg",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "7.2",
+            "IMAGE": "wide-ep",
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
         "n_gpus": "-1",
         "owner": "mad.support@amd.com",
         "training_precision": "",
+        "multiple_results": "perf_DeepSeek-V3.csv",
         "tags": [
             "pyt",
             "vllm",
@@ -202,29 +299,90 @@
             "inference"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
-            "launcher": "slurm_multi"
+            "launcher": "slurm_multi",
+            "nnodes": 2
         },
         "env_vars": {
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-V3",
             "xP": "1",
             "yD": "1",
+            "WIDE_EP": "1",
             "RUN_MORI": "1",
             "RUN_DEEPEP": "0",
             "BENCHMARK_COMBINATIONS": "1024/1024"
         },
-        "args": "-N 2 -n 2"
+        "args": "-N 2 -n 2",
+        "slurm": {
+            "nodes": 2,
+            "gpus_per_node": 8,
+            "time": "24:00:00"
+        }
+    },
+    {
+        "name": "pyt_vllm_disagg_mori_tp_deepseek-v3",
+        "dockerfile": "../../docker/vllm_disagg",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "7.2",
+            "IMAGE": "wide-ep",
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
+        },
+        "scripts": "run_xPyD_models.slurm",
+        "url": "",
+        "data": "huggingface",
+        "n_gpus": "-1",
+        "owner": "mad.support@amd.com",
+        "training_precision": "",
+        "multiple_results": "perf_DeepSeek-V3.csv",
+        "tags": [
+            "pyt",
+            "vllm",
+            "vllm_disagg",
+            "mori_io",
+            "inference"
+        ],
+        "timeout": -1,
+        "skip_gpu_arch": "gfx950",
+        "distributed": {
+            "launcher": "slurm_multi",
+            "nnodes": 2
+        },
+        "env_vars": {
+            "DOCKER_IMAGE_NAME": "<supply-your-image>",
+            "MODEL_NAME": "DeepSeek-V3",
+            "xP": "1",
+            "yD": "1",
+            "WIDE_EP": "0",
+            "RUN_MORI": "1",
+            "RUN_DEEPEP": "0",
+            "BENCHMARK_COMBINATIONS": "1024/1024"
+        },
+        "args": "-N 2 -n 2",
+        "slurm": {
+            "nodes": 2,
+            "gpus_per_node": 8,
+            "time": "24:00:00"
+        }
     },
     {
         "name": "pyt_vllm_disagg_mori_deepseek-r1",
-        "dockerfile": "../../docker/vllm_disagg_inference",
+        "dockerfile": "../../docker/vllm_disagg",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "7.2",
+            "IMAGE": "wide-ep",
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
         "n_gpus": "-1",
         "owner": "mad.support@amd.com",
         "training_precision": "",
+        "multiple_results": "perf_DeepSeek-R1.csv",
         "tags": [
             "pyt",
             "vllm",
@@ -233,29 +391,44 @@
             "inference"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
-            "launcher": "slurm_multi"
+            "launcher": "slurm_multi",
+            "nnodes": 2
         },
         "env_vars": {
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-R1",
             "xP": "1",
             "yD": "1",
+            "WIDE_EP": "1",
             "RUN_MORI": "1",
             "RUN_DEEPEP": "0",
             "BENCHMARK_COMBINATIONS": "1024/1024"
         },
-        "args": "-N 2 -n 2"
+        "args": "-N 2 -n 2",
+        "slurm": {
+            "nodes": 2,
+            "gpus_per_node": 8,
+            "time": "24:00:00"
+        }
     },
     {
         "name": "pyt_vllm_disagg_mori_deepseek-v3-5layer",
-        "dockerfile": "../../docker/vllm_disagg_inference",
+        "dockerfile": "../../docker/vllm_disagg",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "7.2",
+            "IMAGE": "wide-ep",
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
         "n_gpus": "-1",
         "owner": "mad.support@amd.com",
         "training_precision": "",
+        "multiple_results": "perf_DeepSeek-V3-5layer.csv",
         "tags": [
             "pyt",
             "vllm",
@@ -264,29 +437,44 @@
             "inference"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
-            "launcher": "slurm_multi"
+            "launcher": "slurm_multi",
+            "nnodes": 2
         },
         "env_vars": {
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-V3-5layer",
             "xP": "1",
             "yD": "1",
+            "WIDE_EP": "1",
             "RUN_MORI": "1",
             "RUN_DEEPEP": "0",
             "BENCHMARK_COMBINATIONS": "1024/1024"
         },
-        "args": "-N 2 -n 2"
+        "args": "-N 2 -n 2",
+        "slurm": {
+            "nodes": 2,
+            "gpus_per_node": 8,
+            "time": "24:00:00"
+        }
     },
     {
         "name": "pyt_vllm_disagg_mori_glm-5.1-fp8",
-        "dockerfile": "../../docker/vllm_disagg_inference.glmv5.1",
+        "dockerfile": "../../docker/vllm_disagg",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "7.2",
+            "IMAGE": "glm-5.1",
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-dedbf6be8b1afa17a6220473b9c8c98242ac1c03@sha256:c513ec5e374842bc85b6757dac120385303cad7cbf1882907eb26f2d33b66d56"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
         "n_gpus": "-1",
         "owner": "mad.support@amd.com",
         "training_precision": "",
+        "multiple_results": "perf_GLM-5.1-FP8.csv",
         "tags": [
             "pyt",
             "vllm",
@@ -295,29 +483,45 @@
             "inference"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
-            "launcher": "slurm_multi"
+            "launcher": "slurm_multi",
+            "nnodes": 2
         },
         "env_vars": {
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "GLM-5.1-FP8",
             "xP": "1",
             "yD": "1",
+            "WIDE_EP": "1",
+            "EP_TP_SIZE": "8",
             "RUN_MORI": "1",
             "RUN_DEEPEP": "0",
             "BENCHMARK_COMBINATIONS": "1024/1024"
         },
-        "args": "-N 2 -n 2"
+        "args": "-N 2 -n 2",
+        "slurm": {
+            "nodes": 2,
+            "gpus_per_node": 8,
+            "time": "24:00:00"
+        }
     },
     {
         "name": "pyt_vllm_disagg_mori_glm-5.1-fp8_niah",
-        "dockerfile": "../../docker/vllm_disagg_inference.glmv5.1",
+        "dockerfile": "../../docker/vllm_disagg",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "7.2",
+            "IMAGE": "glm-5.1",
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-dedbf6be8b1afa17a6220473b9c8c98242ac1c03@sha256:c513ec5e374842bc85b6757dac120385303cad7cbf1882907eb26f2d33b66d56"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
         "n_gpus": "-1",
         "owner": "mad.support@amd.com",
         "training_precision": "",
+        "multiple_results": "perf_GLM-5.1-FP8.csv",
         "tags": [
             "pyt",
             "vllm",
@@ -327,29 +531,45 @@
             "niah"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
-            "launcher": "slurm_multi"
+            "launcher": "slurm_multi",
+            "nnodes": 2
         },
         "env_vars": {
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "GLM-5.1-FP8",
             "xP": "1",
             "yD": "1",
+            "WIDE_EP": "1",
+            "EP_TP_SIZE": "8",
             "RUN_MORI": "1",
             "RUN_DEEPEP": "0",
             "BENCHMARK_SCRIPT": "niah"
         },
-        "args": "-N 2 -n 2"
+        "args": "-N 2 -n 2",
+        "slurm": {
+            "nodes": 2,
+            "gpus_per_node": 8,
+            "time": "24:00:00"
+        }
     },
     {
         "name": "pyt_vllm_disagg_deepep_deepseek-v3",
-        "dockerfile": "../../docker/vllm_disagg_inference",
+        "dockerfile": "../../docker/vllm_disagg",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "7.2",
+            "IMAGE": "wide-ep",
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
         "n_gpus": "-1",
         "owner": "mad.support@amd.com",
         "training_precision": "",
+        "multiple_results": "perf_DeepSeek-V3.csv",
         "tags": [
             "pyt",
             "vllm",
@@ -358,29 +578,44 @@
             "inference"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
-            "launcher": "slurm_multi"
+            "launcher": "slurm_multi",
+            "nnodes": 2
         },
         "env_vars": {
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-V3",
             "xP": "1",
             "yD": "1",
+            "WIDE_EP": "1",
             "RUN_MORI": "0",
             "RUN_DEEPEP": "1",
             "BENCHMARK_COMBINATIONS": "1024/1024"
         },
-        "args": "-N 2 -n 2"
+        "args": "-N 2 -n 2",
+        "slurm": {
+            "nodes": 2,
+            "gpus_per_node": 8,
+            "time": "24:00:00"
+        }
     },
     {
         "name": "pyt_vllm_disagg_deepep_deepseek-r1",
-        "dockerfile": "../../docker/vllm_disagg_inference",
+        "dockerfile": "../../docker/vllm_disagg",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "7.2",
+            "IMAGE": "wide-ep",
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
         "n_gpus": "-1",
         "owner": "mad.support@amd.com",
         "training_precision": "",
+        "multiple_results": "perf_DeepSeek-R1.csv",
         "tags": [
             "pyt",
             "vllm",
@@ -389,29 +624,44 @@
             "inference"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
-            "launcher": "slurm_multi"
+            "launcher": "slurm_multi",
+            "nnodes": 2
         },
         "env_vars": {
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-R1",
             "xP": "1",
             "yD": "1",
+            "WIDE_EP": "1",
             "RUN_MORI": "0",
             "RUN_DEEPEP": "1",
             "BENCHMARK_COMBINATIONS": "1024/1024"
         },
-        "args": "-N 2 -n 2"
+        "args": "-N 2 -n 2",
+        "slurm": {
+            "nodes": 2,
+            "gpus_per_node": 8,
+            "time": "24:00:00"
+        }
     },
     {
         "name": "pyt_vllm_disagg_deepep_deepseek-v3-5layer",
-        "dockerfile": "../../docker/vllm_disagg_inference",
+        "dockerfile": "../../docker/vllm_disagg",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "7.2",
+            "IMAGE": "wide-ep",
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
         "n_gpus": "-1",
         "owner": "mad.support@amd.com",
         "training_precision": "",
+        "multiple_results": "perf_DeepSeek-V3-5layer.csv",
         "tags": [
             "pyt",
             "vllm",
@@ -420,29 +670,44 @@
             "inference"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
-            "launcher": "slurm_multi"
+            "launcher": "slurm_multi",
+            "nnodes": 2
         },
         "env_vars": {
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-V3-5layer",
             "xP": "1",
             "yD": "1",
+            "WIDE_EP": "1",
             "RUN_MORI": "0",
             "RUN_DEEPEP": "1",
             "BENCHMARK_COMBINATIONS": "1024/1024"
         },
-        "args": "-N 2 -n 2"
+        "args": "-N 2 -n 2",
+        "slurm": {
+            "nodes": 2,
+            "gpus_per_node": 8,
+            "time": "24:00:00"
+        }
     },
     {
         "name": "pyt_vllm_disagg_mori_agentic_deepseek-v3",
-        "dockerfile": "../../docker/vllm_disagg_inference",
+        "dockerfile": "../../docker/vllm_disagg",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "7.2",
+            "IMAGE": "wide-ep",
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
         "n_gpus": "-1",
         "owner": "mad.support@amd.com",
         "training_precision": "",
+        "multiple_results": "perf_DeepSeek-V3.csv",
         "tags": [
             "pyt",
             "vllm",
@@ -452,30 +717,45 @@
             "agentic"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
-            "launcher": "slurm_multi"
+            "launcher": "slurm_multi",
+            "nnodes": 2
         },
         "env_vars": {
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-V3",
             "xP": "1",
             "yD": "1",
+            "WIDE_EP": "1",
             "RUN_MORI": "1",
             "RUN_DEEPEP": "0",
             "BENCHMARK_SCRIPT": "agentic",
             "AGENTIC_WORKLOAD": "conformance_256k"
         },
-        "args": "-N 2 -n 2"
+        "args": "-N 2 -n 2",
+        "slurm": {
+            "nodes": 2,
+            "gpus_per_node": 8,
+            "time": "24:00:00"
+        }
     },
     {
         "name": "pyt_vllm_disagg_mori_agentic_deepseek-v3-5layer",
-        "dockerfile": "../../docker/vllm_disagg_inference",
+        "dockerfile": "../../docker/vllm_disagg",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "7.2",
+            "IMAGE": "wide-ep",
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
+        },
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
         "n_gpus": "-1",
         "owner": "mad.support@amd.com",
         "training_precision": "",
+        "multiple_results": "perf_DeepSeek-V3-5layer.csv",
         "tags": [
             "pyt",
             "vllm",
@@ -485,30 +765,184 @@
             "agentic"
         ],
         "timeout": -1,
+        "skip_gpu_arch": "gfx950",
         "distributed": {
-            "launcher": "slurm_multi"
+            "launcher": "slurm_multi",
+            "nnodes": 2
         },
         "env_vars": {
             "DOCKER_IMAGE_NAME": "<supply-your-image>",
             "MODEL_NAME": "DeepSeek-V3-5layer",
             "xP": "1",
             "yD": "1",
+            "WIDE_EP": "1",
             "RUN_MORI": "1",
             "RUN_DEEPEP": "0",
             "BENCHMARK_SCRIPT": "agentic",
             "AGENTIC_WORKLOAD": "conformance_256k"
         },
-        "args": "-N 2 -n 2"
+        "args": "-N 2 -n 2",
+        "slurm": {
+            "nodes": 2,
+            "gpus_per_node": 8,
+            "time": "24:00:00"
+        }
+    },
+    {
+        "name": "pyt_vllm_disagg_mori_kimi-k3",
+        "url": "",
+        "dockerfile": "../../docker/vllm_disagg",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "7.2",
+            "IMAGE": "kimi-k3",
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
+        },
+        "scripts": "run_xPyD_models.slurm",
+        "data": "huggingface",
+        "n_gpus": "-1",
+        "owner": "mad.support@amd.com",
+        "training_precision": "",
+        "multiple_results": "perf_Kimi-K3.csv",
+        "tags": [
+            "pyt",
+            "vllm",
+            "vllm_disagg",
+            "mori_ep",
+            "inference"
+        ],
+        "timeout": -1,
+        "skip_gpu_arch": "gfx950",
+        "distributed": {
+            "launcher": "slurm_multi",
+            "nnodes": 4
+        },
+        "slurm": {
+            "nodes": 4,
+            "gpus_per_node": 8,
+            "time": "24:00:00"
+        },
+        "env_vars": {
+            "DOCKER_IMAGE_NAME": "<supply-your-image>",
+            "MODEL_NAME": "Kimi-K3",
+            "xP": "2",
+            "yD": "2",
+            "EP_TP_SIZE": "2",
+            "RUN_MORI": "1",
+            "WIDE_EP": "1",
+            "BENCHMARK_SCRIPT": "niah",
+            "NIAH_WORDS": "10000,50000,100000,200000",
+            "REQUIRE_LOCAL_WEIGHTS": "1"
+        },
+        "args": ""
+    },
+    {
+        "name": "pyt_vllm_disagg_mori_kimi-k3-mxfp4",
+        "url": "",
+        "dockerfile": "../../docker/vllm_disagg",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "7.2",
+            "IMAGE": "kimi-k3",
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
+        },
+        "scripts": "run_xPyD_models.slurm",
+        "data": "huggingface",
+        "n_gpus": "-1",
+        "owner": "mad.support@amd.com",
+        "training_precision": "",
+        "multiple_results": "perf_Kimi-K3-MXFP4.csv",
+        "tags": [
+            "pyt",
+            "vllm",
+            "vllm_disagg",
+            "mori_ep",
+            "inference"
+        ],
+        "timeout": -1,
+        "skip_gpu_arch": "gfx950",
+        "distributed": {
+            "launcher": "slurm_multi",
+            "nnodes": 4
+        },
+        "slurm": {
+            "nodes": 4,
+            "gpus_per_node": 8,
+            "time": "24:00:00"
+        },
+        "env_vars": {
+            "DOCKER_IMAGE_NAME": "<supply-your-image>",
+            "MODEL_NAME": "Kimi-K3-MXFP4",
+            "xP": "2",
+            "yD": "2",
+            "EP_TP_SIZE": "2",
+            "RUN_MORI": "1",
+            "WIDE_EP": "1",
+            "BENCHMARK_SCRIPT": "niah",
+            "NIAH_WORDS": "10000,50000,100000,200000",
+            "REQUIRE_LOCAL_WEIGHTS": "1"
+        },
+        "args": ""
+    },
+    {
+        "name": "pyt_vllm_disagg_mori_kimi-k3-mxfp4_mi355x",
+        "url": "",
+        "dockerfile": "../../docker/vllm_disagg",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "7.2",
+            "IMAGE": "kimi-k3",
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-0fcd9b99cc9d63202da4c858d8ebc6582c9e2491@sha256:c08a4e70734b41c8f5a876af07d8b3f705cecd262d21e5f6483ad48ca554d298"
+        },
+        "scripts": "run_xPyD_models.slurm",
+        "data": "huggingface",
+        "n_gpus": "-1",
+        "owner": "mad.support@amd.com",
+        "training_precision": "",
+        "multiple_results": "perf_Kimi-K3-MXFP4-MI355X.csv",
+        "tags": [
+            "pyt",
+            "vllm",
+            "vllm_disagg",
+            "mori_ep",
+            "inference"
+        ],
+        "timeout": -1,
+        "skip_gpu_arch": "gfx942",
+        "distributed": {
+            "launcher": "slurm_multi",
+            "nnodes": 4
+        },
+        "slurm": {
+            "nodes": 4,
+            "gpus_per_node": 8,
+            "time": "24:00:00"
+        },
+        "env_vars": {
+            "DOCKER_IMAGE_NAME": "<supply-your-image>",
+            "MODEL_NAME": "Kimi-K3-MXFP4-MI355X",
+            "MODEL_WEIGHTS_NAME": "Kimi-K3-MXFP4",
+            "xP": "2",
+            "yD": "2",
+            "EP_TP_SIZE": "1",
+            "RUN_MORI": "1",
+            "WIDE_EP": "1",
+            "BENCHMARK_SCRIPT": "niah",
+            "NIAH_WORDS": "10000,50000,100000,200000",
+            "REQUIRE_LOCAL_WEIGHTS": "1"
+        },
+        "args": ""
     },
     {
         "name": "pyt_vllm_disagg_mori_glm-5.3-flash-fp8_gfx942",
-        "dockerfile": "../../docker/vllm_disagg_inference.glmv53flash.gfx942",
+        "dockerfile": "../../docker/vllm_disagg",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
         "n_gpus": "-1",
         "owner": "mad.support@amd.com",
         "training_precision": "",
+        "multiple_results": "perf_GLM-5.3-Flash-FP8-gfx942.csv",
         "tags": [
             "pyt",
             "vllm",
@@ -534,17 +968,24 @@
             "RUN_DEEPEP": "0",
             "BENCHMARK_COMBINATIONS": "1024/1024"
         },
-        "args": "-N 2 -n 2"
+        "args": "-N 2 -n 2",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "7.2",
+            "IMAGE": "glm-5.3-flash",
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-build-01a0d6a8-b743-4bb5-802c-af6a7d97bf88@sha256:bd7f0c9b672659e6a0cbd9c110858b1a9e509229f7546d7fc42a52bdc57ae7e3"
+        }
     },
     {
         "name": "pyt_vllm_disagg_mori_glm-5.3-flash-fp8_gfx942_niah",
-        "dockerfile": "../../docker/vllm_disagg_inference.glmv53flash.gfx942",
+        "dockerfile": "../../docker/vllm_disagg",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
         "n_gpus": "-1",
         "owner": "mad.support@amd.com",
         "training_precision": "",
+        "multiple_results": "perf_GLM-5.3-Flash-FP8-gfx942.csv",
         "tags": [
             "pyt",
             "vllm",
@@ -571,17 +1012,24 @@
             "RUN_DEEPEP": "0",
             "BENCHMARK_SCRIPT": "niah"
         },
-        "args": "-N 2 -n 2"
+        "args": "-N 2 -n 2",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "7.2",
+            "IMAGE": "glm-5.3-flash",
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-build-01a0d6a8-b743-4bb5-802c-af6a7d97bf88@sha256:bd7f0c9b672659e6a0cbd9c110858b1a9e509229f7546d7fc42a52bdc57ae7e3"
+        }
     },
     {
         "name": "pyt_vllm_disagg_mori_glm-5.3-flash-fp8_gfx942_long_context",
-        "dockerfile": "../../docker/vllm_disagg_inference.glmv53flash.gfx942",
+        "dockerfile": "../../docker/vllm_disagg",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
         "n_gpus": "-1",
         "owner": "mad.support@amd.com",
         "training_precision": "",
+        "multiple_results": "perf_GLM-5.3-Flash-FP8-gfx942.csv",
         "tags": [
             "pyt",
             "vllm",
@@ -609,17 +1057,24 @@
             "BENCHMARK_COMBINATIONS": "262144/1024 524288/1024",
             "BENCHMARK_CON": "1 8"
         },
-        "args": "-N 2 -n 2"
+        "args": "-N 2 -n 2",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "7.2",
+            "IMAGE": "glm-5.3-flash",
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-build-01a0d6a8-b743-4bb5-802c-af6a7d97bf88@sha256:bd7f0c9b672659e6a0cbd9c110858b1a9e509229f7546d7fc42a52bdc57ae7e3"
+        }
     },
     {
         "name": "pyt_vllm_disagg_mori_agentic_glm-5.3-flash-fp8_gfx942",
-        "dockerfile": "../../docker/vllm_disagg_inference.glmv53flash.gfx942",
+        "dockerfile": "../../docker/vllm_disagg",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
         "n_gpus": "-1",
         "owner": "mad.support@amd.com",
         "training_precision": "",
+        "multiple_results": "perf_GLM-5.3-Flash-FP8-gfx942.csv",
         "tags": [
             "pyt",
             "vllm",
@@ -647,17 +1102,24 @@
             "BENCHMARK_SCRIPT": "agentic",
             "AGENTIC_WORKLOAD": "conformance_256k"
         },
-        "args": "-N 2 -n 2"
+        "args": "-N 2 -n 2",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "7.2",
+            "IMAGE": "glm-5.3-flash",
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-build-01a0d6a8-b743-4bb5-802c-af6a7d97bf88@sha256:bd7f0c9b672659e6a0cbd9c110858b1a9e509229f7546d7fc42a52bdc57ae7e3"
+        }
     },
     {
         "name": "pyt_vllm_disagg_mori_agentic_glm-5.3-flash-fp8_gfx942_512k",
-        "dockerfile": "../../docker/vllm_disagg_inference.glmv53flash.gfx942",
+        "dockerfile": "../../docker/vllm_disagg",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
         "n_gpus": "-1",
         "owner": "mad.support@amd.com",
         "training_precision": "",
+        "multiple_results": "perf_GLM-5.3-Flash-FP8-gfx942.csv",
         "tags": [
             "pyt",
             "vllm",
@@ -685,17 +1147,24 @@
             "BENCHMARK_SCRIPT": "agentic",
             "AGENTIC_WORKLOAD": "conformance_512k"
         },
-        "args": "-N 2 -n 2"
+        "args": "-N 2 -n 2",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "7.2",
+            "IMAGE": "glm-5.3-flash",
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-build-01a0d6a8-b743-4bb5-802c-af6a7d97bf88@sha256:bd7f0c9b672659e6a0cbd9c110858b1a9e509229f7546d7fc42a52bdc57ae7e3"
+        }
     },
     {
         "name": "pyt_vllm_disagg_mori_glm-5.3-flash-mxfp4_gfx942",
-        "dockerfile": "../../docker/vllm_disagg_inference.glmv53flash.gfx942",
+        "dockerfile": "../../docker/vllm_disagg",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
         "n_gpus": "-1",
         "owner": "mad.support@amd.com",
         "training_precision": "",
+        "multiple_results": "perf_GLM-5.3-Flash-MXFP4-gfx942.csv",
         "tags": [
             "pyt",
             "vllm",
@@ -721,17 +1190,24 @@
             "RUN_DEEPEP": "0",
             "BENCHMARK_COMBINATIONS": "1024/1024"
         },
-        "args": "-N 2 -n 2"
+        "args": "-N 2 -n 2",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "7.2",
+            "IMAGE": "glm-5.3-flash",
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-build-01a0d6a8-b743-4bb5-802c-af6a7d97bf88@sha256:bd7f0c9b672659e6a0cbd9c110858b1a9e509229f7546d7fc42a52bdc57ae7e3"
+        }
     },
     {
         "name": "pyt_vllm_disagg_mori_glm-5.3-flash-mxfp4_gfx942_niah",
-        "dockerfile": "../../docker/vllm_disagg_inference.glmv53flash.gfx942",
+        "dockerfile": "../../docker/vllm_disagg",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
         "n_gpus": "-1",
         "owner": "mad.support@amd.com",
         "training_precision": "",
+        "multiple_results": "perf_GLM-5.3-Flash-MXFP4-gfx942.csv",
         "tags": [
             "pyt",
             "vllm",
@@ -758,17 +1234,24 @@
             "RUN_DEEPEP": "0",
             "BENCHMARK_SCRIPT": "niah"
         },
-        "args": "-N 2 -n 2"
+        "args": "-N 2 -n 2",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "7.2",
+            "IMAGE": "glm-5.3-flash",
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-build-01a0d6a8-b743-4bb5-802c-af6a7d97bf88@sha256:bd7f0c9b672659e6a0cbd9c110858b1a9e509229f7546d7fc42a52bdc57ae7e3"
+        }
     },
     {
         "name": "pyt_vllm_disagg_mori_glm-5.3-flash-mxfp4_gfx942_long_context",
-        "dockerfile": "../../docker/vllm_disagg_inference.glmv53flash.gfx942",
+        "dockerfile": "../../docker/vllm_disagg",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
         "n_gpus": "-1",
         "owner": "mad.support@amd.com",
         "training_precision": "",
+        "multiple_results": "perf_GLM-5.3-Flash-MXFP4-gfx942.csv",
         "tags": [
             "pyt",
             "vllm",
@@ -796,17 +1279,24 @@
             "BENCHMARK_COMBINATIONS": "262144/1024 524288/1024",
             "BENCHMARK_CON": "1 8"
         },
-        "args": "-N 2 -n 2"
+        "args": "-N 2 -n 2",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "7.2",
+            "IMAGE": "glm-5.3-flash",
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-build-01a0d6a8-b743-4bb5-802c-af6a7d97bf88@sha256:bd7f0c9b672659e6a0cbd9c110858b1a9e509229f7546d7fc42a52bdc57ae7e3"
+        }
     },
     {
         "name": "pyt_vllm_disagg_mori_agentic_glm-5.3-flash-mxfp4_gfx942",
-        "dockerfile": "../../docker/vllm_disagg_inference.glmv53flash.gfx942",
+        "dockerfile": "../../docker/vllm_disagg",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
         "n_gpus": "-1",
         "owner": "mad.support@amd.com",
         "training_precision": "",
+        "multiple_results": "perf_GLM-5.3-Flash-MXFP4-gfx942.csv",
         "tags": [
             "pyt",
             "vllm",
@@ -834,17 +1324,24 @@
             "BENCHMARK_SCRIPT": "agentic",
             "AGENTIC_WORKLOAD": "conformance_256k"
         },
-        "args": "-N 2 -n 2"
+        "args": "-N 2 -n 2",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "7.2",
+            "IMAGE": "glm-5.3-flash",
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-build-01a0d6a8-b743-4bb5-802c-af6a7d97bf88@sha256:bd7f0c9b672659e6a0cbd9c110858b1a9e509229f7546d7fc42a52bdc57ae7e3"
+        }
     },
     {
         "name": "pyt_vllm_disagg_mori_agentic_glm-5.3-flash-mxfp4_gfx942_512k",
-        "dockerfile": "../../docker/vllm_disagg_inference.glmv53flash.gfx942",
+        "dockerfile": "../../docker/vllm_disagg",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
         "n_gpus": "-1",
         "owner": "mad.support@amd.com",
         "training_precision": "",
+        "multiple_results": "perf_GLM-5.3-Flash-MXFP4-gfx942.csv",
         "tags": [
             "pyt",
             "vllm",
@@ -872,17 +1369,24 @@
             "BENCHMARK_SCRIPT": "agentic",
             "AGENTIC_WORKLOAD": "conformance_512k"
         },
-        "args": "-N 2 -n 2"
+        "args": "-N 2 -n 2",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "7.2",
+            "IMAGE": "glm-5.3-flash",
+            "BASE_DOCKER": "rocm/vllm-dev:ci_base-build-01a0d6a8-b743-4bb5-802c-af6a7d97bf88@sha256:bd7f0c9b672659e6a0cbd9c110858b1a9e509229f7546d7fc42a52bdc57ae7e3"
+        }
     },
     {
         "name": "pyt_vllm_disagg_moriio_kimi-k3.1-pro_gfx942_niah",
-        "dockerfile": "../../docker/vllm_disagg_inference.kimik31pro.gfx942",
+        "dockerfile": "../../docker/vllm_disagg",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
         "n_gpus": "-1",
         "owner": "mad.support@amd.com",
         "training_precision": "",
+        "multiple_results": "perf_Kimi-K3.1-Pro-gfx942.csv",
         "tags": [
             "pyt",
             "vllm",
@@ -911,17 +1415,24 @@
             "BENCHMARK_SCRIPT": "niah",
             "NIAH_WORDS": "118000,236000,472000,690000"
         },
-        "args": "-N 3 -n 3"
+        "args": "-N 3 -n 3",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "10.1",
+            "IMAGE": "kimi-k3.1-pro",
+            "BASE_DOCKER": "vllm/vllm-openai-rocm:v0.35.0@sha256:6735b43d690efc66934ccd55485913b68350de626b832b07cd27f53763256ea7"
+        }
     },
     {
         "name": "pyt_vllm_disagg_moriio_kimi-k3.1-pro_gfx942_agentic",
-        "dockerfile": "../../docker/vllm_disagg_inference.kimik31pro.gfx942",
+        "dockerfile": "../../docker/vllm_disagg",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
         "n_gpus": "-1",
         "owner": "mad.support@amd.com",
         "training_precision": "",
+        "multiple_results": "perf_Kimi-K3.1-Pro-gfx942.csv",
         "tags": [
             "pyt",
             "vllm",
@@ -950,17 +1461,24 @@
             "BENCHMARK_SCRIPT": "agentic",
             "AGENTIC_WORKLOAD": "conformance_256k"
         },
-        "args": "-N 3 -n 3"
+        "args": "-N 3 -n 3",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "10.1",
+            "IMAGE": "kimi-k3.1-pro",
+            "BASE_DOCKER": "vllm/vllm-openai-rocm:v0.35.0@sha256:6735b43d690efc66934ccd55485913b68350de626b832b07cd27f53763256ea7"
+        }
     },
     {
         "name": "pyt_vllm_disagg_moriio_kimi-k3.1-pro_gfx942_dspark_niah",
-        "dockerfile": "../../docker/vllm_disagg_inference.kimik31pro.gfx942",
+        "dockerfile": "../../docker/vllm_disagg",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
         "n_gpus": "-1",
         "owner": "mad.support@amd.com",
         "training_precision": "",
+        "multiple_results": "perf_Kimi-K3.1-Pro-gfx942-dspark.csv",
         "tags": [
             "pyt",
             "vllm",
@@ -989,17 +1507,24 @@
             "BENCHMARK_SCRIPT": "niah",
             "NIAH_WORDS": "118000,236000,472000,690000"
         },
-        "args": "-N 3 -n 3"
+        "args": "-N 3 -n 3",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "10.1",
+            "IMAGE": "kimi-k3.1-pro",
+            "BASE_DOCKER": "vllm/vllm-openai-rocm:v0.35.0@sha256:6735b43d690efc66934ccd55485913b68350de626b832b07cd27f53763256ea7"
+        }
     },
     {
         "name": "pyt_vllm_disagg_moriio_kimi-k3.1-pro_gfx942_dspark_agentic",
-        "dockerfile": "../../docker/vllm_disagg_inference.kimik31pro.gfx942",
+        "dockerfile": "../../docker/vllm_disagg",
         "scripts": "run_xPyD_models.slurm",
         "url": "",
         "data": "huggingface",
         "n_gpus": "-1",
         "owner": "mad.support@amd.com",
         "training_precision": "",
+        "multiple_results": "perf_Kimi-K3.1-Pro-gfx942-dspark.csv",
         "tags": [
             "pyt",
             "vllm",
@@ -1028,6 +1553,12 @@
             "BENCHMARK_SCRIPT": "agentic",
             "AGENTIC_WORKLOAD": "conformance_256k"
         },
-        "args": "-N 3 -n 3"
+        "args": "-N 3 -n 3",
+        "dockercontext": ".",
+        "docker_build_arg": {
+            "ROCM": "10.1",
+            "IMAGE": "kimi-k3.1-pro",
+            "BASE_DOCKER": "vllm/vllm-openai-rocm:v0.35.0@sha256:6735b43d690efc66934ccd55485913b68350de626b832b07cd27f53763256ea7"
+        }
     }
 ]
