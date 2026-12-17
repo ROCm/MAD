@@ -21,7 +21,7 @@ scripts/jax-maxdiffusion/output/
 **/core.[0-9]*
 scripts/Primus/data/
 # Hugging Face caches left in the MAD root by runs that set HF_HOME to it: the vLLM Dockerfile builds
-# with the MAD root as its context and copies only compat/rocm.yaml and rocm.py.
+# with the MAD root as its context and copies only compat/rocm*.yaml and rocm.py.
 models--*/
 datasets--*/
 .locks/
