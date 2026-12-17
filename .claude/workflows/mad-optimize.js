@@ -343,8 +343,11 @@ const hostPath = kernelPathArg || (mount && mount.host) || `$HOME/.mad-optimize/
 const sourceMount = (containerPath && hostPath) ? { container: containerPath, host: hostPath } : null
 const cleanPayload = withoutTools(null)
 const patchedPayload = sourceMount ? withoutTools(sourceMount) : cleanPayload
-const baseOuts = Array.from({ length: repeats }, (_, k) => `perf_opt_baseline_r${k + 1}.csv`)
-const patchedOuts = Array.from({ length: repeats }, (_, k) => `perf_opt_patched_r${k + 1}.csv`)
+// Stamp scored sample CSVs per invocation so repeated runs do not append to an
+// earlier run's file and let an agent read stale rows.
+const runStamp = new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14)
+const baseOuts = Array.from({ length: repeats }, (_, k) => `perf_opt_${runStamp}_baseline_r${k + 1}.csv`)
+const patchedOuts = Array.from({ length: repeats }, (_, k) => `perf_opt_${runStamp}_patched_r${k + 1}.csv`)
 const baseCommands = baseOuts.map(o => runCmd(model.name, o, cleanPayload))
 const patchedCommands = patchedOuts.map(o => runCmd(model.name, o, patchedPayload))
 const KERNEL_TOOLS = 'python3 .claude/skills/mad-common/kernel-tools.py'

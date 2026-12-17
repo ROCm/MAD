@@ -482,6 +482,8 @@ test('optimize: --kernel overrides the target kernel in parseCli and plan mode',
   const { result, logs } = await run(OPT, '--tag pyt_fam_fastwam_geak --kernel fused_moe_kernel', optAgent())
   assert.equal(result.status, 'planned')
   assert.ok(logs.some(l => l.includes('fused_moe_kernel')), 'plan mentions the target kernel')
+  assert.match(logs.join('\n'), /perf_opt_\d{14}_baseline_r1\.csv/, 'baseline CSV has per-run stamp')
+  assert.match(logs.join('\n'), /perf_opt_\d{14}_patched_r1\.csv/, 'patched CSV has per-run stamp')
 })
 
 test('optimize: plan mode prints the GEAK handoff and does not clone or run', async () => {

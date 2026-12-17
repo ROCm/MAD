@@ -432,8 +432,11 @@ const SAMPLES_SCHEMA = {
     notes: { type: 'string' },
   },
 }
+// Stamp scored sample CSVs per invocation so repeated runs do not append to an
+// earlier run's file and let an agent read stale rows.
+const runStamp = new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14)
 function sampleOutFiles(prefix) {
-  return Array.from({ length: repeats }, (_, k) => `${prefix}_r${k + 1}.csv`)
+  return Array.from({ length: repeats }, (_, k) => `${prefix}_${runStamp}_r${k + 1}.csv`)
 }
 const baseOuts = sampleOutFiles('perf_tune_baseline')
 let baseRuns
