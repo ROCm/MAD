@@ -1,0 +1,5 @@
+il2-base-1 MAD_RUN_STATUS=succeeded exit=0 dir=.mad-runs/il2-base-1 21:34:23
+il2-patch-1 MAD_RUN_STATUS=succeeded exit=0 dir=.mad-runs/il2-patch-1 21:38:23
+il2-base-2 MAD_RUN_STATUS=succeeded exit=0 dir=.mad-runs/il2-base-2 21:42:03
+il2-patch-2 MAD_RUN_STATUS=succeeded exit=0 dir=.mad-runs/il2-patch-2 21:46:03
+ILDONE

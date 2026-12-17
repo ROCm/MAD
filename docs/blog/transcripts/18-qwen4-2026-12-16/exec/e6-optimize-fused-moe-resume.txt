@@ -1,0 +1,7 @@
+Run the workflow in the foreground and wait for it to finish before you reply. Do not run it in the background: this session ends when you reply, and background workflow agents are then cancelled.
+
+Resume the mad-optimize workflow from runId "wf_957fa6de-d4e" so the completed baseline, profile, and kernel phases replay from cache and GEAK runs on fused_moe_kernel. Use the Workflow tool with scriptPath ".claude/workflows/mad-optimize.js", resumeFromRunId "wf_957fa6de-d4e", and args as a JSON object:
+
+{"tag":"pyt_vllm_qwen4-35b-a3b_fp8","kernel":"fused_moe_kernel","budget":1,"repeats":2,"execute":true,"kernelPath":"/home/ysha/qwen4_src/vllm","mount":"/usr/local/lib/python3.14/dist-packages/vllm=/home/ysha/qwen4_src/vllm","additionalContext":{"docker_gpus":"0","docker_mounts":{"/hfcache":"/home/ysha/qwen4_cache"},"docker_env_vars":{"HF_HUB_CACHE":"/hfcache/hub","HF_HUB_OFFLINE":"1"}}}
+
+The prior geak_eval directory has been moved aside. Report what GEAK changed (if anything), the gate verdict for any patch, and whether a patch was kept. Do not keep a patch that the gate does not pass.

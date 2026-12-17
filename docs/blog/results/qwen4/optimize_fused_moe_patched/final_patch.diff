@@ -1,0 +1,224 @@
+diff --git a/model_executor/layers/fused_moe/configs/E=256,N=512,device_name=AMD_Instinct_MI350X,dtype=fp8_w8a8,block_shape=[128,128].json b/model_executor/layers/fused_moe/configs/E=256,N=512,device_name=AMD_Instinct_MI350X,dtype=fp8_w8a8,block_shape=[128,128].json
+new file mode 100644
+index 0000000..32db3d7
+--- /dev/null
++++ b/model_executor/layers/fused_moe/configs/E=256,N=512,device_name=AMD_Instinct_MI350X,dtype=fp8_w8a8,block_shape=[128,128].json
+@@ -0,0 +1,119 @@
++{
++    "1": {
++        "BLOCK_SIZE_M": 16,
++        "BLOCK_SIZE_N": 32,
++        "BLOCK_SIZE_K": 128,
++        "GROUP_SIZE_M": 1,
++        "num_warps": 2,
++        "num_stages": 3,
++        "waves_per_eu": 2
++    },
++    "2": {
++        "BLOCK_SIZE_M": 16,
++        "BLOCK_SIZE_N": 32,
++        "BLOCK_SIZE_K": 128,
++        "GROUP_SIZE_M": 1,
++        "num_warps": 2,
++        "num_stages": 3,
++        "waves_per_eu": 2
++    },
++    "4": {
++        "BLOCK_SIZE_M": 16,
++        "BLOCK_SIZE_N": 32,
++        "BLOCK_SIZE_K": 128,
++        "GROUP_SIZE_M": 1,
++        "num_warps": 2,
++        "num_stages": 2,
++        "waves_per_eu": 0
++    },
++    "8": {
++        "BLOCK_SIZE_M": 16,
++        "BLOCK_SIZE_N": 32,
++        "BLOCK_SIZE_K": 128,
++        "GROUP_SIZE_M": 1,
++        "num_warps": 2,
++        "num_stages": 1,
++        "waves_per_eu": 0
++    },
++    "16": {
++        "BLOCK_SIZE_M": 16,
++        "BLOCK_SIZE_N": 64,
++        "BLOCK_SIZE_K": 128,
++        "GROUP_SIZE_M": 1,
++        "num_warps": 2,
++        "num_stages": 1,
++        "waves_per_eu": 0
++    },
++    "32": {
++        "BLOCK_SIZE_M": 16,
++        "BLOCK_SIZE_N": 32,
++        "BLOCK_SIZE_K": 128,
++        "GROUP_SIZE_M": 1,
++        "num_warps": 2,
++        "num_stages": 1,
++        "waves_per_eu": 0
++    },
++    "64": {
++        "BLOCK_SIZE_M": 16,
++        "BLOCK_SIZE_N": 128,
++        "BLOCK_SIZE_K": 128,
++        "GROUP_SIZE_M": 1,
++        "num_warps": 4,
++        "num_stages": 2,
++        "waves_per_eu": 0
++    },
++    "128": {
++        "BLOCK_SIZE_M": 16,
++        "BLOCK_SIZE_N": 32,
++        "BLOCK_SIZE_K": 128,
++        "GROUP_SIZE_M": 8,
++        "num_warps": 2,
++        "num_stages": 1,
++        "waves_per_eu": 0
++    },
++    "256": {
++        "BLOCK_SIZE_M": 64,
++        "BLOCK_SIZE_N": 128,
++        "BLOCK_SIZE_K": 128,
++        "GROUP_SIZE_M": 32,
++        "num_warps": 4,
++        "num_stages": 2,
++        "waves_per_eu": 0
++    },
++    "512": {
++        "BLOCK_SIZE_M": 64,
++        "BLOCK_SIZE_N": 128,
++        "BLOCK_SIZE_K": 128,
++        "GROUP_SIZE_M": 32,
++        "num_warps": 4,
++        "num_stages": 2,
++        "waves_per_eu": 0
++    },
++    "1024": {
++        "BLOCK_SIZE_M": 64,
++        "BLOCK_SIZE_N": 128,
++        "BLOCK_SIZE_K": 128,
++        "GROUP_SIZE_M": 32,
++        "num_warps": 4,
++        "num_stages": 2,
++        "waves_per_eu": 0
++    },
++    "2048": {
++        "BLOCK_SIZE_M": 64,
++        "BLOCK_SIZE_N": 128,
++        "BLOCK_SIZE_K": 128,
++        "GROUP_SIZE_M": 32,
++        "num_warps": 4,
++        "num_stages": 2,
++        "waves_per_eu": 0
++    },
++    "4096": {
++        "BLOCK_SIZE_M": 64,
++        "BLOCK_SIZE_N": 128,
++        "BLOCK_SIZE_K": 128,
++        "GROUP_SIZE_M": 32,
++        "num_warps": 4,
++        "num_stages": 2,
++        "waves_per_eu": 0
++    }
++}
+\ No newline at end of file
+diff --git a/run_in_docker.sh b/run_in_docker.sh
+new file mode 100644
+index 0000000..76289f0
+--- /dev/null
++++ b/run_in_docker.sh
+@@ -0,0 +1,12 @@
++#!/bin/bash
++# Runs a python script inside the MAD vllm image with this workspace's modifiable files overlaid on the installed vllm.
++W="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++P=/usr/local/lib/python3.14/dist-packages/vllm
++IMG=ci-vllm_pyt_vllm_qwen4-35b-a3b_fp8_pyt_vllm_qwen4.ubuntu.amd
++GPU="${GEAK_DOCKER_GPU:-${HIP_VISIBLE_DEVICES:-0}}"
++M=()
++for f in model_executor/layers/fused_moe/fused_moe.py model_executor/layers/fused_moe/moe_align_block_size.py model_executor/layers/fused_moe/config.py model_executor/layers/fused_moe/utils.py model_executor/layers/fused_moe/configs; do
++  M+=(-v "$W/$f:$P/$f:ro")
++done
++exec docker run --rm --device=/dev/kfd --device=/dev/dri --group-add video --ipc=host --network=none \
++  -e HIP_VISIBLE_DEVICES=$GPU -e AITER_LOG_LEVEL=ERROR "${M[@]}" -e PYTHONSAFEPATH=1 -v "$W/test_harness.py:/opt/test_harness.py:ro" -w /tmp "$IMG" python3 "$@"
+diff --git a/test_harness.py b/test_harness.py
+new file mode 100644
+index 0000000..160ee1b
+--- /dev/null
++++ b/test_harness.py
+@@ -0,0 +1,74 @@
++"""Workload harness for vLLM fused_experts_impl (fp8 w8a8 block-quant [128,128], Triton fused_moe_kernel), Qwen4-35B-A3B MoE:
++E=256, hidden=2048, moe_inter=512 (w1 [E,1024,2048], w2 [E,2048,512]), topk=8. Run via run_in_docker.sh.
++Modes: --correctness | --profile | --benchmark | --full-benchmark. Latency = HIP-graph replay per call (ms), decode batch sizes."""
++import sys, math, torch
++mode = sys.argv[1] if len(sys.argv) > 1 else "--correctness"
++from vllm.model_executor.layers.fused_moe.fused_moe import fused_experts_impl
++E, H, I, TOPK, BS = 256, 2048, 512, 8, [128, 128]
++dev = "cuda"; dt = torch.bfloat16
++# (M tokens per step, count) -- regime_prior: decode-dominated serving, small M more frequent
++CASES = [("m1", 1, 8), ("m2", 2, 4), ("m4", 4, 4), ("m8", 8, 4), ("m16", 16, 4), ("m32", 32, 2), ("m64", 64, 2), ("m128", 128, 1)]
++def make_weights():
++    g = torch.Generator(device=dev).manual_seed(1234)
++    w1 = (torch.randn(E, 2 * I, H, device=dev, generator=g) * 0.5).clamp(-4, 4).to(torch.float8_e4m3fn)
++    w2 = (torch.randn(E, H, I, device=dev, generator=g) * 0.5).clamp(-4, 4).to(torch.float8_e4m3fn)
++    s1 = (torch.rand(E, 2 * I // 128, H // 128, device=dev, generator=g) * 0.02 + 0.01)
++    s2 = (torch.rand(E, H // 128, I // 128, device=dev, generator=g) * 0.02 + 0.01)
++    return w1, w2, s1, s2
++def make_inputs(M, seed=0):
++    g = torch.Generator(device=dev).manual_seed(seed + M)
++    x = torch.randn(M, H, device=dev, dtype=dt, generator=g)
++    logits = torch.randn(M, E, device=dev, generator=g)
++    tw, ti = torch.topk(torch.softmax(logits, -1), TOPK, dim=-1)
++    tw = (tw / tw.sum(-1, keepdim=True)).float().contiguous()
++    return x, tw, ti.to(torch.int32).contiguous()
++def run(x, w1, w2, s1, s2, tw, ti):
++    return fused_experts_impl(x, w1, w2, tw, ti, activation="silu", use_fp8_w8a8=True, global_num_experts=E,
++                              w1_scale=s1, w2_scale=s2, block_shape=BS)
++def deq(w, s):
++    e, n, k = w.shape
++    return (w.float().view(e, n // 128, 128, k // 128, 128) * s.view(e, n // 128, 1, k // 128, 1)).view(e, n, k)
++def reference(x, w1, w2, s1, s2, tw, ti):
++    out = torch.zeros(x.shape[0], H, device=dev, dtype=torch.float32)
++    for t in range(x.shape[0]):
++        for j in range(TOPK):
++            e = int(ti[t, j]); W1 = deq(w1[e:e+1], s1[e:e+1])[0]; W2 = deq(w2[e:e+1], s2[e:e+1])[0]
++            h = x[t].float() @ W1.t(); a = torch.nn.functional.silu(h[:I]) * h[I:]
++            out[t] += tw[t, j] * (a @ W2.t())
++    return out
++def correctness():
++    w1, w2, s1, s2 = make_weights(); ok = True
++    for name, M, _ in CASES:
++        if M > 32: continue
++        x, tw, ti = make_inputs(M)
++        y = run(x, w1, w2, s1, s2, tw, ti); torch.cuda.synchronize()
++        ref = reference(x, w1, w2, s1, s2, tw, ti)
++        err = (y.float() - ref).abs().max().item(); scale = ref.abs().max().item(); tol = 0.12 * scale
++        good = tuple(y.shape) == (M, H) and y.dtype == dt and bool(torch.isfinite(y.float()).all()) and err <= tol
++        ok &= good
++        print(f"CORRECTNESS {name} max_err={err:.4g} tol={tol:.4g} ref_absmax={scale:.4g} {'PASS' if good else 'FAIL'}")
++    print("ALL_PASS" if ok else "SOME_FAIL"); sys.exit(0 if ok else 1)
++def bench(name, M, w, iters, warm, reps=20):
++    w1, w2, s1, s2 = w; x, tw, ti = make_inputs(M)
++    s = torch.cuda.Stream()
++    with torch.cuda.stream(s):
++        for _ in range(5): run(x, w1, w2, s1, s2, tw, ti)
++    torch.cuda.synchronize()
++    g = torch.cuda.CUDAGraph()
++    with torch.cuda.graph(g):
++        for _ in range(reps): run(x, w1, w2, s1, s2, tw, ti)
++    for _ in range(warm): g.replay()
++    torch.cuda.synchronize(); ts = []
++    for _ in range(iters):
++        a = torch.cuda.Event(enable_timing=True); b = torch.cuda.Event(enable_timing=True)
++        a.record(); g.replay(); b.record(); torch.cuda.synchronize(); ts.append(a.elapsed_time(b) / reps)
++    ts.sort(); return ts[len(ts) // 2]
++if mode == "--correctness": correctness()
++iters, warm = {"--benchmark": (30, 10), "--full-benchmark": (100, 10), "--profile": (3, 1)}[mode]
++cases = CASES[:2] if mode == "--profile" else CASES
++w = make_weights(); lat = []; tot = 0.0
++for name, M, cnt in cases:
++    ms = bench(name, M, w, iters, warm); lat.append(ms); tot += cnt * ms
++    print(f"GEAK_RESULT_LATENCY_MS={ms:.6f} case={name} m={M} count={cnt}")
++print(f"GEAK_GEOMEAN_MS={math.exp(sum(math.log(v) for v in lat) / len(lat)):.6f}")
++print(f"GEAK_WEIGHTED_TOTAL_MS={tot:.6f}")

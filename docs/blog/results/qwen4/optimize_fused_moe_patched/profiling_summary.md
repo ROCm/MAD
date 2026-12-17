@@ -1,0 +1,7 @@
+# Baseline profile (round 0)
+Device: MI350X gfx950 CDNA4, 128 CUs (rocminfo), ~8 TB/s HBM.
+Profiler: host rocprofv3 wrapping `docker run` captured no kernels (only the harness output). Re-ran rocprofv3 --kernel-trace --stats inside the container (same image, harness --profile); no counters (no SoL/wave stats) available, so classification is from durations + dispatch shape.
+Latency (HIP graph): m1 0.0291 ms, m2 0.0329 ms (baseline_timing m1 0.0295). m1 vs m2 nearly equal => overhead/latency floor.
+Per fused_experts_impl call, ~8 dispatches (excluding one-time init kernels): 2x fused_moe_kernel (47% of per-call kernel time, ~8.9us each, grid 65536 thr / 256 thr = 256 CTAs = 2 per CU, 64 VGPR, 0 scratch, 0 static LDS), 2x per_token_group_quant (21.5%, ~4.0us each), silu act_and_mul (10.7%), fill int (10.4%, moe_align init), moe_sum (10.1%), plus moe_align/sort kernels.
+Classification: latency-bound / overhead-bound. Sum of kernel times (~37us profiled) is dominated by tiny kernels of 4-9us each; non-GEMM kernels are ~53% of the time.
+Opportunities: (1) add tuned MI350X config JSON (default config in use) with small BLOCK_SIZE_M, tuned BLOCK_N/K, num_warps, num_stages, GROUP_SIZE_M for M<=128; (2) cut dispatches: remove the fill kernel (empty/torch.empty vs fill for sorted_ids, expert_ids), fuse act quant with silu, avoid separate quant for the 2nd GEMM; (3) moe_sum for topk=8 fused/skipped; (4) split-K / finer N tiles if CTAs<2x CU matter at M=1.

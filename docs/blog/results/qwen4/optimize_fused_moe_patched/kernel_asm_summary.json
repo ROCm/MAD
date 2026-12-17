@@ -1,0 +1,163 @@
+{
+  "kernel": "fused_moe_kernel",
+  "arch": "gfx950",
+  "status": "ambiguous",
+  "match_rule": "VGPR count from the counter CSV",
+  "variants_found": 8,
+  "variants": [
+    {
+      "kernel": "fused_moe_kernel",
+      "source": "fused_moe_kernel.amdgcn",
+      "instructions": 554,
+      "mix": {
+        "valu": 277,
+        "salu": 184,
+        "waitcnt": 21,
+        "vmem": 21,
+        "smem": 16,
+        "branch": 15,
+        "lds": 14,
+        "mfma": 4,
+        "barrier": 2
+      },
+      "memory_ops": {
+        "ds_read_b128": 12,
+        "buffer_load_dword": 8,
+        "buffer_load_dwordx4": 8,
+        "ds_bpermute_b32": 2,
+        "global_load_dword": 2,
+        "buffer_store_dwordx2": 2,
+        "buffer_store_dwordx4": 1
+      },
+      "memory_widths": {
+        "lds:b128": 12,
+        "vmem:dword": 10,
+        "vmem:dwordx4": 9,
+        "lds:b32": 2,
+        "vmem:dwordx2": 2
+      },
+      "loops": [
+        {
+          "label": ".LBB0_8",
+          "instructions": 88,
+          "mix": {
+            "valu": 33,
+            "salu": 30,
+            "vmem": 8,
+            "lds": 7,
+            "waitcnt": 6,
+            "mfma": 2,
+            "barrier": 1,
+            "branch": 1
+          }
+        },
+        {
+          "label": ".LBB0_13",
+          "instructions": 14,
+          "mix": {
+            "valu": 10,
+            "branch": 2,
+            "vmem": 1,
+            "salu": 1
+          }
+        }
+      ],
+      "vgpr": 64,
+      "agpr": 0,
+      "sgpr": 56,
+      "vgpr_spill": 0,
+      "sgpr_spill": 0,
+      "scratch_bytes": 0,
+      "lds_bytes": 37856,
+      "waves_per_workgroup": 4,
+      "compiler_occupancy": 8,
+      "triton": {
+        "num_warps": 4,
+        "num_stages": 2,
+        "waves_per_eu": 0,
+        "matrix_instr_nonkdim": 0,
+        "kpack": 1,
+        "shared": 37856
+      },
+      "occupancy_waves_per_simd": 4,
+      "occupancy_limiter": "lds"
+    },
+    {
+      "kernel": "fused_moe_kernel",
+      "source": "fused_moe_kernel.amdgcn",
+      "instructions": 551,
+      "mix": {
+        "valu": 279,
+        "salu": 182,
+        "waitcnt": 20,
+        "vmem": 20,
+        "smem": 15,
+        "branch": 15,
+        "lds": 14,
+        "mfma": 4,
+        "barrier": 2
+      },
+      "memory_ops": {
+        "ds_read_b128": 12,
+        "buffer_load_dwordx4": 8,
+        "buffer_load_dword": 7,
+        "ds_bpermute_b32": 2,
+        "global_load_dword": 2,
+        "buffer_store_dwordx2": 2,
+        "buffer_store_dwordx4": 1
+      },
+      "memory_widths": {
+        "lds:b128": 12,
+        "vmem:dword": 9,
+        "vmem:dwordx4": 9,
+        "lds:b32": 2,
+        "vmem:dwordx2": 2
+      },
+      "loops": [
+        {
+          "label": ".LBB0_8",
+          "instructions": 88,
+          "mix": {
+            "valu": 33,
+            "salu": 30,
+            "vmem": 8,
+            "lds": 7,
+            "waitcnt": 6,
+            "mfma": 2,
+            "barrier": 1,
+            "branch": 1
+          }
+        },
+        {
+          "label": ".LBB0_13",
+          "instructions": 14,
+          "mix": {
+            "valu": 10,
+            "branch": 2,
+            "vmem": 1,
+            "salu": 1
+          }
+        }
+      ],
+      "vgpr": 64,
+      "agpr": 0,
+      "sgpr": 54,
+      "vgpr_spill": 0,
+      "sgpr_spill": 0,
+      "scratch_bytes": 0,
+      "lds_bytes": 37856,
+      "waves_per_workgroup": 4,
+      "compiler_occupancy": 8,
+      "triton": {
+        "num_warps": 4,
+        "num_stages": 2,
+        "waves_per_eu": 0,
+        "matrix_instr_nonkdim": 0,
+        "kpack": 1,
+        "shared": 37856
+      },
+      "occupancy_waves_per_simd": 4,
+      "occupancy_limiter": "lds"
+    }
+  ]
+}

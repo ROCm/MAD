@@ -1,0 +1,91 @@
+{
+  "arch": "gfx950",
+  "peaks": {
+    "product": "AMD Instinct MI350X",
+    "hbm_tbps": 8.0,
+    "bf16_tflops": 2306.9,
+    "source": "public spec sheet"
+  },
+  "kernels": [
+    {
+      "kernel": "fused_moe_kernel",
+      "dispatches_profiled": 160969,
+      "duration_us": 8.08,
+      "grid": 32768.0,
+      "workgroup": 256.0,
+      "vgpr": 64.0,
+      "agpr": 0.0,
+      "sgpr": 64.0,
+      "lds_bytes": 0.0,
+      "scratch_bytes": 0.0,
+      "counters": {
+        "SQ_INSTS_VALU_MFMA_MOPS_BF16": 0.0,
+        "SQ_INSTS_VALU_MFMA_MOPS_F16": 0.0,
+        "SQ_LDS_BANK_CONFLICT": 0.0,
+        "SQ_LDS_IDX_ACTIVE": 84739.6,
+        "WRITE_SIZE": 24.3
+      },
+      "mfma_flops": 0.0,
+      "achieved_mfma_tflops": 0.0,
+      "pct_peak_mfma": 0.0,
+      "lds_bank_conflict_ratio": 0.0,
+      "bound": "unknown",
+      "bound_reason": "FETCH_SIZE/WRITE_SIZE or the duration is missing",
+      "total_us": 1300629.5,
+      "variants_with_this_name": 3
+    },
+    {
+      "kernel": "fused_moe_kernel",
+      "dispatches_profiled": 7120,
+      "duration_us": 4.12,
+      "grid": 4710400.0,
+      "workgroup": 256.0,
+      "vgpr": 124.0,
+      "agpr": 4.0,
+      "sgpr": 64.0,
+      "lds_bytes": 0.0,
+      "scratch_bytes": 0.0,
+      "counters": {
+        "SQ_INSTS_VALU_MFMA_MOPS_BF16": 0.0,
+        "SQ_INSTS_VALU_MFMA_MOPS_F16": 0.0,
+        "SQ_LDS_BANK_CONFLICT": 0.0,
+        "SQ_LDS_IDX_ACTIVE": 1511020.8,
+        "WRITE_SIZE": 14712.2
+      },
+      "mfma_flops": 0.0,
+      "achieved_mfma_tflops": 0.0,
+      "pct_peak_mfma": 0.0,
+      "lds_bank_conflict_ratio": 0.0,
+      "bound": "unknown",
+      "bound_reason": "FETCH_SIZE/WRITE_SIZE or the duration is missing",
+      "total_us": 29334.4,
+      "variants_with_this_name": 3
+    },
+    {
+      "kernel": "fused_moe_kernel",
+      "dispatches_profiled": 1120,
+      "duration_us": 3.04,
+      "grid": 557056.0,
+      "workgroup": 256.0,
+      "vgpr": 60.0,
+      "agpr": 4.0,
+      "sgpr": 64.0,
+      "lds_bytes": 0.0,
+      "scratch_bytes": 0.0,
+      "counters": {
+        "SQ_INSTS_VALU_MFMA_MOPS_BF16": 0.0,
+        "SQ_INSTS_VALU_MFMA_MOPS_F16": 0.0,
+        "SQ_LDS_BANK_CONFLICT": 0.0,
+        "SQ_LDS_IDX_ACTIVE": 0.0,
+        "WRITE_SIZE": 0.0
+      },
+      "mfma_flops": 0.0,
+      "achieved_mfma_tflops": 0.0,
+      "pct_peak_mfma": 0.0,
+      "bound": "unknown",
+      "bound_reason": "FETCH_SIZE/WRITE_SIZE or the duration is missing",
+      "total_us": 3404.8,
+      "variants_with_this_name": 3
+    }
+  ]
+}
