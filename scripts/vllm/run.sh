@@ -44,7 +44,7 @@ while [[ "$#" -gt 0 ]]; do
         --output_csv) OUTPUT_CSV="$2"; shift ;;
         --perf) PERF_ARGS="$PERF_ARGS --perf $2"; shift ;;
         --perf-output) PERF_ARGS="$PERF_ARGS --perf-output $2"; shift ;;
-        --no-perf-merge) PERF_ARGS="$PERF_ARGS --no-perf-merge"; shift ;;
+        --no-perf-merge) PERF_ARGS="$PERF_ARGS --no-perf-merge" ;;
         --dcp) DCP_ARGS="--dcp $2"; shift ;;
         --profile) PROFILE=true ;;
         --warmup) WARMUP=true ;;
@@ -83,8 +83,8 @@ if [[ ! -z "$MAD_OUTPUT_CSV" ]]; then
     OUTPUT_CSV="$MAD_OUTPUT_CSV"
 fi
 
-# install lm-eval for accuracy testing
-pip install -qqq lm-eval[api] hf-transfer
+# install lm-eval for accuracy testing (ifeval/math extras; >=0.4.13: think_end_token on chat completions)
+pip install -qqq "lm-eval[api,ifeval,math]>=0.4.13" hf-transfer
 
 # install profiling dependencies only when needed
 if $PROFILE; then

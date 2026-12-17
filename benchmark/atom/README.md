@@ -189,7 +189,8 @@ A run config sets the shape of each run (`benchmark`, `hf_pipeline_tag`, `model`
   `--no-perf-merge` to skip this step, or `--perf <yaml>` to use a different file.
 - **acc.yaml.** For accuracy runs, the runner first applies the task-level `evaluations` for the config's
   `hf_pipeline_tag` (for `text-generation`, 5-shot gsm8k through `local-completions`), then deep-merges the
-  model's own overrides on top. The merged result is written to `acc_config.yaml`.
+  model's own overrides on top; evaluations marked `suite` (set by the caller) are used as they are, apart from
+  the model's `trust_remote_code`. The merged result is written to `acc_config.yaml`.
 - **arch_overrides.** A run config can carry an `arch_overrides` map keyed by GPU architecture (for example
   `gfx950`). The block that matches `MAD_SYSTEM_GPU_ARCHITECTURE` is applied to that config.
 - **Number of prompts.** Unless a config sets `num_prompts`, each serving run sends

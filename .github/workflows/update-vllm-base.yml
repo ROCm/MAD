@@ -10,8 +10,9 @@ on:
         required: false
         type: string
 
+# The workflow's own token only reads and opens the PR; the branch is pushed to a fork with its PAT.
 permissions:
-  contents: write
+  contents: read
   pull-requests: write
 
 jobs:
@@ -21,191 +22,138 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: develop
+          persist-credentials: false   # the fork's PAT, not this token, pushes the branch
 
-      - name: Get latest stable vLLM ROCm tag from DockerHub
-        id: latest
+      - name: What the vLLM release is made of (upstream)
+        id: release
         env:
           TAG_OVERRIDE: ${{ inputs.tag_override }}
         run: |
-          if [[ -n "$TAG_OVERRIDE" ]]; then
-            echo "tag=$TAG_OVERRIDE" >> "$GITHUB_OUTPUT"
-            echo "Using override tag: $TAG_OVERRIDE"
-            exit 0
-          fi
+          pip install -q pyyaml packaging
+          # The latest stable tag (or the override), whether compat/rocm.yaml records it, and if not:
+          # its digest, the ROCm it is built on, its Python, and its wheels ({package, version, ties, url} each).
+          python3 .github/scripts/vllm_release.py --matrix compat/rocm.yaml --out "$RUNNER_TEMP/release" \
+            ${TAG_OVERRIDE:+--tag "$TAG_OVERRIDE"} | tee -a "$GITHUB_OUTPUT"
 
-          # Paginate through DockerHub tags to find the latest stable release
-          LATEST=""
-          PAGE=1
-          while true; do
-            RESPONSE=$(curl -sf "https://hub.docker.com/v2/repositories/vllm/vllm-openai-rocm/tags/?page_size=100&page=${PAGE}&ordering=last_updated")
-            if [[ -z "$RESPONSE" ]]; then
-              break
-            fi
-
-            TAGS=$(echo "$RESPONSE" | jq -r '.results[].name // empty')
-            if [[ -z "$TAGS" ]]; then
-              break
-            fi
-
-            # Filter for stable semver tags (vX.Y.Z), pick highest
-            PAGE_BEST=$(echo "$TAGS" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
-            if [[ -n "$PAGE_BEST" ]]; then
-              if [[ -z "$LATEST" ]] || [[ "$(printf '%s\n%s' "$LATEST" "$PAGE_BEST" | sort -V | tail -1)" == "$PAGE_BEST" ]]; then
-                LATEST="$PAGE_BEST"
-              fi
-            fi
-
-            NEXT=$(echo "$RESPONSE" | jq -r '.next // empty')
-            if [[ -z "$NEXT" ]]; then
-              break
-            fi
-            PAGE=$((PAGE + 1))
-            if [[ $PAGE -gt 10 ]]; then
-              break
-            fi
-          done
-
-          if [[ -z "$LATEST" ]]; then
-            echo "::error::Could not find any stable vLLM ROCm tags on DockerHub"
-            exit 1
-          fi
-          echo "tag=$LATEST" >> "$GITHUB_OUTPUT"
-          echo "Latest stable tag: $LATEST"
-
-      - name: Get current pinned tag (the vLLM Dockerfile's default base, release 10.0's in compat/rocm.yaml)
-        id: current
-        run: |
-          CURRENT=$(grep -oP '^ARG BASE_DOCKER=vllm/vllm-openai-rocm:\Kv[0-9]+\.[0-9]+\.[0-9]+' \
-            docker/vllm.ubuntu.amd.Dockerfile | head -1)
-          if [[ -z "$CURRENT" ]]; then
-            echo "::error::Could not parse current vLLM tag from Dockerfile"
-            exit 1
-          fi
-          echo "tag=$CURRENT" >> "$GITHUB_OUTPUT"
-          echo "Current pinned tag: $CURRENT"
-
-      - name: Compare versions
-        id: compare
+      - name: Read the stack from the release image (its versions and ties)
+        if: steps.release.outputs.recorded == 'false'
         env:
-          LATEST: ${{ steps.latest.outputs.tag }}
-          CURRENT: ${{ steps.current.outputs.tag }}
+          NEW_TAG: ${{ steps.release.outputs.tag }}
+          NAME: ${{ steps.release.outputs.name }}
+          NEW_BASE: ${{ steps.release.outputs.base }}
+          ROCM: ${{ steps.release.outputs.rocm }}
+          PYTHON: ${{ steps.release.outputs.python }}
+          WHEELS: ${{ steps.release.outputs.wheels }}
         run: |
-          if [[ "$LATEST" == "$CURRENT" ]]; then
-            echo "up_to_date=true" >> "$GITHUB_OUTPUT"
-            echo "Already on latest ($CURRENT)"
-          else
-            echo "up_to_date=false" >> "$GITHUB_OUTPUT"
-            echo "Update available: $CURRENT -> $LATEST"
-          fi
+          # Room for the release image (about 9 GB compressed): the runner's preinstalled toolchains go.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          docker system prune -af > /dev/null
+          df -h /
+          # rocm.py inspect, run in the release image, reads what is installed: each package's version, and
+          # its ties (the libraries it loads, the library names it loads at run time, its exact pins), and
+          # names the installed packages tied to the stack that the entries leave out. It needs the image
+          # in compat/: a scratch copy with the discovered entries.
+          cp -r compat "$RUNNER_TEMP/compat"
+          python3 scripts/common/rocm/rocm.py add-image --matrix "$RUNNER_TEMP/compat/rocm.yaml" --rocm "$ROCM" \
+            --name "$NAME" --base "$NEW_BASE" --python "$PYTHON" --wheels "$WHEELS"
+          docker pull -q "$NEW_BASE"
+          docker run --rm -v "$PWD":/mad -v "$RUNNER_TEMP/compat":/compat -w /mad --entrypoint python3 "$NEW_BASE" \
+            scripts/common/rocm/rocm.py inspect --matrix /compat/rocm.yaml --image "$NAME" \
+            > "$RUNNER_TEMP/inspected.yaml" 2> "$RUNNER_TEMP/unrecorded.txt" || { cat "$RUNNER_TEMP/unrecorded.txt"; exit 1; }
+          cat "$RUNNER_TEMP/inspected.yaml" "$RUNNER_TEMP/unrecorded.txt"
+          # The entries as the image holds them: its versions (a different one than discovered gets that
+          # version's file) and its ties; the urls stay exact files.
+          python3 .github/scripts/vllm_release.py --matrix compat/rocm.yaml --out "$RUNNER_TEMP/release" \
+            --tag "$NEW_TAG" --inspected "$RUNNER_TEMP/inspected.yaml" > /dev/null
 
-      - name: Check for existing PR
-        if: steps.compare.outputs.up_to_date == 'false'
+      - name: Check for an open PR
+        if: steps.release.outputs.recorded == 'false'
         id: existing_pr
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NEW_TAG: ${{ steps.latest.outputs.tag }}
         run: |
-          BRANCH="auto/vllm-base-${NEW_TAG}"
-          OPEN_PR=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
-          if [[ -n "$OPEN_PR" ]]; then
+          # One standing PR from the fork's branch, updated by each run until it merges.
+          EXISTING=$(gh pr list --head "bmedishe:update_vllm_docker" --state open --json number --jq '.[0].number // empty')
+          if [[ -n "$EXISTING" ]]; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
-            echo "PR #${OPEN_PR} already exists for $BRANCH — skipping"
+            echo "pr_number=$EXISTING" >> "$GITHUB_OUTPUT"
+            echo "PR #${EXISTING} already exists — will update it"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Update Dockerfile and create PR
-        if: steps.compare.outputs.up_to_date == 'false' && steps.existing_pr.outputs.exists == 'false'
+      - name: Add the release to compat/ and push to the fork
+        if: steps.release.outputs.recorded == 'false'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NEW_TAG: ${{ steps.latest.outputs.tag }}
-          OLD_TAG: ${{ steps.current.outputs.tag }}
+          FORK_PAT: ${{ secrets.BMEDISHE_PAT }}
+          NEW_TAG: ${{ steps.release.outputs.tag }}
+          NAME: ${{ steps.release.outputs.name }}
+          NEW_BASE: ${{ steps.release.outputs.base }}
+          ROCM: ${{ steps.release.outputs.rocm }}
+          PYTHON: ${{ steps.release.outputs.python }}
+          WHEELS: ${{ steps.release.outputs.wheels }}
         run: |
-          BRANCH="auto/vllm-base-${NEW_TAG}"
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git checkout -b "$BRANCH"
 
-          # The new tag's digest: bases are pinned by digest.
-          DIGEST=$(curl -sf "https://hub.docker.com/v2/repositories/vllm/vllm-openai-rocm/tags/${NEW_TAG}" | jq -r '.digest // empty')
-          if [[ "$DIGEST" != sha256:* ]]; then
-            echo "::error::Could not read the digest of vllm/vllm-openai-rocm:${NEW_TAG}"
-            exit 1
-          fi
-          NEW_BASE="vllm/vllm-openai-rocm:${NEW_TAG}@${DIGEST}"
-
-          # The default stack is the Dockerfile's default base: it moves to the new release image (whose
-          # entry is added below). The entries of the releases before it stay as they are.
-          sed -i -E "s|^ARG BASE_DOCKER=vllm/vllm-openai-rocm:${OLD_TAG}@sha256:[0-9a-f]+$|ARG BASE_DOCKER=${NEW_BASE}|" \
-            docker/vllm.ubuntu.amd.Dockerfile
-          # The template the skills render from.
-          sed -i "s|vllm/vllm-openai-rocm:${OLD_TAG}|vllm/vllm-openai-rocm:${NEW_TAG}|" \
-            docker/pyt_vllm.ubuntu.amd.Dockerfile
-
-          # The new release as an entry of compat/rocm.yaml (vllm-X.Y): its image, its index, and the
-          # versions its vLLM wheel pins.
-          pip install -q pyyaml
-          VER="${NEW_TAG#v}"
-          NAME="vllm-${VER%.0}"
-          INDEX_URL="https://wheels.vllm.ai/rocm/${VER}/rocm100/"
-          WHEELS=$(mktemp -d)
-          # (the runner's Python 3.12 on x86_64 matches the wheel; only its METADATA is read)
-          pip download -q --no-deps --only-binary :all: --index-url "$INDEX_URL" -d "$WHEELS" "vllm==${VER}+rocm100"
-          python3 -c 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); sys.stdout.write(z.read(next(n for n in z.namelist() if n.endswith(".dist-info/METADATA"))).decode())' \
-            "$WHEELS"/vllm-*.whl > "$WHEELS/METADATA"
-          python3 scripts/common/rocm/rocm.py add-image --rocm 10.0 --name "$NAME" --base "$NEW_BASE" \
-            --index-name "vllm-${VER}-rocm100" --index-url "$INDEX_URL" --metadata "$WHEELS/METADATA"
-
-          # The Dockerfile, the release and the cards still agree.
+          # The new image under the ROCm release it is built on (compat/rocm-<rocm>.yaml; a new release file,
+          # referenced from compat/rocm.yaml, when it is the first on that ROCm). The default base stays: it
+          # moves with the image's verified entry.
+          python3 scripts/common/rocm/rocm.py add-image --rocm "$ROCM" --name "$NAME" --base "$NEW_BASE" --python "$PYTHON" --wheels "$WHEELS"
           python3 scripts/common/rocm/rocm.py check
+          # Every file of its wheels is there, and each wheel pins what is recorded.
+          python3 scripts/common/rocm/rocm.py links --image "$NAME"
 
-          git add compat/rocm.yaml docker/vllm.ubuntu.amd.Dockerfile docker/pyt_vllm.ubuntu.amd.Dockerfile
-          git commit -m "chore: bump vLLM ROCm base image ${OLD_TAG} -> ${NEW_TAG}"
-          git push origin "$BRANCH" --force
+          git add compat/
+          git commit -m "compat: add ${NAME} (vLLM ${NEW_TAG}, ROCm ${ROCM}, Python ${PYTHON})"
+          git remote add fork https://x-access-token:${FORK_PAT}@github.com/bmedishe/MAD.git
+          git push fork HEAD:update_vllm_docker --force
+          echo "Pushed ${NAME} to bmedishe/MAD:update_vllm_docker"
 
-          OVERRIDES=$(grep "docker_base:.*vllm/vllm-openai-rocm" scripts/vllm/configs/perf.yaml 2>/dev/null || echo "(none)")
-
+      - name: Create or update the PR
+        if: steps.release.outputs.recorded == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEW_TAG: ${{ steps.release.outputs.tag }}
+          NAME: ${{ steps.release.outputs.name }}
+          NEW_BASE: ${{ steps.release.outputs.base }}
+          ROCM: ${{ steps.release.outputs.rocm }}
+          PYTHON: ${{ steps.release.outputs.python }}
+          PR_EXISTS: ${{ steps.existing_pr.outputs.exists }}
+          PR_NUMBER: ${{ steps.existing_pr.outputs.pr_number }}
+        run: |
           cat > /tmp/pr-body.md <<PREOF
           ## Summary
 
-          Auto-detected a new stable vLLM ROCm release on DockerHub.
+          A new stable vLLM ROCm release on Docker Hub, added to compat/ as \`${NAME}\` (release ${ROCM}).
 
-          - **Image:** vllm/vllm-openai-rocm
-          - **Previous:** ${OLD_TAG}
-          - **New:** ${NEW_TAG}
-          - **New base:** ${NEW_BASE}
+          - **Image:** ${NEW_BASE}
+          - **ROCm release:** ${ROCM}, Python ${PYTHON}
+          - **Wheels:** the exact file of each package of its stack, at the version the release image holds, with the ties \`rocm.py inspect\` read in the image (what each loads, names and pins), checked by rocm.py links.
 
-          ### What this changes
+          Installed in the image, tied to the stack, and not recorded (add one if the workloads need it):
 
-          Adds the new release to compat/rocm.yaml as \`${NAME}\`: its image, and the wheels it is
-          made of (the versions its vLLM wheel pins, from ${INDEX_URL}). The entries before it stay as
-          they are. It also moves the default BASE_DOCKER of docker/vllm.ubuntu.amd.Dockerfile (the
-          default stack, what the vLLM cards build) and the template docker/pyt_vllm.ubuntu.amd.Dockerfile
-          to the new image.
+          \`\`\`
+          $(sed 's/^rocm.py inspect: //' "$RUNNER_TEMP/unrecorded.txt" | grep . || echo none)
+          \`\`\`
 
-          Until its contents are recorded in compat/rocm.yaml \`verified\`, the image builds NOT
-          VERIFIED. If the new image is on another ROCm release, move it to that release instead.
+          It builds now, NOT VERIFIED: \`--build-arg BASE_DOCKER=vllm/vllm-openai-rocm:${NEW_TAG}\`
+          (the build finds release ${ROCM} from the base). The default base does not move here.
 
-          ### What this does NOT change
+          ### To verify it
 
-          Per-model docker_base overrides in scripts/vllm/configs/perf.yaml are left as-is.
-          Review these manually if they should also move to the new version:
-
-          ${OVERRIDES}
-
-          ### Before merging
-
-          - [ ] Run serving benchmarks against this image on key models
-          - [ ] Verify no regressions in throughput or latency
-          - [ ] Build it (the default now) and add its verified entry: in the image,
-                \`python3 /opt/mad/rocm.py contents --rocm 10.0 --image ${NAME} --base ${NEW_BASE}\`
-                prints it
-          - [ ] Update perf.yaml model-specific overrides if appropriate
+          - [ ] Run the vLLM workloads on it (madengine, against the current default)
+          - [ ] Check its stack (no GPU, no madengine): from the MAD root,
+                \`docker run --rm -v "\$PWD":/mad -w /mad --entrypoint python3 vllm/vllm-openai-rocm:${NEW_TAG} scripts/common/rocm/rocm.py stack --image ${NAME} --evidence "<what ran, on which GPU>"\`
+                prints its verified entry
+          - [ ] Then, if it should be the default, move docker/vllm.ubuntu.amd.Dockerfile's BASE_DOCKER
           PREOF
 
-          gh pr create \
-            --base develop \
-            --title "chore: bump vLLM ROCm base image ${OLD_TAG} -> ${NEW_TAG}" \
-            --body-file /tmp/pr-body.md
-
-          echo "Created PR: ${OLD_TAG} -> ${NEW_TAG}"
+          TITLE="compat: add ${NAME} (vLLM ${NEW_TAG}, ROCm ${ROCM})"
+          if [[ "$PR_EXISTS" == "true" ]]; then
+            gh pr edit "$PR_NUMBER" --title "$TITLE" --body-file /tmp/pr-body.md
+            echo "Updated PR #${PR_NUMBER}"
+          else
+            gh pr create --head "bmedishe:update_vllm_docker" --base develop --title "$TITLE" --body-file /tmp/pr-body.md
+            echo "Created the PR for ${NAME}"
+          fi

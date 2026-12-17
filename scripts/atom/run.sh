@@ -81,8 +81,8 @@ if [[ ! -z "$MAD_OUTPUT_CSV" ]]; then
     OUTPUT_CSV="$MAD_OUTPUT_CSV"
 fi
 
-# install lm-eval for accuracy testing
-pip install -qqq lm-eval[api] hf-transfer
+# install lm-eval for accuracy testing (ifeval/math extras; >=0.4.13: think_end_token on chat completions)
+pip install -qqq "lm-eval[api,ifeval,math]>=0.4.13" hf-transfer
 
 
 # install profiling dependencies (rocm-trace-lite) only when profiling; mirrors scripts/sglang/run.sh

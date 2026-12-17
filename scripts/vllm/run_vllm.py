@@ -204,6 +204,11 @@ def find_parallelism_override(overrides, cfg):
 
 def deep_merge_evaluations(base_evals, model_evals):
     """Index-based merge: model evals override into corresponding base evals."""
+    if any(e.get('suite') for e in base_evals):
+        # an accuracy suite sets its own keys; model overrides are written for the default task, except
+        # trust_remote_code, which belongs to the model (the suite's own value wins)
+        carried = {'trust_remote_code': e['trust_remote_code'] for e in model_evals if 'trust_remote_code' in e}
+        return [{**carried, **e} for e in base_evals]
     merged = []
     for i, model_eval in enumerate(model_evals):
         if i < len(base_evals):
@@ -650,18 +655,18 @@ def _build_server_cmd(model, config, env="", extra_args="", extra_flags=""):
 
 
 def _warmup(model, config):
-    """Send 1×concurrency prefill-only requests (OSL=1) to trigger Triton JIT compilation.
+    """Send 1×concurrency warmup requests (OSL=2) to trigger Triton JIT compilation.
 
-    Modeled after InferenceX's warmup phase: exercise the full prefill path at
-    the benchmark's ISL and concurrency so that all Triton kernels are compiled
-    before measurement begins. OSL=1 keeps each request fast (prefill-dominated)
-    while naturally scaling warmup time with workload complexity.
+    Exercise both prefill and decode paths at the benchmark's ISL and concurrency
+    so that all Triton kernels and graph captures are compiled before measurement
+    begins. OSL=2 triggers one decode step in addition to prefill, keeping each
+    request fast while naturally scaling warmup time with workload complexity.
     """
     concurrency = int(config['max_concurrency'])
     inp = int(config['inp'])
     num_warmups = concurrency
-    print(f"Warmup: sending {num_warmups} prefill-only requests "
-          f"(ISL={inp}, OSL=1, concurrency={concurrency})...")
+    print(f"Warmup: sending {num_warmups} requests "
+          f"(ISL={inp}, OSL=2, concurrency={concurrency})...")
     warmup_script = (
         "import asyncio, aiohttp, random, string, sys, time\n"
         "VOCAB = [c + d for c in string.ascii_lowercase for d in string.ascii_lowercase]\n"
@@ -669,7 +674,7 @@ def _warmup(model, config):
         "async def send_one(session, model, inp):\n"
         "    global failed\n"
         "    words = ' '.join(random.choices(VOCAB, k=max(1, inp // 4)))\n"
-        "    payload = {'model': model, 'prompt': words, 'max_tokens': 1, 'temperature': 0, 'stream': False}\n"
+        "    payload = {'model': model, 'prompt': words, 'max_tokens': 2, 'temperature': 0, 'stream': False}\n"
         "    try:\n"
         "        async with session.post('http://localhost:8000/v1/completions', json=payload,\n"
         "                                timeout=aiohttp.ClientTimeout(total=600)) as r:\n"
@@ -774,12 +779,9 @@ def run_serving(model, config):
     server = subprocess.Popen(server_cmd, shell=True)
 
     try:
-        # wait for server to start; timeout after 30 minutes
-        status = subprocess.run(
-            "timeout 5400 bash -c 'until curl -s http://localhost:8000/v1/models; do sleep 30; done' || exit 1",
-            shell=True
-        )
-        if status.returncode != 0:
+        # wait for the server to start (up to 90 minutes), or stop as soon as it exits: a server that
+        # dies while loading must not hold the GPU until the timeout
+        if not _wait_for_server(server, timeout=5400):
             print("Server failed to start")
             return [config]
         else:
@@ -1088,7 +1090,6 @@ def run_serving_profile(model, config):
     # capture. Raise the heartbeat timeout (default 480s) so a slow compile can't trip it. Env-only, zero
     # runtime cost, and keeps every captured graph (unlike enforce_eager / trimming capture sizes).
     watchdog_env = "TORCH_NCCL_HEARTBEAT_TIMEOUT_SEC=1800 TORCH_NCCL_ENABLE_MONITORING=1"
-    rtl_env = f"{watchdog_env} {roctx_env} {env} rtl trace --mode full -o {rtl_trace_path}"
     # Compile warm-up: extra eager warm-up passes before capture push shape-specialized Triton compiles
     # *out of* the lockstep capture window (the actual trigger of the stall above). Keeps all capture
     # sizes → no perf loss, only a slightly longer startup. Skipped if the config already sets its own
@@ -1097,7 +1098,31 @@ def run_serving_profile(model, config):
         "" if "--compilation-config" in (extra_args or "")
         else "--compilation-config '{\"cudagraph_num_of_warmups\": 3}'"
     )
-    server_cmd = _build_server_cmd(model, config, rtl_env, extra_args, extra_flags=warmup_flags)
+    vllm_cmd = _build_server_cmd(model, config, "", extra_args, extra_flags=warmup_flags)
+    marker_socket = os.path.join(tempfile.mkdtemp(prefix="roctx_"), f"marker_{os.getpid()}.sock")
+    marker_ready = f"{marker_socket}.ready"
+    inner_env = f"ROCTX_MARKER_SOCKET={marker_socket} {watchdog_env} {env} {roctx_env}"
+
+    marker_daemon_script = os.path.join(profiling_dir, "roctx_marker_daemon.py")
+    inner_script = os.path.join(profile_dir, "_rtl_inner.sh")
+    q_ready = shlex.quote(marker_ready)
+    q_daemon = shlex.quote(marker_daemon_script)
+    with open(inner_script, "w") as f:
+        f.write("#!/bin/bash\n")
+        f.write(f"rm -f {q_ready}\n")
+        f.write(f"{inner_env} python3 {q_daemon} &\n")
+        f.write("DAEMON_PID=$!\n")
+        f.write(f"for i in $(seq 1 60); do [ -f {q_ready} ] && break; sleep 1; done\n")
+        f.write(f"if [ ! -f {q_ready} ]; then echo 'ERROR: roctx marker daemon did not start after 60s' >&2; kill $DAEMON_PID 2>/dev/null; exit 1; fi\n")
+        f.write(f"{inner_env} {vllm_cmd}\n")
+        f.write("VLLM_RC=$?\n")
+        f.write("kill $DAEMON_PID 2>/dev/null; wait $DAEMON_PID 2>/dev/null\n")
+        f.write("exit $VLLM_RC\n")
+    server_cmd = f"rtl trace --mode full -o {shlex.quote(rtl_trace_path)} -- bash {shlex.quote(inner_script)}"
+
+    os.environ["ROCTX_MARKER_SOCKET"] = marker_socket
+    sys.path.insert(0, profiling_dir)
+    from roctx_marker_client import roctx_mark
 
     print(server_cmd)
     server = subprocess.Popen(server_cmd, shell=True)
@@ -1106,6 +1131,10 @@ def run_serving_profile(model, config):
             print("Server failed to start for profiling run")
             return [config]
         print(f"Server at {server.pid} ready for profiling", flush=True)
+
+        _warmup(model, config)
+        if not roctx_mark("WARMUP_END"):
+            raise RuntimeError("WARMUP_END marker not sent — aborting profile run")
 
         bench_cmd = _build_bench_serve_cmd(model, config, bench_args)
         print(bench_cmd)
