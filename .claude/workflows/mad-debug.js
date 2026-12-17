@@ -190,8 +190,8 @@ if (!tag && !script)
 if (tag && script) throw new Error('mad-debug takes --tag or --script, not both')
 const symptom = String(cfg.symptom || '')
 if (!symptom.trim()) throw new Error('mad-debug needs --symptom "<what you see>"')
-if (cfg.kind && !['numeric', 'slowdown'].includes(cfg.kind))
-  throw new Error(`--kind must be numeric or slowdown, got ${cfg.kind}`)
+if (cfg.kind && !['numeric', 'slowdown', 'hang', 'oom'].includes(cfg.kind))
+  throw new Error(`--kind must be numeric, slowdown, hang or oom, got ${cfg.kind}`)
 
 const execute = cfg.execute === true
 const maxHours = positive(cfg.maxHours, 8)
@@ -364,6 +364,19 @@ const CARD_SCHEMA = {
   type: 'object',
   required: ['status'],
   properties: { status: { type: 'string', enum: ['ok', 'error'] }, summary: { type: 'string' }, reason: { type: 'string' } },
+}
+const DIAGNOSE_SCHEMA = {
+  type: 'object',
+  required: ['status'],
+  properties: {
+    status: { type: 'string' },
+    cause: { type: 'string' },
+    title: { type: 'string' },
+    owner: { type: 'string' },
+    action: { type: 'string' },
+    canTestExpandable: { type: 'boolean' },
+    reason: { type: 'string' },
+  },
 }
 
 // ---------------------------------------------------------------- plan and finish
@@ -560,14 +573,96 @@ if (!triage) throw new Error('Triage returned no result; nothing was run.')
 log(`Triage: route ${triage.route}${triage.ambiguous ? ' (ambiguous)' : ''}. ${(triage.reasons || []).join('; ') || 'no reasons given'}`)
 
 if (triage.route === 'unknown' || triage.ambiguous) {
-  return stop(`The route is ambiguous (${(triage.routes || []).join(', ') || 'no route matched'}). Rerun with --kind numeric or --kind slowdown.`, { triage })
+  return stop(`The route is ambiguous (${(triage.routes || []).join(', ') || 'no route matched'}). Rerun with --kind numeric, slowdown, hang or oom.`, { triage })
 }
 if (triage.route === 'out_of_scope') {
-  log('Out of scope: a hang or a crash. mad-debug does not debug these; route it to the owner of the Hang or Memory skill.')
+  log('Out of scope: a fatal crash (segfault or HIP illegal memory access). mad-debug writes a card only.')
   return finish('out_of_scope', [], { triage })
 }
 if (triage.route === 'slowdown' && !tag) {
   return stop('The slowdown route needs --tag, because it samples a madengine run. Pass --tag <model>.', { triage })
+}
+
+if (triage.route === 'hang') {
+  const plan = LOG
+    ? [`${DBG} diagnose-hang --log ${shellQuote(LOG)} --out ${RUN}/hang.json`, `${DBG} card --run-dir ${RUN} --route hang ...`]
+    : [`${MONITOR} start ${runId}-hang 5`,
+       `${MAD_RUN} start ${runId}-hang -- madengine run --tags ${shellQuote(tag || '')} --live-output --timeout ${Math.min(1800, maxSec)} (with PYTHONFAULTHANDLER=1, TORCH_DISTRIBUTED_DEBUG=DETAIL)`,
+       `${MONITOR} stop ${runId}-hang`,
+       `${DBG} diagnose-hang --log .mad-runs/${runId}-hang/log --monitor .mad-debug/${runId}-hang/monitor.csv --out ${RUN}/hang.json`]
+  if (!execute) {
+    for (const c of plan) log(`Hang: ${c}`)
+    return { execute: false, status: 'planned', route: 'hang', runId, runDir: RUN, plan }
+  }
+  phase('Hang')
+  let logPath = LOG
+  let monFlag = ''
+  if (!logPath && tag) {
+    const sample = await measure('hang-sample', {
+      id: `${runId}-hang`, timeoutSec: Math.min(1800, maxSec), monitor: true, purpose: 'hang: monitored sample',
+    })
+    logPath = sample && sample.log ? sample.log : `.mad-runs/${runId}-hang/log`
+    monFlag = ` --monitor .mad-debug/${runId}-hang/monitor.csv`
+  }
+  const diag = await agent(
+    `Classify the hang for ${modelName || script || 'run'} using mad-debug. Run from the MAD repo root. One command:
+${DBG} diagnose-hang${logPath ? ' --log ' + shellQuote(logPath) : ''}${monFlag} --out ${RUN}/hang.json
+Read ${RUN}/hang.json and return status "ok", cause, title, owner and action (copied verbatim).`,
+    { label: 'diagnose-hang', phase: 'Hang', schema: DIAGNOSE_SCHEMA, agentType: 'mad-debug-runner' }
+  )
+  const findings = diag && diag.status === 'ok' ? [findingFor(diag.cause || 'hang', { title: diag.title || 'Hang' }, {
+    owner: diag.owner, note: diag.action || '', selfCheck: diag.cause !== 'unknown_hang', reproduced: false,
+  })] : []
+  return finish('hang', findings, { triage })
+}
+
+if (triage.route === 'oom') {
+  const plan = LOG
+    ? [`${DBG} diagnose-oom --log ${shellQuote(LOG)} --out ${RUN}/oom.json`,
+       'If gpu_fragmentation and --tag is given: re-run with PYTORCH_HIP_ALLOC_CONF=expandable_segments:True to verify.',
+       `${DBG} card --run-dir ${RUN} --route oom ...`]
+    : [`${MONITOR} start ${runId}-oom 5`,
+       `${MAD_RUN} start ${runId}-oom -- madengine run --tags ${shellQuote(tag || '')} --live-output --timeout ${Math.min(1800, maxSec)}`,
+       `${MONITOR} stop ${runId}-oom`,
+       `${DBG} diagnose-oom --log .mad-runs/${runId}-oom/log --monitor .mad-debug/${runId}-oom/monitor.csv --out ${RUN}/oom.json`]
+  if (!execute) {
+    for (const c of plan) log(`OOM: ${c}`)
+    return { execute: false, status: 'planned', route: 'oom', runId, runDir: RUN, plan }
+  }
+  phase('OOM')
+  let logPath = LOG
+  let monFlag = ''
+  if (!logPath && tag) {
+    const sample = await measure('oom-sample', {
+      id: `${runId}-oom`, timeoutSec: Math.min(1800, maxSec), monitor: true, purpose: 'oom: monitored sample',
+    })
+    logPath = sample && sample.log ? sample.log : `.mad-runs/${runId}-oom/log`
+    monFlag = ` --monitor .mad-debug/${runId}-oom/monitor.csv`
+  }
+  const diag = await agent(
+    `Classify the OOM for ${modelName || script || 'run'} using mad-debug. Run from the MAD repo root. One command:
+${DBG} diagnose-oom${logPath ? ' --log ' + shellQuote(logPath) : ''}${monFlag} --out ${RUN}/oom.json
+Read ${RUN}/oom.json and return status "ok", cause, title, owner, action and canTestExpandable (from can_test_expandable).`,
+    { label: 'diagnose-oom', phase: 'OOM', schema: DIAGNOSE_SCHEMA, agentType: 'mad-debug-runner' }
+  )
+  let reproduced = false
+  let extraNote = (diag && diag.action) || ''
+  if (diag && diag.status === 'ok' && diag.canTestExpandable && tag) {
+    const test = await measure('test-oom-expandable', {
+      id: `${runId}-test-oom`, timeoutSec: Math.min(1800, maxSec), monitor: false,
+      intervention: 'memory', purpose: 'oom: test expandable_segments:True',
+    })
+    if (test && test.status === 'succeeded') {
+      reproduced = true
+      extraNote = 'PYTORCH_HIP_ALLOC_CONF=expandable_segments:True cleared the OOM.'
+    } else {
+      extraNote = `${extraNote} (expandable_segments test did not succeed: ${(test && (test.reason || test.status)) || 'no result'})`
+    }
+  }
+  const findings = diag && diag.status === 'ok' ? [findingFor(diag.cause || 'oom', { title: diag.title || 'OOM' }, {
+    owner: diag.owner, note: extraNote, selfCheck: diag.cause !== 'unknown_oom', reproduced,
+  })] : []
+  return finish('oom', findings, { triage })
 }
 
 if (triage.route === 'numeric') {
