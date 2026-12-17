@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Figures for the Qwen4-35B-A3B draft (December 2026).
+"""Figures for the Qwen4-35B-A3B tech blog (December 2026).
 
 Writes three SVGs next to this file:
 
   qwen4-roadmap.svg       the sections of the hands-on part, with one result each
   qwen4-kernel-share.svg  top kernels of one dispatch capture (rocprofv3 kernel trace)
-  qwen4-gate.svg          median TPOT and TTFT, baseline vs VLLM_ROCM_USE_AITER=1
+  qwen4-gate.svg          median TPOT and TTFT: baseline vs GEAK-tuned fused_moe vs AITER
 
-The two charts read results/qwen4/profile/kernel_rank.json and results/qwen4/gate/*.csv
-and fail loudly if a kernel name or a metric is missing. The shared drawing
-helpers come from make_figures_2026-12.py.
+The two charts read results/qwen4/profile/kernel_rank.json, results/qwen4/gate/*.csv,
+and results/qwen4/optimize_fused_moe_patched/il_patched_*.csv and fail loudly if a
+kernel name or metric is missing. Shared drawing helpers come from make_figures_2026-12.py.
 """
 from __future__ import annotations
 
@@ -23,7 +23,9 @@ HERE = Path(__file__).resolve().parent
 _spec = importlib.util.spec_from_file_location("mf", HERE / "make_figures_2026-12.py")
 mf = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(mf)
-header, text, arrow, card, BLUE, ORANGE = mf.header, mf.text, mf.arrow, mf.card, mf.BLUE, mf.ORANGE
+header, text, arrow, card, BLUE, ORANGE, GREEN = (
+    mf.header, mf.text, mf.arrow, mf.card, mf.BLUE, mf.ORANGE, getattr(mf, "GREEN", "#2e7d32")
+)
 
 QWEN4 = HERE.parent / "results" / "qwen4"
 
@@ -34,25 +36,25 @@ def write(name, parts):
 
 def roadmap() -> None:
     w, h = 766, 206
-    p = header(w, h, "The hands-on part, section by section",
-               "Seven steps on Qwen4-35B-A3B: workload, register, benchmark, profile, keep or drop, workflows in plan mode, wrong numbers. Each names the MAD piece and one result.")
+    p = header(w, h, "The hands-on walkthrough, section by section",
+               "Six steps on Qwen4-35B-A3B-FP8: register, benchmark, profile, tune by hand, execute workflows, and check accuracy on gsm8k.")
     steps = [
-        ("4.2 Register", ["mad-add-model steps, /mad-validate-model", "the pinned image cannot load it"]),
-        ("4.3 Benchmark", ["mad-run.sh and madengine", "5.26 ms per token, three runs"]),
-        ("4.4 Profile", ["kernel-tools.py, dispatch depth", "skinny GEMMs and fused_moe lead"]),
-        ("4.5 Keep or drop", ["the keep rule, applied by hand", "AITER: 19.1% faster per token"]),
-        ("4.6 Workflows, plan mode", ["sweep, tune-search, optimize", "one plan clean, two gaps found"]),
-        ("4.7 Wrong numbers", ["mad-debug-numeric", "a shipped example, not Qwen4"]),
+        ("4.2 Register & validate", ["mad-add-model, /mad-validate-model", "pinned vLLM nightly + 3 entries"]),
+        ("4.3 Benchmark", ["mad-run.sh and madengine", "5.26 ms/tok, 0.11% spread (3 runs)"]),
+        ("4.4 Profile", ["kernel-tools.py, dispatch depth", "wvSplitK 27.8%, fused_moe 11.1%"]),
+        ("4.5 Tune: AITER lever", ["keep rule on TPOT + TTFT check", "TPOT -19.1%, TTFT +19.0%"]),
+        ("4.6 Workflows executed", ["tune-search & optimize (--kernel)", "AITER +18.6%, GEAK config +6.2%"]),
+        ("4.7 Accuracy (gsm8k)", ["lm-eval via accuracy registry entry", "all 3 configs within 1 std error"]),
     ]
     bw, gap, x0 = 240, 14, 6
-    p.append(text(6, 18, "Each box: the section, the MAD piece, and one result", 12, "start", "b"))
+    p.append(text(6, 18, "Each box: the section, the MAD piece, and the Qwen4-35B-A3B-FP8 result", 12, "start", "b"))
     for i, (t, ls) in enumerate(steps):
         r, c = divmod(i, 3)
         x, y = x0 + c * (bw + gap), 30 + r * 76
-        p.extend(card(x, y, bw, 58, t, ls, dash=(i == 5)))
+        p.extend(card(x, y, bw, 58, t, ls, dash=False))
         if c < 2:
             p.append(arrow(x + bw, y + 29, x + bw + gap - 2, y + 29))
-    p.append(text(6, 192, "4.1 describes the workload. 4.2 to 4.5 ran on one MI350X. 4.7 runs a shipped example.", 11.5, "start", "muted"))
+    p.append(text(6, 192, "4.1 introduces the Qwen4-35B-A3B-FP8 workload. Every step (4.2 to 4.7) ran on one AMD Instinct MI350X.", 11.5, "start", "muted"))
     write("qwen4-roadmap.svg", p)
 
 
@@ -93,35 +95,43 @@ def kernel_share() -> None:
     write("qwen4-kernel-share.svg", p)
 
 
-def metric(f, name):
-    return float(next(r["performance"] for r in csv.DictReader(open(QWEN4 / "gate" / f)) if r["metric"] == name))
+def metric(path: Path, name: str) -> float:
+    return float(next(r["performance"] for r in csv.DictReader(open(path)) if r["metric"] == name))
 
 
 def gate() -> None:
-    base = ["base_r1.csv", "base_r2.csv", "base_r3.csv"]
-    cand = ["aiter_r1.csv", "aiter_r2.csv"]
-    panels = [("median_tpot", "Time per output token (ms)", 6.0), ("median_ttft", "Time to first token (ms)", 100.0)]
-    w, h = 720, 250
-    p = header(w, h, "Baseline against VLLM_ROCM_USE_AITER=1",
-               "Median time per output token falls from 5.26 to 4.26 ms with AITER on. Median time to first token rises from 74.3 to 88.4 ms. "
-               "Three baseline runs and two candidate runs, concurrency 1.")
-    p.append(text(16, 24, "Baseline against VLLM_ROCM_USE_AITER=1", 16, "start", "b"))
+    base = [QWEN4 / "gate" / f for f in ("base_r1.csv", "base_r2.csv", "base_r3.csv")]
+    geak = [QWEN4 / "optimize_fused_moe_patched" / f for f in ("il_patched_1.csv", "il_patched_2.csv")]
+    aiter = [QWEN4 / "gate" / f for f in ("aiter_r1.csv", "aiter_r2.csv")]
+    panels = [
+        ("median_tpot", "Time per output token (ms)", 6.0),
+        ("median_ttft", "Time to first token (ms)", 100.0),
+    ]
+    series = [
+        ("Baseline", base, BLUE),
+        ("GEAK MoE", geak, GREEN),
+        ("AITER on", aiter, ORANGE),
+    ]
+    w, h = 720, 308
+    p = header(w, h, "Baseline vs GEAK-tuned fused_moe vs VLLM_ROCM_USE_AITER=1",
+               "Median TPOT drops from 5.26 ms to 4.93 ms with GEAK's tuned MoE config (TTFT flat at 76.2 ms) and to 4.26 ms with AITER on (TTFT rises to 88.4 ms).")
+    p.append(text(16, 24, "Qwen4-35B-A3B-FP8: Baseline vs GEAK MoE config vs AITER", 16, "start", "b"))
     p.append(text(16, 44, "Bars are medians; dots are single runs. Lower is better. Concurrency 1, 1024 in, 1024 out.", 12, "start", "muted"))
     for j, (m, title, top) in enumerate(panels):
         x0 = 16 + j * 350
         p.append(text(x0, 72, title, 12.5, "start", "b"))
-        for i, (label, files, color) in enumerate((("baseline", base, BLUE), ("AITER on", cand, ORANGE))):
+        for i, (label, files, color) in enumerate(series):
             vals = [metric(f, m) for f in files]
             med = st.median(vals)
-            y = 88 + i * 70
-            bw = med / top * 220
-            p.append(f'<rect x="{x0 + 70}" y="{y}" width="{bw:.1f}" height="26" fill="{color}"/>')
-            p.append(text(x0, y + 18, label, 12))
+            y = 88 + i * 66
+            bw = med / top * 210
+            p.append(f'<rect x="{x0 + 78}" y="{y}" width="{bw:.1f}" height="24" fill="{color}"/>')
+            p.append(text(x0, y + 17, label, 12))
             for v in vals:
-                p.append(f'<circle cx="{x0 + 70 + v / top * 220:.1f}" cy="{y + 13}" r="3.5" fill="#fff" stroke="#1a1a1a" stroke-width="1.2"/>')
-            p.append(text(x0 + 70 + bw + 14, y + 18, f"{med:.2f}", 12))
-            p.append(text(x0 + 70, y + 44, f"{len(vals)} runs", 10.5, "start", "muted"))
-    p.append(text(16, h - 12, "The keep rule reads TPOT only: 19.1% against a 1% floor. TTFT is 19% worse, a cost the rule does not weigh.", 11, "start", "muted"))
+                p.append(f'<circle cx="{x0 + 78 + v / top * 210:.1f}" cy="{y + 12}" r="3.5" fill="#fff" stroke="#1a1a1a" stroke-width="1.2"/>')
+            p.append(text(x0 + 78 + bw + 12, y + 17, f"{med:.2f}", 12))
+            p.append(text(x0 + 78, y + 40, f"{len(vals)} runs", 10.5, "start", "muted"))
+    p.append(text(16, h - 12, "Both pass the 1% latency gate. GEAK MoE avoids AITER's +19% TTFT cost; all three stay within 1 std err on gsm8k.", 10.5, "start", "muted"))
     write("qwen4-gate.svg", p)
 
 
