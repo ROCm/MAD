@@ -661,6 +661,8 @@ function debugAgent(over = {}) {
     if (label.startsWith('test-') || label === 'second-throttle') return over[label] || over.test || { status: 'succeeded', tagName: 'x', log: '.mad-runs/x/log', curve: 'c.json', reason: '' }
     if (label.startsWith('verify-')) return over.verify || { verified: true, method: 'intervention removes or shrinks the drop', numbers: {} }
     if (label.startsWith('windows-')) return over.windows || { status: 'ran', diffPath: 'k.json', newKernels: ['triton_new'], slowerKernels: [], idleShareDelta: 0.1, reason: '' }
+    if (label === 'diagnose-hang') return over.hang || { status: 'ok', cause: 'collective_hang', title: 'Distributed collective / RCCL watchdog hang', owner: 'cluster or model owner', action: 'Run with NCCL_DEBUG=INFO' }
+    if (label === 'diagnose-oom') return over.oom || { status: 'ok', cause: 'gpu_fragmentation', title: 'GPU OOM from allocator fragmentation', owner: 'model owner', action: 'Set PYTORCH_HIP_ALLOC_CONF=expandable_segments:True', canTestExpandable: true }
     if (label === 'card') return { status: 'ok', summary: 'Confirmed: memory' }
     return null
   }
@@ -733,7 +735,7 @@ test('debug: an ambiguous route stops and asks for --kind, with no GPU step', as
     triage: { route: 'unknown', ambiguous: true, routes: ['numeric', 'slowdown'], reasons: [] },
   }))
   assert.equal(result.status, 'stopped')
-  assert.match(result.reason, /--kind numeric or --kind slowdown/)
+  assert.match(result.reason, /--kind numeric, slowdown, hang or oom/)
   assert.equal(calls.some(c => ['nd', 'sample', 'bridge'].includes(c.opts.label)), false)
 })
 
@@ -806,6 +808,25 @@ test('debug: with the probe on, every curve command can fall back to the probe',
   assert.match(score, /curve --log \S+ --probe \S+\/probe\.jsonl --out/)
   const off = await run(DEBUG, '--tag vllm/x --symptom "slows" --execute', debugAgent())
   assert.doesNotMatch(off.calls.find(c => c.opts.label === 'sample').prompt, /--probe/)
+})
+
+test('debug: hang route diagnoses from log and writes a card', async () => {
+  const { result, calls } = await run(DEBUG, '--tag vllm/x --symptom "hangs on all_reduce" --log h.log --execute',
+    debugAgent({ triage: { route: 'hang', ambiguous: false, routes: ['hang'], reasons: ['hang evidence'] } }))
+  assert.equal(result.status, 'reported')
+  assert.equal(result.route, 'hang')
+  assert.ok(labelsOf(calls).includes('diagnose-hang'))
+  assert.ok(labelsOf(calls).includes('card'))
+})
+
+test('debug: oom route diagnoses fragmentation and tests expandable_segments', async () => {
+  const { result, calls } = await run(DEBUG, '--tag vllm/x --symptom "HIP out of memory" --log o.log --execute',
+    debugAgent({ triage: { route: 'oom', ambiguous: false, routes: ['oom'], reasons: ['OOM evidence'] } }))
+  assert.equal(result.status, 'reported')
+  assert.equal(result.route, 'oom')
+  assert.ok(labelsOf(calls).includes('diagnose-oom'))
+  assert.ok(labelsOf(calls).includes('test-oom-expandable'))
+  assert.ok(labelsOf(calls).includes('card'))
 })
 
 test('debug: serving slowdown passes --log to score and tests kv_cache intervention', async () => {

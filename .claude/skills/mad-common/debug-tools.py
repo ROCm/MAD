@@ -78,10 +78,14 @@ VALUE = r"[\s:=]+([0-9][0-9,]*(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)"
 STEP_RE = re.compile(r"\b(?:step|iter(?:ation)?)\b[\s:=#]*([0-9]+)", re.I)
 
 NUMERIC_RE = re.compile(r"\bnan\b|\binf\b|non-?finite|not finite|nan_step|grad_norm:\s*(?:nan|inf)", re.I)
-NUMERIC_SYMPTOM_RE = re.compile(r"\bnan\b|\binf\b|non-?finite|diverg|explod|wrong (?:value|output)|garbage|loss spike", re.I)
+NUMERIC_SYMPTOM_RE = re.compile(
+    r"\bnan\b|\binf\b|non-?finite|diverg|explod|wrong\b[\w\s-]{0,25}\b(?:values?|outputs?|tokens?|logits?|results?)|"
+    r"garbage|loss spike|parity|non-?determinis", re.I)
 HANG_RE = re.compile(r"\bhang\b|\bhung\b|deadlock|watchdog|\bstuck\b|no progress|collective operation timeout", re.I)
-CRASH_RE = re.compile(r"Traceback \(most recent call last\)|Segmentation fault|core dumped|out of memory|"
-                      r"OutOfMemoryError|HIP error|\bAborted\b|use-after-free|illegal memory access", re.I)
+OOM_RE = re.compile(r"out of memory|OutOfMemoryError|HIP out of memory|CUDA out of memory|MemoryError|oom-killer|Killed process", re.I)
+OOM_SYMPTOM_RE = re.compile(r"\boom\b|out of memory|memory exhaustion|vram full|killed.*memory", re.I)
+CRASH_RE = re.compile(r"Traceback \(most recent call last\)|Segmentation fault|core dumped|"
+                      r"HIP error|\bAborted\b|use-after-free|illegal memory access", re.I)
 SLOW_SYMPTOM_RE = re.compile(r"slow|throughput|degrad|regress|drop|tokens?/s|performance|ttft|tpot|latency", re.I)
 
 CAUSES = ["memory", "throttle", "data", "periodic", "workload", "slow_rank"]
@@ -374,11 +378,14 @@ def cmd_triage(args: argparse.Namespace) -> None:
     if NUMERIC_SYMPTOM_RE.search(symptom):
         reasons.append("symptom describes a non-finite or wrong value")
     hang_hits = sum(1 for line in lines if HANG_RE.search(line))
-    crash_hits = sum(1 for line in lines if CRASH_RE.search(line))
+    oom_hits = sum(1 for line in lines if OOM_RE.search(line))
+    crash_hits = sum(1 for line in lines if CRASH_RE.search(line) and not OOM_RE.search(line))
     if hang_hits or HANG_RE.search(symptom):
         reasons.append(f"hang evidence: {hang_hits} log lines")
-    if crash_hits:
-        reasons.append(f"crash evidence: {crash_hits} log lines (traceback, OOM or HIP error)")
+    if oom_hits or OOM_SYMPTOM_RE.search(symptom):
+        reasons.append(f"OOM evidence: {oom_hits} log lines")
+    if crash_hits and not oom_hits:
+        reasons.append(f"crash evidence: {crash_hits} log lines (traceback, segfault or HIP error)")
 
     curve = None
     if lines:
@@ -397,7 +404,12 @@ def cmd_triage(args: argparse.Namespace) -> None:
         routes.append("numeric")
     if (curve and curve.get("drop_step") is not None) or (not lines and SLOW_SYMPTOM_RE.search(symptom)):
         routes.append("slowdown")
-    if (hang_hits or crash_hits or HANG_RE.search(symptom)) and "numeric" not in routes:
+    if hang_hits or HANG_RE.search(symptom):
+        routes.append("hang")
+    if oom_hits or OOM_SYMPTOM_RE.search(symptom):
+        routes.append("oom")
+
+    if crash_hits and not routes:
         route = "out_of_scope"
     elif len(routes) == 1:
         route = routes[0]
@@ -1263,6 +1275,149 @@ def cmd_accept(args: argparse.Namespace) -> None:
 
 # ---------------------------------------------------------------------- main
 
+# --------------------------------------------------------- hang & OOM triage
+
+_COLLECTIVE_HANG_RE = re.compile(
+    r"watchdog|nccl|rccl|all_?reduce|all_?gather|reduce_?scatter|all_?to_?all|barrier|"
+    r"collective operation timeout|WorkNCCL|ProcessGroupNCCL|monitoredBarrier", re.I)
+_DATALOADER_HANG_RE = re.compile(
+    r"DataLoader|DataLoader worker|multiprocessing|shared memory|/dev/shm|pin_memory|queue\.get", re.I)
+_HOST_LOCK_RE = re.compile(
+    r"faulthandler|py-spy|threading\.Lock|RLock|FileLock|futex|acquire\(|deadlock", re.I)
+_RANK_RE = re.compile(r"\brank[\s:=#\[]*([0-9]+)", re.I)
+
+_OOM_REQ_RE = re.compile(r"Tried to allocate\s+([0-9]+(?:\.[0-9]+)?)\s*(GiB|MiB|GB|MB)", re.I)
+_OOM_CAP_RE = re.compile(r"total capacity of\s+([0-9]+(?:\.[0-9]+)?)\s*(GiB|MiB|GB|MB)", re.I)
+_OOM_FREE_RE = re.compile(r"of which\s+([0-9]+(?:\.[0-9]+)?)\s*(GiB|MiB|GB|MB)\s+is free", re.I)
+_OOM_ALLOC_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*(GiB|MiB|GB|MB)\s+is allocated by PyTorch", re.I)
+_OOM_UNALLOC_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*(GiB|MiB|GB|MB)\s+is reserved by PyTorch but unallocated", re.I)
+_HOST_OOM_RE = re.compile(r"MemoryError|oom-killer|Out of memory: Killed process|SIGKILL|exit code 137", re.I)
+
+
+def _to_gib(val: float, unit: str) -> float:
+    return val / 1024.0 if unit.lower() in ("mib", "mb") else val
+
+
+def cmd_diagnose_hang(args: argparse.Namespace) -> None:
+    lines = Path(args.log).read_text(errors="replace").splitlines() if args.log and Path(args.log).is_file() else []
+    mon, mon_gpus = load_monitor(args.monitor) if args.monitor and Path(args.monitor).is_file() else ([], [])
+    coll_hits = [line for line in lines if _COLLECTIVE_HANG_RE.search(line)]
+    dl_hits = [line for line in lines if _DATALOADER_HANG_RE.search(line)]
+    lock_hits = [line for line in lines if _HOST_LOCK_RE.search(line)]
+    ranks_seen = sorted({int(m.group(1)) for line in coll_hits for m in [_RANK_RE.search(line)] if m})
+
+    tail_mon = mon[max(0, len(mon) - max(3, len(mon) // 4)):] if mon else []
+    tail_util = statistics.mean([r["util"] for r in tail_mon if r.get("util") is not None]) if tail_mon else None
+    tail_iow = statistics.mean([r["iowait"] for r in tail_mon if r.get("iowait") is not None]) if tail_mon else None
+
+    if coll_hits:
+        cause, title = "collective_hang", "Distributed collective / RCCL watchdog hang"
+        owner = "cluster or model owner (distributed collectives)"
+        action = ("Re-run with NCCL_DEBUG=INFO, TORCH_DISTRIBUTED_DEBUG=DETAIL, "
+                  "TORCH_NCCL_ASYNC_ERROR_HANDLING=1 and TORCH_NCCL_DUMP_ON_TIMEOUT=1 to pinpoint the straggler rank.")
+        checks = [{"name": "collective/watchdog lines in log", "pass": True, "value": len(coll_hits)}]
+        if ranks_seen:
+            checks.append({"name": "ranks mentioned in collective lines", "pass": True, "value": ranks_seen})
+    elif tail_util is not None and tail_util >= 90.0:
+        cause, title = "gpu_busy_hang", "GPU busy-wait / stuck kernel hang"
+        owner = "kernel or ROCm owner"
+        action = "Capture a short rocprofv3 dispatch trace and rocm-smi --showpids while hung to identify the stuck kernel."
+        checks = [{"name": "tail GPU utilization >= 90% with no step progress", "pass": True, "value": round(tail_util, 1)}]
+    elif dl_hits:
+        cause, title = "dataloader_hang", "DataLoader worker or shared-memory hang"
+        owner = "model owner (data pipeline)"
+        action = "Test with --arg num_workers=0 to confirm worker deadlock, and check /dev/shm size."
+        checks = [{"name": "dataloader/worker lines in log", "pass": True, "value": len(dl_hits)}]
+    elif lock_hits or (tail_util is not None and tail_util <= 5.0):
+        cause, title = "host_deadlock", "Host-side Python/thread deadlock (GPU idle)"
+        owner = "model owner"
+        action = "Run with PYTHONFAULTHANDLER=1 or capture `py-spy dump --pid <pid>` while hung."
+        checks = []
+        if lock_hits:
+            checks.append({"name": "lock/faulthandler lines in log", "pass": True, "value": len(lock_hits)})
+        if tail_util is not None:
+            checks.append({"name": "tail GPU utilization <= 5% (idle)", "pass": tail_util <= 5.0, "value": round(tail_util, 1)})
+    else:
+        cause, title = "unknown_hang", "Hang cause not determined from log alone"
+        owner = "model owner"
+        action = "Reproduce with PYTHONFAULTHANDLER=1, TORCH_DISTRIBUTED_DEBUG=DETAIL and gpu-monitor.sh attached."
+        checks = []
+
+    numbers: dict = {"collective_lines": len(coll_hits), "dataloader_lines": len(dl_hits),
+                     "lock_lines": len(lock_hits), "ranks_seen": ranks_seen}
+    if tail_util is not None:
+        numbers["tail_gpu_util_pct"] = round(tail_util, 1)
+    if tail_iow is not None:
+        numbers["tail_iowait_pct"] = round(tail_iow, 1)
+    emit({"cause": cause, "title": title, "owner": owner, "action": action,
+          "checks": checks, "numbers": numbers, "monitor_gpus": mon_gpus,
+          "evidence_lines": (coll_hits or dl_hits or lock_hits)[:5]}, args.out)
+
+
+def cmd_diagnose_oom(args: argparse.Namespace) -> None:
+    text = Path(args.log).read_text(errors="replace") if args.log and Path(args.log).is_file() else ""
+    lines = text.splitlines()
+    mon, mon_gpus = load_monitor(args.monitor) if args.monitor and Path(args.monitor).is_file() else ([], [])
+
+    def grab(rx: re.Pattern) -> float | None:
+        m = rx.search(text)
+        return round(_to_gib(float(m.group(1)), m.group(2)), 2) if m else None
+
+    req_gib = grab(_OOM_REQ_RE)
+    cap_gib = grab(_OOM_CAP_RE)
+    free_gib = grab(_OOM_FREE_RE)
+    alloc_gib = grab(_OOM_ALLOC_RE)
+    unalloc_gib = grab(_OOM_UNALLOC_RE)
+    host_oom_hits = [line for line in lines if _HOST_OOM_RE.search(line)]
+    gpu_oom_hits = [line for line in lines if re.search(r"OutOfMemoryError|(?:HIP|CUDA) out of memory", line, re.I)]
+
+    vram_series = [r["vram"] for r in mon if r.get("vram") is not None]
+    rss_series = [r["rss"] for r in mon if r.get("rss") is not None]
+    vram_growth = (vram_series[-1] - vram_series[0]) if len(vram_series) >= 4 else None
+    peak_vram = max(vram_series) if vram_series else None
+    rss_growth = (rss_series[-1] - rss_series[0]) if len(rss_series) >= 4 else None
+
+    can_test_expandable = False
+    if host_oom_hits and not gpu_oom_hits:
+        cause, title = "host_oom", "Host RAM exhaustion (OOM killer / MemoryError)"
+        owner = "model owner (host memory / data loader)"
+        action = "Reduce DataLoader num_workers, disable pin_memory, or shrink in-memory dataset caches."
+        checks = [{"name": "host OOM signature in log", "pass": True, "value": len(host_oom_hits)}]
+    elif unalloc_gib is not None and (unalloc_gib >= 1.0 or (req_gib is not None and unalloc_gib >= req_gib)):
+        cause, title = "gpu_fragmentation", "GPU OOM from allocator fragmentation"
+        owner = "model owner"
+        action = "Set PYTORCH_HIP_ALLOC_CONF=expandable_segments:True to eliminate reserved-but-unallocated fragmentation."
+        can_test_expandable = True
+        checks = [{"name": "reserved-but-unallocated VRAM >= 1 GiB or >= requested", "pass": True, "value": unalloc_gib}]
+    elif vram_growth is not None and vram_growth >= 15.0:
+        cause, title = "gpu_leak", "GPU OOM from monotonic VRAM growth (memory leak)"
+        owner = "model owner"
+        action = "Inspect tensors retained across steps (detached losses, history lists, caches) and capture a PyTorch memory snapshot."
+        checks = [{"name": "VRAM grew >= 15 pts before OOM", "pass": True, "value": round(vram_growth, 1)}]
+    elif gpu_oom_hits or req_gib is not None or (peak_vram is not None and peak_vram >= 95.0):
+        cause, title = "gpu_capacity", "GPU OOM: workload exceeds VRAM capacity"
+        owner = "model owner"
+        action = "Lower batch size / sequence length / max_num_seqs (--arg), enable activation checkpointing, or increase tensor parallelism."
+        checks = [{"name": "GPU OOM with low unallocated reserved memory", "pass": True, "value": alloc_gib or peak_vram}]
+    else:
+        cause, title = "unknown_oom", "OOM cause not determined from log alone"
+        owner = "model owner"
+        action = "Reproduce with gpu-monitor.sh attached and full PyTorch traceback."
+        checks = []
+
+    numbers = {k: v for k, v in {
+        "requested_gib": req_gib, "capacity_gib": cap_gib, "free_gib": free_gib,
+        "allocated_gib": alloc_gib, "reserved_unallocated_gib": unalloc_gib,
+        "peak_vram_pct": round(peak_vram, 1) if peak_vram is not None else None,
+        "vram_growth_pct": round(vram_growth, 1) if vram_growth is not None else None,
+        "rss_growth_mb": round(rss_growth, 1) if rss_growth is not None else None,
+    }.items() if v is not None}
+    emit({"cause": cause, "title": title, "owner": owner, "action": action,
+          "can_test_expandable": can_test_expandable, "checks": checks,
+          "numbers": numbers, "monitor_gpus": mon_gpus,
+          "evidence_lines": (gpu_oom_hits or host_oom_hits)[:5]}, args.out)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1270,7 +1425,7 @@ def main() -> None:
     p = sub.add_parser("triage", help="route a symptom and a log")
     p.add_argument("--log", help="run log (optional before the first run)")
     p.add_argument("--symptom", default="")
-    p.add_argument("--kind", choices=["numeric", "slowdown"], help="force the route")
+    p.add_argument("--kind", choices=["numeric", "slowdown", "hang", "oom"], help="force the route")
     p.add_argument("--tag", help="model tag, for priors")
     p.add_argument("--incidents", default=".mad-debug/incidents.jsonl")
     p.add_argument("--out")
@@ -1318,13 +1473,25 @@ def main() -> None:
     p.set_defaults(func=cmd_intervention)
 
     p = sub.add_parser("verify", help="does an intervention or a second run confirm the cause")
-    p.add_argument("--cause", required=True, choices=CAUSES)
+    p.add_argument("--cause", required=True, choices=ALL_CAUSES)
     p.add_argument("--baseline", required=True, help="curve.json of the run that showed the drop")
     p.add_argument("--intervention", help="curve.json of the intervention run")
     p.add_argument("--second", help="curve.json of a second clean run")
     p.add_argument("--second-supports", action="store_true", help="the second run's score supports this cause")
     p.add_argument("--out")
     p.set_defaults(func=cmd_verify)
+
+    p = sub.add_parser("diagnose-hang", help="classify a hang from its log and optional monitor CSV")
+    p.add_argument("--log", help="run log")
+    p.add_argument("--monitor", help="monitor CSV from sample")
+    p.add_argument("--out")
+    p.set_defaults(func=cmd_diagnose_hang)
+
+    p = sub.add_parser("diagnose-oom", help="classify a GPU or host OOM from its log and optional monitor CSV")
+    p.add_argument("--log", help="run log")
+    p.add_argument("--monitor", help="monitor CSV from sample")
+    p.add_argument("--out")
+    p.set_defaults(func=cmd_diagnose_oom)
 
     p = sub.add_parser("lease", help="admit and record one ticket's budget")
     p.add_argument("op", choices=["init", "admit", "record", "show"])

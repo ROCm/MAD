@@ -98,13 +98,22 @@ class DebugToolsTest(unittest.TestCase):
         self.assertEqual(t["route"], "slowdown")
         self.assertEqual(t["curve"]["shape"], "step")
 
-    def test_triage_hang_or_crash_is_out_of_scope(self) -> None:
-        log = self.tmp / "hang.log"
-        log.write_text("step: 4  tps: 4000\nWatchdog caught collective operation timeout\n"
-                       "Traceback (most recent call last):\n  RuntimeError: HIP error\n")
-        t = jtool("triage", "--log", str(log), "--symptom", "training hangs")
-        self.assertEqual(t["route"], "out_of_scope")
-        self.assertTrue(any("hang" in r for r in t["reasons"]))
+    def test_triage_crash_is_out_of_scope_while_hang_and_oom_route(self) -> None:
+        crash = self.tmp / "crash.log"
+        crash.write_text("Segmentation fault (core dumped)\n")
+        self.assertEqual(jtool("triage", "--log", str(crash), "--symptom", "crashed")["route"], "out_of_scope")
+
+        hang = self.tmp / "hang.log"
+        hang.write_text("step: 4  tps: 4000\nWatchdog caught collective operation timeout on rank 3\n")
+        th = jtool("triage", "--log", str(hang), "--symptom", "training hangs")
+        self.assertEqual(th["route"], "hang")
+        self.assertFalse(th["ambiguous"])
+
+        oom = self.tmp / "oom.log"
+        oom.write_text("torch.OutOfMemoryError: HIP out of memory. Tried to allocate 2.00 GiB.\n")
+        to = jtool("triage", "--log", str(oom), "--symptom", "OOM at step 50")
+        self.assertEqual(to["route"], "oom")
+        self.assertFalse(to["ambiguous"])
 
     def test_triage_numeric_and_slowdown_is_ambiguous(self) -> None:
         log = self.tmp / "both.log"
@@ -560,6 +569,52 @@ class DebugToolsTest(unittest.TestCase):
         self.assertEqual(h_need["status"], "needs_arg")
         rm = jtool("intervention", "--cause", "request_mix")
         self.assertEqual(rm["status"], "ready")
+
+    # --------------------------------------------------------- hang & OOM
+
+    def test_diagnose_hang_collective_and_gpu_busy(self) -> None:
+        log = self.tmp / "coll.log"
+        log.write_text("[rank 3] ProcessGroupNCCL watchdog caught collective operation timeout in all_reduce\n")
+        d = jtool("diagnose-hang", "--log", str(log))
+        self.assertEqual(d["cause"], "collective_hang")
+        self.assertIn(3, d["numbers"]["ranks_seen"])
+
+        busy_log = self.tmp / "busy.log"
+        busy_log.write_text("step 10 running\n")
+        mon = self.tmp / "busy_mon.csv"
+        rows = ["t,gpu,sclk_mhz,temp_c,power_w,util_pct,vram_pct,throttle,ecc_uncorrectable,iowait_pct,proc_rss_mb"]
+        for i in range(10):
+            rows.append(f"{1000 + i * 5},0,1800,72,400,99,60.0,0,0,0.5,2048")
+        mon.write_text("\n".join(rows) + "\n")
+        d2 = jtool("diagnose-hang", "--log", str(busy_log), "--monitor", str(mon))
+        self.assertEqual(d2["cause"], "gpu_busy_hang")
+
+    def test_diagnose_oom_fragmentation_capacity_and_host(self) -> None:
+        frag = self.tmp / "frag.log"
+        frag.write_text(
+            "torch.OutOfMemoryError: HIP out of memory. Tried to allocate 2.00 GiB. "
+            "GPU 0 has a total capacity of 192.00 GiB of which 1.50 GiB is free. "
+            "150.00 GiB is allocated by PyTorch, and 38.00 GiB is reserved by PyTorch but unallocated.\n"
+        )
+        df = jtool("diagnose-oom", "--log", str(frag))
+        self.assertEqual(df["cause"], "gpu_fragmentation")
+        self.assertTrue(df["can_test_expandable"])
+        self.assertEqual(df["numbers"]["reserved_unallocated_gib"], 38.0)
+
+        cap = self.tmp / "cap.log"
+        cap.write_text(
+            "torch.OutOfMemoryError: HIP out of memory. Tried to allocate 4.00 GiB. "
+            "GPU 0 has a total capacity of 192.00 GiB of which 200.00 MiB is free. "
+            "189.00 GiB is allocated by PyTorch, and 300.00 MiB is reserved by PyTorch but unallocated.\n"
+        )
+        dc = jtool("diagnose-oom", "--log", str(cap))
+        self.assertEqual(dc["cause"], "gpu_capacity")
+        self.assertFalse(dc["can_test_expandable"])
+
+        host = self.tmp / "host.log"
+        host.write_text("Out of memory: Killed process 12345 (python3)\n")
+        dh = jtool("diagnose-oom", "--log", str(host))
+        self.assertEqual(dh["cause"], "host_oom")
 
 
 if __name__ == "__main__":
