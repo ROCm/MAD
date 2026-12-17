@@ -544,7 +544,7 @@ def docker_command(matrix, framework, image, gfx="", base=None, overrides=None, 
     build.append(("IMAGE", image))
     if gfx:
         build.append(("MAD_SYSTEM_GPU_ARCHITECTURE", gfx))
-    py = supports([l for _, l in named_image(defaults(matrix, framework, rocm), image, rocm, framework)])[0]
+    py = supports([l for _, l in named_image(defaults(matrix, framework, rocm), image, rocm, framework, matrix)])[0]
     if base and _name(base) != _name(own or "") and py and args.get("PYTHON_VERSION") not in (None, py):
         build.append(("PYTHON_VERSION", py))                    # a plain OS: the image's Python
     build += [(k, v) for k, v in (overrides or {}).items() if v]

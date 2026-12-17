@@ -411,6 +411,17 @@ class TheDockerCommand(unittest.TestCase):
             R.docker_command(M, "vllm", "vllm-0.34", base=V33.split("@")[0])
 
 
+class TheDockerCommandForDI(unittest.TestCase):
+    def test_the_di_images(self):
+        cmd, _ = R.docker_command(M, "vllm_disagg", "kimi-k3.1-pro", gfx="gfx942")    # on the vLLM 0.35 stack
+        self.assertIn("-f docker/vllm_disagg.ubuntu.amd.Dockerfile", cmd)
+        self.assertIn("--build-arg BASE_DOCKER=vllm/vllm-openai-rocm:v0.35.0@sha256:", cmd)
+        self.assertIn("--ulimit nofile=1048576:1048576", cmd)                          # the router, from source
+        cmd, line = R.docker_command(M, "sglang_disagg", "sglang-di", gfx="gfx950")
+        self.assertNotIn("BASE_DOCKER", cmd)                                            # its Dockerfile picks the base per GPU
+        self.assertTrue(line.startswith("VERIFIED"))
+
+
 class TheFiles(TempDir):
     """compat/rocm.yaml lists each ROCm release as its own file, rocm-<rocm>.yaml (a sliding window: retiring
     a release is its file and its line), and keeps what is known to work."""
