@@ -65,6 +65,15 @@ METRICS = [
     ("tflops", r"\btflops?\b", True),
     ("ms_per_iter", r"(?:\bms\s*/\s*(?:iter|step)\b|\bms_per_(?:iter|step)\b|\bstep_time_ms\b)", False),
 ]
+# Throughput keys in a serving log (vLLM, SGLang). These logs emit periodic engine
+# stats without a step number, so matching lines are indexed 1, 2, 3, ... in order.
+SERVING_METRICS = [
+    ("gen_tokens_per_s (vllm)", r"Avg generation throughput:\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*tokens/s", True),
+    ("gen_tokens_per_s (sglang)", r"gen throughput \(token/s\):\s*([0-9][0-9,]*(?:\.[0-9]+)?)", True),
+    ("ttft_ms (serving)", r"\bttft\b[\s:=]+([0-9][0-9,]*(?:\.[0-9]+)?)\s*(?:ms)?", False),
+    ("tpot_ms (serving)", r"\btpot\b[\s:=]+([0-9][0-9,]*(?:\.[0-9]+)?)\s*(?:ms)?", False),
+]
+SERVING_METRIC_NAMES = {name for name, _, _ in SERVING_METRICS}
 VALUE = r"[\s:=]+([0-9][0-9,]*(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)"
 STEP_RE = re.compile(r"\b(?:step|iter(?:ation)?)\b[\s:=#]*([0-9]+)", re.I)
 
@@ -73,9 +82,11 @@ NUMERIC_SYMPTOM_RE = re.compile(r"\bnan\b|\binf\b|non-?finite|diverg|explod|wron
 HANG_RE = re.compile(r"\bhang\b|\bhung\b|deadlock|watchdog|\bstuck\b|no progress|collective operation timeout", re.I)
 CRASH_RE = re.compile(r"Traceback \(most recent call last\)|Segmentation fault|core dumped|out of memory|"
                       r"OutOfMemoryError|HIP error|\bAborted\b|use-after-free|illegal memory access", re.I)
-SLOW_SYMPTOM_RE = re.compile(r"slow|throughput|degrad|regress|drop|tokens?/s|performance", re.I)
+SLOW_SYMPTOM_RE = re.compile(r"slow|throughput|degrad|regress|drop|tokens?/s|performance|ttft|tpot|latency", re.I)
 
 CAUSES = ["memory", "throttle", "data", "periodic", "workload", "slow_rank"]
+SERVING_CAUSES = ["kv_cache", "throttle", "memory", "host_cpu", "request_mix", "slow_rank"]
+ALL_CAUSES = list(dict.fromkeys(CAUSES + SERVING_CAUSES))
 CAUSE_TITLES = {
     "memory": "Memory growth or fragmentation",
     "throttle": "Thermal or power throttling",
@@ -83,6 +94,9 @@ CAUSE_TITLES = {
     "periodic": "Periodic work that gets more expensive",
     "workload": "Workload change or recompilation",
     "slow_rank": "Communication or synchronization with one slow rank",
+    "kv_cache": "KV cache saturation, preemption or swapping",
+    "host_cpu": "Host CPU, tokenization or scheduler stall",
+    "request_mix": "Request-mix or prefix-cache drift",
 }
 EVIDENCE_LEVELS = ["claimed", "self_checked", "verified", "accepted"]
 MONITOR_FIELDS = ["t", "gpu", "sclk_mhz", "temp_c", "power_w", "util_pct", "vram_pct",
@@ -134,7 +148,67 @@ def parse_series(lines: list[str], pattern: str | None = None, lower_is_better: 
                 pts.setdefault(int(step.group(1)), float(value.group(1).replace(",", "")))
         if pts and (best is None or len(pts) > len(best[2])):
             best = (name, higher, pts)
+    if best:
+        return best
+    for name, rx_str, higher in SERVING_METRICS:
+        rx = re.compile(rx_str, re.I)
+        pts = {}
+        tick = 0
+        for line in lines:
+            m = rx.search(line)
+            if m:
+                tick += 1
+                pts[tick] = float(m.group(1).replace(",", ""))
+        if pts and (best is None or len(pts) > len(best[2])):
+            best = (name, higher, pts)
     return best or (None, True, {})
+
+
+_SERVING_FIELD_RES = {
+    "kv_cache_pct": [
+        (re.compile(r"GPU KV cache usage:\s*([0-9]+(?:\.[0-9]+)?)\s*%", re.I), 1.0),
+        (re.compile(r"\btoken usage:\s*([0-9]+(?:\.[0-9]+)?)", re.I), 100.0),
+    ],
+    "waiting_reqs": [
+        (re.compile(r"\b(?:Waiting|Pending):\s*([0-9]+)\s*reqs?\b", re.I), 1.0),
+        (re.compile(r"#queue-req:\s*([0-9]+)", re.I), 1.0),
+    ],
+    "running_reqs": [
+        (re.compile(r"\bRunning:\s*([0-9]+)\s*reqs?\b", re.I), 1.0),
+        (re.compile(r"#running-req:\s*([0-9]+)", re.I), 1.0),
+    ],
+    "swapped_reqs": [
+        (re.compile(r"\bSwapped:\s*([0-9]+)\s*reqs?\b", re.I), 1.0),
+    ],
+    "prefix_hit_pct": [
+        (re.compile(r"Prefix cache hit rate:\s*([0-9]+(?:\.[0-9]+)?)\s*%", re.I), 1.0),
+    ],
+    "prompt_tps": [
+        (re.compile(r"Avg prompt throughput:\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*tokens/s", re.I), 1.0),
+    ],
+    "tokens": [
+        (re.compile(r"#token:\s*([0-9]+)", re.I), 1.0),
+    ],
+}
+
+
+def parse_serving_stats(lines: list[str]) -> list[dict]:
+    """Extract per-tick engine stats from vLLM or SGLang logs (indexed 1, 2, ...)."""
+    rows: list[dict] = []
+    tick = 0
+    for line in lines:
+        row: dict = {}
+        for field, patterns in _SERVING_FIELD_RES.items():
+            for rx, scale in patterns:
+                m = rx.search(line)
+                if m:
+                    row[field] = float(m.group(1).replace(",", "")) * scale
+                    break
+        if row:
+            tick += 1
+            row["step"] = tick
+            rows.append(row)
+    return rows
 
 
 def to_rates(pts: dict[int, float], higher: bool) -> dict[int, float]:
@@ -257,7 +331,8 @@ def cmd_curve(args: argparse.Namespace) -> None:
             if pts:
                 metric, higher, source = "tokens_per_s (probe)", True, args.probe
         summary = analyze(to_rates(pts, higher))
-        summary.update(metric=metric, higher_is_better=higher, log=source)
+        kind = "serving" if metric in SERVING_METRIC_NAMES else "training"
+        summary.update(metric=metric, higher_is_better=higher, workload_kind=kind, log=source)
         ranks[name] = summary
     primary = dict(next(iter(ranks.values())))
     primary["ranks"] = ranks if len(ranks) > 1 else {}
@@ -780,8 +855,114 @@ def score_slow_rank(ctx: dict) -> dict:
                       "needs per-rank compute time"}
 
 
+def _split_serving(rows: list[dict], drop_step: int | None) -> tuple[list[dict], list[dict]]:
+    if not rows or drop_step is None:
+        return [], []
+    pre = [r for r in rows if r["step"] < drop_step]
+    post = [r for r in rows if r["step"] >= drop_step]
+    return pre, post
+
+
+def _mean_field(rows: list[dict], key: str) -> float | None:
+    vals = [r[key] for r in rows if r.get(key) is not None]
+    return sum(vals) / len(vals) if vals else None
+
+
+def score_kv_cache(ctx: dict) -> dict:
+    pre, post = _split_serving(ctx.get("serving") or [], ctx["curve"].get("drop_step"))
+    if not pre or not post:
+        return {"status": "no_data", "numbers": {}, "checks": [], "reason": "no serving engine stats around the drop"}
+    kv_pre, kv_post = _mean_field(pre, "kv_cache_pct"), _mean_field(post, "kv_cache_pct")
+    wait_pre, wait_post = _mean_field(pre, "waiting_reqs"), _mean_field(post, "waiting_reqs")
+    swap_pre, swap_post = _mean_field(pre, "swapped_reqs"), _mean_field(post, "swapped_reqs")
+    checks, numbers = [], {}
+    if kv_pre is not None and kv_post is not None:
+        numbers.update(kv_cache_pre_pct=round(kv_pre, 1), kv_cache_post_pct=round(kv_post, 1))
+        checks.append({"name": "KV cache usage rises >= 15 pts or saturates >= 85%",
+                       "pass": (kv_post - kv_pre >= 15) or (kv_post >= 85 and kv_post > kv_pre),
+                       "value": round(kv_post, 1)})
+    if wait_pre is not None and wait_post is not None:
+        numbers.update(waiting_pre=round(wait_pre, 1), waiting_post=round(wait_post, 1))
+        checks.append({"name": "waiting/queued requests rise after the drop",
+                       "pass": wait_post >= max(wait_pre + 2, wait_pre * 1.5), "value": round(wait_post, 1)})
+    if swap_pre is not None and swap_post is not None:
+        numbers.update(swapped_pre=round(swap_pre, 1), swapped_post=round(swap_post, 1))
+        checks.append({"name": "swapped/preempted requests appear after the drop",
+                       "pass": swap_post > swap_pre and swap_post >= 1, "value": round(swap_post, 1)})
+    if not checks:
+        return {"status": "no_data", "numbers": {}, "checks": [], "reason": "no KV cache or queue metrics in serving log"}
+    kv_ok = checks[0]["pass"] if kv_pre is not None else False
+    queue_or_swap = any(c["pass"] for c in checks[1:])
+    ok = (kv_ok and queue_or_swap) or (kv_ok and len(checks) == 1)
+    return {"status": "supported" if ok else "contradicted", "numbers": numbers, "checks": checks}
+
+
+def score_host_cpu(ctx: dict) -> dict:
+    mon, al = ctx["mon"], ctx["align"]
+    pre_s, post_s = _split_serving(ctx.get("serving") or [], ctx["curve"].get("drop_step"))
+    checks, numbers = [], {}
+    if mon and al:
+        u_pre = mean_in(mon, "util", al["t_start"], al["t_drop"])
+        u_post = mean_in(mon, "util", al["t_drop"], al["t_end"])
+        c_pre = mean_in(mon, "sclk", al["t_start"], al["t_drop"])
+        c_post = mean_in(mon, "sclk", al["t_drop"], al["t_end"])
+        io_pre = mean_in(mon, "iowait", al["t_start"], al["t_drop"])
+        io_post = mean_in(mon, "iowait", al["t_drop"], al["t_end"])
+        if u_pre is not None and u_post is not None:
+            du = u_post - u_pre
+            numbers.update(util_pre=round(u_pre, 1), util_post=round(u_post, 1))
+            checks.append({"name": "GPU utilization drops >= 10 pts", "pass": du <= -10, "value": round(du, 1)})
+        if c_pre is not None and c_post is not None:
+            dc = pct_change(c_pre, c_post) or 0.0
+            numbers.update(sclk_change_pct=round(dc, 1))
+            checks.append({"name": "GPU clocks hold (not throttled)", "pass": dc > -5, "value": round(dc, 1)})
+        if io_pre is not None and io_post is not None:
+            numbers.update(iowait_pre=round(io_pre, 1), iowait_post=round(io_post, 1))
+            checks.append({"name": "host iowait rises after the drop", "pass": io_post - io_pre >= 5, "value": round(io_post, 1)})
+    if pre_s and post_s:
+        kv_post = _mean_field(post_s, "kv_cache_pct")
+        if kv_post is not None:
+            numbers["kv_cache_post_pct"] = round(kv_post, 1)
+            checks.append({"name": "KV cache is not saturated (< 80%)", "pass": kv_post < 80, "value": round(kv_post, 1)})
+    if not checks:
+        return {"status": "no_data", "numbers": {}, "checks": [], "reason": "no monitor utilization data"}
+    util_drop = any(c["name"].startswith("GPU utilization") and c["pass"] for c in checks)
+    clocks_hold = any(c["name"].startswith("GPU clocks") and c["pass"] for c in checks)
+    kv_not_full = all(c["pass"] for c in checks if c["name"].startswith("KV cache"))
+    ok = util_drop and clocks_hold and kv_not_full
+    return {"status": "supported" if ok else "contradicted", "numbers": numbers, "checks": checks}
+
+
+def score_request_mix(ctx: dict) -> dict:
+    pre, post = _split_serving(ctx.get("serving") or [], ctx["curve"].get("drop_step"))
+    if not pre or not post:
+        return {"status": "no_data", "numbers": {}, "checks": [], "reason": "no serving engine stats around the drop"}
+    hit_pre, hit_post = _mean_field(pre, "prefix_hit_pct"), _mean_field(post, "prefix_hit_pct")
+    pt_pre, pt_post = _mean_field(pre, "prompt_tps"), _mean_field(post, "prompt_tps")
+    tok_pre, tok_post = _mean_field(pre, "tokens"), _mean_field(post, "tokens")
+    checks, numbers = [], {}
+    if hit_pre is not None and hit_post is not None:
+        dh = hit_post - hit_pre
+        numbers.update(prefix_hit_pre_pct=round(hit_pre, 1), prefix_hit_post_pct=round(hit_post, 1))
+        checks.append({"name": "prefix cache hit rate drops >= 15 pts", "pass": dh <= -15, "value": round(dh, 1)})
+    if pt_pre is not None and pt_post is not None and pt_pre > 0:
+        dp = pct_change(pt_pre, pt_post) or 0.0
+        numbers.update(prompt_tps_pre=round(pt_pre, 1), prompt_tps_post=round(pt_post, 1))
+        checks.append({"name": "prompt throughput shifts >= 30% (prefill/context mix change)",
+                       "pass": abs(dp) >= 30, "value": round(dp, 1)})
+    if tok_pre is not None and tok_post is not None and tok_pre > 0:
+        dt = pct_change(tok_pre, tok_post) or 0.0
+        numbers.update(tokens_pre=round(tok_pre, 1), tokens_post=round(tok_post, 1))
+        checks.append({"name": "active token count shifts >= 30%", "pass": abs(dt) >= 30, "value": round(dt, 1)})
+    if not checks:
+        return {"status": "no_data", "numbers": {}, "checks": [], "reason": "no prefix-hit, prompt-tps or token metrics in serving log"}
+    ok = any(c["pass"] for c in checks)
+    return {"status": "supported" if ok else "contradicted", "numbers": numbers, "checks": checks}
+
+
 SCORERS = {"memory": score_memory, "throttle": score_throttle, "data": score_data,
-           "periodic": score_periodic, "workload": score_workload, "slow_rank": score_slow_rank}
+           "periodic": score_periodic, "workload": score_workload, "slow_rank": score_slow_rank,
+           "kv_cache": score_kv_cache, "host_cpu": score_host_cpu, "request_mix": score_request_mix}
 
 
 def cmd_score(args: argparse.Namespace) -> None:
@@ -789,9 +970,18 @@ def cmd_score(args: argparse.Namespace) -> None:
     mon, mon_gpus = load_monitor(args.monitor) if args.monitor else ([], [])
     probe = load_probe(args.probe)
     al = align(curve, mon, probe)
-    ctx = {"curve": curve, "mon": mon, "probe": probe, "align": al}
+    mode = args.mode
+    if mode == "auto":
+        mode = "serving" if curve.get("workload_kind") == "serving" else "training"
+    serving_rows: list[dict] = []
+    if mode == "serving":
+        log_path = args.log or curve.get("log")
+        if log_path and Path(log_path).is_file():
+            serving_rows = parse_serving_stats(Path(log_path).read_text(errors="replace").splitlines())
+    ctx = {"curve": curve, "mon": mon, "probe": probe, "align": al, "serving": serving_rows}
+    cause_list = SERVING_CAUSES if mode == "serving" else CAUSES
     causes = []
-    for cause in CAUSES:
+    for cause in cause_list:
         if curve.get("drop_step") is None and cause not in ("periodic", "slow_rank"):
             result = {"status": "no_data", "numbers": {}, "checks": [],
                       "reason": "no lasting drop to explain"}
@@ -801,11 +991,11 @@ def cmd_score(args: argparse.Namespace) -> None:
         total = len(result.get("checks", []))
         causes.append({"cause": cause, "title": CAUSE_TITLES[cause], **result,
                        "score": round(passed / total, 2) if total else 0.0})
-    order = {c: i for i, c in enumerate(CAUSES)}
+    order = {c: i for i, c in enumerate(cause_list)}
     ranked = sorted([c for c in causes if c["status"] == "supported"],
                     key=lambda c: (-c["score"], order[c["cause"]]))
     emit({"alignment": al, "drop_step": curve.get("drop_step"), "drop_pct": curve.get("drop_pct"),
-          "causes": causes, "ranked": [c["cause"] for c in ranked],
+          "workload_kind": mode, "causes": causes, "ranked": [c["cause"] for c in ranked],
           "not_determined": not ranked, "monitor_gpus": mon_gpus,
           "note": "a cause with status no_data is not ruled out"}, args.out)
 
@@ -829,14 +1019,24 @@ def cmd_intervention(args: argparse.Namespace) -> None:
     if args.cause == "memory":
         env["PYTORCH_HIP_ALLOC_CONF"] = "expandable_segments:True"
         result["note"] = "allocator without fragmentation: if the drop goes away, fragmentation is the cause"
-    elif args.cause in ("data", "periodic"):
+    elif args.cause in ("data", "periodic", "kv_cache", "host_cpu"):
         if not args.arg:
-            result.update(status="needs_arg", note=("pass --arg num_workers=<n> (the loader worker count)"
-                                                    if args.cause == "data"
-                                                    else "pass --arg <interval flag>=<large value> (checkpoint or eval interval)"))
+            hints = {
+                "data": "pass --arg num_workers=<n> (the loader worker count)",
+                "periodic": "pass --arg <interval flag>=<large value> (checkpoint or eval interval)",
+                "kv_cache": "pass --arg max_num_seqs=<lower> or gpu_memory_utilization=<higher>",
+                "host_cpu": "pass --arg max_num_batched_tokens=<val> or concurrency=<lower>",
+            }
+            result.update(status="needs_arg", note=hints[args.cause])
         else:
             result["tag_suffix"] = ":" + args.arg
             result["note"] = f"model argument {args.arg}"
+    elif args.cause == "request_mix":
+        if args.arg:
+            result["tag_suffix"] = ":" + args.arg
+            result["note"] = f"replay with fixed request mix ({args.arg})"
+        else:
+            result["note"] = "replay with a fixed request trace (e.g. --arg dataset_name=random) to confirm the drop disappears on a stationary mix"
     elif args.cause == "throttle":
         result.update(cooldown_s=args.cooldown, note="second clean run after a cool-down; the same clock signature should return")
     elif args.cause in ("workload", "slow_rank"):
@@ -1103,11 +1303,13 @@ def main() -> None:
     p.add_argument("--curve", required=True)
     p.add_argument("--monitor", help="monitor CSV from sample")
     p.add_argument("--probe", help="probe JSONL from debug-probe")
+    p.add_argument("--log", help="raw log file (for serving engine stats when --mode serving/auto)")
+    p.add_argument("--mode", choices=["auto", "training", "serving"], default="auto")
     p.add_argument("--out")
     p.set_defaults(func=cmd_score)
 
     p = sub.add_parser("intervention", help="the context that tests one cause")
-    p.add_argument("--cause", required=True, choices=CAUSES)
+    p.add_argument("--cause", required=True, choices=ALL_CAUSES)
     p.add_argument("--context", default="", help="base additional-context JSON")
     p.add_argument("--arg", help="model argument, e.g. num_workers=8 (data, periodic)")
     p.add_argument("--align", help="a score or alignment JSON with t_start, t_drop (workload, slow_rank)")
