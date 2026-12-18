@@ -49,6 +49,26 @@
 #             a name is looked up in $ND_PROFILE_DIR (default ~/.config/numeric-doctor/profiles),
 #             then in scripts/env/profiles;
 #             use it as ND_ENV for every later command of the investigation
+#   nd session start [--images <env.sh> ...] [--time H:MM:SS (3:00:00)] [--name NAME (session)] [--wait SEC (240)]
+#             a WARM SESSION: one exclusive node held for the investigation by a bounded job (jobs/session.sh) that
+#             first makes every profile's image usable there (ND_ENV's, plus each --images env.sh: A's and REF's).
+#             Prints ND_SESSION=<sched>:<id> NODE=<host> IMAGES=ready (not ready within --wait: SESSION_STARTING,
+#             exit 3).  A live session of that name is reused.  It ends at --time (auto-stop) or with nd session stop.
+#   nd session status [NAME] [--wait SEC]   ND_SESSION=.. STATE= NODE= IMAGES=pulling|ready|failed GPUS= LEFT= BUSY= STEPS=
+#   nd session stop   [NAME]                end it: its nd x containers removed, the node freed
+#   nd session kill   <label|all> [NAME]    cancel running nd x commands (STEPS= in status) whose caller is gone
+#   nd x [--gpus 0|0,1|all] [--env K=V]... [--env-file <env.sh>] [--name N] [--timeout SEC] [--session NAME] -- '<cmd>'
+#             run one command on the session's node, in --env-file's profile and image (default ND_ENV's), as
+#             `nd run` runs it (mounts, env, $ND_REPO / $ND_ART) -- a job step, no queue, no image pull: ~1 s
+#             overhead.  Output streams and goes to <ART>/jobs/x_<N>_<time>.log; last line
+#             ND_X rc=<rc> gpus= secs= log=<file>; exit code = the command's (--timeout: 124).
+#   nd x --fan [--gpus-per K (1)] [--env K=V]... [--timeout SEC] [--name N] [--env-file A] '<cmd>' ... [--env-file B] '<cmd>' ...
+#   nd x --fan-file <file> [...]   (one command per line; a line `--env-file <path>` switches the profile)
+#             each command on its own K GPUs of the session node at once; more commands than GPU groups queue on
+#             the groups that free up (and avoid GPUs another nd x holds).  An --env-file applies to the commands
+#             after it.  Each gets ND_X_I=<i>.  Per command, as it ends: ND_X cmd=<i> rc= gpus= secs= profile=
+#             log=<ART>/jobs/x_<N>_<time>/cmd<i>.log and its last lines (ND_X_TAIL, 3); then
+#             ND_X_FAN_DONE n= ok= failed= secs=; exit 0 when every command did.
 #   nd info                the resolved layers, image and paths; GPU_IDS (profile or env: the GPUs this run may use,
 #                          as runtime indexes or PCI addresses such as 0000:05:00.0) and a table of this node's
 #                          runtime index -> PCI address. The runtime's order is not rocm-smi / amd-smi's.
@@ -282,7 +302,7 @@ case $sub in
         [ $rc = 0 ] || exit 1
       fi
     fi
-    printf 'id=%s\nlog=%s\njob=%s\nnodes=%s\nsubmitted=%s\n' "$id" "$log" "$job $*" "$nodes" "$(date -Is)" > "$jd/$name.job"
+    printf 'id=%s\nlog=%s\njob=%s\nnodes=%s\nsubmitted=%s\nstep=%s\n' "$id" "$log" "$job $*" "$nodes" "$(date -Is)" "$step" > "$jd/$name.job"
     if [ -n "$step" ] && [ -f "$ND_ART_HOST/ledger.md" ]; then
       for d in $ND_PYDIRS; do
         [ -f "$ND_REPO_HOST/$d/ledger.py" ] && { python3 "$ND_REPO_HOST/$d/ledger.py" "$ND_ART_HOST/ledger.md" job "$step" "${id#*:}" "$name"; break; }
@@ -336,7 +356,7 @@ case $sub in
             nw=$((cb - pe)); [ $nw -lt 5 ] && nw=5; echo "nd wait: --max $wmax -> $nw (one call stays under ${cb}s)"; wmax=$nw
           fi
         fi
-        t0=$SECONDS; poll=${ND_WAIT_POLL:-20}; rc=0
+        t0=$SECONDS; poll=${ND_WAIT_POLL:-5}; rc=0
         while :; do
           ended=0
           for n in "${names[@]}"; do
@@ -395,7 +415,7 @@ case $sub in
         stop) [ -n "$rpid" ] && { kill -- "-$rpid" 2>/dev/null || kill "$rpid" 2>/dev/null; }   # setsid: its group, sbatch subshell too
               echo "stopped=$(date -Is)" >> "$(nd_jobs_dir)/$1.job"; echo "stopped the submit-limit retrier of $1 (never queued)"; exit 0 ;;
       esac
-      poll=${ND_WAIT_POLL:-20}
+      poll=${ND_WAIT_POLL:-5}
       if [ -n "$wmax" ] && [ $((SECONDS - t0 + poll)) -gt "$wmax" ]; then
         echo "ND_JOB=pending STATE=SUBMIT_PENDING (per-user submit limit; retrying since $since) LOG=-"; exit 3
       fi
@@ -412,7 +432,7 @@ case $sub in
         if [ "${SINGLE_SESSION:-0}" = 1 ] && { [ -z "$wmax" ] || [ "$wmax" -gt 300 ]; }; then
           nd_die "SINGLE_SESSION=1 (one SSH session): only a bounded foreground wait -- 'nd wait $1 --max 240'"
         fi
-        poll=${ND_WAIT_POLL:-20}; rc=0          # t0: set before a pending job's wait, so --max covers both
+        poll=${ND_WAIT_POLL:-5}; rc=0          # t0: set before a pending job's wait, so --max covers both
         while :; do
           st=$(sch_state "$id"); case $st in DONE*|FAILED*|HELD*) break ;; esac
           if [ -n "$wmax" ] && [ $((SECONDS - t0 + poll)) -gt "$wmax" ]; then
@@ -429,8 +449,22 @@ case $sub in
           exit 4
         fi
         if [ -n "$log" ] && [ -f "$log" ]; then tail -n $([ $rc = 3 ] && echo 1 || echo 3) "$log"; fi
+        # a finished --step job writes its own result line to the ledger, once: the agent need not copy it there
+        # (2026-12-17: ledger notes re-typing result lines were a large share of a hard run's output tokens)
+        jf=$(nd_jobs_dir)/$1.job; stp=$(sed -n 's/^step=//p' "$jf" 2>/dev/null)
+        if [ $rc != 3 ] && [ -n "$stp" ] && [ -n "$log" ] && [ -f "$log" ] && ! grep -q '^ledgered=' "$jf" 2>/dev/null \
+           && [ -f "${ND_ART_HOST:-/nonexistent}/ledger.md" ]; then
+          res=$(grep -E '^[A-Z][A-Z_]*_RESULT=' "$log" | tail -n 1)
+          if [ -n "$res" ]; then
+            for d in $ND_PYDIRS; do
+              [ -f "$ND_REPO_HOST/$d/ledger.py" ] && { python3 "$ND_REPO_HOST/$d/ledger.py" "$ND_ART_HOST/ledger.md" note "$stp" \
+                "job ${id#*:} $1: ${res:0:400}" >/dev/null 2>&1; break; }
+            done
+            echo "ledgered=$(date -Is)" >> "$jf"; echo "LEDGERED $stp: ${res:0:120}"
+          fi
+        fi
         # Still running but silent: a job on a bad node printed nothing for 13 min after its banner
-        # while the same job elsewhere went on within seconds (2026-11-20, c15-18).  Said, not acted on:
+        # while the same job elsewhere went on within seconds (2026-11-20).  Said, not acted on:
         # some phases (a long compile, a quiet sweep tier) are silent by design.
         if [ $rc = 3 ] && [ -n "$log" ] && [ -f "$log" ]; then
           # a wave's or sweep's job log is quiet while its trial logs run (<gpu>_<i>.<arm>.<jobid>.<host>.log,
@@ -447,6 +481,9 @@ case $sub in
       stop) sch_stop "$id"
             f=$(nd_jobs_dir)/$1.job; [ -w "$f" ] && echo "stopped=$(date -Is)" >> "$f" ;;
     esac ;;
+
+  session) source "$ND_LIB_DIR/session.sh"; nd_session "$@"; exit $? ;;
+  x) source "$ND_LIB_DIR/session.sh"; nd_x "$@"; exit $? ;;
 
   *) nd_die "unknown subcommand $sub (nd --help)" ;;
 esac

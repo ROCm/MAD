@@ -45,9 +45,12 @@ a PAYLOAD.  It is a REGION_PAYLOAD instead: it rewrites the kernel's whole
 exists to avoid -- see relocate_region(), which shifts the tail, re-encodes every
 PC-relative branch and every s_getpc_b64 displacement, and re-decodes what it wrote
 to prove it landed.  The growth is paid for out of the zero padding between the last
-instruction and the next kernel symbol (44-180 bytes in the gfx950 libraries here),
-so the region's total length -- and therefore every symbol, section and file offset
-outside it -- is untouched.
+instruction and the next kernel symbol (0-256 bytes in the gfx950 libraries here)
+when it fits, so the region's total length -- and therefore every symbol, section and
+file offset outside it -- is untouched.  When it does not fit, the payload returns a
+GrowthPatch and the code object is rebuilt (rebuild_grown_object): a single-kernel
+object grows in place, one kernel of a multi-kernel Tensile library is moved out of
+line to the end of the code with its descriptor re-pointed (relocate_out_of_line).
 
 This is strictly more dangerous than a slot-width patch and is meant to stay rare.
 Reach for a PAYLOAD first; a REGION_PAYLOAD only when the experiment genuinely needs
@@ -361,6 +364,20 @@ def vm_set_word(word, n, arch):
 #      The literal is an absolute distance baked in at compile time.  10-13 per kernel,
 #      and missing one does not fault -- it lands mid-instruction and executes garbage.
 #
+#      A third shape leaves the direction to run time (the return from an activation
+#      block, which several call sites share):
+#
+#          s_getpc_b64 s[A:A+1]
+#          s_add_i32   sB, <literal>, 4
+#          s_cmp_ge_i32 sB, 0            // forward?  -> the s_add_u32 path below
+#          s_cbranch_scc1 L
+#          s_abs_i32 sB, sB ; s_sub_u32 sA, sA, sB ; ... s_setpc_b64
+#        L: s_add_u32 sA, sA, sB ; ... s_setpc_b64
+#
+#      Both paths land on base + literal + 4, so the literal is a plain signed distance;
+#      reading it as the s_abs/s_sub path alone sent the target backwards out of the
+#      kernel and refused every region payload on such a kernel.
+#
 # An s_getpc_b64 that does not match that shape is a PatchError, not a shrug.  The whole
 # value of this module is that it refuses to emit a kernel it cannot account for.
 
@@ -480,16 +497,18 @@ class PCRel:
     leaving it free.
     """
 
-    __slots__ = ("getpc", "add", "sign", "absd", "lit", "base", "target")
+    __slots__ = ("getpc", "add", "sign", "absd", "lit", "base", "target", "deferred")
 
-    def __init__(self, getpc, add, sign, absd, lit, base, target):
+    def __init__(self, getpc, add, sign, absd, lit, base, target, deferred=False):
         self.getpc, self.add, self.sign, self.absd = getpc, add, sign, absd
         self.lit, self.base, self.target = lit, base, target
+        self.deferred = deferred         # direction chosen at run time from the sign
 
     def __repr__(self):
-        return "PCRel(getpc=%d add=%d %s%s lit=0x%X base=0x%X -> 0x%X)" % (
+        return "PCRel(getpc=%d add=%d %s%s%s lit=0x%X base=0x%X -> 0x%X)" % (
             self.getpc, self.add, "+" if self.sign > 0 else "-",
-            "abs" if self.absd else "", self.lit & 0xFFFFFFFF, self.base, self.target)
+            "abs" if self.absd else "", " deferred" if self.deferred else "",
+            self.lit & 0xFFFFFFFF, self.base, self.target)
 
 
 def find_pcrel(insns, g, window=8):
@@ -527,6 +546,12 @@ def find_pcrel(insns, g, window=8):
             if not d or d[0] != "s":
                 continue
             add_i, lit, scratch = j, _s32(v), d[1][0]
+            continue
+        if mn == "s_cmp_ge_i32" and add_i is not None and len(ops) == 2:
+            a = rnan.regs(ops[0])
+            if a and a[0] == "s" and a[1] == [scratch] and operand_u32(ops[1]) == 0:
+                # the run-time-direction shape: either path lands on base + lit + 4
+                return PCRel(g, add_i, 1, False, lit, base, base + lit + 4, deferred=True)
             continue
         if mn == "s_abs_i32" and add_i is not None and len(ops) >= 2:
             d, s = rnan.regs(ops[0]), rnan.regs(ops[1])
@@ -655,21 +680,28 @@ def symbol_relocations(elf, new_addr, start, stop):
 _TAIL_WORDS = (0x00000000, 0xBF800000, 0xBF9F0000)   # zero, s_nop 0, s_code_end
 
 
-def relocate_region(insns, start, stop, tail, edits, arch, grow_ok=False):
+def relocate_region(insns, start, stop, tail, edits, arch, grow_ok=False, prefixes=None):
     """Rebuild [start, stop) with `edits` applied, moving whatever they displace.
 
     `edits` is {instruction index: replacement bytes}, and unlike a PAYLOAD those bytes
-    may be LONGER than the slot.  The surplus is taken from the padding between the last
-    instruction and `stop`, so the returned blob is exactly stop-start bytes and nothing
-    outside the kernel moves -- no symbol, no section, no file offset, and no other
-    kernel in the same 43 MB code object.
+    may be LONGER than the slot.  `prefixes` is {instruction index: bytes} inserted IN
+    FRONT of an instruction that is otherwise kept and still relocated -- the form a
+    barrier in front of a branch or an s_getpc_b64 needs, since an edit that carried the
+    original bytes along would leave their displacement unrewritten.  A jump to a
+    prefixed instruction lands on its prefix.  The surplus is taken from the padding
+    between the last instruction and `stop`, so the returned blob is exactly stop-start
+    bytes and nothing outside the kernel moves -- no symbol, no section, no file offset,
+    and no other kernel in the same 43 MB code object.
 
     `grow_ok` lifts that last guarantee when the padding is not enough: the blob comes
     back LONGER than stop-start and the caller must then rebuild the code object around
-    it (grow_code_object).  Padding is still preferred and still used when it suffices,
-    because consuming it moves nothing; growing moves every section after .text.  Only
-    the single-kernel code objects reached by the HSA shim can be grown -- in a Tensile
-    library the bytes after `stop` are another kernel.
+    it (grow_code_object for a single-kernel object, relocate_out_of_line for one kernel
+    of many).  Padding is still preferred and still used when it suffices, because
+    consuming it moves nothing.
+
+    Every PC-relative reference is relative to the kernel itself, so the blob is
+    position-independent: it may be placed at any other 256-byte-aligned address
+    unchanged (relocate_out_of_line does).
 
     Returns (blob, {old vaddr: new vaddr}).  The map includes a one-past-the-end entry
     for the code, because a Tensile label can sit on the instruction after the last one.
@@ -678,6 +710,7 @@ def relocate_region(insns, start, stop, tail, edits, arch, grow_ok=False):
     is wrong by one word does not crash -- it jumps into the middle of an instruction and
     produces numbers -- so the only honest place to catch it is here, not in the report.
     """
+    prefixes = prefixes or {}
     if not insns:
         raise PatchError("no instructions to relocate")
     code_end = insns[-1].addr + insns[-1].size
@@ -692,8 +725,12 @@ def relocate_region(insns, start, stop, tail, edits, arch, grow_ok=False):
             raise PatchError("disassembly is not contiguous: 0x%X (%dB) is followed by "
                              "0x%X -- cannot rebuild the region" % (a.addr, a.size, b.addr))
 
-    pieces = []
+    pres, pieces = [], []
     for i, ins in enumerate(insns):
+        pre = prefixes.get(i, b"")
+        if pre and len(pre) % 4:
+            raise PatchError("prefix at 0x%X is %d bytes, not a whole number of words"
+                             % (ins.addr, len(pre)))
         if i in edits:
             data = edits[i]
             if not data or len(data) % 4:
@@ -704,12 +741,16 @@ def relocate_region(insns, start, stop, tail, edits, arch, grow_ok=False):
             if data is None or len(data) != ins.size:
                 raise PatchError("0x%X %s: cannot recover the original %dB encoding"
                                  % (ins.addr, ins.text, ins.size))
+        pres.append(bytes(pre))
         pieces.append(bytearray(data))
 
-    new_addr, at = {}, start
+    # new_addr: where control arriving at the old address lands (the prefix, if any);
+    # own: where the instruction's own bytes now sit -- what its displacement is from.
+    new_addr, own, at = {}, [], start
     for i, p in enumerate(pieces):
         new_addr[insns[i].addr] = at
-        at += len(p)
+        own.append(at + len(pres[i]))
+        at += len(pres[i]) + len(p)
     total = at - start
     new_addr[code_end] = at
 
@@ -737,7 +778,6 @@ def relocate_region(insns, start, stop, tail, edits, arch, grow_ok=False):
                 % (code_end + off, w, grow))
 
     # ---- rewrite everything that knows where it is ------------------------------------
-    moved = 0
     for i, ins in enumerate(insns):
         tgt = branch_target(ins, enc_bytes(ins))
         if tgt is None:
@@ -748,8 +788,7 @@ def relocate_region(insns, start, stop, tail, edits, arch, grow_ok=False):
         if tgt not in new_addr:
             raise PatchError("branch at 0x%X targets 0x%X, which is not an instruction "
                              "boundary in 0x%X-0x%X" % (ins.addr, tgt, start, code_end))
-        pieces[i][:] = retarget_branch(bytes(pieces[i]), new_addr[ins.addr], new_addr[tgt])
-        moved += 1
+        pieces[i][:] = retarget_branch(bytes(pieces[i]), own[i], new_addr[tgt])
 
     pcrels = []
     for i, ins in enumerate(insns):
@@ -760,12 +799,13 @@ def relocate_region(insns, start, stop, tail, edits, arch, grow_ok=False):
             raise PatchError("getpc sequence at 0x%X resolves to 0x%X, which is not an "
                              "instruction boundary in 0x%X-0x%X"
                              % (ins.addr, pr.target, start, code_end))
-        if pr.add in edits:
-            raise PatchError("0x%X: refusing to relocate a displacement literal that is "
+        if pr.add in edits or i in edits:
+            raise PatchError("0x%X: refusing to relocate a displacement sequence that is "
                              "also being replaced" % insns[pr.add].addr)
-        base_new = new_addr[ins.addr] + 4
+        # A prefix BETWEEN the getpc and its literal would be inside the measured span:
+        # own[] accounts for it, because the base is where the getpc itself now sits.
         pieces[pr.add][:] = retarget_pcrel(bytes(pieces[pr.add]), pr,
-                                           base_new, new_addr[pr.target])
+                                           own[i] + 4, new_addr[pr.target])
         pcrels.append(pr)
 
     # The leftover tail is carried over VERBATIM and at its original address: only the
@@ -773,28 +813,35 @@ def relocate_region(insns, start, stop, tail, edits, arch, grow_ok=False):
     # Re-generating the tail from a filler word instead would silently zero anything
     # further out that is not padding, which is exactly the case the check above lets
     # through.
-    blob = bytes(b"".join(bytes(p) for p in pieces) + (tail[grow:] if overflow <= 0
-                                                       else b""))
+    code = b"".join(pres[i] + bytes(p) for i, p in enumerate(pieces))
+    blob = bytes(code + (tail[grow:] if overflow <= 0 else b""))
     want = capacity if overflow <= 0 else total
     if len(blob) != want:
         raise PatchError("rebuilt region is %d bytes, expected %d" % (len(blob), want))
 
-    _verify_relocation(insns, pieces, pcrels, blob, start, new_addr, edits)
+    _verify_relocation(insns, pieces, pcrels, blob, start, new_addr, edits, pres, own)
     return blob, new_addr
 
 
-def _verify_relocation(insns, pieces, pcrels, blob, start, new_addr, edits):
+def _verify_relocation(insns, pieces, pcrels, blob, start, new_addr, edits, pres=None,
+                       own=None):
     """Re-decode the bytes we are about to ship and prove every jump still lands.
 
     Reads the BLOB, not the pieces, so a mistake in how the pieces were concatenated
     shows up here too.
     """
+    pres = pres or [b""] * len(insns)
+    own = own or [new_addr[ins.addr] for ins in insns]
     for i, ins in enumerate(insns):
-        at = new_addr[ins.addr]
+        at = own[i]
         off = at - start
         if blob[off:off + len(pieces[i])] != bytes(pieces[i]):
             raise PatchError("0x%X -> 0x%X: the rebuilt region does not hold the bytes "
                              "we assembled for it" % (ins.addr, at))
+        pre = pres[i]
+        if pre and blob[off - len(pre):off] != pre:
+            raise PatchError("0x%X: the %dB inserted in front of it are not where they "
+                             "were put" % (ins.addr, len(pre)))
         if i in edits:
             continue
         want = branch_target(ins, enc_bytes(ins))
@@ -808,8 +855,8 @@ def _verify_relocation(insns, pieces, pcrels, blob, start, new_addr, edits):
 
     for pr in pcrels:
         g, a = insns[pr.getpc], insns[pr.add]
-        base = new_addr[g.addr] + 4
-        lit = _s32(_u32(blob, new_addr[a.addr] - start + 4))
+        base = own[pr.getpc] + 4
+        lit = _s32(_u32(blob, own[pr.add] - start + 4))
         val = lit + 4
         if pr.absd:
             val = abs(val)
@@ -817,7 +864,7 @@ def _verify_relocation(insns, pieces, pcrels, blob, start, new_addr, edits):
         if got != new_addr[pr.target]:
             raise PatchError("getpc sequence at 0x%X -> 0x%X relocated to 0x%X -> 0x%X, "
                              "but its target moved to 0x%X"
-                             % (g.addr, pr.target, new_addr[g.addr], got,
+                             % (g.addr, pr.target, own[pr.getpc], got,
                                 new_addr[pr.target]))
 
 
@@ -1172,6 +1219,55 @@ def select_lds_write_then_read(insns, arch, opts):
             for i in _lds_boundaries(insns, "W", "R")]
 
 
+def back_jumps(insns):
+    """[(index, target)] for every BACKWARD control transfer, in program order.
+
+    Two shapes: a SOPP branch whose target is at or before itself (a loop's back edge),
+    and an s_getpc_b64 displacement sequence that resolves at or before the getpc (a
+    long jump back -- the form a loop takes when its body is too far for a 16-bit
+    branch).  The index of a long jump is its s_getpc_b64: a barrier put in front of
+    the sequence runs before any of it.
+
+    A run-time-direction sequence (find_pcrel's `deferred`) counts by where its literal
+    sends it.  Undecodable sequences raise, as they do for relocation.
+    """
+    out = []
+    for i, ins in enumerate(insns):
+        tgt = branch_target(ins, enc_bytes(ins))
+        if tgt is not None:
+            if tgt <= ins.addr:
+                out.append((i, tgt))
+            continue
+        if ins.mnemonic == "s_getpc_b64":
+            pr = find_pcrel(insns, i)
+            if pr.target <= ins.addr:
+                out.append((i, pr.target))
+    return out
+
+
+@register_selector("back_jump")
+def select_back_jump(insns, arch, opts):
+    """Backward jumps (back_jumps) that no s_barrier immediately precedes.
+
+    The hazard this is for: a wave that reaches the bottom of a loop and jumps back
+    starts the next iteration's memory traffic -- a global-to-LDS prefetch, an LDS
+    write -- while slower waves of the same workgroup are still in the previous
+    iteration reading what that traffic overwrites.  A loop whose back edge has no
+    rendezvous relies on something else in the body ordering the waves; where nothing
+    does, a barrier in front of the jump is the minimal fix.  Paired with the bare
+    `sbarrier_only` prefix.  A back edge that already has a barrier right before it is
+    not a site.
+    """
+    out = []
+    for i, tgt in back_jumps(insns):
+        if i and _lds_kind(insns[i - 1]) == "B":
+            continue
+        kind = "long jump" if insns[i].mnemonic == "s_getpc_b64" else insns[i].mnemonic
+        out.append(Site(i, insns[i], "backward %s to 0x%X, no s_barrier before it"
+                        % (kind, tgt)))
+    return out
+
+
 @register_selector("addrs")
 def select_addrs(insns, arch, opts):
     want = set(opts.get("addrs") or [])
@@ -1436,20 +1532,10 @@ def region_lgkmcnt0_sbarrier(target, sites):
         edits[s.index] = wait + bar
 
     # May grow past the padding, like vmcnt0+sbarrier and sbarrier_before: a GrowthPatch
-    # then, which an aiter .co or the HSA shim rebuilds and the Tensile overlay refuses.
+    # then, which every overlay delivers by rebuilding the code object.
     # This one used to be the only barrier payload pinned to the padding (2026-11-23:
     # refused on a 0-byte-padding aiter MLA .co whose sbarrier_* rows rebuilt fine).
-    blob = target.region_bytes()
-    code_end = target.insns[-1].addr + target.insns[-1].size
-    new, new_addr = relocate_region(target.insns, target.start, target.stop,
-                                    blob[code_end - target.start:], edits, target.arch,
-                                    grow_ok=True)
-    out = {target.file_offset(target.start): new}
-    out.update(target.symbol_patches(new_addr))
-    grew = len(new) - (target.stop - target.start)
-    if grew <= 0:
-        return out                                   # fitted in the padding
-    return GrowthPatch(out, grew, len(sites))
+    return _region_patch(target, sites, edits)
 
 
 @register_region_payload("vmcnt0+sbarrier", ("s_waitcnt", "s_barrier"))
@@ -1466,7 +1552,7 @@ def region_vmcnt0_sbarrier(target, sites):
     site, and kernel_mutations says how many sites that is.
 
     May grow past the padding (4 bytes per site), like sbarrier_before: a GrowthPatch
-    then, which an aiter .co or the HSA shim rebuilds and a Tensile library cannot.
+    then, delivered by rebuilding the code object (rebuild_grown_object).
     Same divergence caveat as every barrier payload: a TIMEOUT row means "possibly
     divergent", not "slow".
     """
@@ -1487,17 +1573,7 @@ def region_vmcnt0_sbarrier(target, sites):
             raise PatchError(str(e))
         edits[s.index] = wait + bar
 
-    blob = target.region_bytes()
-    code_end = target.insns[-1].addr + target.insns[-1].size
-    new, new_addr = relocate_region(target.insns, target.start, target.stop,
-                                    blob[code_end - target.start:], edits, target.arch,
-                                    grow_ok=True)
-    out = {target.file_offset(target.start): new}
-    out.update(target.symbol_patches(new_addr))
-    grew = len(new) - (target.stop - target.start)
-    if grew <= 0:
-        return out
-    return GrowthPatch(out, grew, len(sites))
+    return _region_patch(target, sites, edits)
 
 
 class GrowthPatch:
@@ -1505,16 +1581,39 @@ class GrowthPatch:
 
     Returned by a region payload instead of {file_offset: bytes} when the kernel had
     to GROW.  The distinction matters to the caller: a dict can be spliced into any
-    overlay, this needs the whole code object rebuilt at a larger size, which only
-    works where the object holds a single kernel -- an aiter .co or an
-    HSA-intercepted one, not a kernel inside a Tensile library.  An overlay that
-    cannot do it must say so rather than silently writing the pre-growth bytes.
+    overlay, this needs the code object rebuilt (rebuild_grown_object): a single-kernel
+    object grows in place, one kernel of a multi-kernel object (a Tensile library) is
+    moved out of line to the end of the code -- relocate_out_of_line.  An overlay that
+    cannot do either must say so rather than silently writing the pre-growth bytes.
+
+    `region` is the grown kernel as relocate_region built it AT ITS OLD ADDRESS and
+    `new_addr` that relocation's address map; the out-of-line rebuild re-bases both.
     """
 
-    __slots__ = ("blob", "delta", "sites")
+    __slots__ = ("blob", "delta", "sites", "region", "new_addr")
 
-    def __init__(self, blob, delta, sites):
+    def __init__(self, blob, delta, sites, region=None, new_addr=None):
         self.blob, self.delta, self.sites = blob, delta, sites
+        self.region, self.new_addr = region, new_addr
+
+
+def _region_patch(target, sites, edits, prefixes=None):
+    """Relocate `target`'s kernel with `edits` / `prefixes`: a spliceable dict when it
+    fits in the tail padding, a GrowthPatch when it does not.  Shared by every region
+    payload, so the four cannot drift in how they hand growth to the delivery side."""
+    blob = target.region_bytes()
+    code_end = target.insns[-1].addr + target.insns[-1].size
+    new, new_addr = relocate_region(target.insns, target.start, target.stop,
+                                    blob[code_end - target.start:], edits, target.arch,
+                                    grow_ok=True, prefixes=prefixes)
+    out = {target.file_offset(target.start): new}
+    out.update(target.symbol_patches(new_addr))
+    grew = len(new) - (target.stop - target.start)
+    if grew <= 0 and not os.environ.get("NUMERIC_DOCTOR_PATCH_REBUILD"):
+        return out                                   # fitted in the padding
+    # NUMERIC_DOCTOR_PATCH_REBUILD=1: rebuild even when it fits -- the same edit through
+    # the growth delivery, to check that path against the splice on one kernel
+    return GrowthPatch(out, max(grew, 0), len(sites), region=new, new_addr=new_addr)
 
 
 @register_region_payload("sbarrier_before", ("s_waitcnt", "s_barrier", None))
@@ -1534,8 +1633,8 @@ def region_sbarrier_before(target, sites):
 
     8 bytes per site.  On the kernels measured here that is more than the padding
     (the Aiter v3 backward has 0 bytes, the CK forward 8), so this normally returns a
-    GrowthPatch and the code object has to be rebuilt to deliver it -- which both
-    bare-code-object backends do, and the hipBLASLt overlay cannot.
+    GrowthPatch and the code object has to be rebuilt to deliver it
+    (rebuild_grown_object; in a multi-kernel object the kernel moves out of line).
 
     Same divergence caveat as lgkmcnt0+sbarrier: a wave that reaches a barrier its
     workgroup-mates do not reach hangs the workgroup, so a site inside divergent
@@ -1550,25 +1649,14 @@ def region_sbarrier_before(target, sites):
 
     bar = barrier_bytes(target.arch, target.insns)
     wait = waitcnt_lgkm0_bytes(target.arch, target.insns)
-    edits = {}
+    prefixes = {}
     for s in sites:
-        enc = enc_bytes(target.insns[s.index])
-        if enc is None:
+        if enc_bytes(target.insns[s.index]) is None:
             raise PatchError("0x%X %s: no encoding in the disassembly"
                              % (s.addr, s.text))
-        edits[s.index] = wait + bar + enc           # prefix, then the original
+        prefixes[s.index] = wait + bar              # in front; the original is kept
 
-    blob = target.region_bytes()
-    code_end = target.insns[-1].addr + target.insns[-1].size
-    new, new_addr = relocate_region(target.insns, target.start, target.stop,
-                                    blob[code_end - target.start:], edits, target.arch,
-                                    grow_ok=True)
-    out = {target.file_offset(target.start): new}
-    out.update(target.symbol_patches(new_addr))
-    grew = len(new) - (target.stop - target.start)
-    if grew <= 0:
-        return out                                   # fitted in the padding after all
-    return GrowthPatch(out, grew, len(sites))
+    return _region_patch(target, sites, {}, prefixes)
 
 
 @register_region_payload("sbarrier_only", ("s_barrier", None))
@@ -1600,7 +1688,11 @@ def region_sbarrier_only(target, sites):
 
     4 bytes per site, half what sbarrier_before costs, which is what lets a small site
     count land in the kernel's tail padding and come back as a spliceable dict instead
-    of a GrowthPatch -- the cheaper delivery, and the only one a Tensile kernel has.
+    of a GrowthPatch -- the cheaper delivery: nothing outside the kernel moves.
+
+    The site may be a branch or an s_getpc_b64: the barrier is a PREFIX, so the
+    instruction keeps its own relocation (relocate_region's `prefixes`) and a jump that
+    targeted it now lands on the barrier.
 
     Same divergence caveat as every barrier-inserting payload here: a wave that reaches
     a barrier its workgroup-mates do not reach hangs the workgroup, so a site inside
@@ -1613,24 +1705,13 @@ def region_sbarrier_only(target, sites):
         raise PatchError("no LDS boundary to put a barrier in front of")
 
     bar = barrier_bytes(target.arch, target.insns)
-    edits = {}
+    prefixes = {}
     for s in sites:
-        enc = enc_bytes(target.insns[s.index])
-        if enc is None:
+        if enc_bytes(target.insns[s.index]) is None:
             raise PatchError("0x%X %s: no encoding in the disassembly" % (s.addr, s.text))
-        edits[s.index] = bar + enc                   # prefix, then the original
+        prefixes[s.index] = bar                      # in front; the original is kept
 
-    blob = target.region_bytes()
-    code_end = target.insns[-1].addr + target.insns[-1].size
-    new, new_addr = relocate_region(target.insns, target.start, target.stop,
-                                    blob[code_end - target.start:], edits, target.arch,
-                                    grow_ok=True)
-    out = {target.file_offset(target.start): new}
-    out.update(target.symbol_patches(new_addr))
-    grew = len(new) - (target.stop - target.start)
-    if grew <= 0:
-        return out                                   # fitted in the padding after all
-    return GrowthPatch(out, grew, len(sites))
+    return _region_patch(target, sites, {}, prefixes)
 
 
 # ======================================================================================
@@ -1774,30 +1855,6 @@ class PatchTarget:
         return a
 
 
-def _refuse_growth(offsets, who):
-    """A GrowthPatch cannot be delivered out of a Tensile library.
-
-    Refusing is the whole point: an overlay that quietly wrote the pre-growth bytes
-    would serve a kernel missing the very instructions the mutation is about, and the
-    row would read as a clean, well-controlled result.
-
-    The two bare-code-object backends DO deliver growth, by rebuilding the object
-    (rebuild_grown_object).  What makes them different is not the overlay mechanism
-    but what the file holds: a .co or an intercepted code object is ONE kernel, and
-    the bytes after it are its own section's padding.  A Tensile kernel shares a fat
-    binary with hundreds of others, so the bytes after it are the next kernel's code
-    and growing into them would move code that nothing re-points at.
-    """
-    if isinstance(offsets, GrowthPatch):
-        raise PatchError(
-            "this mutation grows the kernel by %d byte(s) (%d site(s)), which %s "
-            "cannot deliver -- the bytes after this kernel are the next one in the "
-            "same library. A single-kernel code object can be rebuilt at a larger "
-            "size, a Tensile library cannot; reach the kernel as an aiter .co "
-            "(--patch-asm-dir) or through the HSA shim (--patch-co) instead."
-            % (offsets.delta, offsets.sites, who))
-
-
 def tensile_libpath(overlay, arch=None):
     """What HIPBLASLT_TENSILE_LIBPATH must name for a library overlay.  hipBLASLt does NOT append
     the arch to a path given this way: with the per-arch layout of the pip ROCm SDK wheels
@@ -1828,18 +1885,27 @@ class OverlayCache:
 
     def __init__(self, target, work):
         self.target, self.work = target, work
+        os.makedirs(work, exist_ok=True)
         self.overlay, patched = rnan.build_overlay(
             target.libdir, [target.analysis({})], target.arch, work)
         self.rel = list(patched)[0]
         self.dst = os.path.join(self.overlay, self.rel)
+        self._range = None               # the kernel's range when a trial moved it
 
     def apply(self, offsets):
-        """Rebuild the patched .co and swap it into the overlay atomically."""
+        """Rebuild the patched .co and swap it into the overlay atomically.
+
+        A GrowthPatch moves the grown kernel out of line, after the library's last
+        kernel (rebuild_grown_object -> relocate_out_of_line); every other kernel in
+        the library stays byte-identical at its own address."""
         import shutil
-        _refuse_growth(offsets, "the hipBLASLt overlay")
         elf_out = os.path.join(self.work, "trial.elf")
         co_out = os.path.join(self.work, "trial.co")
-        rnan.write_patched(self.target.elf, offsets, elf_out)
+        if isinstance(offsets, GrowthPatch):
+            _p, _d, self._range = rebuild_grown_object(self.target, offsets, elf_out)
+        else:
+            self._range = None
+            rnan.write_patched(self.target.elf, offsets, elf_out)
         if self.target.bundled:
             targets = rnan.bundle_targets(self.target.libfile)
             dev = next(t for t in targets
@@ -1877,7 +1943,8 @@ class OverlayCache:
             elf = self.dst
             if t.bundled:
                 elf, _dev, _targets = rnan.unbundle_device(self.dst, t.arch, d)
-            return rnan.disassemble_range(elf, t.start, t.stop, t.arch)
+            lo, hi = self._range or (t.start, t.stop)
+            return rebased(rnan.disassemble_range(elf, lo, hi, t.arch), lo - t.start)
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
@@ -2131,55 +2198,327 @@ def grow_code_object(blob, region_off, old_len, new_region):
     return head + bytes(new_region) + pad + rest
 
 
+def rebased(insns, delta):
+    """A read-back of a kernel that was moved out of line, at its ORIGINAL addresses.
+
+    diff_disasm matches by vaddr; a moved kernel read back at its new address would
+    differ everywhere.  Shifted back by `delta` it diffs like an in-place growth: the
+    inserted instructions, then the shift.  The bytes are the moved copy's."""
+    if delta:
+        for ins in insns:
+            ins.addr -= delta
+    return insns
+
+
 def rebuild_grown_object(target, patch, out_path):
     """Write `target`'s code object rebuilt at the larger size `patch` needs.
 
-    Shared by the two bare-code-object backends, because for both of them the
-    delivery problem is the same one: an inserted instruction does not fit the span
-    it came from, so there is nothing to splice and the whole object has to be
-    rebuilt.  How the result then reaches the GPU is what differs, and is not this
-    function's business -- HsaOverlay hands the shim a FILE to substitute for the
-    one the process was loading, AiterOverlay drops it into the symlink farm and
-    lets aiter's own hipModuleLoad read it.
+    Shared by every backend, because for all of them the delivery problem is the same
+    one: an inserted instruction does not fit the span it came from, so there is
+    nothing to splice and the object has to be rebuilt.  How the result then reaches
+    the GPU is what differs, and is not this function's business -- HsaOverlay hands
+    the shim a FILE to substitute for the one the process was loading, AiterOverlay
+    drops it into the symlink farm, OverlayCache rebundles it into the Tensile library
+    hipBLASLt reads.
 
-    Only sound on a SINGLE-kernel object.  Growing one kernel of several moves the
-    ones after it without moving the symbols that name them, and the result is an
-    object that loads and computes garbage -- the worst outcome a sweep can have.
-    grow_code_object's "the region must be the tail of its section" guard catches
-    that too, but it catches it as arithmetic; the check here can say why.
+    Two ways, by what the object holds:
 
-    Returns (out_path, code_delta).  `code_delta` is how much the KERNEL grew, which
-    is what a read-back has to extend its address range by.  It is not how much the
-    FILE grew: grow_code_object rounds the file shift up to the segment alignment, so
-    the file typically gains a page where the code gained a few instructions.
+      * ONE kernel (an aiter .co, most HSA dumps): the kernel grows in place and every
+        section after it slides (grow_code_object).
+      * SEVERAL kernels (a Tensile library, a multi-kernel dump): growing one in place
+        would move the ones after it without moving the symbols and descriptors that
+        name them.  The grown kernel is placed after the last one instead, its
+        descriptor re-pointed, and every other kernel stays byte-identical at its own
+        address (relocate_out_of_line).
+
+    Returns (out_path, code_delta, (lo, hi)): how much the KERNEL grew, and the address
+    range it occupies in the rebuilt object -- what a read-back must disassemble.  The
+    file grows by more: shifts are rounded up to the segment alignment.
     """
     funcs = list(target.finder.funcs(target.elf))
-    if len(funcs) > 1:
-        raise PatchError(
-            "%s defines %d kernel(s); growing one of them would move the others "
-            "without moving the symbols that name them"
-            % (target.elf, len(funcs)))
-
     with open(target.elf, "rb") as f:
         blob = bytearray(f.read())
     region_off = target.file_offset(target.start)
-    old_len = target.stop - target.start
-    new_region = None
-    # Apply the symbol edits first, while .symtab is still where it was measured;
-    # grow_code_object moves it afterwards.
-    for off, data in sorted(patch.blob.items()):
-        if off == region_off:
-            new_region = data
-        else:
-            blob[off:off + len(data)] = data
-    if new_region is None:
-        raise PatchError("growth patch carries no region at offset 0x%X" % region_off)
-    out = grow_code_object(bytes(blob), region_off, old_len, new_region)
+    if len(funcs) > 1:
+        if patch.region is None or patch.new_addr is None:
+            raise PatchError("growth patch carries no relocation map -- cannot move the "
+                             "kernel out of a %d-kernel object" % len(funcs))
+        symbol = getattr(target, "symbol", None) or target.kernel
+        code_end = target.insns[-1].addr + target.insns[-1].size
+        out, lo = relocate_out_of_line(bytes(blob), symbol, target.start, target.stop,
+                                       code_end, patch.region, patch.new_addr)
+        rng = (lo, lo + len(patch.region))
+    else:
+        old_len = target.stop - target.start
+        new_region = None
+        # Apply the symbol edits first, while .symtab is still where it was measured;
+        # grow_code_object moves it afterwards.
+        for off, data in sorted(patch.blob.items()):
+            if off == region_off:
+                new_region = data
+            else:
+                blob[off:off + len(data)] = data
+        if new_region is None:
+            raise PatchError("growth patch carries no region at offset 0x%X" % region_off)
+        out = grow_code_object(bytes(blob), region_off, old_len, new_region)
+        rng = (target.start, target.stop + patch.delta)
     tmp = out_path + ".tmp"
     with open(tmp, "wb") as f:
         f.write(out)
     os.replace(tmp, out_path)
-    return out_path, patch.delta
+    return out_path, patch.delta, rng
+
+
+# ---- one kernel of many, moved out of line ----------------------------------------------
+#
+# A Tensile library is one .text holding ~1000 kernels back to back, each with 0-256
+# bytes of padding before the next.  Growing one in place would move every kernel after
+# it, and each of those is named by a FUNC symbol, ~200 local labels and -- the one the
+# GPU actually reads -- a kernel descriptor in .rodata whose entry offset is relative to
+# the descriptor's own address.  Re-pointing all of that is possible and is a large
+# surface for a silent off-by-one in a kernel nobody is looking at.
+#
+# So the grown kernel goes AFTER the last one instead.  A relocated kernel is
+# position-independent (every branch and every s_getpc_b64 displacement relocate_region
+# rewrites is kernel-relative, and it refuses anything that is not), so the blob built
+# for the old address runs unchanged at any 256-byte-aligned one.  What then changes:
+#
+#   .text            grows by the gap + the kernel; its PT_LOAD's filesz/memsz with it
+#   everything after .text (.dynamic, .relro_padding, the non-alloc tables)
+#                    slides by S -- a multiple of the segment alignment, in file offset
+#                    AND vaddr, so p_offset == p_vaddr (mod p_align) still holds -- with
+#                    the program headers, e_shoff, the DT_* pointers and the symbols
+#                    that point there
+#   the descriptor   <kernel>.kd's kernel_code_entry_byte_offset re-pointed at the copy
+#   the symbols      the kernel's FUNC (.symtab and .dynsym) and its labels follow it,
+#                    so objdump of the rebuilt object reads the copy back with labels
+#   the old body     overwritten with s_trap: a dispatch that still reached it would
+#                    fault instead of quietly running the stock kernel as a "patched" row
+#
+# Nothing else moves: every other kernel, descriptor and symbol is byte-identical.
+
+_SHF_ALLOC = 0x2
+_SHT_DYNSYM, _SHT_DYNAMIC, _SHT_REL, _SHT_RELA, _SHT_NOBITS = 11, 6, 9, 4, 8
+_PT_LOAD = 1
+_KD_ENTRY_OFF = 16               # amd_kernel_code_t v3+: int64 kernel_code_entry_byte_offset
+_TRAP_GFX9 = struct.pack("<I", 0xBF920002)           # s_trap 2
+# DT_* tags whose value is an address (the rest are sizes / flags / string offsets)
+_DT_PTR = {3, 4, 5, 6, 7, 12, 13, 17, 23, 25, 26, 32, 0x6ffffef5, 0x6ffffff0,
+           0x6ffffffc, 0x6ffffffe}
+_OUT_OF_LINE_ALIGN = 256         # kernel entry alignment
+
+
+def _elf64_shdrs(blob):
+    """[dict(i, name, type, flags, addr, off, size, link, ent, hdr)] with section names."""
+    shoff = struct.unpack_from("<Q", blob, 0x28)[0]
+    shentsize, shnum, shstrndx = struct.unpack_from("<HHH", blob, 0x3A)
+    out = []
+    for i in range(shnum):
+        o = shoff + i * shentsize
+        nm, typ, flags, addr, off, size, link, _info, _al, ent = struct.unpack_from(
+            "<IIQQQQIIQQ", blob, o)
+        out.append(dict(i=i, nm=nm, type=typ, flags=flags, addr=addr, off=off,
+                        size=size, link=link, ent=ent, hdr=o))
+    if shstrndx < len(out):
+        st = out[shstrndx]
+        for s in out:
+            end = blob.index(b"\0", st["off"] + s["nm"])
+            s["name"] = blob[st["off"] + s["nm"]:end].decode(errors="replace")
+    return out
+
+
+def _sym_name(blob, strtab, st_name):
+    o = strtab["off"] + st_name
+    return blob[o:blob.index(b"\0", o)]
+
+
+def relocate_out_of_line(blob, symbol, start, stop, code_end, region, new_addr):
+    """The code object `blob` with kernel `symbol` replaced by `region`, placed after
+    the last kernel.  -> (bytes, new entry vaddr).
+
+    `region` / `new_addr` are relocate_region's output for the kernel at its OLD address
+    [start, ...); `code_end` is where its last original instruction ended.  See the
+    block comment above for what moves and why.  Refuses (PatchError) anything it cannot
+    account for: dynamic relocations, a descriptor whose entry does not name `start`, a
+    DT_* pointer into .text, a symbol inside the kernel off an instruction boundary.
+    Everything it wrote is re-read from the result before returning.
+    """
+    if blob[:4] != b"\x7fELF" or blob[4] != 2 or blob[5] != 1:
+        raise PatchError("not a little-endian ELF64 object")
+    if len(region) % 4:
+        raise PatchError("relocated kernel is %d bytes, not whole words" % len(region))
+    secs = _elf64_shdrs(blob)
+    phdrs = _elf64_phdrs(blob)
+    for s in secs:
+        if s["type"] in (_SHT_REL, _SHT_RELA) and s["size"]:
+            raise PatchError("%s carries %d byte(s) of relocations (%s) -- moving code "
+                             "under them is not accounted for"
+                             % (symbol, s["size"], s.get("name", "?")))
+    text = [s for s in secs if s["type"] == 1 and s["flags"] & _SHF_ALLOC and s["size"]
+            and s["addr"] <= start < s["addr"] + s["size"]]
+    if not text:
+        raise PatchError("no PROGBITS section contains the kernel at 0x%X" % start)
+    text = text[0]
+    t_vend = text["addr"] + text["size"]
+    t_fend = text["off"] + text["size"]
+    if stop > t_vend:
+        raise PatchError("kernel 0x%X-0x%X runs past its section's end 0x%X"
+                         % (start, stop, t_vend))
+
+    align = max([p[6] for p in phdrs if p[1] == _PT_LOAD and p[6]] or [0x1000])
+    lo = (t_vend + _OUT_OF_LINE_ALIGN - 1) // _OUT_OF_LINE_ALIGN * _OUT_OF_LINE_ALIGN
+    grow = lo + len(region) - t_vend                 # .text growth, bytes
+    shift = (grow + align - 1) // align * align      # what everything after .text slides
+    text_load = [p for p in phdrs if p[1] == _PT_LOAD and p[2] <= text["off"]
+                 and t_fend <= p[2] + p[4]]
+    if len(text_load) != 1 or text_load[0][2] + text_load[0][4] != t_fend:
+        raise PatchError("%s: .text is not the tail of exactly one PT_LOAD -- cannot grow "
+                         "it" % symbol)
+    for s in secs:
+        # an allocated section that starts inside the vaddr span .text grows into, and
+        # does not slide with the rest, would be overlapped
+        if s is text or not s["flags"] & _SHF_ALLOC or not s["size"]:
+            continue
+        if text["addr"] <= s["addr"] < t_vend:
+            raise PatchError("section %s at 0x%X sits inside .text" % (s.get("name"),
+                                                                       s["addr"]))
+
+    out = bytearray(blob[:t_fend])
+    out += struct.pack("<I", 0xBF800000) * ((lo - t_vend) // 4)      # s_nop 0: padding
+    out += region
+    out += b"\0" * (shift - grow)
+    out += blob[t_fend:]
+
+    def moved_v(v):                                  # vaddr after the slide
+        return v + shift if v >= t_vend else v
+
+    # -- ELF header, section headers, program headers ---------------------------------
+    shoff = struct.unpack_from("<Q", blob, 0x28)[0]
+    if shoff >= t_fend:
+        struct.pack_into("<Q", out, 0x28, shoff + shift)
+    shift_idx = set()
+    for s in secs:
+        o = s["hdr"] + (shift if s["hdr"] >= t_fend else 0)
+        if s is text:
+            struct.pack_into("<Q", out, o + 32, s["size"] + grow)
+            continue
+        if s["off"] >= t_fend and (s["size"] or s["type"] == _SHT_NOBITS):
+            struct.pack_into("<Q", out, o + 24, s["off"] + shift)
+        if s["flags"] & _SHF_ALLOC and s["addr"] >= t_vend:
+            struct.pack_into("<Q", out, o + 16, s["addr"] + shift)
+            shift_idx.add(s["i"])
+    phoff = struct.unpack_from("<Q", blob, 0x20)[0]
+    phentsize = struct.unpack_from("<H", blob, 0x36)[0]
+    if phoff >= t_fend:
+        raise PatchError("program headers after .text -- not a layout this handles")
+    for (i, ptype, poff, pvaddr, pfilesz, pmemsz, _pa) in phdrs:
+        o = phoff + i * phentsize
+        if (i, ptype, poff) == text_load[0][:3]:
+            struct.pack_into("<Q", out, o + 32, pfilesz + grow)
+            struct.pack_into("<Q", out, o + 40, pmemsz + grow)
+            continue
+        if poff >= t_fend and (pfilesz or pmemsz):
+            struct.pack_into("<Q", out, o + 8, poff + shift)
+        if pvaddr >= t_vend and (pfilesz or pmemsz):
+            struct.pack_into("<QQ", out, o + 16, pvaddr + shift, pvaddr + shift)
+
+    # -- .dynamic pointers --------------------------------------------------------------
+    for s in secs:
+        if s["type"] != _SHT_DYNAMIC:
+            continue
+        base = s["off"] + (shift if s["off"] >= t_fend else 0)
+        for k in range(s["size"] // 16):
+            tag, val = struct.unpack_from("<qQ", out, base + 16 * k)
+            if tag == 0:
+                break
+            if tag in _DT_PTR:
+                if text["addr"] <= val < t_vend:
+                    raise PatchError("DT tag 0x%X points into .text (0x%X)" % (tag, val))
+                if val >= t_vend:
+                    struct.pack_into("<Q", out, base + 16 * k + 8, val + shift)
+
+    # -- symbols: the slide, the kernel, its labels; find the descriptor ---------------
+    kd_name = symbol.encode() + b".kd"
+    kd, func_hits = None, 0
+    for s in secs:
+        if s["type"] not in (_SHT_SYMTAB, _SHT_DYNSYM) or s["ent"] != _ELF64_SYM.size:
+            continue
+        strtab = secs[s["link"]]
+        base = s["off"] + (shift if s["off"] >= t_fend else 0)
+        for k in range(s["size"] // s["ent"]):
+            o = base + k * s["ent"]
+            st_name, info, _other, shndx, value, _size = _ELF64_SYM.unpack_from(out, o)
+            if shndx in shift_idx:
+                struct.pack_into("<Q", out, o + _SYM_VALUE_OFF, value + shift)
+                continue
+            if shndx != text["i"] or not (start <= value < stop):
+                if kd is None and info & 0xF == 1 and shndx not in (0, 0xFFF1) \
+                        and _sym_name(blob, strtab, st_name) == kd_name:
+                    kd = (value, shndx)
+                continue
+            if value > code_end:
+                continue                             # a label in the padding: names nothing
+            if value not in new_addr:
+                raise PatchError(
+                    "symbol at 0x%X is inside the kernel but not on an instruction "
+                    "boundary -- the symbol table and the disassembly disagree" % value)
+            nv = lo + new_addr[value] - start
+            struct.pack_into("<Q", out, o + _SYM_VALUE_OFF, nv)
+            if value == start and info & 0xF == 2:  # STT_FUNC
+                func_hits += 1
+    if not func_hits:
+        raise PatchError("no FUNC symbol for %s at 0x%X" % (symbol, start))
+    if kd is None:
+        raise PatchError("no %s descriptor symbol -- cannot re-point the kernel"
+                         % kd_name.decode())
+    kd_sec = secs[kd[1]]
+    if kd_sec["addr"] >= t_vend or kd_sec is text:
+        raise PatchError("descriptor %s is not before .text" % kd_name.decode())
+    kd_off = kd[0] - kd_sec["addr"] + kd_sec["off"] + _KD_ENTRY_OFF
+    entry = struct.unpack_from("<q", out, kd_off)[0]
+    if kd[0] + entry != start:
+        raise PatchError("descriptor %s names entry 0x%X, not the kernel at 0x%X"
+                         % (kd_name.decode(), kd[0] + entry, start))
+    struct.pack_into("<q", out, kd_off, lo - kd[0])
+
+    # -- the old body: a dispatch that still reaches it must fault, not compute ---------
+    o0 = start - text["addr"] + text["off"]
+    o1 = code_end - text["addr"] + text["off"]
+    out[o0:o1] = _TRAP_GFX9 * ((o1 - o0) // 4)
+
+    # -- read back what was written ------------------------------------------------------
+    out = bytes(out)
+    nsecs = _elf64_shdrs(out)
+    ntext = nsecs[text["i"]]
+    if ntext["addr"] != text["addr"] or ntext["size"] != text["size"] + grow:
+        raise PatchError(".text did not grow by %d bytes" % grow)
+    roff = lo - ntext["addr"] + ntext["off"]
+    if out[roff:roff + len(region)] != bytes(region):
+        raise PatchError("the moved kernel is not at 0x%X in the rebuilt object" % lo)
+    if struct.unpack_from("<q", out, kd_off)[0] + kd[0] != lo:
+        raise PatchError("descriptor does not name the moved kernel")
+    loads = sorted((p[3], p[3] + p[5], p[2], p[6]) for p in _elf64_phdrs(out)
+                   if p[1] == _PT_LOAD and (p[4] or p[5]))
+    for (a0, a1, off, al), (b0, _b1, _o, _a) in zip(loads, loads[1:]):
+        if a1 > b0:
+            raise PatchError("rebuilt PT_LOADs overlap: 0x%X-0x%X and 0x%X" % (a0, a1, b0))
+    for a0, _a1, off, al in loads:
+        if al and (a0 - off) % al:
+            raise PatchError("rebuilt PT_LOAD at 0x%X breaks offset/vaddr congruence" % a0)
+    for s, n in zip(secs, nsecs):
+        if s is text:
+            continue
+        if s["flags"] & _SHF_ALLOC and n["addr"] != moved_v(s["addr"]):
+            raise PatchError("section %s is at 0x%X, expected 0x%X"
+                             % (s.get("name"), n["addr"], moved_v(s["addr"])))
+        if s["type"] in (_SHT_SYMTAB, _SHT_DYNSYM, _SHT_DYNAMIC, _SHT_NOBITS) \
+                or s["off"] < t_fend:
+            continue                     # rewritten above on purpose, or did not move
+        k = min(s["size"], 4096)
+        if out[n["off"]:n["off"] + k] != blob[s["off"]:s["off"] + k]:
+            raise PatchError("section %s does not hold its own bytes after the rebuild"
+                             % s.get("name"))
+    return out, lo
 
 
 class _ElfFinder:
@@ -2401,12 +2740,9 @@ class AiterOverlay:
     trials race on the same file.  Cheaper than the hipBLASLt version: no rebundle,
     and the read-back needs no unbundle.
 
-    It also delivers a GrowthPatch, which the hipBLASLt overlay cannot.  That
-    difference is not about the overlay mechanism, it is about what the file holds: a
-    .co is ONE kernel and the bytes after it are its own section's padding, so the
-    object can be rebuilt at a larger size and swapped in whole.  A Tensile kernel
-    shares a fat binary with hundreds of others and the bytes after it are the next
-    kernel's code, which nothing would re-point at.
+    It also delivers a GrowthPatch: a .co is ONE kernel and the bytes after it are
+    its own section's padding, so the object is rebuilt at a larger size and swapped
+    in whole (rebuild_grown_object).
 
     This is what the 2nd NaN needed and did not have.  Its backward is three aiter
     .co with 0 bytes of tail padding, so every barrier-insertion mutation on them
@@ -2434,7 +2770,7 @@ class AiterOverlay:
             self.meta_overlay = mroot
         # How much the kernel grew in the CURRENT overlay, for disassemble(); 0 for a
         # same-size splice.  Set per apply(), because the trials alternate.
-        self._grown_delta = 0
+        self._grown_delta, self._range = 0, None
         self._link_tree(target.asm_root, self.overlay)
         self.rel = os.path.join(target.arch, target.kernel)
         self.dst = os.path.join(self.overlay, self.rel)
@@ -2466,12 +2802,12 @@ class AiterOverlay:
         """Rebuild the patched .co and swap it into the overlay atomically."""
         co_out = os.path.join(self.work, "trial.co")
         if isinstance(offsets, GrowthPatch):
-            _grown, self._grown_delta = rebuild_grown_object(
+            _grown, self._grown_delta, self._range = rebuild_grown_object(
                 self.target, offsets, co_out)
         else:
             # Reset, or a same-size trial following a grown one would read back with
             # the previous trial's range and report the overrun as a change.
-            self._grown_delta = 0
+            self._grown_delta, self._range = 0, None
             rnan.write_patched(self.target.elf, offsets, co_out)
         # Into the farm's leaf, which __init__ already turned from a symlink into a
         # real file -- writing THROUGH the link would patch the installation itself.
@@ -2497,9 +2833,9 @@ class AiterOverlay:
         range would cut the listing off before the end, and diff_disasm would report
         the truncation as a change.
         """
-        return rnan.disassemble_range(self.dst, self.target.start,
-                                      self.target.stop + self._grown_delta,
-                                      self.target.arch)
+        lo, hi = self._range or (self.target.start, self.target.stop)
+        return rebased(rnan.disassemble_range(self.dst, lo, hi, self.target.arch),
+                       lo - self.target.start)
 
 
 # ======================================================================================
@@ -2639,7 +2975,7 @@ class HsaOverlay:
         # print and compare; it is the spec, not a directory of libraries.
         self.overlay = self.spec
         self._grown = None
-        self._grown_delta = 0
+        self._grown_delta, self._range = 0, None
         self._write_spec({})
 
     def _write_spec(self, offsets, replace=None):
@@ -2664,7 +3000,7 @@ class HsaOverlay:
         survive the trial on disk, where AiterOverlay's is moved straight into the
         farm.  The rebuild itself is shared.
         """
-        path, delta = rebuild_grown_object(
+        path, delta, self._range = rebuild_grown_object(
             self.target, patch, os.path.join(self.work, "grown.co"))
         self._grown_delta = delta
         return path
@@ -2724,9 +3060,9 @@ class HsaOverlay:
             # original range would cut the listing off before the end and the diff
             # would report a truncation as a change.  The CODE delta, not the file's
             # -- grow_code_object rounds the file shift up to the segment alignment.
-            return rnan.disassemble_range(self._grown, self.target.start,
-                                          self.target.stop + self._grown_delta,
-                                          self.target.arch)
+            lo, hi = self._range
+            return rebased(rnan.disassemble_range(self._grown, lo, hi, self.target.arch),
+                           lo - self.target.start)
         d = tempfile.mkdtemp(dir=self.work)
         try:
             out = os.path.join(d, "patched.co")

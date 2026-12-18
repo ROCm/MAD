@@ -86,11 +86,11 @@ class MutationSpec:
     stop: object = None             # next symbol vaddr -- start..stop includes the
                                     # inter-kernel padding, which is the only space a
                                     # mutation that INSERTS instructions can grow into
-    can_grow: bool = False          # the object holds this one kernel (aiter .co, HSA
-                                    # dump), so a growth mutation past the padding is
-                                    # delivered by rebuilding it; False for a Tensile
-                                    # library, where the bytes after `stop` are another
-                                    # kernel's
+    can_grow: bool = True           # a growth mutation past the padding can be
+                                    # delivered by rebuilding the object: in place for a
+                                    # single-kernel object, out of line (after the last
+                                    # kernel) for a multi-kernel Tensile library
+    multi_kernel: bool = False      # the object holds other kernels too
 
     @classmethod
     def from_target(cls, target, solution_index=None):
@@ -98,8 +98,14 @@ class MutationSpec:
         HsaTarget)."""
         return cls(kernel=target.kernel, arch=target.arch, libdir=target.libdir,
                    insns=target.insns, solution_index=solution_index,
-                   start=target.start, stop=target.stop,
-                   can_grow=isinstance(target, kernel_patch.ElfKernelTarget))
+                   start=target.start, stop=target.stop, can_grow=True,
+                   multi_kernel=not isinstance(target, kernel_patch.ElfKernelTarget))
+
+    def rebuild_note(self):
+        """What a growth past the padding costs, for a mutation's description."""
+        return (" -- REBUILDS the code object (the kernel moves out of line, after the "
+                "library's last kernel)" if self.multi_kernel
+                else " -- REBUILDS the code object")
 
     def tail_padding(self):
         """Bytes between the last instruction and the next symbol, or None if unknown.
@@ -345,8 +351,8 @@ def mutate_lgkmcnt0_sbarrier(spec):
         after the first one moves, so every SOPP branch and every s_getpc_b64
         displacement is re-encoded -- see kernel_patch.relocate_region(), which also
         re-decodes what it wrote.  The growth comes out of the padding before the next
-        kernel symbol; past it, a single-kernel object (aiter .co, HSA dump) is rebuilt
-        larger, and a Tensile kernel with no room fails here, at enumeration.
+        kernel symbol; past it the code object is rebuilt (a single-kernel object grows
+        in place, a kernel of a multi-kernel library moves out of line).
 
       * It is not the safe direction.  Extra lgkm waiting cannot deadlock; a barrier
         can.  If any of these sites sits in control flow some waves of the workgroup
@@ -378,9 +384,9 @@ def mutate_lgkmcnt0_sbarrier(spec):
         # the gfx950 libraries here, 45 of 72 kernels have the room and 11 do not -- the
         # ones that do not are the big tiles, with up to 240 relaxed waits.
         #
-        # Only a Tensile library stops here.  A single-kernel object (aiter .co, HSA
-        # dump) is rebuilt at the larger size, the path the sbarrier_* mutators already
-        # took -- 2026-11-23 this refused a 0-byte-padding aiter MLA .co ("0 byte(s) of
+        # Only a target that cannot be rebuilt stops here (none today: a single-kernel
+        # object grows in place, a multi-kernel library moves the kernel out of line)
+        # -- 2026-11-23 this refused a 0-byte-padding aiter MLA .co ("0 byte(s) of
         # padding ... would move another kernel") whose sbarrier_* rows rebuilt fine.
         raise kernel_patch.PatchError(
             "%d site(s) need %d more byte(s) but only %d byte(s) of padding follow the "
@@ -394,7 +400,7 @@ def mutate_lgkmcnt0_sbarrier(spec):
                      "drain all %d relaxed lgkmcnt wait(s) to 0 and follow each with "
                      "s_barrier (%s%s); kernel grows %dB%s"
                      % (len(sites), shown, " ..." if len(sites) > 8 else "", need,
-                        " -- REBUILDS the code object (single-kernel object)" if grows
+                        spec.rebuild_note() if grows
                         else "" if pad is None else " into %dB of padding" % pad),
                      "lgkm_wait", "lgkmcnt0+sbarrier", {})]
 
@@ -442,8 +448,7 @@ def _lds_barrier_mutation(spec, name, selector, direction, why,
                      % (why, writes, len(sites), direction,
                         "y" if len(sites) == 1 else "ies", shown,
                         " ..." if len(sites) > 8 else "", note, need,
-                        " -- REBUILDS the code object (aiter .co or HSA shim; a "
-                        "Tensile kernel cannot grow)" if grows
+                        spec.rebuild_note() if grows
                         else " into %dB of padding" % pad),
                      selector, payload, {})]
 
@@ -596,8 +601,8 @@ def mutate_vmcnt0_sbarrier(spec):
     The stronger sibling of `vmcnt0` (same sites): `vmcnt0` NAN with this CLEAN says the
     loads must be ordered against the OTHER waves' reads, not just retired.  Where the
     census says a barrier already follows every site, this row adds nothing and its
-    weaker sibling's verdict carries over.  Grows 4 bytes per site -- an aiter .co or
-    the HSA shim rebuilds the object; a Tensile kernel without the padding cannot.
+    weaker sibling's verdict carries over.  Grows 4 bytes per site; past the padding
+    the code object is rebuilt (kernel_patch.rebuild_grown_object).
     """
     sites = _vm_sites(spec, "the s_waitcnt immediate layout and the s_barrier encoding are")
     need = 4 * len(sites)
@@ -609,8 +614,7 @@ def mutate_vmcnt0_sbarrier(spec):
                      "s_barrier (%s%s)%s; kernel grows %dB%s"
                      % (len(sites), shown, " ..." if len(sites) > 8 else "",
                         _vm_census(spec, sites), need,
-                        " -- REBUILDS the code object (aiter .co or HSA shim; a Tensile "
-                        "kernel cannot grow)" if grows else " into %dB of padding" % pad),
+                        spec.rebuild_note() if grows else " into %dB of padding" % pad),
                      "vm_wait", "vmcnt0+sbarrier", {})]
 
 
@@ -700,9 +704,8 @@ def mutate_sbarrier_ds_read_write(spec):
     Costs, all inherited from inserting an instruction:
 
       * 8 bytes per site, which on both SDPA kernels is more than the padding (0 and
-        8 bytes), so the code object is REBUILT and can only be delivered by the HSA
-        shim.  A Tensile or aiter overlay will refuse it rather than serve the
-        unpatched kernel.
+        8 bytes), so the code object is REBUILT (kernel_patch.rebuild_grown_object):
+        in place for a single-kernel object, out of line for a multi-kernel library.
       * A barrier is not the safe direction.  A site in divergent control flow hangs
         the workgroup, and that row is a TIMEOUT meaning "divergent", not "slow".
       * The before/after diff is long: everything after the first site moves.
@@ -810,6 +813,77 @@ def mutate_sbarrier_only_ds_write_read(spec):
         spec, "sbarrier_only_ds_write_read", "lds_write_then_read",
         "ds_write -> ds_read", "does a bare rendezvous suffice before the readers",
         **_BARE)
+
+
+def _back_jump_sites(spec):
+    if not kernel_patch.is_gfx9(spec.arch):
+        raise kernel_patch.PatchError(
+            "the s_barrier encoding is only known for GFX9 here, not %s" % spec.arch)
+    sites = kernel_patch.select_back_jump(spec.insns, spec.arch, {})
+    if not sites:
+        raise kernel_patch.PatchError(
+            "no backward jump without an s_barrier in front of it (0 of %d instructions)"
+            % len(spec.insns))
+    return sites
+
+
+def _grow_note(spec, need):
+    pad = spec.tail_padding()
+    if pad is not None and need <= pad:
+        return " into %dB of padding" % pad
+    return spec.rebuild_note()
+
+
+@register_mutator("sbarrier_backjump")
+def mutate_sbarrier_backjump(spec):
+    """Rendezvous the workgroup in front of every unguarded backward jump.
+
+        s_cbranch_scc0 <loop head>    ->   s_barrier
+                                           s_cbranch_scc0 <loop head>
+        s_getpc_b64 ... s_setpc_b64   ->   s_barrier
+          (a long jump back)               s_getpc_b64 ... s_setpc_b64
+
+    The loop-carried WAR hazard: a fast wave jumps back and starts the next iteration's
+    loads into LDS (or its LDS writes) while a slower wave of the same workgroup is
+    still reading the previous iteration's data there.  Barriers inside the body order
+    the waves only within an iteration; if the back edge itself has no rendezvous and
+    the first thing the next iteration does is overwrite shared memory, nothing stops
+    the overtake.  It shows only when waves drift apart -- a contended GPU -- and reads
+    as an intermittent wrong value, not a NaN.
+
+    Sites are kernel_patch.select_back_jump: SOPP back edges and backward s_getpc_b64
+    long jumps with no s_barrier right before them.  4 bytes per site (the bare
+    `sbarrier_only` prefix: the branch / sequence is kept and relocated).  One trial;
+    `sbarrier_backjump_each` localises.  Same divergence caveat as every barrier
+    mutation: a back edge some waves of the workgroup do not take hangs it, and that
+    row is a TIMEOUT meaning "divergent", not "slow".
+    """
+    sites = _back_jump_sites(spec)
+    shown = " ".join("0x%X" % s.addr for s in sites[:8])
+    return [Mutation("sbarrier_backjump",
+                     "put a bare s_barrier in front of all %d unguarded backward jump(s) "
+                     "(%s%s); kernel grows %dB%s"
+                     % (len(sites), shown, " ..." if len(sites) > 8 else "",
+                        4 * len(sites), _grow_note(spec, 4 * len(sites))),
+                     "back_jump", "sbarrier_only", {})]
+
+
+@register_mutator("sbarrier_backjump_each")
+def mutate_sbarrier_backjump_each(spec):
+    """sbarrier_backjump one back edge at a time: which loop's back edge needs it.
+
+    The localisation step after a powered CLEAN `sbarrier_backjump`, and its own
+    control: the rows for the OTHER back edges patch the same kernel the same way at a
+    different place, so one CLEAN row among NAN siblings names the loop whose back
+    edge lacks the rendezvous -- the minimal fix -- rather than "more barriers help".
+    """
+    sites = _back_jump_sites(spec)
+    return [Mutation("sbarrier_backjump_each@0x%X" % s.addr,
+                     "put a bare s_barrier in front of the backward jump at 0x%X (%s; site "
+                     "%d of %d), the others untouched; kernel grows 4B%s"
+                     % (s.addr, s.reason, k + 1, len(sites), _grow_note(spec, 4)),
+                     "addrs", "sbarrier_only", {"addrs": [s.addr]})
+            for k, s in enumerate(sites)]
 
 
 # ======================================================================================
