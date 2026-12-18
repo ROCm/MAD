@@ -402,7 +402,10 @@ def cmd_triage(args: argparse.Namespace) -> None:
     routes: list[str] = []
     if numeric_hits or NUMERIC_SYMPTOM_RE.search(symptom):
         routes.append("numeric")
-    if (curve and curve.get("drop_step") is not None) or (not lines and SLOW_SYMPTOM_RE.search(symptom)):
+    has_slowdown_curve = curve is not None and (
+        curve.get("drop_step") is not None or curve.get("shape") in ("periodic", "intermittent")
+    )
+    if has_slowdown_curve or (not lines and SLOW_SYMPTOM_RE.search(symptom)):
         routes.append("slowdown")
     if hang_hits or HANG_RE.search(symptom):
         routes.append("hang")
@@ -466,7 +469,12 @@ def cmd_bridge(args: argparse.Namespace) -> None:
         mounts.append(('"$SRC"', f"/myworkspace/{name}"))
     for container, host in (ctx.get("docker_mounts") or {}).items():
         mounts.append((shlex.quote(str(host)), container))
-    envs = [f"MAD_MODEL_NAME={model['name']}"] + [f"{k}={v}" for k, v in (ctx.get("docker_env_vars") or {}).items()]
+    env_map = dict(ctx.get("docker_env_vars") or {})
+    if ctx.get("docker_gpus") is not None:
+        gpu_str = str(ctx["docker_gpus"])
+        env_map.setdefault("HIP_VISIBLE_DEVICES", gpu_str)
+        env_map.setdefault("ROCR_VISIBLE_DEVICES", gpu_str)
+    envs = [f"MAD_MODEL_NAME={model['name']}"] + [f"{k}={v}" for k, v in env_map.items()]
     args_list = shlex.split(model.get("args", "") or "")
     lines = [
         "#!/bin/bash",
@@ -720,7 +728,7 @@ def score_memory(ctx: dict) -> dict:
     growth = late_growth(series)
     if growth is None:
         return {"status": "no_data", "numbers": {}, "checks": [], "reason": "series too short"}
-    onset_ok = bool(al) and al["t_drop"] > al["t_start"] + al["span"] / 3
+    onset_ok = bool(al) and al["t_drop"] >= al["t_start"] + al["span"] * 0.1
     checks = [{"name": f"{source} grows >= 2% from the middle to the last third", "pass": growth >= 2, "value": growth},
               {"name": "the drop comes after the growth starts", "pass": bool(onset_ok), "value": onset_ok}]
     if gap_growth is not None:
@@ -914,12 +922,12 @@ def score_host_cpu(ctx: dict) -> dict:
     pre_s, post_s = _split_serving(ctx.get("serving") or [], ctx["curve"].get("drop_step"))
     checks, numbers = [], {}
     if mon and al:
-        u_pre = mean_in(mon, "util", al["t_start"], al["t_drop"])
-        u_post = mean_in(mon, "util", al["t_drop"], al["t_end"])
-        c_pre = mean_in(mon, "sclk", al["t_start"], al["t_drop"])
-        c_post = mean_in(mon, "sclk", al["t_drop"], al["t_end"])
-        io_pre = mean_in(mon, "iowait", al["t_start"], al["t_drop"])
-        io_post = mean_in(mon, "iowait", al["t_drop"], al["t_end"])
+        u_pre = mean_in(mon, "util", *al["pre"]) or mean_in(mon, "util", al["t_start"], al["t_drop"])
+        u_post = mean_in(mon, "util", *al["post"]) or mean_in(mon, "util", al["t_drop"], al["t_end"])
+        c_pre = mean_in(mon, "sclk", *al["pre"]) or mean_in(mon, "sclk", al["t_start"], al["t_drop"])
+        c_post = mean_in(mon, "sclk", *al["post"]) or mean_in(mon, "sclk", al["t_drop"], al["t_end"])
+        io_pre = mean_in(mon, "iowait", *al["pre"]) or mean_in(mon, "iowait", al["t_start"], al["t_drop"])
+        io_post = mean_in(mon, "iowait", *al["post"]) or mean_in(mon, "iowait", al["t_drop"], al["t_end"])
         if u_pre is not None and u_post is not None:
             du = u_post - u_pre
             numbers.update(util_pre=round(u_pre, 1), util_post=round(u_post, 1))
@@ -1170,7 +1178,7 @@ def render(result: dict, run_dir: Path) -> None:
 
 def summarize(result: dict) -> str:
     if result.get("route") == "out_of_scope":
-        return "Out of scope for mad-debug (hang or crash). Route it to the Hang or Memory owner."
+        return "Out of scope for mad-debug (fatal crash: segfault or HIP illegal memory access)."
     confirmed = [f for f in result["findings"] if f["evidence"] in ("verified", "accepted")]
     if confirmed:
         return "Confirmed: " + "; ".join(f["title"] for f in confirmed)
@@ -1200,6 +1208,12 @@ def report_md(result: dict) -> str:
             if f.get("numbers"):
                 lines.append("Numbers: `" + json.dumps(f["numbers"]) + "`")
                 lines.append("")
+    priors = (result.get("triage") or {}).get("priors") or []
+    if priors:
+        lines += ["## Priors", ""]
+        for p in priors:
+            lines.append(f"- {p.get('date', '')} `{p.get('run_id', '')}`: {p.get('symptom', '')} ({p.get('findings', {})})")
+        lines.append("")
     lines += ["## Not ruled out", "", "A cause with status `no_data` was not tested, so it is not ruled out.", "",
               "Every automated step is logged in `result.json`. Only `accepted` findings have been reviewed by a person.", ""]
     return "\n".join(lines)
@@ -1512,7 +1526,7 @@ def main() -> None:
     p.add_argument("--run-dir", required=True)
     p.add_argument("--findings", help="JSON list of findings (id, title, claim, cause, self_check, verification, numbers, owner)")
     p.add_argument("--symptom", required=True)
-    p.add_argument("--route", required=True, choices=["numeric", "slowdown", "out_of_scope", "unknown"])
+    p.add_argument("--route", required=True, choices=["numeric", "slowdown", "hang", "oom", "out_of_scope", "unknown"])
     p.add_argument("--tag")
     p.add_argument("--triage")
     p.add_argument("--curve")

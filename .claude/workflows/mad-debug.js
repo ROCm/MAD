@@ -1,17 +1,19 @@
 export const meta = {
   name: 'mad-debug',
-  description: 'Debug one MAD model from its symptom and log. NaN, Inf or wrong values go to Numeric Doctor; a slowdown after N steps is scored against six causes and each top cause is tested. Writes report.md, result.json, Jira and PR drafts and an incident card. Nothing is posted.',
+  description: 'Debug one MAD model from its symptom and log. Routes to Numeric Doctor (NaN, Inf, wrong values), slowdown analysis (training or vLLM/SGLang serving), hang classification, or OOM classification + expandable_segments test. Writes report.md, result.json, Jira and PR drafts and an incident card. Nothing is posted.',
   phases: [
     { title: 'Resolve', detail: 'pre-flight and resolve one model (or a script)' },
     { title: 'Intake', detail: 'run folder and lease, then triage from the log and the symptom' },
     { title: 'Numeric', detail: 'bridge to a run script, headless Numeric Doctor, verify the reproducer' },
     { title: 'Slowdown', detail: 'monitored sample run, score the six causes, targeted tests, verify' },
+    { title: 'Hang', detail: 'monitored sample and hang classification' },
+    { title: 'OOM', detail: 'monitored sample, OOM classification, expandable_segments test' },
     { title: 'Report', detail: 'findings, debug-tools card, incident card' },
   ],
 }
 
 // ARGS, a structured object or a CLI string:
-//   --tag <model> --symptom "loss NaN at step ~3k" [--log <file>] [--kind numeric|slowdown]
+//   --tag <model> --symptom "loss NaN at step ~3k" [--log <file>] [--kind numeric|slowdown|hang|oom]
 //   [--script path/run.sh]       numeric route only, no madengine
 //   [--max-hours 8] [--max-gpus 8] [--max-usd 20] [--gpus 1] [--nodes 1]
 //   [--probe] [--tokens-per-step N] [--arg num_workers=8] [--run-id ID]
@@ -279,7 +281,7 @@ const TRIAGE_SCHEMA = {
   type: 'object',
   required: ['route', 'ambiguous'],
   properties: {
-    route: { type: 'string', enum: ['numeric', 'slowdown', 'out_of_scope', 'unknown'] },
+    route: { type: 'string', enum: ['numeric', 'slowdown', 'hang', 'oom', 'out_of_scope', 'unknown'] },
     ambiguous: { type: 'boolean' },
     routes: { type: 'array', items: { type: 'string' } },
     reasons: { type: 'array', items: { type: 'string' } },
@@ -375,6 +377,8 @@ const DIAGNOSE_SCHEMA = {
     owner: { type: 'string' },
     action: { type: 'string' },
     canTestExpandable: { type: 'boolean' },
+    numbers: { type: 'object' },
+    evidenceLines: { type: 'array', items: { type: 'string' } },
     reason: { type: 'string' },
   },
 }
@@ -426,9 +430,13 @@ async function measure(stage, o) {
     step(`${DBG} intervention --cause ${o.intervention} --context ${shellQuote(baseJson())}${o.arg ? ' --arg ' + shellQuote(o.arg) : ''} --align ${RUN}/score.json --out ${RUN}/intervention_${o.intervention}.json
    Read ${RUN}/intervention_${o.intervention}.json. If its status is "needs_arg", stop now and return status "needs_arg" with its note. Otherwise its tag_suffix (possibly empty) is appended to the tag, and its "context" field becomes the run context in the next step.`)
   }
+  const baseCtx = probeContext(id) || {}
+  if (o.extraEnv) {
+    baseCtx.docker_env_vars = { ...(baseCtx.docker_env_vars || {}), ...o.extraEnv }
+  }
   const contextText = o.intervention
     ? 'the "context" field from the intervention file of the previous step'
-    : `exactly this JSON (replace __REPO__ with the absolute repo path from \`pwd\`): ${JSON.stringify(probeContext(id) || {})}`
+    : `exactly this JSON (replace __REPO__ with the absolute repo path from \`pwd\`): ${JSON.stringify(baseCtx)}`
   step(`With the Write tool, create ${MDIR}/context.json with ${contextText}.`)
   step(`${admitCmd(gpus, o.timeoutSec, 0, o.purpose)}. If "admitted" is false, return status "refused" with its reason and stop.`)
   if (o.monitor) step(`${MONITOR} start ${id} 5`)
@@ -486,8 +494,9 @@ async function windowsTest(cause, sampleId) {
    b. ${admitCmd(gpus, timeoutSec, 0, cause + ' window ' + '<name>')}. If "admitted" is false, return status "refused" and stop.
    c. ${MAD_RUN} start ${runId}-k-<name> -- madengine run --tags ${shellQuote(tag)} --live-output -o ${RUN}/k_<name>/perf.csv --timeout ${timeoutSec} --additional-context-file ${RUN}/k_<name>/context_dispatch.json
    d. Repeat \`${MAD_RUN} wait ${runId}-k-<name>\` until its first line says MAD_RUN_STATUS=succeeded or failed.
-   e. ${KT} rank --run-dir ${RUN}/k_<name>
-3. ${KT} diff --before ${RUN}/k_before --after ${RUN}/k_after --out ${RUN}/kernel_diff_${cause}.json
+   e. ${DBG} lease record --file ${LEASE} --id <grant id from step 2b> --measured-runtime-sec <seconds from step 2c to 2d>
+   f. ${KT} rank --run-dir ${RUN}/k_<name>
+3. ${KT} diff --before ${RUN}/k_before --after ${RUN}/k_after --out ${RUN}/kernel_diff_${cause}.json${cause === 'slow_rank' ? ` (or \`${KT} diff --ranks ...\` if per-rank trace directories are present)` : ''}
 Return status ("ran", "error" or "refused"), diffPath, newKernels (names whose status is "new"), slowerKernels (names whose status is "slower"), idleShareDelta, and reason.
 The profiled windows are evidence, not a throughput score. Do not start any other run.`,
     { label: `windows-${cause}`, phase: 'Slowdown', schema: WINDOWS_SCHEMA, agentType: 'mad-debug-runner' }
@@ -517,7 +526,7 @@ function slowdownPlan() {
     `${MAD_RUN} start ${runId}-sample -- madengine run --tags ${shellQuote(tag)} --live-output -o ${RUN}/... --timeout ${sampleSec}${probe ? ' --additional-context-file <probe context>' : ''}`,
     `${MONITOR} stop ${runId}-sample`,
     `${DBG} curve --log .mad-runs/${runId}-sample/log${probe ? ' --probe .mad-debug/' + runId + '-sample/probe.jsonl' : ''} --out .mad-debug/${runId}-sample/curve.json`,
-    `${DBG} score --curve .mad-debug/${runId}-sample/curve.json --monitor .mad-debug/${runId}-sample/monitor.csv${probe ? ' --probe .mad-debug/' + runId + '-sample/probe.jsonl' : ''} --out ${RUN}/score.json`,
+    `${DBG} score --curve .mad-debug/${runId}-sample/curve.json --log .mad-runs/${runId}-sample/log --monitor .mad-debug/${runId}-sample/monitor.csv${probe ? ' --probe .mad-debug/' + runId + '-sample/probe.jsonl' : ''} --out ${RUN}/score.json`,
     'For the top two supported causes, the targeted test:',
   ]
   for (const c of CAUSES) out.push(`  ${c}: ${causeNote(c)}`)
@@ -584,6 +593,9 @@ if (triage.route === 'slowdown' && !tag) {
 }
 
 if (triage.route === 'hang') {
+  if (!LOG && !tag) {
+    return stop('The hang route needs --log or --tag (to capture a monitored sample).', { triage })
+  }
   const plan = LOG
     ? [`${DBG} diagnose-hang --log ${shellQuote(LOG)} --out ${RUN}/hang.json`, `${DBG} card --run-dir ${RUN} --route hang ...`]
     : [`${MONITOR} start ${runId}-hang 5`,
@@ -599,7 +611,9 @@ if (triage.route === 'hang') {
   let monFlag = ''
   if (!logPath && tag) {
     const sample = await measure('hang-sample', {
-      id: `${runId}-hang`, timeoutSec: Math.min(1800, maxSec), monitor: true, purpose: 'hang: monitored sample',
+      id: `${runId}-hang`, timeoutSec: Math.min(1800, maxSec), monitor: true,
+      extraEnv: { PYTHONFAULTHANDLER: '1', TORCH_DISTRIBUTED_DEBUG: 'DETAIL' },
+      purpose: 'hang: monitored sample',
     })
     logPath = sample && sample.log ? sample.log : `.mad-runs/${runId}-hang/log`
     monFlag = ` --monitor .mad-debug/${runId}-hang/monitor.csv`
@@ -607,16 +621,20 @@ if (triage.route === 'hang') {
   const diag = await agent(
     `Classify the hang for ${modelName || script || 'run'} using mad-debug. Run from the MAD repo root. One command:
 ${DBG} diagnose-hang${logPath ? ' --log ' + shellQuote(logPath) : ''}${monFlag} --out ${RUN}/hang.json
-Read ${RUN}/hang.json and return status "ok", cause, title, owner and action (copied verbatim).`,
+Read ${RUN}/hang.json and return status "ok", cause, title, owner, action, numbers and evidenceLines (from evidence_lines, copied verbatim).`,
     { label: 'diagnose-hang', phase: 'Hang', schema: DIAGNOSE_SCHEMA, agentType: 'mad-debug-runner' }
   )
   const findings = diag && diag.status === 'ok' ? [findingFor(diag.cause || 'hang', { title: diag.title || 'Hang' }, {
     owner: diag.owner, note: diag.action || '', selfCheck: diag.cause !== 'unknown_hang', reproduced: false,
+    numbers: diag.numbers || {},
   })] : []
   return finish('hang', findings, { triage })
 }
 
 if (triage.route === 'oom') {
+  if (!LOG && !tag) {
+    return stop('The oom route needs --log or --tag (to capture a monitored sample).', { triage })
+  }
   const plan = LOG
     ? [`${DBG} diagnose-oom --log ${shellQuote(LOG)} --out ${RUN}/oom.json`,
        'If gpu_fragmentation and --tag is given: re-run with PYTORCH_HIP_ALLOC_CONF=expandable_segments:True to verify.',
@@ -642,7 +660,7 @@ if (triage.route === 'oom') {
   const diag = await agent(
     `Classify the OOM for ${modelName || script || 'run'} using mad-debug. Run from the MAD repo root. One command:
 ${DBG} diagnose-oom${logPath ? ' --log ' + shellQuote(logPath) : ''}${monFlag} --out ${RUN}/oom.json
-Read ${RUN}/oom.json and return status "ok", cause, title, owner, action and canTestExpandable (from can_test_expandable).`,
+Read ${RUN}/oom.json and return status "ok", cause, title, owner, action, canTestExpandable (from can_test_expandable), numbers and evidenceLines (from evidence_lines).`,
     { label: 'diagnose-oom', phase: 'OOM', schema: DIAGNOSE_SCHEMA, agentType: 'mad-debug-runner' }
   )
   let reproduced = false
@@ -661,6 +679,7 @@ Read ${RUN}/oom.json and return status "ok", cause, title, owner, action and can
   }
   const findings = diag && diag.status === 'ok' ? [findingFor(diag.cause || 'oom', { title: diag.title || 'OOM' }, {
     owner: diag.owner, note: extraNote, selfCheck: diag.cause !== 'unknown_oom', reproduced,
+    numbers: diag.numbers || {},
   })] : []
   return finish('oom', findings, { triage })
 }
@@ -687,10 +706,11 @@ Return status "ok" and scriptPath "${RUN}/run.sh" when step 3 printed its JSON, 
   }
 
   const ndId = `${runId}-nd`
+  const gpuIds = gpus > 0 ? Array.from({ length: gpus }, (_, i) => i).join(',') : ''
   const nd = await agent(
     `Run Numeric Doctor on the run script ${scriptPath} for mad-debug, headlessly. Run from the MAD repo root. ${RUN_HOW}
 1. ${admitCmd(gpus, maxSec, maxUsd, 'numeric: Numeric Doctor')}. If "admitted" is false, return status "refused" with its reason and stop.
-2. ${ND} start ${ndId} ${scriptPath} ${shellQuote(symptom)} ${maxUsd} ${maxSec}
+2. ${ND} start ${ndId} ${scriptPath} ${shellQuote(symptom)} ${maxUsd} ${maxSec}${gpuIds ? ' ' + gpuIds : ''}
 3. Repeat \`${ND} wait ${ndId}\` until its first line says ND_SESSION_STATUS=succeeded or failed. A call ends after 10 minutes, so keep calling.
 4. ${DBG} lease record --file ${LEASE} --id <grant id from step 1> --measured-runtime-sec <seconds from step 2 to the end> --measured-llm-usd <the spend the artifact reports, else 0>
 5. On succeeded, read result.json and report.md in the artifact directory named in the status line. Return status "succeeded", artifact, title (the operation or value that went non-finite, one line), and claim (two sentences on what went non-finite and where, from those files only). On failed, return status "failed" and reason (the status line and the most telling lines of the log tail).
@@ -708,6 +728,7 @@ Artifact directory: ${nd.artifact}
 2. Unpack it in a fresh directory under the run folder (\`mkdir -p ${RUN}/verify-numeric\`) and run its run script exactly as its README says. One command per call.
 3. reproduced is true only if it prints the same non-finite or wrong value again.
 4. If the artifact has a fix package with validate.sh, run validate.sh; fixValidated is true when it exits 0, false when it does not, null when there is no fix package.
+5. If the artifact has a fix.patch file, copy it to ${RUN}/fix.patch (Read it and Write it with the Write tool) so pr_draft.md includes it.
 Return reproduced, fixValidated, and notes (what you ran and what you saw).`,
     { label: 'verify-numeric', phase: 'Numeric', schema: VERIFY_N_SCHEMA, agentType: 'mad-debug-runner' }
   )

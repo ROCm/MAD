@@ -41,10 +41,12 @@ Claude Code does.
     GPU-free test on recorded rocprofv3 and Triton output:
     `python3 -m unittest discover -s tools/tests -p 'test_*.py'`.
 - **mad-debug** (`.claude/workflows/mad-debug.js`, see `docs/mad-debug.md`)
- triages one symptom from its log, then runs Numeric Doctor (NaN, Inf, wrong
- values) or scores a slowdown after N steps against six causes and tests the
- top two. Plan by default, `--execute` to run. Its helpers are
- `debug-tools.py`, `gpu-monitor.sh`, `nd-session.sh` and an opt-in probe.
+  triages one symptom from its log, then runs Numeric Doctor (NaN, Inf, wrong
+  values), slowdown analysis (training or vLLM/SGLang serving), hang
+  classification, or OOM classification (with `expandable_segments:True`
+  verification for fragmentation). Plan by default, `--execute` to run. Its
+  helpers are `debug-tools.py`, `gpu-monitor.sh`, `nd-session.sh` and an opt-in
+  probe.
 - **Hook.** `.claude/settings.json` registers a PostToolUse hook
   (`.claude/hooks/validate-models-json.sh`) that validates any
   `scripts/**/models.json` Claude edits and reports errors back immediately.
