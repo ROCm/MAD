@@ -1,0 +1,321 @@
+"""
+The commands behind a model's out-of-box (OOB) recipe, for people who want to reproduce the
+run by hand: the Docker build and run for every single-node model, plus the model server and the
+benchmark for models with a recipe mode.
+
+Nothing here is written by hand. The Docker commands come from
+``madengine build --dry-run`` and ``madengine run --dry-run``, which compose them exactly as
+a real run would without building or starting anything. The server and benchmark commands
+come from ``scripts/vllm/run_vllm.py --recipe`` (vLLM is the only registry with one so far).
+``extract`` runs these per GPU architecture and returns plain data that the snapshot stores (and
+frozen releases keep); ``recipes.py`` turns it into steps. A SLURM launcher starts one container
+per node, which a single recipe cannot show, so those models get no OOB recipe.
+"""
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+
+import recipes
+
+VLLM_DIR = os.path.join("scripts", "vllm")
+RECIPE_RUNNER = "run_vllm.py"
+# madengine's console script, run through the interpreter that is running the dashboard.
+MADENGINE_ENTRY = "from madengine.cli.app import cli_main; cli_main()"
+TIMEOUT_SECONDS = 600
+# Placeholder only: madengine reads the node's hardware from the context, and the value is
+# never part of the commands that come back.
+HIP_VERSION = "6.4.0"
+
+OPTION = re.compile(r"^--?[A-Za-z]")
+# Options of the composed `docker run` that belong to madengine, not to the model.
+RUN_BOOKKEEPING = {"-t", "-d", "-i", "-it", "--label", "--name", "--workdir", "-w"}
+# Build bookkeeping, and the token (recorded redacted; the recipe passes it from $HF_TOKEN).
+DROPPED_ENV_PREFIXES = ("JENKINS_", "MAD_SECRETS_")
+MOUNT_OF_MAD = "/myworkspace"
+RENDER_DEVICE = re.compile(r"^/dev/dri/renderD\d+$")
+
+
+def run_process(argv, cwd, env):
+    return subprocess.run(
+        argv, cwd=cwd, env=env, capture_output=True, text=True, timeout=TIMEOUT_SECONDS
+    )
+
+
+# --------------------------------------------------------------------------- the model card
+
+
+def parse_card_args(args):
+    """The `--model_repo` and `--config` a card hands to scripts/vllm/run.sh."""
+    tokens = shlex.split(args or "")
+    found = {}
+    for key, flag in (("model_repo", "--model_repo"), ("config", "--config")):
+        if flag in tokens[:-1]:
+            found[key] = tokens[tokens.index(flag) + 1]
+    return found
+
+
+def infer_benchmark(name):
+    """The benchmark run.sh picks from the card's name; None for the ones recipe mode skips."""
+    if "-accuracy" in name or "agentic" in name or "agentx" in name:
+        return None
+    return "serving" if "-perf" in name else "all"
+
+
+def single_node(row):
+    """Models madengine runs as one container on one node: every such card gets an OOB recipe."""
+    return row["run"]["launcher"] != "slurm_multi" and row["deployment"]["scheduler"] != "slurm"
+
+
+def _has_recipe_mode(repo_root):
+    """Whether the MAD tree's run_vllm.py has --recipe; older trees do not, and the site may
+    describe one of them."""
+    try:
+        with open(os.path.join(repo_root, VLLM_DIR, RECIPE_RUNNER)) as f:
+            return "--recipe" in f.read()
+    except OSError:
+        return False
+
+
+def serving_mode(row, repo_root):
+    """Cards whose server and benchmark commands recipe mode can write (vLLM only so far)."""
+    card = parse_card_args(row["run"]["args"])
+    return (
+        row["registry"] == "vllm"
+        and row["run"]["scripts"] == "scripts/vllm/run.sh"
+        and _has_recipe_mode(repo_root)
+        and "model_repo" in card
+        and "config" in card
+        and infer_benchmark(row["name"]) is not None
+    )
+
+
+def hardware_context(isa, product):
+    """The --additional-context that stands in for the node, so no GPU is needed."""
+    return {
+        "gpu_vendor": "AMD",
+        "guest_os": "UBUNTU",
+        "host_os": "HOST_UBUNTU",
+        "ctx_test": "",
+        "is_wsl": False,
+        "numa_balancing": "0",
+        "docker_gpus": "0-7",
+        "gpu_renderDs": list(range(128, 136)),
+        "docker_env_vars": {
+            "MAD_GPU_VENDOR": "AMD",
+            "MAD_SYSTEM_NGPUS": "8",
+            "MAD_SYSTEM_GPU_ARCHITECTURE": isa,
+            "MAD_SYSTEM_HIP_VERSION": HIP_VERSION,
+            "MAD_SYSTEM_GPU_PRODUCT_NAME": product,
+        },
+    }
+
+
+# --------------------------------------------------------------------------- formatting
+
+
+def option_groups(tokens):
+    """Group argv into options with their values: [--model, m, --ignore-eos] -> 2 groups."""
+    groups = []
+    for token in tokens:
+        if OPTION.match(token) or not groups:
+            groups.append([token])
+        else:
+            groups[-1].append(token)
+    return groups
+
+
+def _lines(head, groups):
+    quoted = [" ".join(shlex.quote(t) for t in group) for group in groups]
+    return " \\\n".join([head] + ["  " + g for g in quoted])
+
+
+def format_command(command):
+    """One option group per line, like the vLLM docs: 'vllm serve m \\\n  --dtype auto \\\n  -tp 1'."""
+    tokens = shlex.split(command)
+    first = next((i for i, t in enumerate(tokens) if OPTION.match(t)), len(tokens))
+    head = " ".join(shlex.quote(t) for t in tokens[:first])
+    return _lines(head, option_groups(tokens[first:]))
+
+
+def build_command(raw, built_image, image):
+    """madengine's `docker build`, one option per line, tagged with the dashboard's image name."""
+    tokens = [image if t == built_image else t for t in shlex.split(raw)]
+    context, options = tokens[-1], tokens[2:-1]
+    return _lines("docker build", option_groups(options) + [[context]])
+
+
+def _container_path(volume):
+    """'/host/dir:/in/container:ro' -> '/in/container'."""
+    parts = volume.split(":")
+    return parts[1] if len(parts) > 1 else ""
+
+
+def run_options(raw, built_image):
+    """What a person needs from madengine's `docker run`: the GPU, network, security and the
+    environment the model reads (the MAD_* variables for this architecture included).
+
+    Left out: detach and labels, the container name, the mount of the MAD checkout (the recipe
+    mounts the current directory instead), the heartbeat command, JENKINS_* and the token. The
+    per-GPU render nodes become the one /dev/dri directory.
+    """
+    tokens = shlex.split(raw)
+    options = tokens[2 : tokens.index(built_image)]
+    kept, dri_seen = [], False
+    for group in option_groups(options):
+        flag, _, inline = group[0].partition("=")
+        value = group[1] if len(group) > 1 else inline
+        if group[0] in RUN_BOOKKEEPING:
+            continue
+        if flag in ("-e", "--env") and value.startswith(DROPPED_ENV_PREFIXES):
+            continue
+        if flag in ("-v", "--volume") and _container_path(value).startswith(MOUNT_OF_MAD):
+            continue
+        if flag == "--device" and RENDER_DEVICE.match(value):
+            if dri_seen:
+                continue
+            dri_seen = True
+            kept.append("--device=/dev/dri")
+            continue
+        kept.append(" ".join(shlex.quote(t) for t in group))
+    return kept
+
+
+PRODUCT_ENV = re.compile(r"(MAD_SYSTEM_GPU_PRODUCT_NAME=)[^\s'\"]+")
+
+
+def for_product(options, sku):
+    """The run options with the GPU named `sku`. One dry run covers every GPU of an architecture,
+    so its options name only one of them (MI350X for an MI355X page), and the Primus scripts pick
+    their GPU settings from that name."""
+    return [PRODUCT_ENV.sub(rf"\g<1>{sku}", option) for option in options]
+
+
+def strip_license(dockerfile):
+    """Drop the MIT header (the block between the two '####' rules); the build needs none of it."""
+    lines = dockerfile.splitlines()
+    rules = [i for i, line in enumerate(lines) if line.startswith("####")]
+    if len(rules) >= 2:
+        del lines[rules[0] : rules[1] + 1]
+    return "\n".join(lines) + "\n"
+
+
+# --------------------------------------------------------------------------- extraction
+
+
+def _failure(result):
+    return (result.stderr or result.stdout or "").strip()[-300:]
+
+
+def _serving_commands(row, isa, repo_root, warnings, run):
+    """`vllm serve` and the `vllm bench serve` commands that run against that one server."""
+    card = parse_card_args(row["run"]["args"])
+    argv = [
+        sys.executable, RECIPE_RUNNER,
+        "--config", card["config"], "--model", card["model_repo"],
+        "--benchmark", infer_benchmark(row["name"]),
+    ]
+    env = {**os.environ, "MAD_SYSTEM_GPU_ARCHITECTURE": isa}
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, "recipe.json")
+        result = run(argv + ["--recipe", out], cwd=os.path.join(repo_root, VLLM_DIR), env=env)
+        if result.returncode != 0:
+            warnings.append(f"{row['name']}: {RECIPE_RUNNER} --recipe failed for {isa}: {_failure(result)}")
+            return None
+        with open(out) as f:
+            entries = [e for e in json.load(f) if e.get("supported")]
+    if not entries:
+        return None
+    same_server = [e for e in entries if e["server_cmd"] == entries[0]["server_cmd"]]
+    return {
+        "server_cmd": entries[0]["server_cmd"],
+        "bench_cmds": [e["bench_cmd"] for e in same_server],
+        "result_filenames": [e["result_filename"] for e in same_server],
+        "omitted": len({e["server_cmd"] for e in entries}) - 1,
+    }
+
+
+def _docker_commands(names, isa, product, repo_root, warnings, run):
+    """{card: {built_image, build_command, run_command}} from the two madengine dry runs."""
+    context = repr(hardware_context(isa, product))
+    base = [sys.executable, "-c", MADENGINE_ENTRY]
+    with tempfile.TemporaryDirectory() as tmp:
+        manifest = os.path.join(tmp, "build_manifest.json")
+        steps = (
+            ("build", [*(a for n in names for a in ("--tags", n)), "--dry-run",
+                       "--additional-context", context, "--manifest-output", manifest]),
+            ("run", ["--manifest-file", manifest, "--dry-run", "--additional-context", context]),
+        )
+        for verb, options in steps:
+            result = run(base + [verb] + options, cwd=repo_root, env=None)
+            if result.returncode != 0:
+                warnings.append(f"madengine {verb} --dry-run failed for {isa}: {_failure(result)}")
+                return {}
+        with open(manifest) as f:
+            images = json.load(f)["built_images"]
+    return {
+        image["model"]: {
+            "built_image": key,
+            "build_command": image["build_command"],
+            "run_command": image["run_command"],
+        }
+        for key, image in images.items()
+        if image.get("run_command")
+    }
+
+
+def extract(rows, repo_root, warnings, run=run_process):
+    """{card name: {isa: commands}} for every single-node card.
+
+    One `madengine` build dry run and one run dry run per architecture cover every card of that
+    architecture. A card with a recipe mode also gets its server and benchmark commands, one
+    `run_vllm.py --recipe` per card and architecture; if that fails the card keeps its container
+    recipe and gets a warning. A card whose madengine dry run fails is left out, with a warning.
+    """
+    rows = [row for row in rows if single_node(row)]
+    products = {}
+    for row in rows:
+        for sku in row["skus"]:
+            if sku in recipes.ISA_OF:
+                products.setdefault(recipes.ISA_OF[sku], sku)
+    found = {}
+    for isa, product in products.items():
+        cards = {
+            row["name"]: row
+            for row in rows
+            if any(recipes.ISA_OF.get(sku) == isa for sku in row["skus"])
+        }
+        if not cards:
+            continue
+        docker = _docker_commands(list(cards), isa, product, repo_root, warnings, run)
+        for name, row in cards.items():
+            if name not in docker:
+                continue
+            dockerfile_path = row["run"]["dockerfile_path"]
+            with open(os.path.join(repo_root, dockerfile_path)) as f:
+                dockerfile = strip_license(f.read())
+            built = docker[name]["built_image"]
+            entry = {
+                "dockerfile_path": dockerfile_path,
+                "dockerfile": dockerfile,
+                "built_image": built,
+                "build_command": docker[name]["build_command"],
+                "run_options": run_options(docker[name]["run_command"], built),
+            }
+            if serving_mode(row, repo_root):
+                serving = _serving_commands(row, isa, repo_root, warnings, run)
+                if serving:
+                    entry.update(serving)
+            found.setdefault(name, {})[isa] = entry
+    return found
+
+
+def attach(rows, repo_root, warnings, run=run_process):
+    """Give each row that has a recipe mode its `oob` data (see extract); the rest are untouched."""
+    found = extract(rows, repo_root, warnings, run=run)
+    for row in rows:
+        if row["name"] in found:
+            row["oob"] = found[row["name"]]

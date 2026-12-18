@@ -1,0 +1,119 @@
+name: Update SGLang Base Image
+
+on:
+  schedule:
+    - cron: '41 9 * * 1-5'  # weekdays ~9:41am UTC
+  workflow_dispatch:
+    inputs:
+      tag_override:
+        description: 'Force a specific SGLang version (e.g. v1.0.0). Leave empty to auto-detect latest.'
+        required: false
+        type: string
+
+# The workflow's own token only reads and opens the PR; the branch is pushed to a fork with its PAT.
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  check-and-update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false   # the fork's PAT, not this token, pushes the branch
+
+      - name: What the SGLang release is made of (upstream)
+        id: release
+        env:
+          TAG_OVERRIDE: ${{ inputs.tag_override }}
+        run: |
+          pip install -q pyyaml
+          # The latest stable SGLang version (or the override), whether compat/ records its images (one
+          # per GPU family), and if not, for each one: its digest, the ROCm it is built on, its Python and
+          # its GPUs, read from Docker Hub and the image config without pulling the image. An SGLang image
+          # is built from commits, so there are no wheels to read, and no image to inspect.
+          python3 .github/scripts/sglang_release.py --matrix compat/rocm.yaml --out "$RUNNER_TEMP/release" ${TAG_OVERRIDE:+--tag "$TAG_OVERRIDE"} | tee -a "$GITHUB_OUTPUT"
+
+      - name: Check for an open PR
+        if: steps.release.outputs.recorded == 'false'
+        id: existing_pr
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # One standing PR from the fork's branch, updated by each run until it merges.
+          EXISTING=$(gh pr list --head "bmedishe:update_sglang_docker" --state open --json number --jq '.[0].number // empty')
+          if [[ -n "$EXISTING" ]]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "pr_number=$EXISTING" >> "$GITHUB_OUTPUT"
+            echo "PR #${EXISTING} already exists — will update it"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Add the release to compat/ and push to the fork
+        if: steps.release.outputs.recorded == 'false'
+        env:
+          FORK_PAT: ${{ secrets.BMEDISHE_PAT }}
+          NEW_TAG: ${{ steps.release.outputs.tag }}
+          NAMES: ${{ steps.release.outputs.names }}
+          IMAGES: ${{ steps.release.outputs.images }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          # Each new image under the ROCm release it is built on (compat/rocm-<rocm>.yaml; a new release file,
+          # referenced from compat/rocm.yaml, when it is the first on that ROCm): its base, its Python and its
+          # GPUs. The default base stays: it moves with the image's verified entry.
+          while read -r image_name image_base rocm_release python_version gpu_names; do
+            python3 scripts/common/rocm/rocm_sglang.py add-image --rocm "$rocm_release" --name "$image_name" --base "$image_base" --python "$python_version" --gpus "$gpu_names"
+            echo "- \`${image_name}\`: ${image_base} (ROCm ${rocm_release}, Python ${python_version}, ${gpu_names})" >> "$RUNNER_TEMP/pr-images.md"
+          done < "$IMAGES"
+          python3 scripts/common/rocm/rocm_sglang.py check
+
+          git add compat/
+          git commit -m "compat: add ${NAMES} (SGLang ${NEW_TAG})"
+          git remote add fork https://x-access-token:${FORK_PAT}@github.com/bmedishe/MAD.git
+          git push fork HEAD:update_sglang_docker --force
+          echo "Pushed ${NAMES} to bmedishe/MAD:update_sglang_docker"
+
+      - name: Create or update the PR
+        if: steps.release.outputs.recorded == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEW_TAG: ${{ steps.release.outputs.tag }}
+          NAMES: ${{ steps.release.outputs.names }}
+          PR_EXISTS: ${{ steps.existing_pr.outputs.exists }}
+          PR_NUMBER: ${{ steps.existing_pr.outputs.pr_number }}
+        run: |
+          cat > /tmp/pr-body.md <<PREOF
+          ## Summary
+
+          A new stable SGLang ROCm release on Docker Hub, added to compat/ (one image per GPU family):
+
+          $(cat "$RUNNER_TEMP/pr-images.md")
+
+          An SGLang image is built from commits, so compat/ records its base (by digest), its Python and its
+          GPUs, and no wheels, checked by rocm_sglang.py check.
+
+          Each builds now, NOT VERIFIED: \`--build-arg BASE_DOCKER=lmsysorg/sglang:${NEW_TAG}-rocm10-<mi35x|mi30x>\`
+          (the build finds its release from the base). The default base does not move here.
+
+          ### To verify it
+
+          - [ ] Run the SGLang workloads on it (madengine, against the current default)
+          - [ ] Check its stack (no GPU, no madengine): from the MAD root, in each image,
+                \`docker run --rm -v "\$PWD":/mad -w /mad --entrypoint python3 lmsysorg/sglang:${NEW_TAG}-rocm10-mi35x scripts/common/rocm/rocm_sglang.py stack --image sglang-${NEW_TAG#v}-mi35x --evidence "<what ran, on which GPU>"\`
+                prints its verified entry
+          - [ ] Then, if it should be the default, move docker/sglang.ubuntu.amd.Dockerfile's BASE_DOCKER
+          PREOF
+
+          TITLE="compat: add ${NAMES} (SGLang ${NEW_TAG})"
+          if [[ "$PR_EXISTS" == "true" ]]; then
+            gh pr edit "$PR_NUMBER" --title "$TITLE" --body-file /tmp/pr-body.md
+            echo "Updated PR #${PR_NUMBER}"
+          else
+            gh pr create --head "bmedishe:update_sglang_docker" --base develop --title "$TITLE" --body-file /tmp/pr-body.md
+            echo "Created the PR for ${NAMES}"
+          fi
