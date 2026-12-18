@@ -95,10 +95,10 @@ BUILD_CONFIG_TAG_ALL = "all"
 
 BUILD_CONFIG_RENAMED_FIELDS = {"docker": "base"}
 
-# Fields that the latest format of compat/rocm.yaml `verified:` added; no build configuration
-# carries them for now, so they get no text box and fill no command.
+# Field of a compat/rocm.yaml `verified:` entry that no build configuration carries, so it gets
+# no text box and fills no command.
 
-BUILD_CONFIG_IGNORED_FIELDS = ("image", "contents")
+BUILD_CONFIG_IGNORED_FIELDS = ("contents",)
 
 # Field that gather_build_configs adds after the fields of the compat/rocm.yaml `verified:` entries:
 # the first BUILD_CONFIG_COMMIT_LENGTH characters of the last commit of the MAD checkout.
@@ -300,8 +300,10 @@ def gather_build_configs(repo_root=None, model_rows=None):
     for every model card of that directory, or a comma separated list of model card names for the
     recipe pages of those model cards. An entry of the latest format has no `scope`; its `framework`
     is the scripts/ directory then. A `docker` field is gathered as `base` (BUILD_CONFIG_RENAMED_FIELDS)
-    and the BUILD_CONFIG_IGNORED_FIELDS fields are left out. Every build configuration ends with the
-    BUILD_CONFIG_COMMIT_FIELD field, which no entry carries: the last commit of the MAD checkout.
+    and the BUILD_CONFIG_IGNORED_FIELDS fields are left out. An entry of the latest format names its
+    image by `rocm`, `framework` and `image`; its `base` is the `base` of that image in the file that
+    `releases` of compat/rocm.yaml lists for `rocm` (compat/rocm-<rocm>.yaml). Every build configuration
+    ends with the BUILD_CONFIG_COMMIT_FIELD field, which no entry carries: the last commit of the MAD checkout.
 
     Input:
         repo_root: MAD checkout that holds compat/rocm.yaml and whose last commit fills
@@ -317,7 +319,7 @@ def gather_build_configs(repo_root=None, model_rows=None):
         build_configs: field names, then one build configuration per displayed `verified:` entry;
             empty when compat/rocm.yaml is missing or no entry is displayed, list of list of str
             build_configs[0]: field names found inside the {} of all entries, in first-seen order
-                (framework, tag, scope, gfx, base, evidence, rocm), then BUILD_CONFIG_COMMIT_FIELD (commit6)
+                (framework, tag, scope, gfx, base, evidence, rocm, image), then BUILD_CONFIG_COMMIT_FIELD (commit6)
             build_configs[1:]: values of one displayed entry each, in the field order of
                 build_configs[0]; "" where the entry does not have the field, and the first
                 BUILD_CONFIG_COMMIT_LENGTH characters of the last commit of the MAD checkout last
@@ -328,7 +330,8 @@ def gather_build_configs(repo_root=None, model_rows=None):
     if not os.path.isfile(compatibility_matrix_path):
         return []
     with open(compatibility_matrix_path) as compatibility_matrix_file:
-        verified_entries = (yaml.safe_load(compatibility_matrix_file) or {}).get("verified") or []
+        compatibility_matrix = yaml.safe_load(compatibility_matrix_file) or {}
+    verified_entries = compatibility_matrix.get("verified") or []
 
     # Every entry is brought to the field names of the latest format before anything reads it:
     # `docker` of the earlier format is carried as `base`, so one field holds the image that
@@ -339,6 +342,23 @@ def gather_build_configs(repo_root=None, model_rows=None):
         {BUILD_CONFIG_RENAMED_FIELDS.get(field_name, field_name): field_value
          for field_name, field_value in verified_entry.items() if field_name not in BUILD_CONFIG_IGNORED_FIELDS}
         for verified_entry in verified_entries]
+
+    # An entry of the latest format names its image by `rocm`, `framework` and `image` and carries no
+    # `base`. The `base` of that image is read from the file that `releases` of compat/rocm.yaml lists
+    # for its `rocm` (compat/rocm-<rocm>.yaml), so the entry carries the image that BASE_DOCKER takes,
+    # as an entry of the earlier format does. An entry whose image is not found there gets no `base`.
+
+    release_file_names = compatibility_matrix.get("releases") or {}
+    for verified_entry in verified_entries:
+        release_file_name = release_file_names.get(str(verified_entry.get("rocm")))
+        if not verified_entry.get("image") or verified_entry.get("base") or not release_file_name:
+            continue
+        with open(os.path.join(os.path.dirname(compatibility_matrix_path), release_file_name)) as release_file:
+            release_frameworks = (yaml.safe_load(release_file) or {}).get("frameworks") or {}
+        release_images = (release_frameworks.get(verified_entry.get("framework")) or {}).get("images") or {}
+        image_base = (release_images.get(verified_entry["image"]) or {}).get("base")
+        if image_base:
+            verified_entry["base"] = image_base
 
     # The entries do not all carry the same fields (only some name `model` and `gfx`), so the field
     # names are gathered across every entry first and each entry is then laid out in that one order:
@@ -659,6 +679,47 @@ def build_command(row, sku, image, follows_build_config=False):
     ])
 
 
+def image_spec_build_command(row, build_config):
+    """
+    Form the `docker build` command of the image that one build configuration names.
+
+    A build configuration names an image for a model when it carries `rocm`, `framework`, `image`
+    and the `base` that gather_build_configs read for that image from compat/rocm-<rocm>.yaml, and
+    the model card builds from the Dockerfile of that framework, docker/<framework>.*. The command
+    is the one docker/vllm.ubuntu.amd.Dockerfile documents: BASE_DOCKER picks the image by the name
+    of its `base`, without the digest.
+
+    Input:
+        row: snapshot row of the model, dict
+            dockerfile: `dockerfile` field of the model card, as a path from the MAD checkout
+                without the .ubuntu.amd.Dockerfile ending (docker/vllm), str
+            run: what madengine builds and runs, dict
+                dockerfile_path: Dockerfile of the model card, as a path from the MAD checkout, str
+                context: Docker build context, as a path from the MAD checkout, str
+                ...
+            ...
+        build_config: field name mapped to its value in one build configuration, dict
+            rocm: ROCm release whose file in compat/ lists the image (10.0), str
+            framework: framework of the image, which names its Dockerfile docker/<framework> (vllm), str
+            image: name of the image in compat/rocm-<rocm>.yaml (vllm-0.34), str
+            base: `base` of that image (vllm/vllm-openai-rocm:v0.34.0@sha256:...), str
+            ...
+    Output:
+        image_tag: name the image is tagged with (-t), mad/<framework>:<image without "<framework>-">;
+            "" when the build configuration names no image for the model, str
+        docker_build_command: `docker build` command of the image; "" when the build
+            configuration names no image for the model, str
+    """
+    framework, image, base = (build_config.get(field_name, "") for field_name in ("framework", "image", "base"))
+    if not (build_config.get("rocm") and image and base) or row["dockerfile"] != f"docker/{framework}":
+        return "", ""
+    run = row["run"]
+    image_tag = f"mad/{framework}:{image.removeprefix(framework + '-')}"
+    return image_tag, continued(
+        f"docker build -f {shlex.quote(run['dockerfile_path'])} -t {shlex.quote(image_tag)}",
+        [f"--build-arg BASE_DOCKER={shlex.quote(base.split('@', 1)[0])} {shlex.quote(run['context'])}"])
+
+
 def container_script(row):
     """What madengine runs inside the container, as a `bash -c` script (one step per line)."""
     run = row["run"]
@@ -684,6 +745,9 @@ def docker_steps(row, sku, ref=None, repo=DEFAULT_REPO, build_configs=None):
     and a build configuration on the recipe page, the "Build the image" step of a single-node model
     follows the build configuration in its MAP_BUILD_CONFIG_FIELD_TO_DOCKER_BUILD_RUN arguments;
     -t of that step and the "Run the benchmark" step keep the image name that image_name gives.
+    A build configuration that names an image of compat/rocm-<rocm>.yaml (image_spec_build_command)
+    replaces the command of the "Build the image" step with the `docker build` command of that image,
+    and the "Run the benchmark" step takes the image tag of that command.
 
     Input:
         row: snapshot row of the model, dict
@@ -704,6 +768,9 @@ def docker_steps(row, sku, ref=None, repo=DEFAULT_REPO, build_configs=None):
             note: remark under the command; only on some steps, str
             build_config_code: `code` with a BUILD_CONFIG_TOKEN in place of every value that a build
                 configuration fills; only on a step that follows the build configuration, str
+            build_config_codes: command of the step for each build configuration, in the order of
+                build_configs[1:]; only on the "Build the image" and "Run the benchmark" steps of a
+                recipe page where a build configuration names an image, list of str
     """
     if is_multi_node(row):
         return slurm_steps(row, sku, ref, repo)
@@ -726,25 +793,48 @@ def docker_steps(row, sku, ref=None, repo=DEFAULT_REPO, build_configs=None):
     env.append('-e MAD_SECRETS_HFTOKEN="$HF_TOKEN"')
     env += [f"-e {k}={shlex.quote(v)}" for k, v in run["env_vars"].items()]
     script, model_dir = container_script(row)
-    run_cmd = continued("docker run --rm -it", [
-        *DOCKER_RUN_OPTS,
-        '-v "$PWD":/myworkspace -w /myworkspace',
-        *env,
-        image,
-        # One command per line inside the quotes; the indent is whitespace to the inner shell.
-        "bash -c " + shlex.quote(script).replace("\n", "\n    "),
-    ])
+    run_options = [*DOCKER_RUN_OPTS, '-v "$PWD":/myworkspace -w /myworkspace', *env]
+
+    # One command per line inside the quotes; the indent is whitespace to the inner shell.
+
+    container_command = "bash -c " + shlex.quote(script).replace("\n", "\n    ")
+    run_cmd = continued("docker run --rm -it", [*run_options, image, container_command])
     if run["multiple_results"]:
         result = f"Results are written to {model_dir}/{run['multiple_results']} in the MAD directory."
     else:
         result = "The script prints the result as a `performance: <value> <unit>` line."
-    return fill_build_config_code([
+    steps = fill_build_config_code([
         {"title": "Get MAD", "code": get_mad(row, ref, repo)},
         {"title": "Build the image",
          "build_config_code" if follows_build_config else "code": build_command(row, sku, image, follows_build_config)},
         {"title": "Run the benchmark", "code": f"export HF_TOKEN=<your-hf-token>   {HF_TOKEN_NOTE}\n{run_cmd}",
          "note": f"Uses {'all ' + str(n) if n == GPUS_PER_NODE else n} GPU{'s' if n > 1 else ''}. {result}"},
     ], build_configs)
+
+    # A build configuration that names an image of compat/rocm-<rocm>.yaml gives the `docker build`
+    # command of that image (image_spec_build_command). A recipe page where no build configuration
+    # names an image for the model keeps its steps as formed above.
+
+    image_spec_commands = [image_spec_build_command(row, dict(zip(build_configs[0], build_config)))
+                           for build_config in (build_configs[1:] if follows_build_config else [])]
+    if not any(image_spec_command for image_spec_tag, image_spec_command in image_spec_commands):
+        return steps
+
+    # The two steps then carry one command per build configuration, which the drop-down list switches
+    # between. A build configuration that names an image gives the command of that image to "Build the
+    # image" and the image tag of that command to "Run the benchmark"; any other build configuration
+    # gives both steps the commands formed above, with the tokens filled from that build configuration.
+
+    build_step, run_step = steps[1], steps[2]
+    token_build_step = {"build_config_code": build_step.pop("build_config_code")}
+    build_step["build_config_codes"], run_step["build_config_codes"] = [], []
+    for build_config, (image_spec_tag, image_spec_command) in zip(build_configs[1:], image_spec_commands):
+        filled_build_step = fill_build_config_code([dict(token_build_step)], [build_configs[0], build_config])[0]
+        build_step["build_config_codes"].append(image_spec_command or filled_build_step["code"])
+        run_command = continued("docker run --rm -it", [*run_options, image_spec_tag or image, container_command])
+        run_step["build_config_codes"].append(run_step["code"].replace(run_cmd, run_command))
+    build_step["code"], run_step["code"] = build_step["build_config_codes"][0], run_step["build_config_codes"][0]
+    return steps
 
 
 # --------------------------------------------------------------------------- out of the box
