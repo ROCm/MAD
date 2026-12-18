@@ -106,7 +106,7 @@ jobs:
 
           git add compat/
           git commit -m "compat: add ${NAME} (vLLM ${NEW_TAG}, ROCm ${ROCM}, Python ${PYTHON})"
-          git remote add fork https://x-access-token:${FORK_PAT}@github.com/bmedishe/MAD.git
+          git remote add fork https://x-access-token:${FORK_PAT}@github.com/ggankhuy/MAD.git
           git push fork HEAD:update_vllm_docker --force
           echo "Pushed ${NAME} to bmedishe/MAD:update_vllm_docker"
 
