@@ -1,0 +1,83 @@
+# Compatibility: per ROCm release, the vLLM stacks MAD builds and runs, and what each is made of.
+#
+# This file lists the ROCm releases, each in its own file (compat/rocm-<rocm>.yaml: its bases and the
+# images of each framework built on it), and what is known to work (`verified`). The releases are a
+# sliding window of the latest: retiring one is its file and its line here.
+#
+# One entry per vLLM release (vllm-0.33, vllm-0.34, ...): the docker image vLLM ships (its `base`), its
+# Python, and its wheels: every foundational package of the stack (built against, or tied to, the ROCm
+# SDK or torch: what the workload runs on), each with its version, what it is tied to, and the exact
+# url of its file. Everything else the stack needs comes with these, by dependency. The versions and
+# ties are what `rocm.py inspect` finds in the vLLM image (a developer tool: see rocm.py). There is no
+# index: every wheel's url is the one installed, so when a file changes upstream the build fails on
+# it, and `rocm.py links` names it. (A release image installs vLLM from its own build of the same
+# commit; its url is that commit's published wheel, and its ties are that file's.)
+# docker/vllm.ubuntu.amd.Dockerfile spells out every command, a step per component; this file holds
+# only values, which scripts/common/rocm/rocm.py reads during the build (docs/images.md).
+#
+# The base picks the stack, with plain docker build arguments:
+#   BASE_DOCKER=vllm/vllm-openai-rocm:v0.34.0          vllm-0.34 as it ships: each step finds its
+#                                                       version there and installs nothing
+#   BASE_DOCKER=ubuntu:22.04 IMAGE=vllm-0.34           vllm-0.34 from its wheels, on a plain OS
+#   AITER=git+<repo>@<commit> (or VLLM=, TORCH=, ...)  one component replaced, on either
+# The Dockerfile's default base is the default stack. Another stack's image as the base is refused (it
+# would mix two stacks).
+#
+# The format, every key rocm.py reads:
+#
+#   releases:
+#     "<rocm>": rocm-<rocm>.yaml                # the ROCm release its stacks are built on, its own file:
+#
+#   # compat/rocm-<rocm>.yaml
+#   bases: [ubuntu:22.04]                       # the plain OS bases its stacks are supported on
+#   frameworks:
+#     vllm:                                     # docker/vllm.ubuntu.amd.Dockerfile
+#       images:
+#         <name>:                               # vllm-0.34
+#           base: <image>@sha256:<digest>       # the docker image that ships this stack
+#           python: "3.12"                      # its Python
+#           wheels:                             # each foundational package, installed by its step:
+#             - {package: torch, version: 2.13.0+rocm10.0.0, ties: [rocm, triton], url: https://...whl}
+#           components: {<component>: <build key>}   # a build that is no wheel (below)
+#           extends: <another image>            # (optional) its layers first
+#           pip_constraints: [...]              # pins for every pip install
+#           build_env: {...}                    # environment of the build steps
+#           checks: [...]                       # the finished image must pass
+#
+#   # back in this file
+#   components:                                 # builds that are no wheel in the image
+#     <component>:
+#       <version or commit>@<origin>:
+#         source: {repo: https://github.com/ROCm/aiter.git, commit: <full sha>}   # built by its step
+#         note: "why; the upstream PR; what retires it"
+#
+#   verified:                                   # what is known to work (below)
+#     - {rocm, framework, image, evidence}
+#
+# What an image supports is read from it: its Python, the GPUs its ROCm SDK ships device libraries for
+# (its rocm-sdk-device-* packages), and its ROCm release (the ROCm SDK's version). A package's ties are
+# the packages of the image it loads (its compiled libraries), names to load while running, or pins
+# exactly; the ROCm SDK's parts are `rocm`, a torch device wheel `torch`.
+#
+# A build from a fork says in its note why, the upstream PR, and what retires it. MAD holds no patch files.
+
+releases:
+  "10.0": rocm-10.0.yaml
+  "10.1": rocm-10.1.yaml
+
+# Known to work: one entry per image, with what ran. What an image supports (its Python, its GPUs, its
+# release's bases) and holds (its wheels, at their versions) is stated once, in the image. A build of the
+# image on its release image or a base of its release, for one of its GPUs, is verified; the end of the
+# build checks that the image holds its wheels' versions. `rocm.py stack` run in the image prints the
+# entry; a later run adds to its evidence.
+verified:
+
+  - {framework: global_univ2, tag: pyt_huggingface_bert, scope: huggingface_bert, gfx: gfx942,
+     docker: "rocm/pytorch:latest",
+     evidence: "madengine build of the pyt_huggingface_bert card's image (docker/global_univ2, rocm/pytorch:latest): build only, no model run (log/madengine.build.pyt_huggingface_bert.log)"}
+  - {rocm: "10.0", framework: vllm, image: vllm-0.33,
+     evidence: "release image: pyt_vllm_qwen3-8b through madengine (2026-12-08), its stack read from the image (2026-12-14), 30 vLLM model cards served with dummy weights (2026-12-14); from its wheels on ubuntu:22.04: pyt_vllm_llama-3.1-8b_fp8 through madengine and the standalone commands (2026-12-09), rebuilt from every recorded file and Llama-3.1-8B-Instruct-FP8-KV through the standalone commands (2026-12-15); all on gfx942"}
+  - {rocm: "10.0", framework: vllm, image: vllm-0.34,
+     evidence: "release image: pyt_vllm_qwen3-8b through madengine (2026-12-08), its stack read from the image (2026-12-14); from its wheels on ubuntu:22.04: pyt_vllm_llama-3.1-8b_fp8 through madengine and the standalone commands (2026-12-09), rebuilt from every recorded file and Llama-3.1-8B-Instruct-FP8-KV through the standalone commands (2026-12-15); all on gfx942"}
+  - {rocm: "10.1", framework: vllm, image: vllm-0.35,
+     evidence: "release image: its stack read from the image, Llama-3.1-8B-Instruct-FP8-KV through the standalone commands (2026-12-11/14); on gfx942"}
