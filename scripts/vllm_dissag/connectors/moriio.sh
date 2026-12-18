@@ -52,6 +52,11 @@ connector_init() {
 
 # connector_setup_env [ep_backend]  (ep_backend only meaningful when WIDE_EP=1; mori path uses "mori")
 connector_setup_env() {
+    # MiniMax-M3 family: BLHNC corrupts MoRIIO-transferred KV (sparse attention, non-MLA); keep MoRIIO's LBHNC.
+    if [[ "${MODEL_NAME:-}" == MiniMax-* && "${VLLM_KV_CACHE_LAYOUT:-}" == "BLHNC" ]]; then
+        echo "[moriio] WARNING: unsetting VLLM_KV_CACHE_LAYOUT=BLHNC for ${MODEL_NAME} (corrupts transferred KV)"
+        unset VLLM_KV_CACHE_LAYOUT
+    fi
     export VLLM_ROCM_USE_AITER=1
     export VLLM_ROCM_USE_AITER_MOE=1
     # MLA default on, but DeepSeek-V3 needs it OFF (block=16 + Triton MLA) to avoid
