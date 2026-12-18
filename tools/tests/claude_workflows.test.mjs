@@ -960,3 +960,25 @@ test('debug: every intervention runs under the lease, and nothing runs with the 
     assert.doesNotMatch(c.prompt, /rocprofv3|kernel-tools\.py context/)
   }
 })
+
+test('debug: hang without --log injects PYTHONFAULTHANDLER and TORCH_DISTRIBUTED_DEBUG, and schema accepts hang/oom', async () => {
+  const { calls } = await run(DEBUG, '--tag vllm/x --symptom "hung" --execute', debugAgent({
+    triage: { route: 'hang', ambiguous: false, routes: ['hang'], reasons: ['hang evidence'] },
+    'hang-sample': { status: 'succeeded', tagName: 'vllm/x', log: '.mad-runs/h/log', curve: '.mad-debug/h/curve.json' },
+    'diagnose-hang': { status: 'ok', cause: 'collective_hang', title: 'Collective hang', owner: 'cluster', action: 'debug', numbers: { collective_lines: 2 } },
+  }))
+  const triageCall = calls.find(c => c.opts.label === 'triage')
+  assert.ok(triageCall.opts.schema.properties.route.enum.includes('hang'))
+  assert.ok(triageCall.opts.schema.properties.route.enum.includes('oom'))
+  const hangSample = calls.find(c => c.opts.label === 'hang-sample')
+  assert.match(hangSample.prompt, /PYTHONFAULTHANDLER/)
+  assert.match(hangSample.prompt, /TORCH_DISTRIBUTED_DEBUG/)
+})
+
+test('debug: hang or oom with --script and no --log stops cleanly', async () => {
+  const { result } = await run(DEBUG, '--script repro/run.sh --symptom "hung" --kind hang --execute', debugAgent({
+    triage: { route: 'hang', ambiguous: false, routes: ['hang'], reasons: ['hang'] },
+  }))
+  assert.equal(result.status, 'stopped')
+  assert.match(result.reason, /needs --log or --tag/)
+})

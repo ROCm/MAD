@@ -92,8 +92,8 @@ report() {
 }
 
 cmd_start() {
-  local id="${1:-}" script="${2:-}" signal="${3:-}" budget="${4:-}" secs="${5:-}"
-  [ $# -eq 5 ] || die "usage: nd-session.sh start <run-id> <run-script> <nan-signal> <budget-usd> <max-seconds>"
+  local id="${1:-}" script="${2:-}" signal="${3:-}" budget="${4:-}" secs="${5:-}" gpus="${6:-${ND_GPU_IDS:-}}"
+  [ $# -ge 5 ] && [ $# -le 6 ] || die "usage: nd-session.sh start <run-id> <run-script> <nan-signal> <budget-usd> <max-seconds> [gpu-ids]"
   [ -f models.json ] || die "run from the MAD repo root (models.json not found in $(pwd))"
   command -v flock >/dev/null && command -v setsid >/dev/null && command -v timeout >/dev/null \
     || die "flock, setsid and timeout (util-linux/coreutils) are required"
@@ -126,7 +126,7 @@ cmd_start() {
     if [ -n "$gpus" ]; then export GPU_IDS="$gpus"; fi
     timeout "$secs" "$@"
     echo $? > "$dir/exit_code.tmp" && mv "$dir/exit_code.tmp" "$dir/exit_code"
-  ' nd-session "$dir" "$LOCK" "$secs" "${ND_GPU_IDS:-}" \
+  ' nd-session "$dir" "$LOCK" "$secs" "$gpus" \
     claude -p "$prompt" --output-format json --allowed-tools "$TOOLS" \
     --permission-mode auto --max-budget-usd "$budget" > "$dir/log" 2>&1 < /dev/null &
   echo $! > "$dir/pid"

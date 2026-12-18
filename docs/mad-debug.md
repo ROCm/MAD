@@ -1,6 +1,6 @@
 # mad-debug
 
-`mad-debug` is a Claude Code workflow (`.claude/workflows/mad-debug.js`) for one MAD model that misbehaves in training. It takes a symptom and a log, decides the route in code, and either runs Numeric Doctor (NaN, Inf, wrong values) or finds which of six known causes explains a slowdown that appears after training has run for a while. It writes one report with the evidence level of every finding, a draft Jira ticket and draft PR text. Nothing is posted.
+`mad-debug` is a Claude Code workflow (`.claude/workflows/mad-debug.js`) for one MAD model that misbehaves in training or inference. It takes a symptom and an optional log, decides the route in code, and runs one of four analyses: Numeric Doctor (NaN, Inf, wrong values), slowdown analysis (training or vLLM/SGLang serving), hang classification, or OOM classification (with automatic `expandable_segments:True` verification for GPU fragmentation). It writes one report with the evidence level of every finding, a draft Jira ticket and draft PR text. Nothing is posted.
 
 It is lightweight on purpose. It reuses the helpers that already exist (Numeric Doctor, `madengine`, `mad-run.sh`, `kernel-tools.py`, `geak-run.sh`'s pattern) and adds four small ones: `debug-tools.py`, `gpu-monitor.sh`, `nd-session.sh` and an opt-in probe. It covers both training slowdowns and vLLM/SGLang inference serving slowdowns.
 
@@ -22,7 +22,7 @@ mad-debug --tag vllm/pyt_vllm_qwen3-8b --symptom "..." --log train.log --execute
 | `--tag` / `--script` | (one required) | A madengine model, or a plain run script (numeric route only) |
 | `--symptom` | (required) | What you see; the triage reads it |
 | `--log` | none | Training log. Used for triage and the curve |
-| `--kind numeric\|slowdown` | from triage | Forces the route when triage is ambiguous |
+| `--kind numeric\|slowdown\|hang\|oom` | from triage | Forces the route when triage is ambiguous |
 | `--max-hours` | 8 | Lease runtime (node-hours on the run's GPUs) |
 | `--max-gpus` | 8 | Lease GPU cap; a run asks for the model's `n_gpus` |
 | `--max-usd` | 20 | Lease LLM budget; passed to `claude --max-budget-usd` for Numeric Doctor |
@@ -40,9 +40,11 @@ Plan mode writes nothing and starts nothing except read-only checks: `madengine 
 
 `debug-tools.py triage` decides the route from the log and the symptom:
 
-- **numeric**: log lines with NaN, Inf or a non-finite value, or a symptom that says so.
-- **slowdown**: a lasting drop in the per-step throughput series (the rolling median falls at least 10% below the early baseline and stays there), or a symptom that describes a slowdown with no log yet.
-- **out_of_scope**: a hang or a crash (traceback, OOM, HIP error). The workflow writes a card that routes it to the Hang or Memory owner and stops.
+- **numeric**: log lines with NaN, Inf or a non-finite value, or a symptom that says so (including wrong values, parity, or non-determinism).
+- **slowdown**: a lasting drop or periodic/intermittent dips in the per-step or serving throughput series, or a symptom that describes a slowdown with no log yet.
+- **hang**: watchdog, collective timeout, deadlock, or stuck-run evidence in the log or symptom. Classifies into `collective_hang`, `gpu_busy_hang`, `dataloader_hang`, or `host_deadlock`.
+- **oom**: GPU or host out-of-memory evidence in the log or symptom. Classifies into `gpu_fragmentation` (automatically tested with `PYTORCH_HIP_ALLOC_CONF=expandable_segments:True` when `--tag` is given), `gpu_leak`, `gpu_capacity`, or `host_oom`.
+- **out_of_scope**: a fatal non-OOM crash (segfault, HIP illegal memory access). The workflow writes a card and stops.
 - **unknown or ambiguous**: the workflow stops and asks for `--kind`.
 
 Triage never calls a language model. A model only writes up what the code decided.
@@ -116,7 +118,7 @@ Nothing is posted. The report and the drafts are written to the run folder:
 
 | Path | Role |
 |------|------|
-| `.claude/skills/mad-common/debug-tools.py` | Stdlib only: `triage`, `bridge`, `curve`, `sample`, `score`, `intervention`, `verify`, `lease`, `card`, `accept` |
+| `.claude/skills/mad-common/debug-tools.py` | Stdlib only: `triage`, `bridge`, `curve`, `sample`, `score`, `intervention`, `verify`, `diagnose-hang`, `diagnose-oom`, `lease`, `card`, `accept` |
 | `.claude/skills/mad-common/gpu-monitor.sh` | `start`/`status`/`stop` for the host sampler (no GPU lock; read-only) |
 | `.claude/skills/mad-common/nd-session.sh` | `start`/`wait`/`status`/`stop` for a headless Numeric Doctor session |
 | `.claude/skills/mad-common/debug-probe/sitecustomize.py` | Opt-in, read-only in-process probe (only on when `MAD_DEBUG_PROBE` is set) |
@@ -175,4 +177,5 @@ Problems the validation found, now fixed:
 - **Long runs cost time.** The sample must be long enough to show the drop. `curve` reports `needed_steps`; the workflow does not extend a run by itself. Pass a model argument such as `--arg steps=<n>` to a run you size yourself.
 - **Probe for PyTorch only.** Without it, the fragmentation, data, GC and recompile checks have no data and the cause stays `no_data`.
 - **amd-smi field names vary.** The monitor reads `amd-smi metric --json` and fails with a message naming the missing field.
-- **Out of scope:** hangs, crashes, out-of-memory errors (the Hang and Memory skills), QualityLoop, PR Pundit, and posting anything anywhere.
+- **Out of scope:** fatal non-OOM crashes (segfaults, HIP illegal memory access), QualityLoop, PR Pundit, and posting anything anywhere.
+- **Not yet validated on hardware:** real hang and OOM reproductions through `--execute`, real SGLang serving logs (vLLM V1 logs were verified on 1 MI350X), and thermal/power throttling injection.

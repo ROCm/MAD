@@ -616,6 +616,41 @@ class DebugToolsTest(unittest.TestCase):
         dh = jtool("diagnose-oom", "--log", str(host))
         self.assertEqual(dh["cause"], "host_oom")
 
+    def test_card_accepts_hang_and_oom_routes_and_renders_priors(self) -> None:
+        for route in ("hang", "oom"):
+            rdir = self.tmp / f"card-{route}"
+            findings = self.tmp / f"findings-{route}.json"
+            findings.write_text(json.dumps([{
+                "id": route, "cause": route, "title": f"Test {route}", "claim": "details",
+                "owner": "model owner", "self_check": True, "verification": {"reproduced": False},
+            }]))
+            triage = self.tmp / f"triage-{route}.json"
+            triage.write_text(json.dumps({"route": route, "priors": [
+                {"date": "2026-12-17", "run_id": "prev-1", "symptom": "old", "findings": {route: "verified"}}
+            ]}))
+            out = jtool("card", "--run-dir", str(rdir), "--findings", str(findings),
+                        "--symptom", f"test {route}", "--route", route, "--triage", str(triage),
+                        "--incidents", str(self.tmp / "incidents.jsonl"))
+            self.assertEqual(out["findings"][route], "self_checked")
+            self.assertIn("## Priors", (rdir / "report.md").read_text())
+
+    def test_triage_routes_periodic_slowdown_log(self) -> None:
+        out = jtool("triage", "--log", str(FIX / "periodic/train.log"), "--symptom", "spikes")
+        self.assertEqual(out["route"], "slowdown")
+        self.assertFalse(out["ambiguous"])
+
+    def test_bridge_propagates_docker_gpus(self) -> None:
+        disc = self.tmp / "discover.json"
+        disc.write_text(json.dumps([{"name": "demo/m", "scripts": "scripts/demo/run.sh", "args": ""}]))
+        man = self.tmp / "manifest.json"
+        man.write_text(json.dumps({"built_images": {"k": {"model": "demo/m", "docker_image": "img:1"}}}))
+        out_sh = self.tmp / "run.sh"
+        jtool("bridge", "--discover", str(disc), "--build-manifest", str(man), "--tag", "demo/m",
+              "--context", json.dumps({"docker_gpus": "0,1"}), "--repo", str(self.tmp), "--out", str(out_sh))
+        text = out_sh.read_text()
+        self.assertIn("HIP_VISIBLE_DEVICES=0,1", text)
+        self.assertIn("ROCR_VISIBLE_DEVICES=0,1", text)
+
 
 if __name__ == "__main__":
     unittest.main()
