@@ -622,7 +622,8 @@ if (triage.route === 'hang') {
       extraEnv: {
         PYTHONFAULTHANDLER: '1',
         TORCH_DISTRIBUTED_DEBUG: 'DETAIL',
-        TORCH_NCCL_TRACE_BUFFER_SIZE: '1000',
+        TORCH_FR_BUFFER_SIZE: '1000',
+        TORCH_FR_DUMP_ON_TIMEOUT: '1',
         TORCH_NCCL_DUMP_ON_TIMEOUT: '1',
         TORCH_FR_DUMP_TEMP_FILE: '/mad_debug/fr_trace_',
         MAD_DEBUG_HANG_DUMP_SEC: String(Math.max(30, hangTimeout - 15)),

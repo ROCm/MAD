@@ -17,17 +17,22 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-_OOM_REQ_RE = re.compile(r"Tried to allocate\s+([0-9]+(?:\.[0-9]+)?)\s*(GiB|MiB|GB|MB)", re.I)
-_OOM_CAP_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*(GiB|MiB|GB|MB)\s+total capacity", re.I)
-_OOM_FREE_RE = re.compile(r"of which\s+([0-9]+(?:\.[0-9]+)?)\s*(GiB|MiB|GB|MB)\s+is free", re.I)
-_OOM_ALLOC_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*(GiB|MiB|GB|MB)\s+is allocated by PyTorch", re.I)
-_OOM_UNALLOC_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*(GiB|MiB|GB|MB)\s+is reserved by PyTorch but unallocated", re.I)
+_OOM_REQ_RE = re.compile(r"Tried to allocate\s+([0-9]+(?:\.[0-9]+)?)\s*(GiB|MiB|GB|MB|bytes)", re.I)
+_OOM_CAP_RE = re.compile(r"total capacity of\s+([0-9]+(?:\.[0-9]+)?)\s*(GiB|MiB|GB|MB)", re.I)
+_OOM_FREE_RE = re.compile(r"of which\s+([0-9]+(?:\.[0-9]+)?)\s*(GiB|MiB|GB|MB|bytes)\s+is free", re.I)
+_OOM_ALLOC_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*(GiB|MiB|GB|MB|bytes)\s+is allocated by PyTorch", re.I)
+_OOM_UNALLOC_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*(GiB|MiB|GB|MB|bytes)\s+is reserved by PyTorch but unallocated", re.I)
 _HOST_OOM_RE = re.compile(r"MemoryError|oom-killer|Out of memory: Killed process|SIGKILL|exit code 137", re.I)
 _GPU_OOM_RE = re.compile(r"OutOfMemoryError|(?:HIP|CUDA) out of memory", re.I)
 
 
 def _to_gib(val: float, unit: str) -> float:
-    return val / 1024.0 if unit.lower() in ("mib", "mb") else val
+    u = unit.lower()
+    if u == "bytes":
+        return val / (1024.0**3)
+    if u in ("mib", "mb"):
+        return val / 1024.0
+    return val
 
 
 def _parse_monitor_per_gpu(path: Path | None) -> tuple[dict[str, float], float | None, float | None]:
@@ -66,10 +71,20 @@ def _load_snapshot(path: Path | None) -> dict | None:
 def _frame_label(frames: list[dict]) -> str:
     if not frames:
         return "<unknown>"
+    skip = ("site-packages", "dist-packages", "/usr/lib/python", "<frozen")
+    # Prefer user Python frames (.py / <string>) over C++ .so and CPython ELF frames
     for fr in frames:
         fn = str(fr.get("filename", ""))
-        if "site-packages" not in fn and "/usr/lib/python" not in fn and "<frozen" not in fn:
-            return f"{Path(fn).name}:{fr.get('line', '?')} in {fr.get('name', '?')}"
+        if not (fn.endswith(".py") or fn == "<string>"):
+            continue
+        if not any(s in fn for s in skip):
+            name = Path(fn).name if fn != "<string>" else "<string>"
+            return f"{name}:{fr.get('line', '?')} in {fr.get('name', '?')}"
+    for fr in frames:
+        fn = str(fr.get("filename", ""))
+        if fn.endswith(".py") or fn == "<string>":
+            name = Path(fn).name if fn != "<string>" else "<string>"
+            return f"{name}:{fr.get('line', '?')} in {fr.get('name', '?')}"
     fr = frames[0]
     return f"{Path(str(fr.get('filename', '?'))).name}:{fr.get('line', '?')} in {fr.get('name', '?')}"
 

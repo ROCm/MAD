@@ -20,7 +20,7 @@ from pathlib import Path
 _COLLECTIVE_HANG_RE = re.compile(
     r"Watchdog caught collective operation timeout|NCCL.*timeout|RCCL.*timeout"
     r"|ProcessGroupNCCL.*timeout|collective.*timed out|all_reduce.*timeout"
-    r"|WorkNCCL.*timed out|DistBackendError.*timeout",
+    r"|WorkNCCL.*timed out|DistBackendError.*timeout|monitoredBarrier",
     re.I,
 )
 _DATALOADER_HANG_RE = re.compile(
@@ -78,12 +78,18 @@ def _parse_flight_recorder(fr_dir: Path | None) -> dict | None:
 
     per_rank: dict[int, list[dict]] = {}
     for idx, fpath in enumerate(files):
+        data = None
         try:
             data = json.loads(fpath.read_text(errors="replace"))
         except Exception:
-            continue
+            try:
+                import pickle
+                with fpath.open("rb") as pf:
+                    data = pickle.load(pf)
+            except Exception:
+                continue
         m = _RANK_FILE_RE.search(fpath.name)
-        rank = int(data.get("rank", m.group(1) if m else idx))
+        rank = int(data.get("rank", m.group(1) if m else idx)) if isinstance(data, dict) else idx
         entries = data.get("entries") if isinstance(data, dict) else None
         if isinstance(entries, list):
             per_rank[rank] = entries
@@ -135,8 +141,12 @@ def _parse_flight_recorder(fr_dir: Path | None) -> dict | None:
 def _top_app_frame(frames: list[tuple[str, str, str]]) -> str | None:
     if not frames:
         return None
+    skip = ("site-packages", "dist-packages", "/usr/lib/python", "<frozen")
+    # Skip torchrun launcher process dumps that have no user application frames
+    if all(any(s in p for s in skip) or "torchrun" in p for p, _, _ in frames):
+        return None
     for path, lineno, func in frames:
-        if "site-packages" not in path and "/usr/lib/python" not in path and "<frozen" not in path:
+        if not any(s in path for s in skip):
             return f"{Path(path).name}:{lineno} in {func}"
     path, lineno, func = frames[0]
     return f"{Path(path).name}:{lineno} in {func}"

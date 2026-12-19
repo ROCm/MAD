@@ -1304,12 +1304,17 @@ _OOM_REQ_RE = re.compile(r"Tried to allocate\s+([0-9]+(?:\.[0-9]+)?)\s*(GiB|MiB|
 _OOM_CAP_RE = re.compile(r"total capacity of\s+([0-9]+(?:\.[0-9]+)?)\s*(GiB|MiB|GB|MB)", re.I)
 _OOM_FREE_RE = re.compile(r"of which\s+([0-9]+(?:\.[0-9]+)?)\s*(GiB|MiB|GB|MB)\s+is free", re.I)
 _OOM_ALLOC_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*(GiB|MiB|GB|MB)\s+is allocated by PyTorch", re.I)
-_OOM_UNALLOC_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*(GiB|MiB|GB|MB)\s+is reserved by PyTorch but unallocated", re.I)
+_OOM_UNALLOC_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*(GiB|MiB|GB|MB|bytes)\s+is reserved by PyTorch but unallocated", re.I)
 _HOST_OOM_RE = re.compile(r"MemoryError|oom-killer|Out of memory: Killed process|SIGKILL|exit code 137", re.I)
 
 
 def _to_gib(val: float, unit: str) -> float:
-    return val / 1024.0 if unit.lower() in ("mib", "mb") else val
+    u = unit.lower()
+    if u == "bytes":
+        return val / (1024.0**3)
+    if u in ("mib", "mb"):
+        return val / 1024.0
+    return val
 
 
 def cmd_diagnose_hang(args: argparse.Namespace) -> None:
