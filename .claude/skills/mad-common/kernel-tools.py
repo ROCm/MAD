@@ -18,6 +18,9 @@ writes its JSON result there, so a later step (or another agent) can read it.
     threadtrace
               summarize a rocprofv3 --att trace: per compiled variant, where
               its cycles go, and which saved code object that variant is
+    diff      compare dispatch traces: --before/--after two windows or runs
+              (per-kernel slower/faster/new/gone, idle share), or --ranks for
+              several ranks (compute and collective time, slow-rank candidates)
 
 Usage:
 
@@ -226,6 +229,14 @@ def move_aside(path: Path) -> None:
         path.rename(path.with_name(f"{path.name}.prev-{n}"))
 
 
+def parse_window(text: str) -> tuple[int, int]:
+    """START_MS:DURATION_MS, both whole milliseconds, duration > 0."""
+    found = re.fullmatch(r"(\d+):(\d+)", text.strip())
+    if not found or int(found.group(2)) <= 0:
+        sys.exit(f"--window must be START_MS:DURATION_MS with a duration above 0, got '{text}'")
+    return int(found.group(1)), int(found.group(2))
+
+
 def cmd_context(args: argparse.Namespace) -> None:
     run_dir = Path(args.run_dir).resolve()
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -242,9 +253,18 @@ def cmd_context(args: argparse.Namespace) -> None:
         # container writes it as root; rocprof/ stays ours so it can be renamed.
         (run_dir / "rocprof").mkdir(exist_ok=True)
         move_aside(run_dir / "rocprof" / args.mode)
+    if args.window and args.mode != "dispatch":
+        sys.exit("--window only applies to --mode dispatch")
     if args.mode == "dispatch":
         # A rocprofv3 kernel trace also records kernels replayed from HIP graphs.
         tool = "rocprofv3"
+        if args.window:
+            # Collect only [start, start+duration) ms after rocprofv3 starts, so a
+            # slowdown window keeps the trace small (-P is rocprofv3's collection period).
+            start, duration = parse_window(args.window)
+            profiler += ["--collection-period-unit", "msec", "-P", f"{start}:{duration}:1"]
+            (run_dir / "window.json").write_text(json.dumps(
+                {"start_ms": start, "duration_ms": duration, "origin": "rocprofv3 start"}, indent=2) + "\n")
     elif args.mode == "counters":
         (run_dir / "counters.txt").write_text(
             "".join(f"pmc: {line}\n" for line in GROUPS[args.group]))
@@ -839,6 +859,153 @@ def cmd_rank(args: argparse.Namespace) -> None:
     })
 
 
+# ---------------------------------------------------------------- diff
+
+GAP_NS = 1_000_000  # an idle stretch longer than 1 ms counts as a gap
+COLLECTIVE_RE = re.compile(r"nccl|rccl|all_?reduce|all_?gather|reduce_?scatter|all_?to_?all|broadcast", re.I)
+
+
+def dispatch_rows(run_dir: Path) -> list[dict]:
+    """Every kernel dispatch in a dispatch-mode trace, with its queue."""
+    rows = []
+    for path in sorted((run_dir / "rocprof" / "dispatch").rglob("*kernel_trace.csv")):
+        for row in read_csv(path):
+            try:
+                start, end = int(row["Start_Timestamp"]), int(row["End_Timestamp"])
+            except (KeyError, ValueError):
+                continue
+            queue = row.get("Queue_Id") or row.get("Stream_Id") or ""
+            rows.append({"kernel": row.get("Kernel_Name", "?"), "start": start, "end": end,
+                         "queue": f"{path.parent}|{queue}"})
+    return rows
+
+
+def timeline(rows: list[dict]) -> dict:
+    """Busy and idle time per queue. Idle is the part of a queue's span that no kernel covers."""
+    queues: dict[str, list[dict]] = collections.defaultdict(list)
+    for r in rows:
+        queues[r["queue"]].append(r)
+    busy = idle = 0
+    gaps = 0
+    for items in queues.values():
+        items.sort(key=lambda r: r["start"])
+        cursor = items[0]["start"]
+        for r in items:
+            if r["start"] > cursor:
+                idle += r["start"] - cursor
+                gaps += (r["start"] - cursor) > GAP_NS
+            busy += r["end"] - r["start"]
+            cursor = max(cursor, r["end"])
+    total = busy + idle
+    return {"busy_us": round(busy / 1000, 1), "idle_us": round(idle / 1000, 1),
+            "idle_share": round(idle / total, 3) if total else None,
+            "gaps_over_1ms": gaps, "queues": len(queues)}
+
+
+def per_kernel(rows: list[dict]) -> dict:
+    out: dict[str, dict] = collections.defaultdict(lambda: {"dispatches": 0, "us": 0.0})
+    for r in rows:
+        out[r["kernel"]]["dispatches"] += 1
+        out[r["kernel"]]["us"] += (r["end"] - r["start"]) / 1000
+    return out
+
+
+def diff_runs(args: argparse.Namespace) -> dict:
+    before_rows, after_rows = dispatch_rows(Path(args.before)), dispatch_rows(Path(args.after))
+    if not before_rows or not after_rows:
+        sys.exit("both runs need a dispatch trace under rocprof/dispatch; run context --mode dispatch on each")
+    before, after = per_kernel(before_rows), per_kernel(after_rows)
+    kernels = []
+    for name in set(before) | set(after):
+        x, y = before.get(name), after.get(name)
+        entry = {"kernel": name,
+                 "before": {"dispatches": x["dispatches"], "avg_us": round(x["us"] / x["dispatches"], 2)} if x else None,
+                 "after": {"dispatches": y["dispatches"], "avg_us": round(y["us"] / y["dispatches"], 2)} if y else None,
+                 "total_us_delta": round((y["us"] if y else 0) - (x["us"] if x else 0), 1)}
+        if x and y:
+            avg_b, avg_a = x["us"] / x["dispatches"], y["us"] / y["dispatches"]
+            pct = round(100 * (avg_a - avg_b) / avg_b, 1) if avg_b else None
+            entry["avg_change_pct"] = pct
+            if pct is None:
+                entry["status"] = "same"
+            elif pct >= args.threshold:
+                entry["status"] = "slower"
+            elif pct <= -args.threshold:
+                entry["status"] = "faster"
+            else:
+                entry["status"] = "same"
+        else:
+            entry["status"] = "new" if y else "gone"
+        kernels.append(entry)
+    kernels.sort(key=lambda k: abs(k["total_us_delta"]), reverse=True)
+    tb, ta = timeline(before_rows), timeline(after_rows)
+    return {
+        "mode": "before_after",
+        "threshold_pct": args.threshold,
+        "before": dict(tb, dispatches=len(before_rows)),
+        "after": dict(ta, dispatches=len(after_rows)),
+        "idle_share_delta": round((ta["idle_share"] or 0) - (tb["idle_share"] or 0), 3),
+        "kernels": kernels[: args.top],
+        "reading": "Per-kernel average durations of the same kernel name in each run. A slower "
+                   "kernel with the same dispatch count points at the kernel; a rise in idle_share "
+                   "with unchanged kernels points at the host, the loader or a sync.",
+    }
+
+
+def diff_ranks(args: argparse.Namespace) -> dict:
+    if len(args.ranks) < 2:
+        sys.exit("--ranks needs at least two rank run directories")
+    ranks = []
+    for path in args.ranks:
+        rows = dispatch_rows(Path(path))
+        if not rows:
+            sys.exit(f"no dispatch trace under {path}/rocprof/dispatch")
+        comm = [r for r in rows if COLLECTIVE_RE.search(r["kernel"])]
+        comp = [r for r in rows if not COLLECTIVE_RE.search(r["kernel"])]
+        t = timeline(rows)
+        ranks.append({"run_dir": path,
+                      "compute_us": round(sum(r["end"] - r["start"] for r in comp) / 1000, 1),
+                      "collective_us": round(sum(r["end"] - r["start"] for r in comm) / 1000, 1),
+                      "idle_us": t["idle_us"], "dispatches": len(rows)})
+    median = statistics.median(r["compute_us"] for r in ranks) or None
+    ratio = 1 + args.threshold / 100
+    for r in ranks:
+        r["compute_vs_median"] = round(r["compute_us"] / median, 3) if median else None
+    compute_slow = [r["run_dir"] for r in ranks if median and r["compute_us"] >= ratio * median]
+    # In a collective every other rank waits inside the kernel for the slowest one,
+    # so the rank whose collective time is far below the rest is the candidate.
+    coll = [r["collective_us"] for r in ranks]
+    waited_on = None
+    if min(coll) > 0 and max(coll) / min(coll) >= 1.5:
+        waited_on = min(ranks, key=lambda r: r["collective_us"])["run_dir"]
+    return {
+        "mode": "ranks",
+        "threshold_pct": args.threshold,
+        "ranks": ranks,
+        "compute_slow_candidates": compute_slow,
+        "collective_wait_candidate": waited_on,
+        "reading": "Candidates, not verdicts. A rank with more compute than its peers, or with "
+                   "much less collective time (the others wait for it), is where to look first.",
+    }
+
+
+def cmd_diff(args: argparse.Namespace) -> None:
+    if bool(args.ranks) == bool(args.before or args.after):
+        sys.exit("diff needs either --before and --after, or --ranks")
+    if args.ranks:
+        result = diff_ranks(args)
+        out = Path(args.out) if args.out else Path(args.ranks[0]) / "rank_diff.json"
+    else:
+        if not (args.before and args.after):
+            sys.exit("diff needs both --before and --after")
+        result = diff_runs(args)
+        out = Path(args.out) if args.out else Path(args.after) / "kernel_diff.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(result, indent=2) + "\n")
+    print(json.dumps(result, indent=2))
+    print(f"wrote {out}", file=sys.stderr)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -852,6 +1019,9 @@ def main() -> None:
     p.add_argument("--att-cu", type=int, default=1, help="compute unit for --att-target-cu")
     p.add_argument("--iteration-range", default="[1-8]",
                    help="kernel launches --att records, as a rocprofv3 --kernel-iteration-range")
+    p.add_argument("--window", default="",
+                   help="dispatch mode only: START_MS:DURATION_MS, the part of the run rocprofv3 traces "
+                        "(counted from rocprofv3 start), so a slowdown window stays small")
     p.add_argument("--serialize", action="store_true",
                    help="set AMD_SERIALIZE_KERNEL=3 so the host waits after every launch; "
                         "for an eager model whose counter run stalls at a host wait")
@@ -862,6 +1032,15 @@ def main() -> None:
     p.add_argument("--run-dir", required=True)
     p.add_argument("--top", type=int, default=20)
     p.set_defaults(func=cmd_rank)
+    p = sub.add_parser("diff", help="compare dispatch traces: two runs (before/after) or several ranks")
+    p.add_argument("--before", default="", help="run dir of the earlier (healthy) window or run")
+    p.add_argument("--after", default="", help="run dir of the later (slowed) window or run")
+    p.add_argument("--ranks", nargs="+", default=[], help="one dispatch-trace run dir per rank")
+    p.add_argument("--threshold", type=float, default=10.0,
+                   help="percent change that counts as slower or faster (default 10)")
+    p.add_argument("--top", type=int, default=20, help="kernels to list, largest change first")
+    p.add_argument("--out", default="", help="where to write the JSON (default: inside the after or first rank dir)")
+    p.set_defaults(func=cmd_diff)
     for name, func, help_text in (("card", cmd_card, "kernel card from counter CSVs"),
                                   ("asm", cmd_asm, "code-object summary"),
                                   ("pcsample", cmd_pcsample, "PC-sampling summary"),

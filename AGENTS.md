@@ -67,14 +67,18 @@ that you are at the repo root. It never installs anything.
 - **Workflows are Claude Code only.** `mad-benchmark-sweep`,
   `mad-tune-search`, and `mad-optimize` (`.claude/workflows/`) need Claude
   Code's workflow runtime. `mad-optimize` profiles one model and runs GEAK
-  `kernel_workflow`; see `docs/mad-optimize.md`.
+  `kernel_workflow`; see `docs/mad-optimize.md`. `mad-debug` triages one
+  symptom and routes it to Numeric Doctor or to the slowdown analysis; see
+  `docs/mad-debug.md`.
   In Cursor and Codex, use `mad-benchmark` with several tags
   (`/mad-benchmark bert,pyt_vllm_qwen3-8b` runs them in one `madengine run`)
   and `mad-tune`.
 - **Subagents.** The skills hand work to `mad-benchmark-runner`, `mad-tuner` and
-  `mad-perf-analyst`. Claude Code and Cursor read them from `.claude/agents/`.
+  `mad-perf-analyst`; the `mad-debug` workflow uses `mad-debug-runner`, the one
+  agent that can write its small JSON files. Claude Code and Cursor read them
+  from `.claude/agents/`.
   Codex reads `.codex/agents/*.toml` (`mad_benchmark_runner`, `mad_tuner`,
-  `mad_perf_analyst`), generated from the Markdown files: edit
+  `mad_perf_analyst`, `mad_debug_runner`), generated from the Markdown files: edit
   `.claude/agents/*.md`, then run `python3 tools/agent_config/codex_agents.py`.
   CI fails if they drift.
 - **Codex sandbox.** If Codex asks whether to trust this project, say yes so it

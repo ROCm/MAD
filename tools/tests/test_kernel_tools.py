@@ -228,6 +228,63 @@ class KernelToolsTest(unittest.TestCase):
                          ["co/triton/ABC/_fw_skmm_kernel.hsaco"])
         self.assertAlmostEqual(by_code[("9",)]["by_class"]["mfma"]["latency_share"], 0.6)
 
+    def write_trace(self, run_name: str, rows: list[tuple[str, float, float, str]]) -> Path:
+        """rows: (kernel, start_ms, end_ms, queue) -> a dispatch-mode kernel_trace.csv."""
+        run_dir = self.tmp / run_name
+        trace = run_dir / "rocprof" / "dispatch" / "host"
+        trace.mkdir(parents=True)
+        lines = ["Kernel_Name,Start_Timestamp,End_Timestamp,Queue_Id"]
+        for name, start, end, queue in rows:
+            lines.append(f"{name},{int(start * 1e6)},{int(end * 1e6)},{queue}")
+        (trace / "1_kernel_trace.csv").write_text("\n".join(lines) + "\n")
+        return run_dir
+
+    def test_context_dispatch_window_sets_the_collection_period(self) -> None:
+        run("context", "--mode", "dispatch", "--window", "1500:2000", "--run-dir", str(self.tmp))
+        shim = (self.tmp / "shim" / "python3").read_text()
+        self.assertIn("--collection-period-unit msec -P 1500:2000:1", shim)
+        window = json.loads((self.tmp / "window.json").read_text())
+        self.assertEqual(window["start_ms"], 1500)
+        self.assertEqual(window["duration_ms"], 2000)
+
+    def test_context_window_is_refused_outside_dispatch_and_when_empty(self) -> None:
+        with self.assertRaises(subprocess.CalledProcessError):
+            run("context", "--mode", "counters", "--window", "10:10", "--run-dir", str(self.tmp))
+        with self.assertRaises(subprocess.CalledProcessError):
+            run("context", "--mode", "dispatch", "--window", "10:0", "--run-dir", str(self.tmp))
+
+    def test_diff_before_after_classifies_kernels_and_idle_time(self) -> None:
+        before = self.write_trace("before", [
+            ("kA", 0, 1, "q"), ("kA", 2.5, 3.5, "q"), ("kB", 3.5, 4.5, "q"), ("kD", 4.5, 5.0, "q")])
+        after = self.write_trace("after", [
+            ("kA", 0, 2, "q"), ("kA", 2, 4, "q"), ("kB", 4, 5, "q"), ("kC", 5, 5.5, "q")])
+        diff = run("diff", "--before", str(before), "--after", str(after))
+        status = {k["kernel"]: k["status"] for k in diff["kernels"]}
+        self.assertEqual(status, {"kA": "slower", "kB": "same", "kC": "new", "kD": "gone"})
+        kA = next(k for k in diff["kernels"] if k["kernel"] == "kA")
+        self.assertEqual(kA["avg_change_pct"], 100.0)
+        self.assertEqual(diff["before"]["idle_us"], 1500.0)
+        self.assertEqual(diff["before"]["gaps_over_1ms"], 1)
+        self.assertEqual(diff["after"]["idle_us"], 0.0)
+        self.assertTrue((after / "kernel_diff.json").exists())
+
+    def test_diff_ranks_flags_the_slow_rank_and_the_rank_others_wait_for(self) -> None:
+        r0 = self.write_trace("r0", [("gemm", 0, 3, "q"), ("ncclDevKernel_AllReduce", 3, 4, "c")])
+        r1 = self.write_trace("r1", [("gemm", 0, 3, "q"), ("ncclDevKernel_AllReduce", 3, 4, "c")])
+        r2 = self.write_trace("r2", [("gemm", 0, 4, "q"), ("ncclDevKernel_AllReduce", 4, 4.5, "c")])
+        diff = run("diff", "--ranks", str(r0), str(r1), str(r2))
+        self.assertEqual(diff["compute_slow_candidates"], [str(r2)])
+        self.assertEqual(diff["collective_wait_candidate"], str(r2))
+        by_dir = {r["run_dir"]: r for r in diff["ranks"]}
+        self.assertEqual(by_dir[str(r0)]["collective_us"], 1000.0)
+        self.assertEqual(by_dir[str(r2)]["compute_vs_median"], 1.333)
+
+    def test_diff_needs_a_full_pair_of_inputs(self) -> None:
+        with self.assertRaises(subprocess.CalledProcessError):
+            run("diff", "--before", str(self.tmp))
+        with self.assertRaises(subprocess.CalledProcessError):
+            run("diff", "--before", str(self.tmp), "--after", str(self.tmp), "--ranks", str(self.tmp), str(self.tmp))
+
 
 if __name__ == "__main__":
     unittest.main()
