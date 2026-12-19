@@ -1,6 +1,6 @@
 # Hands-on MAD skills, agents, and workflows: Qwen4-35B-A3B
 
-> **Draft.** All measurements were taken on 2026-12-16 and 2026-12-17 on one AMD Instinct MI350X (gfx950) and trace to raw files under `docs/blog/results/qwen4/`.
+> All measurements were taken on 2026-12-16 and 2026-12-17 on one AMD Instinct MI350X (gfx950) and trace to raw files under `docs/blog/results/qwen4/`.
 
 MAD (Model Automation and Dashboarding) is AMD's catalog of AI workloads and the `madengine` CLI that builds and runs them on Instinct GPUs. MAD's agent layer packages the benchmark, profile, tune, and report loop into **skills, subagents, and workflows** driven by plain prompts in Claude Code (and Cursor/Codex for skills).
 
@@ -14,7 +14,7 @@ This post explains why the agent layer exists, what it contains, how it works, a
   - **`mad-tune-search` (`VLLM_ROCM_USE_AITER=1`):** cut E2EL by **18.57%** (TPOT **5.26 → 4.26 ms**, −19.1%), at a **+19.0%** TTFT cost (**74.3 → 88.4 ms**).
   - **`mad-optimize --kernel fused_moe_kernel` (GEAK):** generated the missing MI350X Triton launch-config JSON (`E=256, N=512`), cutting E2EL by **6.23%** (TPOT **5.27 → 4.93 ms**) in an interleaved check while keeping TTFT flat (**75.7 → 76.2 ms**).
 - **Accuracy on 5-shot gsm8k stayed within 1 standard error** across all three configs: Baseline (`0.8666` / `0.8643 ± 0.0094`), AITER (`0.8643 ± 0.0094`), and GEAK MoE JSON (`0.8575 ± 0.0096`).
-- **Real harness bugs caught and fixed along the way:** exact-string metric-label comparison in the workflow gate, zombie-process polling in the accuracy runner, and stale-row accumulation in `-o` CSVs (`4892740`, `38fd4b8`).
+- **Real harness bugs caught and fixed along the way:** exact-string metric-label comparison in the workflow gate, zombie-process polling in the accuracy runner, and stale-row accumulation in `-o` CSVs. All three are fixed.
 
 ---
 
@@ -74,7 +74,7 @@ MAD's agent layer has three pieces over `madengine` (one Docker build/run per mo
 
 ![Six hands-on steps on Qwen4-35B-A3B-FP8, from registration and baseline benchmarking to executed workflows and gsm8k accuracy.](figures/qwen4-roadmap.svg)
 
-Every step below includes a **Claude Code prompt** you can paste directly at the repo root (adjust `/home/ysha/qwen4_cache` and `/home/ysha/qwen4_src/vllm` to your host paths). Validation (4.1) and both executed workflows (4.4, 4.5) ran directly in headless Claude Code sessions (`docs/blog/transcripts/18-qwen4-2026-12-16/`); the standalone benchmark, dispatch profile, and gsm8k runs used the exact same `mad-run.sh` / `kernel-tools.py` / `madengine` commands that the skill prompts below invoke.
+Every step below includes a **Claude Code prompt** you can paste directly at the repo root (adjust `/path/to/hf_cache` and `/path/to/vllm_src` to your host paths). Validation (4.1) and both executed workflows (4.4, 4.5) ran directly in headless Claude Code sessions (`docs/blog/transcripts/18-qwen4-2026-12-16/`); the standalone benchmark, dispatch profile, and gsm8k runs used the exact same `mad-run.sh` / `kernel-tools.py` / `madengine` commands that the skill prompts below invoke.
 
 ### 4.1 Register and validate the model
 
@@ -97,7 +97,7 @@ Mount your offline Hugging Face cache at `/hfcache` — **not** `/myworkspace`, 
 ```text
 /mad-benchmark pyt_vllm_qwen4-35b-a3b_fp8
 Run 3 clean repeats on GPU 0 using --additional-context
-'{"docker_gpus":"0","docker_mounts":{"/hfcache":"/home/ysha/qwen4_cache"},"docker_env_vars":{"HF_HUB_CACHE":"/hfcache/hub","HF_HUB_OFFLINE":"1"}}'
+'{"docker_gpus":"0","docker_mounts":{"/hfcache":"/path/to/hf_cache"},"docker_env_vars":{"HF_HUB_CACHE":"/hfcache/hub","HF_HUB_OFFLINE":"1"}}'
 and summarize median TPOT, TTFT, E2EL, and output tok/s.
 ```
 
@@ -133,34 +133,34 @@ Always plan first (`"execute": false`) to catch invalid flags or missing metrics
 ```text
 Run the mad-tune-search workflow in the foreground using the Workflow tool
 (scriptPath: ".claude/workflows/mad-tune-search.js") with JSON args:
-{"tag":"pyt_vllm_qwen4-35b-a3b_fp8","target":"latency","depth":"dispatch","repeats":2,"candidates":2,"execute":true,"additionalContext":{"docker_gpus":"0","docker_mounts":{"/hfcache":"/home/ysha/qwen4_cache"},"docker_env_vars":{"HF_HUB_CACHE":"/hfcache/hub","HF_HUB_OFFLINE":"1"}}}
+{"tag":"pyt_vllm_qwen4-35b-a3b_fp8","target":"latency","depth":"dispatch","repeats":2,"candidates":2,"execute":true,"additionalContext":{"docker_gpus":"0","docker_mounts":{"/hfcache":"/path/to/hf_cache"},"docker_env_vars":{"HF_HUB_CACHE":"/hfcache/hub","HF_HUB_OFFLINE":"1"}}}
 Report baseline and candidate medians, spreads, metric chosen, and gate verdicts.
 ```
 
-- **First run caught a workflow bug:** `VLLM_ROCM_USE_AITER=1` cut E2EL by **18.59%** (5462.6 → 4446.9 ms), but `gate()` rejected it because baseline reported `"median_e2el (ms)"` and candidate reported `"median_e2el (ms, lower is better)"`. We fixed `gate()` in `mad-tune-search.js` and `mad-optimize.js` to compare `(metric, unit)` (`4892740`, 53 unit tests passing) and reran.
+- **First run caught a workflow bug:** `VLLM_ROCM_USE_AITER=1` cut E2EL by **18.59%** (5462.6 → 4446.9 ms), but `gate()` rejected it because baseline reported `"median_e2el (ms)"` and candidate reported `"median_e2el (ms, lower is better)"`. We fixed `gate()` in `mad-tune-search.js` and `mad-optimize.js` to compare `(metric, unit)` (53 unit tests passing) and reran.
 - **Rerun result:** `c1-aiter-moe` (`VLLM_ROCM_USE_AITER=1`, `_MOE=1`) passed the gate at **−18.57% E2EL** (5455.7 → 4442.4 ms, spreads 0.60% / 0.16%); `c2` (`--max-num-batched-tokens`) errored cleanly because `run.sh` rejects that flag.
 - **The hidden trade-off:** In our alternating 5-run check (`results/qwen4/gate/`), AITER cut TPOT **19.1%** (5.26 → 4.26 ms) while raising TTFT **19.0%** (74.3 → 88.4 ms). The single-metric gate passed; a human still has to judge the prefill trade-off.
 
 ### 4.5 Kernel optimization with `mad-optimize` (GEAK)
 
-Because vLLM's Python package lives inside the Docker image, copy it once to `/home/ysha/qwen4_src/vllm` so GEAK has an editable host tree to mount over `/usr/local/lib/python3.14/dist-packages/vllm`.
+Because vLLM's Python package lives inside the Docker image, copy it once to `/path/to/vllm_src` so GEAK has an editable host tree to mount over `/usr/local/lib/python3.14/dist-packages/vllm`.
 
 1. **Default `#1` kernel (`wvSplitK_hf_sml_*`, 17.2%):** Honest null result. `wvSplitK` is compiled C++ HIP in vLLM `csrc`, not in the Python tree. GEAK (budget 1) tried Python-level dispatch/CU-count tuning, stayed within 2% noise, and wrote an empty diff.
-2. **Targeting an editable Triton kernel (`--kernel fused_moe_kernel`, 12.0%):** We added `--kernel` to `mad-optimize.js` (`e9c2257`) so the workflow can target an editable kernel in the mounted tree.
+2. **Targeting an editable Triton kernel (`--kernel fused_moe_kernel`, 12.0%):** We added `--kernel` to `mad-optimize.js`  so the workflow can target an editable kernel in the mounted tree.
 
 **Claude Code prompt (targeting `fused_moe_kernel`):**
 
 ```text
 Run the mad-optimize workflow in the foreground using the Workflow tool
 (scriptPath: ".claude/workflows/mad-optimize.js") with JSON args:
-{"tag":"pyt_vllm_qwen4-35b-a3b_fp8","kernel":"fused_moe_kernel","budget":1,"repeats":2,"execute":true,"kernelPath":"/home/ysha/qwen4_src/vllm","mount":"/usr/local/lib/python3.14/dist-packages/vllm=/home/ysha/qwen4_src/vllm","additionalContext":{"docker_gpus":"0","docker_mounts":{"/hfcache":"/home/ysha/qwen4_cache"},"docker_env_vars":{"HF_HUB_CACHE":"/hfcache/hub","HF_HUB_OFFLINE":"1"}}}
+{"tag":"pyt_vllm_qwen4-35b-a3b_fp8","kernel":"fused_moe_kernel","budget":1,"repeats":2,"execute":true,"kernelPath":"/path/to/vllm_src","mount":"/usr/local/lib/python3.14/dist-packages/vllm=/path/to/vllm_src","additionalContext":{"docker_gpus":"0","docker_mounts":{"/hfcache":"/path/to/hf_cache"},"docker_env_vars":{"HF_HUB_CACHE":"/hfcache/hub","HF_HUB_OFFLINE":"1"}}}
 Report target kernel, GEAK diff, and gate verdict. Do not keep a patch that fails the gate.
 ```
 
 *(For headless `claude -p` runs, set `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0` so the 5-pass, ~2.5-hour counter run is not cut off at 10 minutes.)*
 
 - **What GEAK kept:** Instead of rewriting Triton code, GEAK generated the exact missing MI350X launch-config file (`model_executor/layers/fused_moe/configs/E=256,N=512,device_name=AMD_Instinct_MI350X,dtype=fp8_w8a8,block_shape=[128,128].json`, batch sizes 1–4096; microbenchmark geomean 1.0789×). Patched logs confirmed `Using configuration from …E=256,N=512,…json`.
-- **Stale-CSV bug caught & interleaved check:** The workflow initially reported −6.35% using stale Dec 16 baseline rows from accumulating `-o` CSVs. We fixed both workflows to timestamp scored CSVs per run (`38fd4b8`) and verified with a clean 4-run **interleaved** check (`results/qwen4/optimize_fused_moe_patched/il_*.csv`): E2EL dropped **5464.3 → 5123.9 ms (−6.23%, PASS)**, TPOT dropped **5.27 → 4.93 ms (−6.35%)**, and TTFT stayed flat (**75.7 → 76.2 ms**).
+- **Stale-CSV bug caught & interleaved check:** The workflow initially reported −6.35% using stale Dec 16 baseline rows from accumulating `-o` CSVs. We fixed both workflows to timestamp scored CSVs per run  and verified with a clean 4-run **interleaved** check (`results/qwen4/optimize_fused_moe_patched/il_*.csv`): E2EL dropped **5464.3 → 5123.9 ms (−6.23%, PASS)**, TPOT dropped **5.27 → 4.93 ms (−6.35%)**, and TTFT stayed flat (**75.7 → 76.2 ms**).
 
 ![End-to-end latency before and after for both executed workflows: mad-tune-search (-18.57% with AITER) and mad-optimize --kernel fused_moe_kernel (-6.23% with GEAK MoE JSON).](figures/qwen4-e2el-workflows.svg)
 
@@ -170,7 +170,7 @@ Report target kernel, GEAK diff, and gate verdict. Do not keep a patch that fail
 
 ```text
 /mad-benchmark vllm/pyt_vllm_qwen4-35b-a3b_fp8_gsm8k
-Run once with default config, once with VLLM_ROCM_USE_AITER=1, and once with /home/ysha/qwen4_src/vllm mounted over /usr/local/lib/python3.14/dist-packages/vllm. Report flexible-extract and strict-match scores.
+Run once with default config, once with VLLM_ROCM_USE_AITER=1, and once with /path/to/vllm_src mounted over /usr/local/lib/python3.14/dist-packages/vllm. Report flexible-extract and strict-match scores.
 ```
 
 | Configuration | MoE backend / config | Flexible-extract | Strict-match |
@@ -195,4 +195,4 @@ All three configurations fall within one standard error of baseline (the default
 
 **Limits:** single MI350X (gfx950), TP 1, concurrency 1 (`n=2` candidate repeats); BF16 checkpoint, higher concurrency, thread trace (`--att`), MTP (`Qwen4ExpMTP`), and C++ `wvSplitK` edits were not run. Upstream NVIDIA-specific recipe options (NVFP4 KV cache, `VLLM_USE_RUST_FRONTEND`) were not needed.
 
-**Environment:** Host `smci350-rck-g03-b07-03`, GPU 0 of 8 (MI350X, gfx950); image `vllm/vllm-openai-rocm:nightly-44d15cc43dd72c1ef9eca8e37ff08704897eb7b8` (`vLLM 0.35.0rc1`, `torch 2.14.0+rocm10.1.0`, Python 3.14, Triton `3.8.0`, `amd-aiter 0.1.31.post1`, `madengine 2.4.0.post211`); weights `Qwen/Qwen4-35B-A3B-FP8` (`96ea0a8503…`). All raw CSVs, logs, workflow records, diffs, and transcripts live under `docs/blog/results/qwen4/` and `docs/blog/transcripts/18-qwen4-2026-12-16/`.
+**Environment:** Single-node server, GPU 0 of 8 (MI350X, gfx950); image `vllm/vllm-openai-rocm:nightly-44d15cc43dd72c1ef9eca8e37ff08704897eb7b8` (`vLLM 0.35.0rc1`, `torch 2.14.0+rocm10.1.0`, Python 3.14, Triton `3.8.0`, `amd-aiter 0.1.31.post1`, `madengine 2.4.0.post211`); weights `Qwen/Qwen4-35B-A3B-FP8` (`96ea0a8503…`). All raw CSVs, logs, workflow records, diffs, and transcripts live under `docs/blog/results/qwen4/` and `docs/blog/transcripts/18-qwen4-2026-12-16/`.
