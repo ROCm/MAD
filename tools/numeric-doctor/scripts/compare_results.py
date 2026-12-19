@@ -33,8 +33,16 @@ def load(p):
 
 
 def norm(s):
-    """One spelling per thing: hex sites, VAR=VALUE / key=value with numeric values as numbers."""
+    """One spelling per thing: hex sites, VAR=VALUE / key=value with numeric values as numbers, a command-line
+    `--flag value` / `--flag=value` as `flag=value` (`-` and `_` one character: 2026-12-17, `--lr-schedule manual` on a
+    card and `lr_schedule=manual` in a run were the same setting)."""
     s = str(s).strip()
+    m = re.match(r"^--?([A-Za-z][\w-]*)(?:[ =]+(\S.*))?$", s)
+    if m:
+        s = "%s=%s" % (m.group(1), m.group(2) if m.group(2) is not None else "1")
+    m = re.match(r"^([a-z][\w-]*)=(.*)$", s)
+    if m and "-" in m.group(1):
+        s = "%s=%s" % (m.group(1).replace("-", "_"), m.group(2))
     m = re.match(r"^([^\s=@:]+\.\w+):(\S+)$", s)
     if m and "::" in m.group(2):
         # C++ `Class::function` and the card spelling `Class.function` are one function (2026-11-27:
@@ -85,6 +93,19 @@ def _fn(qual):
     `KernelWriter.makeSubIterSchedule` are one function written two ways (2026-12-07-3: a run's root cause
     scored DIFFERENT on the dropped underscore alone)."""
     return ".".join(x.lstrip("_") for x in qual.split("."))
+
+
+def unify_env(a, b):
+    """An env entry written as the bare variable (`TORCH_BLAS_PREFER_HIPBLASLT`: the condition is the variable's
+    setting, whatever value) matches the other side's `VAR=VALUE` for that variable (2026-12-17: a card's bare name
+    against a run's `=1` scored DIFFERENT)."""
+    a, b = list(a or []), list(b or [])
+    for x, y in ((a, b), (b, a)):
+        full = {str(v).split("=", 1)[0]: v for v in y if isinstance(v, str) and "=" in v}
+        for i, v in enumerate(x):
+            if isinstance(v, str) and "=" not in v and v in full:
+                x[i] = full[v]
+    return a, b
 
 
 def unify_paths(a, b):
@@ -165,6 +186,28 @@ def kernel_id(k):
     return ("solution %s" % k["solution_index"]) if k.get("solution_index") else k.get("name")
 
 
+def kernel_alt(A, B, kb, ka):
+    """The run's kernel matches one of the expected card's root_cause.location.kernel_alternatives (a list of sets
+    or names): one fault met in several kernels -- REFINED, like location.source_alternatives."""
+    for card, run_k in ((A, kb), (B, ka)):
+        if card.get("kind") != "expected" or not run_k:
+            continue
+        for alt in ((card.get("root_cause") or {}).get("location") or {}).get("kernel_alternatives") or []:
+            for name in (alt if isinstance(alt, list) else [alt]):
+                if cmp_kernel(name, run_k) == "SAME":
+                    return True
+    return False
+
+
+def catalogue_switches():
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import configs
+        return {s[0] for s in configs.SWITCHES}
+    except Exception:
+        return set()
+
+
 def compare(A, B):
     rows = []      # (level, field, verdict, a, b, note)
     exp_a, exp_b = A.get("kind") == "expected", B.get("kind") == "expected"
@@ -180,23 +223,48 @@ def compare(A, B):
 
     ba, bb = A.get("bug", {}), B.get("bug", {})
     ka, kb = kernel_id(ba.get("kernel")), kernel_id(bb.get("kernel"))
+    kv = cmp_kernel(ka, kb)
+    if kv == "DIFFERENT" and kernel_alt(A, B, kb, ka):
+        kv = "REFINED"
     for k in ("verdict", "op", "geometry"):
-        if k == "op" and ka and ka == kb:
-            # the same kernel reached through another op (aten.mm / aten.addmm, 2026-11-20): the
-            # kernel is the bug's identity, the op only how this run's capture met it
+        # the same kernel reached through another op (aten.mm / aten.addmm, 2026-11-20): the kernel is the
+        # bug's identity, the op only how this run's capture met it. A kernel the card accepts as an
+        # alternative (one fault in several GEMMs) also carries its own shape: op and geometry are notes
+        via = (k == "op" and ka and ka == kb) or (k in ("op", "geometry") and kv == "REFINED")
+        if via:
             if ba.get(k) != bb.get(k):
-                row("notes", "bug.op", "-", ba.get(k), bb.get(k), "same kernel %s: the op is the call path" % ka)
+                row("notes", "bug." + k, "-", ba.get(k), bb.get(k), "kernel %s: the %s is the call path" % (kb, k))
             continue
         row("bug", k, cmp_scalar(ba.get(k), bb.get(k)), ba.get(k), bb.get(k))
-    row("bug", "kernel", cmp_kernel(ka, kb), ka, kb)
+    row("bug", "kernel", kv, ka, kb, "the expected card's kernel alternative" if kv == "REFINED" else "")
+    va, vb = A.get("convergence") or {}, B.get("convergence") or {}
+    if va or vb:
+        # a convergence investigation: the switch the seeds wave named is judged like the kernel; where it was
+        # located and what the module check said are notes. A switch outside the catalogue is the run's own arm
+        # (the toolbox names its arms freely, 2026-12-18): a note, not a verdict
+        sa, sb = va.get("switch"), vb.get("switch")
+        own = [x for x in (sa, sb) if x and not set(str(x).split(",")) <= catalogue_switches()]
+        if sa != sb and own:
+            row("notes", "convergence.switch", "-", sa, sb, "the run's own arm (not a catalogue switch)")
+        else:
+            row("bug", "convergence.switch", cmp_scalar(sa, sb), sa, sb)
+        for k in ("wave", "metric", "locate", "modcheck"):
+            if va.get(k) != vb.get(k):
+                row("notes", "convergence." + k, "-", str(va.get(k))[:70], str(vb.get(k))[:70])
 
     ra, rb = A.get("root_cause", {}), B.get("root_cause", {})
     for k in ("status", "component"):
         row("root_cause", k, cmp_scalar(ra.get(k), rb.get(k)), ra.get(k), rb.get(k))
     la, lb = ra.get("location", {}), rb.get("location", {})
-    row("root_cause", "location.kernel", cmp_kernel(la.get("kernel"), lb.get("kernel")), la.get("kernel"), lb.get("kernel"))
+    lk = cmp_kernel(la.get("kernel"), lb.get("kernel"))
+    if lk == "DIFFERENT" and kernel_alt(A, B, lb.get("kernel"), la.get("kernel")):
+        lk = "REFINED"
+    row("root_cause", "location.kernel", lk, la.get("kernel"), lb.get("kernel"))
     for k in ("sites", "env", "source", "config"):
         if la.get(k) or lb.get(k):
+            if k == "env":
+                la, lb = dict(la), dict(lb)
+                la["env"], lb["env"] = unify_env(la.get("env"), lb.get("env"))
             v, note = cmp_set(la.get(k), lb.get(k))
             if v == "DIFFERENT":
                 # An expected card can accept other spellings of the faulty code's location under

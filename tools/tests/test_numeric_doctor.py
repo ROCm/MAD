@@ -30,7 +30,9 @@ PUBLIC_PATTERNS = {
     "internal GitHub org": re.compile(r"github\.com[/:][\w.-]+-Internal\b", re.I),
     "Slurm partition": re.compile(r"(?:--partition[= ]|sbatch -p |srun -p )[a-z0-9]"),
     "Slurm node": re.compile(r"\s-w\s+[a-z0-9]+-[a-z0-9-]+"),
-    "Slurm job id": re.compile(r"\bjob \d{6,}\b|^\|\s*\d{6,}\s"),
+    "Slurm job id": re.compile(r"\b(?:jobs?|sbatch|probe(?: jobs?)?|job id)[ =:]+\d{6,}\b|^\|\s*\d{6,}\s"
+                               r"|[,;]\s*\d{6}\)|\(\d{6}(?:\s*,\s*\d{6})+\)"),
+    "cluster node": re.compile(r"(?<![\w.-])(?!x86-)[a-z]\d{2}-\d{2}(?![\w-])"),
 }
 
 
@@ -368,6 +370,21 @@ class PublicContentTest(unittest.TestCase):
                     if pattern.search(line):
                         hits.append(f"{path.relative_to(REPO)}:{lineno}: {label}: {line.strip()[:120]}")
         return hits
+
+    def test_the_patterns_catch_what_slipped_through_before(self) -> None:
+        # each sample once reached a shipped file (2026-12-18: a card's bare ids, a comment's node name)
+        caught = {"Slurm job id": ["jobs 188242 / 188243", "(sbatch 188094)", "probe 187724",
+                                   "the two-sided rule discards; 188116)", "(no hit in the window, 188184)",
+                                   "(187688, 187710, 187724)", "job 190852 run"],
+                  "cluster node": ["went on within seconds (2026-11-20, c15-18)."]}
+        for label, samples in caught.items():
+            for sample in samples:
+                self.assertTrue(PUBLIC_PATTERNS[label].search(sample), f"{label} misses {sample!r}")
+        for clean in ("replayed 0/186000.", "157/1000000 --clean 0/190000", "steps 1671, 39540, 183628 on",
+                      "gfx950", "MI16x16x1", "e4m3-e5m2", "2026-12-18", "fp8-e4m3", "manual_seed(1234567)",
+                      "ITERS (1000000), CAPSULE_MODE", "on x86-64 that truncation"):
+            for label, pattern in PUBLIC_PATTERNS.items():
+                self.assertFalse(pattern.search(clean), f"{label} flags {clean!r}")
 
     def test_no_internal_paths_tags_or_cluster_details(self) -> None:
         hits = self.scan(PUBLIC_PATTERNS)
@@ -969,9 +986,10 @@ class ExampleSetTest(unittest.TestCase):
     def examples() -> list:
         return sorted(p.parent.relative_to(ND / "examples").as_posix() for p in (ND / "examples").glob("*/*/run.sh"))
 
-    def test_the_public_examples_are_the_upstream_pair(self) -> None:
+    def test_the_public_examples_are_the_upstream_pair_and_one_convergence_case(self) -> None:
         self.assertEqual(self.examples(), ["inference/deepseek_mla_decode_wrong",
-                                           "training/qwen3_moe_gradient_nan_nohint"])
+                                           "training/qwen3_moe_gradient_nan_nohint",
+                                           "training/rom_autoencoder_convergence"])
 
     def test_every_example_has_one_expected_card_and_a_row_in_its_index(self) -> None:
         names = {e.split("/")[1]: e.split("/")[0] for e in self.examples()}

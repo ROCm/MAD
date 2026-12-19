@@ -92,6 +92,10 @@ nd_load_profile() {
       [[ $line =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)= ]] || continue
       key=${BASH_REMATCH[1]}
       [ -n "${caller[$key]:-}" ] && continue             # caller's value wins
+      # $ND_ART / $ND_REPO stay literal: nd substitutes them per run (nd_subst: the runtime's paths), and they are
+      # unset here -- `EXTRA_ENV="X=$ND_ART/..."` died with "ND_ART: unbound variable" (2026-12-16)
+      line=${line//'${ND_ART}'/'\${ND_ART}'}; line=${line//'$ND_ART'/'\$ND_ART'}
+      line=${line//'${ND_REPO}'/'\${ND_REPO}'}; line=${line//'$ND_REPO'/'\$ND_REPO'}
       eval "export $line"                                # values may use ${VAR} of earlier lines
     done < "$f"
   fi
@@ -113,6 +117,21 @@ nd_load_profile() {
   source "$ND_LIB_DIR/runtime_$RUNTIME.sh"
   # shellcheck disable=SC1090
   source "$ND_LIB_DIR/sched_$SCHED.sh"
+}
+
+# nd_profile_unset_args <profile file>...: `-u KEY` for every key those files set, and for what
+# nd_load_profile derives (ND_ENV ND_ART_HOST SCHED RUNTIME) -- `env <these> ND_ENV=<other> nd ...` runs
+# under the other profile alone.  An already loaded profile's values are exported, and a caller's value wins
+# over a file's: without it a second image's command ran in the first profile's IMAGE.
+nd_profile_unset_args() {
+  local f line; local -A k=([ND_ENV]=1 [ND_ART_HOST]=1 [SCHED]=1 [RUNTIME]=1)
+  for f in "$@"; do
+    [ -r "$f" ] || continue
+    while IFS= read -r line || [ -n "$line" ]; do
+      [[ ${line%%#*} =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)= ]] && k[${BASH_REMATCH[1]}]=1
+    done < "$f"
+  done
+  for f in "${!k[@]}"; do printf -- '-u %s ' "$f"; done
 }
 
 # ---- helpers shared by the runtimes ---------------------------------------------

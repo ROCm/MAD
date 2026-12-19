@@ -45,6 +45,7 @@ SCHEMA = 1
 ENUMS = {
     ("root_cause", "status"): {"FOUND", "NO_ROOT_CAUSE", "SKIPPED"},
     ("root_cause", "component"): {"hipblaslt", "rocblas", "triton", "inductor", "aiter", "ck", "miopen",
+                                  "transformer_engine",
                                   "rccl", "pytorch", "framework", "model_code", "model_config", "data",
                                   "hardware", "unknown"},
     ("fix", "status"): {"FIX", "WORKAROUND", "NO_FIX", "SKIPPED"},
@@ -210,6 +211,9 @@ def facts(A):
         by = "native"                   # step 5N's standalone reproducer (was "not_reproduced", 2026-11-23)
     else:
         by = (repro["result"] or "unknown").lower()
+    conv = convergence(led)
+    if conv and by in ("unknown", "not_reproduced", "none") and (conv.get("replay") or [""])[0].startswith("WRONG"):
+        by = "modcheck"                 # step4-lockstep.md's module reproducer, replayed WRONG without the model
     if by == "collective_capsules" and kern is None:
         kern = {"library": "framework", "solution_index": None, "name": primary and primary["op"],
                 "arch": None, "injected": None}
@@ -217,8 +221,16 @@ def facts(A):
         # every kernel ran on the investigation's GPU: the preflight / gpu_check line's ARCH= (only the
         # ladder's kernel.*.txt set it -- an Inductor / Triton / kernel-capsule card left it null, 2026-11-23)
         kern["arch"] = last(r"\bARCH=(gfx\w+)", led)
-    f["bug"] = {"verdict": native or proposed or repro.get("collective_verdict"), "op": primary and primary["op"],
+    verdict = native or proposed or repro.get("collective_verdict")
+    if not verdict and conv.get("modcheck", "").startswith("WRONG") and (conv.get("replay") or [""])[0].startswith("WRONG"):
+        # the convergence path has no NaN verdict: a module the float64 recompute shows wrong in A and not in REF,
+        # replayed wrong without the model, is a kernel bug (the run writes MODEL_BUG instead when the module's own
+        # arithmetic is the fault -- step4-lockstep.md)
+        verdict = "KERNEL_BUG"
+    f["bug"] = {"verdict": verdict, "op": primary and primary["op"],
                 "geometry": primary and primary["geometry"], "kernel": kern, "reproduced_by": by}
+    if conv:
+        f["convergence"] = conv
     f["context"] = {
         "nan_kind": last(r"\bNAN_KIND=([\w-]+)", led),
         "nan_origin": last(r"\bNAN_ORIGIN=(\w+)", led),
@@ -236,6 +248,33 @@ def facts(A):
     return f
 
 
+def convergence(led):
+    """A convergence investigation's results (step2-converge.md, step4-lockstep.md) from the ledger lines that
+    quote them -- {} for a NaN investigation."""
+    def g(rx):
+        return last(rx, led)
+
+    def first(rx):
+        """The investigation's own wave: step 2's line, else the first one -- later waves validate fixes (a
+        fix's SAME or NOISE_TOO_HIGH is not the bug's verdict; 2026-12-16 the draft took the last line)."""
+        for pool in ([l for l in led if re.search(r"\sstep2\S*\s", l)], led):
+            for l in pool:
+                m = re.search(rx, l)
+                # a wave that gave no verdict (NO_OUTPUTS, ERROR: the model did not run) is not the answer --
+                # 2026-12-16 the first, failed wave was taken
+                if m and not re.search(r"=(NO_OUTPUTS|ERROR|NO_OVERLAP|NEED_SEEDS|CMD_PINS_SWITCH)\b", m.group(0)):
+                    return m.group(1)
+        return None
+    c = {"wave": first(r"\bCONVERGE_WAVE_RESULT=([A-Z_]+)"), "switch": first(r"\bCONVERGE_WAVE_RESULT=DIVERGE switch=([\w,]+)"),
+         "metric": first(r"\bCONVERGE_RESULT=DIVERGE metric=(\w+)"),
+         "locate": g(r"\bTELEMETRY_RESULT=((?:FIRST|CLASS|GLOBAL)\b[^\n]*?phase=\w+(?: kind=\w+)?(?: group=\S+)?)"),
+         "modcheck": g(r"\bMODCHECK_RESULT=(WRONG module=\S+ result=\S+)"),
+         "replay": [m.group(1) for l in led for m in [re.search(r"\bMODCHECK_REPLAY_RESULT=(\w+(?: bad=\S+)? worst=\S+(?: result=\S+)?)", l)] if m]}
+    if c["switch"] in ("-", "NONE_SINGLE"):
+        c["switch"] = None
+    return {k: v for k, v in c.items() if v} if any(c.values()) else {}
+
+
 def merge(new, old):
     """Keep the agent's answers (anything not TODO) from an earlier card."""
     for k in ("root_cause", "fix"):
@@ -245,6 +284,12 @@ def merge(new, old):
     if old.get("bug", {}).get("verdict_confirmed"):
         new["bug"]["verdict"] = old["bug"]["verdict"]
         new["bug"]["verdict_confirmed"] = True
+    # no capsule names a kernel on the convergence path (module reproducer): the bug's kernel is the one the
+    # root cause located (2026-12-16: bug.kernel left empty -> DIFFERENT against the card)
+    lk = (new.get("root_cause", {}).get("location") or {}).get("kernel")
+    if not new["bug"].get("kernel") and lk and lk != TODO:
+        new["bug"]["kernel"] = {"library": lk.split()[0] if " " in lk else None, "solution_index": None, "name": lk,
+                                "arch": None, "injected": None}
     return new
 
 
@@ -385,6 +430,39 @@ def main():
         esc = any(lvl == "ESCALATE" for lvl, _ in found)
         print("ESCALATE=%s %s" % ("yes" if esc else "no", path))
         return 1 if esc else 0
+    # a card finished by hand without a redraft: the convergence path's bug.kernel from the root cause (merge's rule;
+    # 2026-12-17 a run shipped it empty and compared DIFFERENT on the bug)
+    lk = (card.get("root_cause", {}).get("location") or {}).get("kernel")
+    if card.get("bug") is not None and not card["bug"].get("kernel") and lk and lk != TODO:
+        card = merge(card, card)
+        with open(path, "w") as f:
+            json.dump(card, f, indent=1)
+            f.write("\n")
+        print("  filled bug.kernel from root_cause.location.kernel: %s" % lk)
+    # a source edit is spelled `file.py:function` -- no directory, no prose after it (2026-12-17: a path prefix
+    # and "(patch: fix/...)" after the name scored DIFFERENT on a right fix): normalised in place, said
+    fixed = []
+    for sect, key in (("fix", "changes"), ("fix", "alternatives"), ("root_cause", "source")):
+        tgt = card.get(sect) or {}
+        if key == "source":
+            tgt = tgt.get("location") or {}
+        vals = tgt.get(key)
+        if not isinstance(vals, list):
+            continue
+        out = []
+        for v in vals:
+            m = re.match(r"\s*(?:[\w.~/-]*/)?([\w.-]+\.py:[\w.]+)\b(.*)$", v) if isinstance(v, str) else None
+            nv = m.group(1) if m else v
+            if nv != v:
+                fixed.append("%s -> %s" % (v, nv))
+            out.append(nv)
+        tgt[key] = out
+    if fixed:
+        with open(path, "w") as f:
+            json.dump(card, f, indent=1)
+            f.write("\n")
+        for x in fixed:
+            print("  spelling: " + x)
     left = problems(card)
     for x in left:
         print("  " + x)
