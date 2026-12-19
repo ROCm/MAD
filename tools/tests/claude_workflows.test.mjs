@@ -975,6 +975,41 @@ test('debug: hang without --log injects PYTHONFAULTHANDLER and TORCH_DISTRIBUTED
   assert.match(hangSample.prompt, /TORCH_DISTRIBUTED_DEBUG/)
 })
 
+test('debug: hang and OOM hooks get the mounts and PYTHONPATH even with the probe off, and no probe variable', async () => {
+  const { calls } = await run(DEBUG, '--tag vllm/x --symptom "hung" --execute', debugAgent({
+    triage: { route: 'hang', ambiguous: false, routes: ['hang'], reasons: ['hang evidence'] },
+    'hang-sample': { status: 'succeeded', tagName: 'vllm/x', log: '.mad-runs/h/log', curve: '.mad-debug/h/curve.json' },
+    'diagnose-hang': { status: 'ok', cause: 'host_deadlock', title: 'x', owner: 'y', action: 'z', numbers: {} },
+  }))
+  const hangSample = calls.find(c => c.opts.label === 'hang-sample').prompt
+  assert.match(hangSample, /"PYTHONPATH":"\/mad_debug_probe"/)
+  assert.match(hangSample, /"\/mad_debug":"__REPO__\/\.mad-debug\/dbg-[^"]*-hang"/)
+  assert.match(hangSample, /"MAD_DEBUG_HANG_STACK_DIR":"\/mad_debug\/stacks"/)
+  assert.doesNotMatch(hangSample, /MAD_DEBUG_PROBE/)
+})
+
+test('debug: the hang and OOM diagnose steps run their digest commands after the classifier', async () => {
+  const hang = await run(DEBUG, '--tag vllm/x --symptom "hung" --execute', debugAgent({
+    triage: { route: 'hang', ambiguous: false, routes: ['hang'], reasons: ['hang evidence'] },
+    'hang-sample': { status: 'succeeded', tagName: 'vllm/x', log: '.mad-runs/h/log', curve: '.mad-debug/h/curve.json' },
+    'diagnose-hang': { status: 'ok', cause: 'collective_hang', title: 'x', owner: 'y', action: 'z', numbers: {} },
+  }))
+  const hangDiag = hang.calls.find(c => c.opts.label === 'diagnose-hang').prompt
+  assert.match(hangDiag, /hang_digest\.py/)
+  assert.match(hangDiag, /--fr-dir \.mad-debug\/dbg-[^ ]*-hang --stacks \.mad-debug\/dbg-[^ ]*-hang\/stacks/)
+
+  const oom = await run(DEBUG, '--tag vllm/x --symptom "oom" --execute', debugAgent({
+    triage: { route: 'oom', ambiguous: false, routes: ['oom'], reasons: ['oom evidence'] },
+    'oom-sample': { status: 'succeeded', tagName: 'vllm/x', log: '.mad-runs/o/log', curve: '.mad-debug/o/curve.json' },
+    'diagnose-oom': { status: 'ok', cause: 'gpu_capacity', title: 'x', owner: 'y', action: 'z', numbers: {} },
+  }))
+  const oomSample = oom.calls.find(c => c.opts.label === 'oom-sample').prompt
+  assert.match(oomSample, /"MAD_DEBUG_OOM_SNAPSHOT":"\/mad_debug\/oom_snapshot\.pickle"/)
+  const oomDiag = oom.calls.find(c => c.opts.label === 'diagnose-oom').prompt
+  assert.match(oomDiag, /oom_digest\.py/)
+  assert.match(oomDiag, /--snapshot \.mad-debug\/dbg-[^ ]*-oom\/oom_snapshot\.pickle/)
+})
+
 test('debug: hang or oom with --script and no --log stops cleanly', async () => {
   const { result } = await run(DEBUG, '--script repro/run.sh --symptom "hung" --kind hang --execute', debugAgent({
     triage: { route: 'hang', ambiguous: false, routes: ['hang'], reasons: ['hang'] },

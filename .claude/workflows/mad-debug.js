@@ -214,6 +214,8 @@ const LOG = cfg.log || null
 const kindArg = cfg.kind || null
 
 const DBG = 'python3 .claude/skills/mad-common/debug-tools.py'
+const HANG_DIGEST = 'python3 .claude/skills/mad-common/hang_digest.py'
+const OOM_DIGEST = 'python3 .claude/skills/mad-common/oom_digest.py'
 const KT = 'python3 .claude/skills/mad-common/kernel-tools.py'
 const MONITOR = 'bash .claude/skills/mad-common/gpu-monitor.sh'
 const ND = 'bash .claude/skills/mad-common/nd-session.sh'
@@ -237,14 +239,18 @@ function baseJson() {
   return JSON.stringify(withoutTools() || {})
 }
 // The probe context. __REPO__ is replaced by the agent with the absolute repo path.
-function probeContext(id) {
-  if (!probe) return withoutTools()
+// `hooks` mounts the same folders for the hang and OOM hooks, which live in the same
+// sitecustomize.py but load without the probe: they need the mount and PYTHONPATH too.
+function probeContext(id, hooks = false) {
+  if (!probe && !hooks) return withoutTools()
   const obj = { ...(withoutTools() || {}) }
   obj.docker_env_vars = {
     ...(obj.docker_env_vars || {}),
-    MAD_DEBUG_PROBE: '/mad_debug/probe.jsonl',
     PYTHONPATH: '/mad_debug_probe',
-    ...(tokensPerStep ? { MAD_DEBUG_TOKENS_PER_STEP: String(tokensPerStep) } : {}),
+    ...(probe ? {
+      MAD_DEBUG_PROBE: '/mad_debug/probe.jsonl',
+      ...(tokensPerStep ? { MAD_DEBUG_TOKENS_PER_STEP: String(tokensPerStep) } : {}),
+    } : {}),
   }
   obj.docker_mounts = {
     ...(obj.docker_mounts || {}),
@@ -430,7 +436,7 @@ async function measure(stage, o) {
     step(`${DBG} intervention --cause ${o.intervention} --context ${shellQuote(baseJson())}${o.arg ? ' --arg ' + shellQuote(o.arg) : ''} --align ${RUN}/score.json --out ${RUN}/intervention_${o.intervention}.json
    Read ${RUN}/intervention_${o.intervention}.json. If its status is "needs_arg", stop now and return status "needs_arg" with its note. Otherwise its tag_suffix (possibly empty) is appended to the tag, and its "context" field becomes the run context in the next step.`)
   }
-  const baseCtx = probeContext(id) || {}
+  const baseCtx = probeContext(id, Boolean(o.extraEnv)) || {}
   if (o.extraEnv) {
     baseCtx.docker_env_vars = { ...(baseCtx.docker_env_vars || {}), ...o.extraEnv }
   }
@@ -610,18 +616,29 @@ if (triage.route === 'hang') {
   let logPath = LOG
   let monFlag = ''
   if (!logPath && tag) {
+    const hangTimeout = Math.min(1800, maxSec)
     const sample = await measure('hang-sample', {
-      id: `${runId}-hang`, timeoutSec: Math.min(1800, maxSec), monitor: true,
-      extraEnv: { PYTHONFAULTHANDLER: '1', TORCH_DISTRIBUTED_DEBUG: 'DETAIL' },
+      id: `${runId}-hang`, timeoutSec: hangTimeout, monitor: true,
+      extraEnv: {
+        PYTHONFAULTHANDLER: '1',
+        TORCH_DISTRIBUTED_DEBUG: 'DETAIL',
+        TORCH_NCCL_TRACE_BUFFER_SIZE: '1000',
+        TORCH_NCCL_DUMP_ON_TIMEOUT: '1',
+        TORCH_FR_DUMP_TEMP_FILE: '/mad_debug/fr_trace_',
+        MAD_DEBUG_HANG_DUMP_SEC: String(Math.max(30, hangTimeout - 15)),
+        MAD_DEBUG_HANG_STACK_DIR: '/mad_debug/stacks',
+      },
       purpose: 'hang: monitored sample',
     })
     logPath = sample && sample.log ? sample.log : `.mad-runs/${runId}-hang/log`
     monFlag = ` --monitor .mad-debug/${runId}-hang/monitor.csv`
   }
+  const hangDir = `.mad-debug/${runId}-hang`
   const diag = await agent(
-    `Classify the hang for ${modelName || script || 'run'} using mad-debug. Run from the MAD repo root. One command:
-${DBG} diagnose-hang${logPath ? ' --log ' + shellQuote(logPath) : ''}${monFlag} --out ${RUN}/hang.json
-Read ${RUN}/hang.json and return status "ok", cause, title, owner, action, numbers and evidenceLines (from evidence_lines, copied verbatim).`,
+    `Classify the hang for ${modelName || script || 'run'} using mad-debug. Run from the MAD repo root. Two commands, one per call, in this order:
+1. ${DBG} diagnose-hang${logPath ? ' --log ' + shellQuote(logPath) : ''}${monFlag} --out ${RUN}/hang.json
+2. ${HANG_DIGEST}${logPath ? ' --log ' + shellQuote(logPath) : ''} --fr-dir ${hangDir} --stacks ${hangDir}/stacks${monFlag} --out ${RUN}/hang_digest.json
+Read ${RUN}/hang.json and return status "ok", cause, title, owner, action, numbers and evidenceLines (from evidence_lines, copied verbatim). Read ${RUN}/hang_digest.json and copy its "classification" into numbers.digest_classification.`,
     { label: 'diagnose-hang', phase: 'Hang', schema: DIAGNOSE_SCHEMA, agentType: 'mad-debug-runner' }
   )
   const findings = diag && diag.status === 'ok' ? [findingFor(diag.cause || 'hang', { title: diag.title || 'Hang' }, {
@@ -652,15 +669,19 @@ if (triage.route === 'oom') {
   let monFlag = ''
   if (!logPath && tag) {
     const sample = await measure('oom-sample', {
-      id: `${runId}-oom`, timeoutSec: Math.min(1800, maxSec), monitor: true, purpose: 'oom: monitored sample',
+      id: `${runId}-oom`, timeoutSec: Math.min(1800, maxSec), monitor: true,
+      extraEnv: { MAD_DEBUG_OOM_SNAPSHOT: '/mad_debug/oom_snapshot.pickle' },
+      purpose: 'oom: monitored sample',
     })
     logPath = sample && sample.log ? sample.log : `.mad-runs/${runId}-oom/log`
     monFlag = ` --monitor .mad-debug/${runId}-oom/monitor.csv`
   }
+  const oomDir = `.mad-debug/${runId}-oom`
   const diag = await agent(
-    `Classify the OOM for ${modelName || script || 'run'} using mad-debug. Run from the MAD repo root. One command:
-${DBG} diagnose-oom${logPath ? ' --log ' + shellQuote(logPath) : ''}${monFlag} --out ${RUN}/oom.json
-Read ${RUN}/oom.json and return status "ok", cause, title, owner, action, canTestExpandable (from can_test_expandable), numbers and evidenceLines (from evidence_lines).`,
+    `Classify the OOM for ${modelName || script || 'run'} using mad-debug. Run from the MAD repo root. Two commands, one per call, in this order:
+1. ${DBG} diagnose-oom${logPath ? ' --log ' + shellQuote(logPath) : ''}${monFlag} --out ${RUN}/oom.json
+2. ${OOM_DIGEST}${logPath ? ' --log ' + shellQuote(logPath) : ''}${monFlag} --snapshot ${oomDir}/oom_snapshot.pickle --out ${RUN}/oom_digest.json
+Read ${RUN}/oom.json and return status "ok", cause, title, owner, action, canTestExpandable (from can_test_expandable), numbers and evidenceLines (from evidence_lines). The digest is for the investigator; do not copy it into numbers.`,
     { label: 'diagnose-oom', phase: 'OOM', schema: DIAGNOSE_SCHEMA, agentType: 'mad-debug-runner' }
   )
   let reproduced = false

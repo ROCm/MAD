@@ -174,3 +174,72 @@ if _PATH:
         print(f"[debug-probe] disabled for this run: torch did not import: {exc}", file=sys.stderr)
     else:
         install(torch, _PATH)
+
+
+def _install_hang_dump() -> None:
+    """Opt-in timed faulthandler stack dump for mad-debug hang captures."""
+    raw = os.environ.get("MAD_DEBUG_HANG_DUMP_SEC")
+    if not raw:
+        return
+    try:
+        sec = float(raw)
+        if sec <= 0:
+            return
+        import faulthandler
+        stack_dir = os.environ.get("MAD_DEBUG_HANG_STACK_DIR")
+        if stack_dir:
+            os.makedirs(stack_dir, exist_ok=True)
+            out_path = os.path.join(stack_dir, f"rank_{_rank()}_pid_{os.getpid()}.txt")
+            fh = open(out_path, "w")  # intentionally kept open for faulthandler timer
+            faulthandler.dump_traceback_later(sec, repeat=False, file=fh)
+        else:
+            faulthandler.dump_traceback_later(sec, repeat=False)
+    except Exception as exc:  # noqa: BLE001 - never break training
+        print(f"[debug-probe] hang stack dump disabled: {exc}", file=sys.stderr)
+
+
+_install_hang_dump()
+
+
+def _install_oom_snapshot(torch_mod=None, snap_path: str | None = None) -> bool:
+    """Opt-in PyTorch memory history recording + dump on OutOfMemoryError."""
+    target = snap_path or os.environ.get("MAD_DEBUG_OOM_SNAPSHOT")
+    if not target:
+        return False
+    try:
+        tmod = torch_mod
+        if tmod is None:
+            import torch as tmod  # type: ignore[no-redef]
+        cuda = getattr(tmod, "cuda", None)
+        mem = getattr(cuda, "memory", None)
+        if not cuda or not mem or not cuda.is_available():
+            return False
+        record = getattr(mem, "_record_memory_history", None)
+        dump = getattr(mem, "_dump_snapshot", None)
+        if not record or not dump:
+            return False
+        max_entries = int(os.environ.get("MAD_DEBUG_OOM_MAX_ENTRIES", "100000"))
+        record(max_entries=max_entries)
+        orig_hook = sys.excepthook
+
+        def _oom_excepthook(exc_type, exc_value, exc_tb):
+            name = getattr(exc_type, "__name__", "")
+            msg = str(exc_value)
+            if "OutOfMemoryError" in name or "out of memory" in msg.lower():
+                try:
+                    parent = os.path.dirname(target)
+                    if parent:
+                        os.makedirs(parent, exist_ok=True)
+                    dump(target)
+                except Exception as exc:  # noqa: BLE001 - never mask original OOM
+                    print(f"[debug-probe] oom snapshot dump failed: {exc}", file=sys.stderr)
+            return orig_hook(exc_type, exc_value, exc_tb)
+
+        sys.excepthook = _oom_excepthook
+        return True
+    except Exception as exc:  # noqa: BLE001 - never break training
+        print(f"[debug-probe] oom snapshot disabled: {exc}", file=sys.stderr)
+        return False
+
+
+_install_oom_snapshot()

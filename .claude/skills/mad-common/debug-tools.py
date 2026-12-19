@@ -1313,7 +1313,9 @@ def _to_gib(val: float, unit: str) -> float:
 
 
 def cmd_diagnose_hang(args: argparse.Namespace) -> None:
-    lines = Path(args.log).read_text(errors="replace").splitlines() if args.log and Path(args.log).is_file() else []
+    all_lines = Path(args.log).read_text(errors="replace").splitlines() if args.log and Path(args.log).is_file() else []
+    tail_n = getattr(args, "tail_lines", 200)
+    lines = all_lines[-tail_n:] if tail_n > 0 and len(all_lines) > tail_n else all_lines
     mon, mon_gpus = load_monitor(args.monitor) if args.monitor and Path(args.monitor).is_file() else ([], [])
     coll_hits = [line for line in lines if _COLLECTIVE_HANG_RE.search(line)]
     dl_hits = [line for line in lines if _DATALOADER_HANG_RE.search(line)]
@@ -1321,7 +1323,9 @@ def cmd_diagnose_hang(args: argparse.Namespace) -> None:
     ranks_seen = sorted({int(m.group(1)) for line in coll_hits for m in [_RANK_RE.search(line)] if m})
 
     tail_mon = mon[max(0, len(mon) - max(3, len(mon) // 4)):] if mon else []
-    tail_util = statistics.mean([r["util"] for r in tail_mon if r.get("util") is not None]) if tail_mon else None
+    tail_utils = [r["util"] for r in tail_mon if r.get("util") is not None]
+    tail_util = statistics.mean(tail_utils) if tail_utils else None
+    tail_util_max = max(tail_utils) if tail_utils else None
     tail_iow = statistics.mean([r["iowait"] for r in tail_mon if r.get("iowait") is not None]) if tail_mon else None
 
     if coll_hits:
@@ -1361,6 +1365,8 @@ def cmd_diagnose_hang(args: argparse.Namespace) -> None:
                      "lock_lines": len(lock_hits), "ranks_seen": ranks_seen}
     if tail_util is not None:
         numbers["tail_gpu_util_pct"] = round(tail_util, 1)
+    if tail_util_max is not None:
+        numbers["tail_gpu_util_max_pct"] = round(tail_util_max, 1)
     if tail_iow is not None:
         numbers["tail_iowait_pct"] = round(tail_iow, 1)
     emit({"cause": cause, "title": title, "owner": owner, "action": action,
@@ -1368,10 +1374,30 @@ def cmd_diagnose_hang(args: argparse.Namespace) -> None:
           "evidence_lines": (coll_hits or dl_hits or lock_hits)[:5]}, args.out)
 
 
+def _per_gpu_peak_vram(path: str | None) -> tuple[dict[str, float], float | None]:
+    if not path or not Path(path).is_file():
+        return {}, None
+    peaks: dict[str, float] = {}
+    with Path(path).open(newline="", errors="replace") as f:
+        for row in csv.DictReader(f):
+            gpu = row.get("gpu", "0")
+            val = row.get("vram_pct") or row.get("vram")
+            if val is not None and val != "":
+                try:
+                    v = float(val)
+                except ValueError:
+                    continue
+                k = f"gpu_{gpu}"
+                if k not in peaks or v > peaks[k]:
+                    peaks[k] = round(v, 1)
+    return dict(sorted(peaks.items())), (max(peaks.values()) if peaks else None)
+
+
 def cmd_diagnose_oom(args: argparse.Namespace) -> None:
     text = Path(args.log).read_text(errors="replace") if args.log and Path(args.log).is_file() else ""
     lines = text.splitlines()
     mon, mon_gpus = load_monitor(args.monitor) if args.monitor and Path(args.monitor).is_file() else ([], [])
+    per_gpu_peaks, max_gpu_peak = _per_gpu_peak_vram(args.monitor)
 
     def grab(rx: re.Pattern) -> float | None:
         m = rx.search(text)
@@ -1388,7 +1414,7 @@ def cmd_diagnose_oom(args: argparse.Namespace) -> None:
     vram_series = [r["vram"] for r in mon if r.get("vram") is not None]
     rss_series = [r["rss"] for r in mon if r.get("rss") is not None]
     vram_growth = (vram_series[-1] - vram_series[0]) if len(vram_series) >= 4 else None
-    peak_vram = max(vram_series) if vram_series else None
+    peak_vram = max_gpu_peak if max_gpu_peak is not None else (max(vram_series) if vram_series else None)
     rss_growth = (rss_series[-1] - rss_series[0]) if len(rss_series) >= 4 else None
 
     can_test_expandable = False
@@ -1423,6 +1449,8 @@ def cmd_diagnose_oom(args: argparse.Namespace) -> None:
         "requested_gib": req_gib, "capacity_gib": cap_gib, "free_gib": free_gib,
         "allocated_gib": alloc_gib, "reserved_unallocated_gib": unalloc_gib,
         "peak_vram_pct": round(peak_vram, 1) if peak_vram is not None else None,
+        "max_gpu_peak_vram_pct": round(max_gpu_peak, 1) if max_gpu_peak is not None else None,
+        "per_gpu_peak_vram_pct": per_gpu_peaks or None,
         "vram_growth_pct": round(vram_growth, 1) if vram_growth is not None else None,
         "rss_growth_mb": round(rss_growth, 1) if rss_growth is not None else None,
     }.items() if v is not None}
