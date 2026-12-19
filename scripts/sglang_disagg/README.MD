@@ -54,7 +54,8 @@ docker build --build-arg MORI_COMMIT=<sha> -t sglang_disagg_pd_image -f sglang_d
 
 | File | Description |
 |------|-------------|
-| `run_xPyD_models.slurm` | SLURM script to launch docker containers on all nodes via `sbatch` |
+| `run_xPyD_models.slurm` | SLURM batch script: validates the run, picks the nodes and runs `node.sh` on each through `scripts/common/dispatch/dispatch.sh` |
+| `node.sh` | Per-node program: starts this node's container (shared parts in `scripts/common/node/node_lib.sh`) |
 | `sglang_disagg_mori_io_ep.sh` | Container entrypoint — starts prefill/decode servers, proxy, and benchmark |
 | `models.yaml` | Model-specific CLI flags for all supported models |
 | `mori_ep_env.sh` | RDMA/NCCL/Gloo environment variables |
@@ -62,6 +63,9 @@ docker build --build-arg MORI_COMMIT=<sha> -t sglang_disagg_pd_image -f sglang_d
 | `benchmark_parser.py` | Log parser for CONCURRENCY benchmark logs |
 
 ## Quick Start
+
+To run a card through madengine or with `sbatch` directly, with a cluster's allocation
+defaults, see [docs/multinode-running.md](../../docs/multinode-running.md).
 
 ```bash
 git clone https://github.com/ROCm/MAD.git
@@ -217,7 +221,10 @@ Agentic replay works for every model in the recipe allowlist. `DP_MODE=1` (MoRI 
 | amd-Llama-3.3-70B-Instruct-FP8-KV | 0 (TP) | |
 | Llama-3.1-405B-Instruct-FP8-KV | 0 (TP) | Needs larger topology |
 
-Topology is `xP` prefill + `yD` decode + 1 router node (minimum 3 nodes, i.e. 1P/1D).
+Topology is `xP` prefill + `yD` decode nodes, with the router on the first prefill node. With
+`ROUTER_NODE=1` the router and the benchmark client get a node of their own after decode
+(`xP + yD + 1` nodes; 3 for 1P/1D). Without it, the examples below use the first `xP + yD` nodes
+of their 3-node allocation. Roles follow the scheduler's node order, not the order in `--nodelist`.
 
 ### Invocation examples (agentic suite)
 
