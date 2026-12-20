@@ -986,6 +986,15 @@ test('debug: hang and OOM hooks get the mounts and PYTHONPATH even with the prob
   assert.match(hangSample, /"\/mad_debug":"__REPO__\/\.mad-debug\/dbg-[^"]*-hang"/)
   assert.match(hangSample, /"MAD_DEBUG_HANG_STACK_DIR":"\/mad_debug\/stacks"/)
   assert.doesNotMatch(hangSample, /MAD_DEBUG_PROBE/)
+
+  // Preserve an existing PYTHONPATH from -c instead of overwriting it.
+  const withPy = await run(DEBUG, `--tag vllm/x --symptom "hung" -c '{"docker_env_vars": {"PYTHONPATH": "/workspace/src"}}' --execute`, debugAgent({
+    triage: { route: 'hang', ambiguous: false, routes: ['hang'], reasons: ['hang evidence'] },
+    'hang-sample': { status: 'succeeded', tagName: 'vllm/x', log: '.mad-runs/h/log', curve: '.mad-debug/h/curve.json' },
+    'diagnose-hang': { status: 'ok', cause: 'host_deadlock', title: 'x', owner: 'y', action: 'z', numbers: {} },
+  }))
+  const hangSamplePy = withPy.calls.find(c => c.opts.label === 'hang-sample').prompt
+  assert.match(hangSamplePy, /"PYTHONPATH":"\/mad_debug_probe:\/workspace\/src"/)
 })
 
 test('debug: the hang and OOM diagnose steps run their digest commands after the classifier', async () => {

@@ -244,9 +244,13 @@ function baseJson() {
 function probeContext(id, hooks = false) {
   if (!probe && !hooks) return withoutTools()
   const obj = { ...(withoutTools() || {}) }
+  const existingPyPath = obj.docker_env_vars && obj.docker_env_vars.PYTHONPATH
+  const pyPath = existingPyPath && !existingPyPath.split(':').includes('/mad_debug_probe')
+    ? `/mad_debug_probe:${existingPyPath}`
+    : (existingPyPath || '/mad_debug_probe')
   obj.docker_env_vars = {
     ...(obj.docker_env_vars || {}),
-    PYTHONPATH: '/mad_debug_probe',
+    PYTHONPATH: pyPath,
     ...(probe ? {
       MAD_DEBUG_PROBE: '/mad_debug/probe.jsonl',
       ...(tokensPerStep ? { MAD_DEBUG_TOKENS_PER_STEP: String(tokensPerStep) } : {}),
