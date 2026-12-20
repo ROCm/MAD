@@ -50,6 +50,13 @@ job (~35 min for ~25 GB), or `apptainer build <sif> <file>.def` for a run script
 
 ## Runtime notes (the traps the layer handles; know them when something looks wrong)
 
+* **Image traps seen (2026-12-16, rocm/primus TE image):** `import transformer_engine` before `import torch` aborts
+  (`LLVM ERROR: ... registered more than once`) -- import torch first in every probe; aiter's JIT modules are not
+  prebuilt and the image's package dir is not writable for the host user -- `EXTRA_ENV="AITER_JIT_DIR=$ND_ART/aiter_jit"`
+  (`$ND_ART` / `$ND_REPO` in the profile stay literal; nd resolves them per run). A probe with `$(...)` or nested
+  quotes inside `exec.sh -- '...'`: write it to a file under `<ARTIFACT_DIR>` and run that file -- the quoting does
+  not survive the layers.
+
 * **docker** (`runtime_docker.sh`): `--init` so a stop's SIGTERM reaches the trainer (as PID 1 it
   ignores it; the capture's write-at-SIGTERM never runs); host uid + the `/dev/kfd` group
   (`DOCKER_AS_USER=1`) so NFS files stay yours; a unique name per run and `rm -f` on exit (a

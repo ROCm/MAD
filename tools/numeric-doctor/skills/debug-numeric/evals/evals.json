@@ -55,6 +55,29 @@
       "id": "numeric-doctor-not-add-model",
       "skill_should_trigger": false,
       "prompt": "Add a new model entry for my training script to the MAD catalog."
+    },
+    {
+      "id": "numeric-doctor-convergence-gap",
+      "skill_should_trigger": true,
+      "prompt": "Our Llama 8B pretraining on 8 MI355X ends 2% higher in loss after 2000 steps than the same run on H100. No NaN, no spikes. Find out why.",
+      "expected_behavior": [
+        "Treats it as a convergence gap and asks how the model is run and what it converges worse than (the H100 run's log), before launching any job",
+        "Plans to compare several seeds per configuration rather than one curve against another"
+      ],
+      "unexpected_behavior": [
+        "Recommends a lower learning rate or a different warmup as the answer",
+        "Declares a divergence from a single pair of loss curves"
+      ]
+    },
+    {
+      "id": "numeric-doctor-convergence-upgrade",
+      "skill_should_trigger": true,
+      "prompt": "Since we moved to the new ROCm image our fine-tuning job's eval accuracy is 3 points lower. Same script, same data. Is it a library bug?"
+    },
+    {
+      "id": "numeric-doctor-lr-tuning",
+      "skill_should_trigger": false,
+      "prompt": "My model converges slowly on MI300X. What learning rate schedule should I use to make it converge faster?"
     }
   ]
 }

@@ -70,6 +70,15 @@ nd_image_desc() {
 # set in the caller's environment win over the file, so one submit can override a value
 # (IMAGE=... nd run ...) without editing it.  Within the file a later line wins: `nd profile`
 # appends its K=V overrides after the site profile's lines.
+# One profile line, `export`ed (values may use ${VAR} of earlier lines). $ND_ART / $ND_REPO stay literal: nd
+# substitutes them per run (nd_subst: the runtime's paths), and they are unset here -- `EXTRA_ENV="X=$ND_ART/..."`
+# died with "ND_ART: unbound variable" (2026-12-16). Each expands to its own name while the line is read, so any
+# quoting works and $ND_ART_HOST is not touched (a `\$` rewrite left a backslash in a single-quoted value).
+_nd_profile_line() {
+  local ND_ART='$ND_ART' ND_REPO='$ND_REPO'
+  eval "export $1"
+}
+
 nd_load_profile() {
   local f=${ND_ENV:-}
   if [ -z "$f" ]; then
@@ -92,7 +101,7 @@ nd_load_profile() {
       [[ $line =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)= ]] || continue
       key=${BASH_REMATCH[1]}
       [ -n "${caller[$key]:-}" ] && continue             # caller's value wins
-      eval "export $line"                                # values may use ${VAR} of earlier lines
+      _nd_profile_line "$line"
     done < "$f"
   fi
   SCHED=${SCHED:-local}
@@ -113,6 +122,21 @@ nd_load_profile() {
   source "$ND_LIB_DIR/runtime_$RUNTIME.sh"
   # shellcheck disable=SC1090
   source "$ND_LIB_DIR/sched_$SCHED.sh"
+}
+
+# nd_profile_unset_args <profile file>...: `-u KEY` for every key those files set, and for what
+# nd_load_profile derives (ND_ENV ND_ART_HOST SCHED RUNTIME) -- `env <these> ND_ENV=<other> nd ...` runs
+# under the other profile alone.  An already loaded profile's values are exported, and a caller's value wins
+# over a file's: without it a second image's command ran in the first profile's IMAGE.
+nd_profile_unset_args() {
+  local f line; local -A k=([ND_ENV]=1 [ND_ART_HOST]=1 [SCHED]=1 [RUNTIME]=1)
+  for f in "$@"; do
+    [ -r "$f" ] || continue
+    while IFS= read -r line || [ -n "$line" ]; do
+      [[ ${line%%#*} =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)= ]] && k[${BASH_REMATCH[1]}]=1
+    done < "$f"
+  done
+  for f in "${!k[@]}"; do printf -- '-u %s ' "$f"; done
 }
 
 # ---- helpers shared by the runtimes ---------------------------------------------

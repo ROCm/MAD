@@ -80,11 +80,18 @@ every setting:
 | **CK** | HSA shim intercepts at load, names and dumps the kernel | -- |
 
 * **Growth mutators** (`sbarrier_*`, `lgkmcnt0+sbarrier`, `vmcnt0+sbarrier`, +4 B per
-  `s_barrier`) splice into padding, else rebuild the object -- possible only for
-  single-kernel files (aiter `.co`, HSA dump). Tensile raises `PatchError`
-  (`lgkmcnt0+sbarrier`: already at enumeration, a `proposed nothing` note). **An
-  `ERROR` row from a growth mutator is a tooling limit** (or a build predating
-  rebuild support).
+  `s_barrier`) splice into the kernel's tail padding when they fit, else rebuild the
+  code object (`rebuild_grown_object`): a single-kernel file (aiter `.co`, HSA dump)
+  grows in place; one kernel of a **multi-kernel Tensile object** is moved out of line
+  after the library's last kernel (`relocate_out_of_line`) -- its descriptor and
+  symbols re-pointed, the old body overwritten with `s_trap` (a stale dispatch faults
+  instead of running stock), every other kernel byte-identical at its own address.
+  The description says which (`into NB of padding` / `REBUILDS the code object (the
+  kernel moves out of line ...)`); the read-back is the moved copy, shown at the
+  original addresses. `NUMERIC_DOCTOR_PATCH_REBUILD=1` forces the rebuild even when
+  the padding would do (to check the two deliveries agree). A growth `ERROR` row is
+  now a real refusal -- quote it: dynamic relocations, an `s_getpc_b64` sequence of an
+  unknown shape, a descriptor that does not name the kernel.
 * **aiter trap:** with `AITER_ASM_DIR` unset aiter loads a copy embedded in
   `libtorch_hip.so` -- patching the file changes nothing, every row CLEAN. Loader
   trace: `[aiter] hipModuleLoad: /abs/path/...` = file-backed, sweepable;
@@ -125,6 +132,15 @@ scoring each trial from its own `NATIVE_RESULT=` (or `native_run.sh`'s `NATIVE_T
 
 Same strength pairs, tiers and readings as the capsule sweep. Step 8 validates a native fix the same
 way: the candidate run with the kept row's `env.sh` sourced, stock beside it.
+
+A **module capsule** (step 4's `modcheck_<module>.pt`, a contention-gated wrong value) is a trial the
+same way: `--cmd 'python3 modcheck_replay.py <capsule> --contend <c> --iters <N>'` -- native_sweep
+scores `MODCHECK_REPLAY_RESULT=... bad=<k>/<N>` as hits/runs (`ERROR` = no result; add `--results
+grad.weight` -- the result the swept kernel produces -- when the module runs several racing kernels, or
+the others' hits read as this kernel's `NAN`), and a Tensile
+kernel it dispatches is `--patch-kernel` (`AMD_LOG_LEVEL=3` names it; solution index -> name:
+`replay_hipblaslt_log_with_nan.kernel_name_for_index`). Run the per-site rows one sweep per GPU
+(`HIP_VISIBLE_DEVICES=<g>`, `--mutate-no-identity` on all but one, a report each).
 
 ## Before sweeping
 
@@ -199,7 +215,7 @@ mutation only when its weaker sibling has already cleared the NaN.
 | mutator | asks | notes |
 |---|---|---|
 | `lgkmcnt0` | depends on relaxed LGKM waits? | GFX9 only (gfx90a, gfx942 MI300X, gfx950 MI355X) |
-| `lgkmcnt0+sbarrier` | ... or cross-wave LDS ordering? | stronger than `lgkmcnt0`; grows 4 B/site (aiter `.co` / HSA shim rebuild; Tensile: padding only) |
+| `lgkmcnt0+sbarrier` | ... or cross-wave LDS ordering? | stronger than `lgkmcnt0`; grows 4 B/site (padding, else the object is rebuilt) |
 | `lgkmcnt0_each` | which relaxed wait(s)? timing or ordering? | one trial per site; only after a CLEAN `lgkmcnt0` (tier 3) |
 | `lgkmcnt0_subset` | do THESE waits together carry it? | `@set` and `@rest` (the complement); sites from `NAN_MUTATE_SUBSET_ADDRS`; after tier 3 left every site `NAN` |
 | `sbarrier_ds_read_write` | readers before writers (WAR)? | unguarded LDS boundaries; 8 B/site |
@@ -207,7 +223,9 @@ mutation only when its weaker sibling has already cleared the NaN.
 | `sbarrier_only_ds_read_write` | bare rendezvous enough? | 4 B/site, no drain -- a real fix's shape |
 | `sbarrier_only_ds_write_read` | ... RAW direction | same |
 | `vmcnt0` | depends on relaxed **VM** waits -- a global-to-LDS load (`buffer_load_* ... lds`) read before it retired? | GFX9 only; same slot width; the description's census says how many sites an `s_barrier` already follows and how many LDS-direct loads the kernel issues |
-| `vmcnt0+sbarrier` | ... or must those loads be ordered against the sibling waves' reads? | stronger than `vmcnt0`; grows 4 B/site (aiter `.co` / HSA shim rebuild) |
+| `vmcnt0+sbarrier` | ... or must those loads be ordered against the sibling waves' reads? | stronger than `vmcnt0`; grows 4 B/site (padding, else the object is rebuilt) |
+| `sbarrier_backjump` | does a fast wave start the next loop iteration (an LDS prefetch / write) while siblings still read the last one? | bare `s_barrier` in front of every backward branch / backward `s_getpc_b64` long jump with no barrier right before it; 4 B/site; a contention-gated wrong-value race on a persistent / looping kernel is its typical case |
+| `sbarrier_backjump_each` | which loop's back edge? | one trial per site; the other sites' rows are the control; after a powered CLEAN `sbarrier_backjump` |
 | `vmcnt0_each`, `vmcnt0_subset` | which VM wait(s)? | as `lgkmcnt0_each` / `_subset`, same env vars; only after a powered CLEAN `vmcnt0` (tier 3) |
 
 **The counter matters.** `lgkmcnt` covers LDS reads/writes and scalar loads; a tile filled by a
@@ -255,8 +273,8 @@ site: enough for >= 30 expected hits at the tier-1 baseline rate (300k at ~1.2e-
 background (`HIP_VISIBLE_DEVICES=<g> python3 -m replay_nan_op ... &`, then `wait`).
 
 **When `lgkmcnt0` is the only applicable mutator** (common on Tensile: the
-`sbarrier_*` mutators find no unguarded boundary, and `lgkmcnt0+sbarrier` does not
-fit the inter-kernel padding), there is no tier 2, and tier 3 is the experiment that
+`sbarrier_*` LDS-boundary mutators find no unguarded boundary; check `sbarrier_backjump`
+and `vmcnt0+sbarrier` too), there is no tier 2, and tier 3 is the experiment that
 turns "a relaxed wait matters" into a root cause: put it in the confirmed plan up
 front, run it as soon as tier 1 is a powered CLEAN.
 
@@ -301,8 +319,8 @@ appends to tier 1's report; rows already present are resumed, not re-run):
 
 1. **Tier 1** -- the weaker member of every applicable pair (`lgkmcnt0`, `vmcnt0`,
    `sbarrier_only_ds_read_write`, `sbarrier_only_ds_write_read`), plus the stronger
-   member of any pair whose weaker member the enumeration dropped. `<MUTATE_ONLY>` =
-   those names.
+   member of any pair whose weaker member the enumeration dropped, plus the unpaired
+   `sbarrier_backjump`. `<MUTATE_ONLY>` = those names.
 2. **Tier 2** -- the stronger member of every pair whose tier-1 row was **not** a
    powered `CLEAN`. Nothing left: no tier 2.
 

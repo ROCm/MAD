@@ -77,7 +77,7 @@ re-submit with `--node <host>` (or another node that reproduced, `<LEDGER>`).
 round 1M; a CLEAN checked with `power.py <rate> --clean 0/<runs>`.
 
 * **Start (b) first**: tiered plan (every applicable mutator, weakest first), cost confirmed
-  (`step7-recipe-sweep.md`), tier 1 as a batch job (`$LG job`), wait per SKILL.md rule 9 (a long
+  (`step7-recipe-sweep.md`), tier 1 as a batch job (`$LG job`), wait per rules.md rule 9 (a long
   tier: one check near its end).
 * **Run (a) while (b)'s job queues and runs**, on separate jobs; never load a node (b) is sweeping
   (unrelated load comes off, `step7-recipe-sweep.md`).
@@ -116,6 +116,8 @@ from the others. Read the case files whose condition holds:
   to one `tl.*` op, `step5n-compiled.md` C2, or an `inductor.*` / `triton.*` op capsule captured directly):
   `step7-case-compiled.md`.
 * **Model / numerics NaN** (`<NAN_ORIGIN>` = `model`): `step7-case-model.md`.
+* **A convergence gap** (`step1-converge.md`: no NaN; the evidence is the seeds wave, *Locate* and lockstep's
+  module / optimizer checks): `step7-case-convergence.md` -- it routes a WRONG module to the kernel cases above.
 
 Then, per hypothesis (a `system` NaN), e.g.:
 
@@ -229,6 +231,15 @@ failed on. Ask, in order; answers go in `ROOT_CAUSE.md` (*Defence*):
    profile of another site/arch: `scripts/env/profiles/`); native packages the same. Ledger which
    axes were reachable -- an axis not tried is not an exclusion; no other arch reachable: step 3's
    `ARCH_DIFF` is the cross-arch evidence.
+
+**A hazard shared with a clean kernel is not exonerated.** For a race (contention-gated, intermittent), a missing
+wait / barrier / fence on a path where LDS or a buffer is reused is a necessary condition, not a sufficient one:
+a sibling kernel with the same skeleton can carry the same hole and never fire, because its tile shape, LDS
+layout or timing never lets the waves overlap there (2026-12-17: a hazard seen in the failing kernel and a clean
+sibling was dropped as "no difference", and the root cause stayed open). Keep such a site as a
+candidate and test it on the failing kernel: the mutation that adds the wait / barrier there (tier 2,
+`step7-recipe-sweep.md`) CLEAN where stock is WRONG at the same power; a growth mutator the tooling cannot apply
+(`PatchError`) leaves it *open*, not excluded -- say so in ROOT_CAUSE.md.
 
 A defence that exists but did not apply is the root cause's real *where* (the condition, the
 missing branch); the mechanism stays as evidence. Budget: one or two loop iterations of reading

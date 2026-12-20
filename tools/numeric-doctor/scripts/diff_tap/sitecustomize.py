@@ -20,7 +20,10 @@
 #                             sys.setprofile -- an integer tensor's rows as token records (no logprobs: a differing
 #                             token is a divergence; inputs unverified), a float tensor as an fwd record.
 #   ND_DIFF_TAP=<list>        restrict the taps: gen,step,fwd (default gen,step).
-#   One record = one host read of the outputs the caller is about to read anyway (gen), or of one scalar (step).
+#   One record = one host read of the outputs the caller is about to read anyway (gen); the step tap's scalars
+#   stay on the device and are read in batches (ND_DIFF_FLUSH steps, default 100; 1 in check mode), at exit and on
+#   SIGTERM: no host sync per training step, which would serialise the step with a loader's stream and hide a race
+#   (_defer below). A run killed by SIGKILL (the OOM killer) loses the unread batch: ND_DIFF_FLUSH=1 for that.
 #
 # CHECK MODE (ND_DIFF_REF=<reference outputs.jsonl>, ND_DIFF_THR=<diff.json from output_diff.py --json>):
 #   each record is judged against the reference's record of the same index as it is written; a divergence prints
@@ -43,6 +46,8 @@
 #   ND_DIFF_TF32=0                 TF32 off however the model asks for it (allow_tf32, fp32_precision,
 #                                  set_float32_matmul_precision)
 #   ND_DIFF_SDPA=math              flash / mem-efficient / cuDNN SDPA off: the math backend
+#   ND_DIFF_AUTOCAST=0  ND_DIFF_OPTIM=forloop  ND_DIFF_DETERMINISTIC=1  ND_DIFF_TE_FP8=0   training switches, and
+#   ND_DIFF_TELEMETRY=<N>          the per-tensor training telemetry: nd_train_tap.py (convergence mode)
 # Each applied switch prints `[diff-tap] switch <what>`. Validated with vLLM 0.33.0, SGLang 0.5.23, transformers
 # 5.20.2, torch 2.10 (2026-11-24); re-check the patch points after an upgrade. A sitecustomize later on sys.path
 # (the image's own, or another of ours) is still run.
@@ -540,10 +545,120 @@ def _patch_hf(mod):
     _say("tap on transformers GenerationMixin.generate (pid %d)" % os.getpid())
 
 
+# ---- the curve tap's deferred scalars ------------------------------------------------------------------------
+# A host read of the loss (.item()) before every backward is a device sync per step: it serialises the step with
+# every other stream -- a data loader rendering batches on its own stream -- and hid a race that fires only while
+# the two overlap (2026-12-16, a kernel beside a data loader: the tapped run converged like the good one).
+# The step tap keeps each scalar on its device (a detached 0-dim tensor; no kernel unless it is not fp32 or a
+# view of something larger) and reads them all at once every ND_DIFF_FLUSH steps (default 100; 1 in check mode,
+# ND_DIFF_REF, which judges each record as it comes), after ND_DIFF_FLUSH_SEC seconds (60), at exit and on SIGTERM
+# -- one sync per batch, not per step. The records and their order are the same as a per-step read's.
+_FLUSH = max(1, int(os.environ.get("ND_DIFF_FLUSH") or (1 if _REF else 100)))
+_FLUSH_SEC = float(os.environ.get("ND_DIFF_FLUSH_SEC") or 60)
+_PEND = {"q": [], "steps": 0, "t": None}
+
+
+def _defer(torch, i, field, t):
+    """Queue one scalar record (field loss / gnorm of step i) without reading it."""
+    import time
+    v = t.detach().reshape(())
+    if v.dtype != torch.float32:
+        v = v.float()
+    elif v.untyped_storage().nbytes() > 16:          # a view of a larger tensor: do not keep that alive
+        v = v.clone()
+    st = torch.cuda.current_stream(v.device) if v.is_cuda else None
+    with _LOCK:
+        _PEND["q"].append((i, field, v, st))
+        if field == "loss":
+            _PEND["steps"] += 1
+        now = time.monotonic()
+        if _PEND["t"] is None:
+            _PEND["t"] = now
+        due = _PEND["steps"] >= _FLUSH or now - _PEND["t"] >= _FLUSH_SEC
+    if due:
+        _flush_steps()
+
+
+def _flush_on_term():
+    """SIGTERM skips atexit -- torchrun stopping the ranks after one failed, a Slurm cancel, diff_wave.sh's
+    ARM_TIMEOUT -- and the queued steps are the last ones, the ones that matter: flush them, then do what the previous
+    handler would. SIGKILL (the OOM killer) cannot be caught: ND_DIFF_FLUSH=1 writes every step as it comes."""
+    import signal
+    try:
+        prev = signal.getsignal(signal.SIGTERM)
+
+        def on_term(sig, frame):
+            if _LOCK.acquire(timeout=5):     # the signal may land while this thread holds it (in _defer)
+                _LOCK.release()
+                _flush_steps()
+            if callable(prev):
+                return prev(sig, frame)
+            if prev != signal.SIG_IGN:
+                signal.signal(sig, signal.SIG_DFL)
+                os.kill(os.getpid(), sig)
+        signal.signal(signal.SIGTERM, on_term)
+    except (ValueError, OSError) as e:       # not the main thread: atexit only
+        _say("step tap: no SIGTERM flush (%r)" % e)
+
+
+def _flush_steps():
+    """Read the queued scalars (one host read per device) and write their records in order."""
+    import time
+    with _LOCK:
+        q, _PEND["q"], _PEND["steps"], _PEND["t"] = _PEND["q"], [], 0, time.monotonic()
+    if not q:
+        return
+    try:
+        import torch
+        vals = [None] * len(q)
+        by_dev = {}
+        for k, (_, _, v, st) in enumerate(q):
+            by_dev.setdefault(v.device, []).append(k)
+        for d, ks in by_dev.items():
+            if d.type == "cuda":
+                cur = torch.cuda.current_stream(d)
+                for s in {q[k][3] for k in ks if q[k][3] is not None and q[k][3] != cur}:
+                    cur.wait_stream(s)                   # a scalar made on another stream: ordered before the read
+            try:
+                got = torch.stack([q[k][2].to(d) for k in ks]).tolist()
+            except Exception:                            # noqa: BLE001 -- one unreadable scalar must not cost the rest
+                got = []
+                for k in ks:
+                    try:
+                        got.append(q[k][2].reshape(1).tolist()[0])
+                    except Exception:                    # noqa: BLE001
+                        got.append(None)
+            for k, x in zip(ks, got):
+                vals[k] = x
+    except Exception as e:                               # noqa: BLE001 -- the tap never stops the run
+        _say("step tap: reading %d queued scalars failed: %r" % (len(q), e))
+        return
+    for (i, field, _, _), x in zip(q, vals):
+        if x is None:
+            continue
+        rec = {"kind": "step", "i": i, field: _f(x)}
+        if field == "loss":
+            _emit(rec)
+        elif _OUT:
+            with _LOCK:
+                _file("outputs.jsonl").write(json.dumps(rec) + "\n")
+    if _OUT:
+        with _LOCK:
+            _file("outputs.jsonl").flush()
+
+
 # ---- torch: training taps and the torch-level switches -------------------------------------------------------
 
 
 def _patch_torch(torch):
+    if any(os.environ.get(k) for k in _TRAIN_ENV):
+        import nd_train_tap
+        nd_train_tap.patch_switches(torch)
+        nd_train_tap.install_telemetry(torch)
+        import nd_collcheck
+        nd_collcheck.install(torch)
+        import nd_opcheck
+        nd_opcheck.install(torch)
     if os.environ.get("ND_DIFF_TF32") == "0":
         m = torch.backends.cuda.matmul
         cls = type(m)
@@ -591,9 +706,8 @@ def _patch_torch(torch):
                 _S["step"] += 1
                 if _MOD_REQS:
                     _mod_arm(_S["step"])
-                rec = {"kind": "step", "i": i, "loss": _f(self.detach().float().reshape(()).item())}
-                _S["last_step"] = rec
-                _emit(rec)
+                _S["last_step"] = i
+                _defer(torch, i, "loss", self)
             return obw(self, *a, **kw)
         T.backward = backward
         import torch.nn.utils as U
@@ -603,17 +717,31 @@ def _patch_torch(torch):
         def clip_grad_norm_(*a, **kw):
             n = ocl(*a, **kw)
             last = _S.get("last_step")
-            if last is not None and _OUT:
+            if last is not None and _OUT and torch.is_tensor(n):
                 try:
-                    with _LOCK:
-                        _file("outputs.jsonl").write(json.dumps(
-                            {"kind": "step", "i": last["i"], "gnorm": _f(n.float().item())}) + "\n")
+                    v = n
+                    if hasattr(n, "to_local") and hasattr(n, "placements"):
+                        # FSDP2 / DTensor (2026-12-17: .tolist() refused it and the whole batch of records was lost):
+                        # a replicated norm is its local value; a partial one needs every rank -- the tap runs on rank
+                        # 0 only, so it is not recorded (the loss still is; CURVES=log reads the trainer's own line)
+                        if all(type(p).__name__ == "Replicate" for p in n.placements):
+                            v = n.to_local()
+                        else:
+                            v = None
+                            if not _S.get("dtensor_gnorm_said"):
+                                _S["dtensor_gnorm_said"] = True
+                                _say("step tap: the grad norm is a partial DTensor -- not recorded (loss only)")
+                    if v is not None:
+                        _defer(torch, last, "gnorm", v)
                 except Exception:
                     pass
             return n
         CG.clip_grad_norm_ = clip_grad_norm_
         U.clip_grad_norm_ = clip_grad_norm_
-        _say("tap on Tensor.backward / clip_grad_norm_ (pid %d)" % os.getpid())
+        atexit.register(_flush_steps)       # registered after torch's own exit handlers: runs before them
+        _flush_on_term()
+        _say("tap on Tensor.backward / clip_grad_norm_ (pid %d; no host read per step: flushed every %d steps%s)"
+             % (os.getpid(), _FLUSH, ", check mode" if _REF else ""))
     if _FUNC:
         _install_func_tap()
     if "fwd" in _TAPS or _MOD_REQS:
@@ -627,6 +755,7 @@ def _patch_torch(torch):
 
 
 def _close():
+    _flush_steps()
     if _REF:
         print("ND_DIFF_CHECK records=%d hits=%d tie_flips=%d inputs_differ=%d"
               % (_S["n"], _S["hits"], _S["ties"], _S["inp"]), flush=True)
@@ -648,8 +777,17 @@ if _OUT or _REF:
 if _OUT or _REF or any(os.environ.get(k) for k in ("ND_SGLANG_DISABLE_CUDA_GRAPH", "ND_SGLANG_ATTENTION_BACKEND",
                                                    "ND_SGLANG_DTYPE")):
     _TARGETS["sglang.srt.entrypoints.engine"] = _patch_sglang_engine
-if _OUT or _REF or _FUNC or os.environ.get("ND_DIFF_TF32") == "0" or os.environ.get("ND_DIFF_SDPA"):
+_TRAIN_ENV = ("ND_DIFF_AUTOCAST", "ND_DIFF_OPTIM", "ND_DIFF_DETERMINISTIC", "ND_DIFF_TELEMETRY", "ND_DIFF_COLLCHECK",
+              "ND_DIFF_OPCHECK")
+if (_OUT or _REF or _FUNC or os.environ.get("ND_DIFF_TF32") == "0" or os.environ.get("ND_DIFF_SDPA")
+        or any(os.environ.get(k) for k in _TRAIN_ENV)):
     _TARGETS["torch"] = _patch_torch
+if os.environ.get("ND_DIFF_TE_FP8") == "0":
+    def _patch_te(mod):
+        import nd_train_tap
+        nd_train_tap.patch_te(mod)
+    for _m in ("transformer_engine.pytorch", "transformer_engine.pytorch.fp8", "transformer_engine.pytorch.quantization"):
+        _TARGETS[_m] = _patch_te
 
 
 class _Finder(importlib.abc.MetaPathFinder):
