@@ -1355,6 +1355,10 @@ def _to_gib(val: float, unit: str) -> float:
     return val
 
 
+# The output contract line a run script prints when it ends.
+_PERF_LINE_RE = re.compile(r"^performance:\s*'?[0-9][0-9.,eE+-]*'?\s+\S")
+
+
 def cmd_diagnose_hang(args: argparse.Namespace) -> None:
     all_lines = Path(args.log).read_text(errors="replace").splitlines() if args.log and Path(args.log).is_file() else []
     tail_n = getattr(args, "tail_lines", 200)
@@ -1365,6 +1369,7 @@ def cmd_diagnose_hang(args: argparse.Namespace) -> None:
     lock_hits = [line for line in lines if _HOST_LOCK_RE.search(line)]
     progressing = _tail_progressing(lines)
     ranks_seen = sorted({int(m.group(1)) for line in coll_hits for m in [_RANK_RE.search(line)] if m})
+    perf_line = next((line for line in all_lines if _PERF_LINE_RE.search(line)), None)
 
     tail_mon = mon[max(0, len(mon) - max(3, len(mon) // 4)):] if mon else []
     tail_utils = [r["util"] for r in tail_mon if r.get("util") is not None]
@@ -1372,7 +1377,13 @@ def cmd_diagnose_hang(args: argparse.Namespace) -> None:
     tail_util_max = max(tail_utils) if tail_utils else None
     tail_iow = statistics.mean([r["iowait"] for r in tail_mon if r.get("iowait") is not None]) if tail_mon else None
 
-    if coll_hits:
+    if perf_line:
+        # The run printed its performance line, so it ended on its own; an idle GPU after that is not a hang.
+        cause, title = "unknown_hang", "No hang: the run completed and printed its performance line"
+        owner = "n/a"
+        action = "Not a hang. Reproduce the reported hang (same args, data and node count) before diagnosing."
+        checks = [{"name": "run printed its performance line (completed)", "pass": False, "value": perf_line.strip()[:120]}]
+    elif coll_hits:
         cause, title = "collective_hang", "Distributed collective / RCCL watchdog hang"
         owner = "cluster or model owner (distributed collectives)"
         action = ("Re-run with NCCL_DEBUG=INFO, TORCH_DISTRIBUTED_DEBUG=DETAIL, "
@@ -1413,7 +1424,7 @@ def cmd_diagnose_hang(args: argparse.Namespace) -> None:
 
     numbers: dict = {"collective_lines": len(coll_hits), "dataloader_lines": len(dl_hits),
                      "lock_lines": len(lock_hits), "ranks_seen": ranks_seen,
-                     "tail_step_progress": progressing}
+                     "tail_step_progress": progressing, "run_completed": perf_line is not None}
     if tail_util is not None:
         numbers["tail_gpu_util_pct"] = round(tail_util, 1)
     if tail_util_max is not None:

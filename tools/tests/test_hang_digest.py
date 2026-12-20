@@ -156,6 +156,37 @@ class TestHangDigestAndTailScoping(unittest.TestCase):
             self.assertEqual(d["classification"], "no_hang_progressing")
             self.assertTrue(d["tail_step_progress"])
 
+    # Recorded on MI350X: pyt_huggingface_gpt2 finished in 46 s inside a 3-minute hang sample, so the GPU
+    # sat idle at the end. That is a completed run, not a host deadlock.
+    COMPLETED = Path(__file__).resolve().parent / "fixtures" / "hang_completed_run"
+
+    def test_completed_run_with_idle_gpu_is_not_a_hang(self) -> None:
+        log, mon = self.COMPLETED / "log", self.COMPLETED / "monitor.csv"
+        r = subprocess.run([sys.executable, str(DEBUG_TOOLS), "diagnose-hang", "--log", str(log), "--monitor", str(mon)],
+                           check=True, capture_output=True, text=True)
+        data = json.loads(r.stdout)
+        self.assertEqual(data["cause"], "unknown_hang")
+        self.assertTrue(data["title"].startswith("No hang"))
+        self.assertTrue(data["numbers"]["run_completed"])
+        r = subprocess.run([sys.executable, str(HANG_DIGEST), "--log", str(log), "--monitor", str(mon)],
+                           check=True, capture_output=True, text=True)
+        digest = json.loads(r.stdout)
+        self.assertEqual(digest["classification"], "no_hang_completed")
+        self.assertTrue(digest["run_completed"])
+
+    def test_idle_gpu_without_performance_line_is_still_host_deadlock(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            log = Path(td) / "log"
+            text = (self.COMPLETED / "log").read_text()
+            log.write_text("\n".join(l for l in text.splitlines() if not l.startswith("performance:")) + "\n")
+            mon = self.COMPLETED / "monitor.csv"
+            r = subprocess.run([sys.executable, str(DEBUG_TOOLS), "diagnose-hang", "--log", str(log), "--monitor", str(mon)],
+                               check=True, capture_output=True, text=True)
+            self.assertEqual(json.loads(r.stdout)["cause"], "host_deadlock")
+            r = subprocess.run([sys.executable, str(HANG_DIGEST), "--log", str(log), "--monitor", str(mon)],
+                               check=True, capture_output=True, text=True)
+            self.assertEqual(json.loads(r.stdout)["classification"], "host_deadlock")
+
     def test_hang_digest_skips_probe_dump_thread_and_dedupes_ranks(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             stacks_dir = Path(td) / "stacks"

@@ -48,6 +48,14 @@ def _tail_lines(path: Path | None, n: int) -> list[str]:
 
 _STEP_RE = re.compile(r"\b(?:step|iter(?:ation)?)\b[\s:=#]*([0-9]+)", re.I)
 _TQDM_RE = re.compile(r"(?<![\d./])(\d+)/\d+\s*\[")
+# The output contract line a run script prints when it ends: the run finished, so it did not hang.
+_PERF_LINE_RE = re.compile(r"^performance:\s*'?[0-9][0-9.,eE+-]*'?\s+\S", re.M)
+
+
+def _run_completed(log_path: Path | None) -> bool:
+    if not log_path or not log_path.is_file():
+        return False
+    return bool(_PERF_LINE_RE.search(log_path.read_text(errors="replace")))
 _UTIL_KEYS = ("util_pct", "gpu_util", "util", "gfx_activity")
 
 
@@ -251,8 +259,14 @@ def build_digest(
     fr = _parse_flight_recorder(fr_dir)
     stacks = _parse_stacks(stacks_path)
 
-    # Classification priority: Flight Recorder / collective -> GPU busy -> dataloader -> host deadlock
-    if (fr and fr.get("stalled_op")) or coll_hits:
+    completed = _run_completed(log_path)
+
+    # Classification priority: completed -> Flight Recorder / collective -> GPU busy -> dataloader -> host deadlock
+    if completed:
+        # An idle GPU after the run printed its performance line is a finished run, not a deadlock.
+        classification = "no_hang_completed"
+        confidence = "high"
+    elif (fr and fr.get("stalled_op")) or coll_hits:
         classification = "collective_hang"
         confidence = "high" if (fr and fr.get("stalled_op")) else "medium"
     elif util_max is not None and util_max >= 90.0 and not progressing:
@@ -279,6 +293,7 @@ def build_digest(
         "tail_gpu_util_mean_pct": util_mean,
         "tail_gpu_util_max_pct": util_max,
         "tail_step_progress": progressing,
+        "run_completed": completed,
         "flight_recorder": fr,
         "stacks": stacks,
         "log_tail_signals": (coll_hits or dl_hits or lock_hits)[:5],
