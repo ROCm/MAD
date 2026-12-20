@@ -157,6 +157,70 @@ class TestOomDigestAndPerGpuMax(unittest.TestCase):
             self.assertEqual(d["leak_growth_callsites"][0]["frame"], "train.py:91 in append_history")
             self.assertEqual(d["leak_growth_callsites"][0]["growth_gib"], 8.0)
 
+    # Recorded on MI350X: pyt_huggingface_gpt2 with MAD_MODEL_BATCH_SIZE=100000 runs out of memory
+    # in the first forward pass while VRAM climbs 21 points. That climb is the step, not a leak.
+    STEP0 = REPO / "tools" / "tests" / "fixtures" / "oom_step0_capacity"
+
+    @staticmethod
+    def _growing_monitor(path: Path) -> None:
+        rows = ["t,gpu,sclk_mhz,temp_c,power_w,util_pct,vram_pct,throttle,ecc_uncorrectable,iowait_pct,proc_rss_mb"]
+        rows += [f"{t},0,1800,60,300,80,{60 + t * 5},0,0,0.5,10000" for t in range(6)]
+        path.write_text("\n".join(rows) + "\n")
+
+    def test_step0_oom_with_vram_growth_is_capacity_not_leak(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "oom.json"
+            subprocess.run([sys.executable, str(DEBUG_TOOLS), "diagnose-oom", "--log", str(self.STEP0 / "log"),
+                            "--monitor", str(self.STEP0 / "monitor.csv"), "--out", str(out)], check=True)
+            data = json.loads(out.read_text())
+            self.assertEqual(data["cause"], "gpu_capacity")
+            self.assertEqual(data["numbers"]["steps_before_oom"], 0)
+            self.assertGreaterEqual(data["numbers"]["vram_growth_pct"], 15.0)
+            self.assertFalse(data["can_test_expandable"])
+            digest = json.loads(subprocess.run(
+                [sys.executable, str(OOM_DIGEST), "--log", str(self.STEP0 / "log"),
+                 "--monitor", str(self.STEP0 / "monitor.csv")], check=True, capture_output=True, text=True).stdout)
+            self.assertEqual(digest["classification"], "gpu_capacity")
+            self.assertEqual(digest["steps_before_oom"], 0)
+
+    def test_vram_growth_after_many_steps_is_leak(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            log, mon, out = Path(td) / "oom.log", Path(td) / "monitor.csv", Path(td) / "oom.json"
+            log.write_text(
+                "Running tokenizer on dataset: 100%|##| 3760/3760 [00:00<00:00]\n"
+                " 27%|##   | 40/150 [01:10<03:12, 1.7s/it]\n"
+                "torch.OutOfMemoryError: HIP out of memory. Tried to allocate 2.00 GiB. "
+                "GPU 0 has a total capacity of 288.00 GiB of which 1.00 GiB is free. "
+                "280.00 GiB is allocated by PyTorch, and 0.10 GiB is reserved by PyTorch but unallocated.\n")
+            self._growing_monitor(mon)
+            subprocess.run([sys.executable, str(DEBUG_TOOLS), "diagnose-oom", "--log", str(log),
+                            "--monitor", str(mon), "--out", str(out)], check=True)
+            data = json.loads(out.read_text())
+            self.assertEqual(data["cause"], "gpu_leak")
+            self.assertEqual(data["numbers"]["steps_before_oom"], 40)
+            digest = json.loads(subprocess.run(
+                [sys.executable, str(OOM_DIGEST), "--log", str(log), "--monitor", str(mon)],
+                check=True, capture_output=True, text=True).stdout)
+            self.assertEqual((digest["classification"], digest["confidence"]), ("gpu_leak", "medium"))
+
+    def test_vram_growth_without_step_counter_is_low_confidence_leak(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            log, mon = Path(td) / "oom.log", Path(td) / "monitor.csv"
+            log.write_text("torch.OutOfMemoryError: HIP out of memory. Tried to allocate 2.00 GiB.\n")
+            self._growing_monitor(mon)
+            digest = json.loads(subprocess.run(
+                [sys.executable, str(OOM_DIGEST), "--log", str(log), "--monitor", str(mon)],
+                check=True, capture_output=True, text=True).stdout)
+            self.assertEqual((digest["classification"], digest["confidence"]), ("gpu_leak", "low"))
+            self.assertIsNone(digest["steps_before_oom"])
+
+    def test_triage_without_log_says_symptom_only(self) -> None:
+        r = subprocess.run([sys.executable, str(DEBUG_TOOLS), "triage", "--symptom", "CUDA out of memory at step 0",
+                            "--kind", "oom"], check=True, capture_output=True, text=True)
+        reasons = json.loads(r.stdout)["reasons"]
+        self.assertIn("OOM evidence: symptom only (no log given)", reasons)
+        self.assertFalse(any("0 log lines" in x for x in reasons))
+
     def test_sitecustomize_oom_snapshot_hook_dumps_on_oom(self) -> None:
         spec = importlib.util.spec_from_file_location("mad_probe_test", PROBE_FILE)
         mod = importlib.util.module_from_spec(spec)

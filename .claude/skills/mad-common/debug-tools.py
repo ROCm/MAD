@@ -394,9 +394,9 @@ def cmd_triage(args: argparse.Namespace) -> None:
     oom_hits = sum(1 for line in lines if OOM_RE.search(line))
     crash_hits = sum(1 for line in lines if CRASH_RE.search(line) and not OOM_RE.search(line))
     if hang_hits or HANG_RE.search(symptom):
-        reasons.append(f"hang evidence: {hang_hits} log lines")
+        reasons.append(f"hang evidence: {hang_hits} log lines" if lines else "hang evidence: symptom only (no log given)")
     if oom_hits or OOM_SYMPTOM_RE.search(symptom):
-        reasons.append(f"OOM evidence: {oom_hits} log lines")
+        reasons.append(f"OOM evidence: {oom_hits} log lines" if lines else "OOM evidence: symptom only (no log given)")
     if crash_hits and not oom_hits:
         reasons.append(f"crash evidence: {crash_hits} log lines (traceback, segfault or HIP error)")
 
@@ -1321,6 +1321,31 @@ _OOM_UNALLOC_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*(GiB|MiB|GB|MB|bytes)\s+i
 _HOST_OOM_RE = re.compile(r"MemoryError|oom-killer|Out of memory: Killed process|SIGKILL|exit code 137", re.I)
 
 
+# A progress bar "n/total [" (tqdm, Hugging Face Trainer) or a "step N" line before the OOM.
+_PROGRESS_RE = re.compile(r"(?<![\d./])(\d+)/(\d+)\s*\[")
+LEAK_MIN_STEPS = 2  # memory climbing inside the first steps is activations and optimizer state, not a leak
+
+
+def steps_before_oom(lines: list[str], oom_re: re.Pattern) -> int | None:
+    """Training steps finished before the first OOM line; None when the log shows no step counter.
+
+    Only the last progress bar counts: earlier bars are dataset tokenization or loading.
+    """
+    end = next((i for i, line in enumerate(lines) if oom_re.search(line)), len(lines))
+    last_total, done, step_max = None, {}, None
+    for line in lines[:end]:
+        for m in _PROGRESS_RE.finditer(line):
+            n, total = int(m.group(1)), int(m.group(2))
+            last_total = total
+            done[total] = max(done.get(total, 0), n)
+        m = STEP_RE.search(line)
+        if m:
+            step_max = max(step_max or 0, int(m.group(1)))
+    if last_total is not None:
+        return done[last_total]
+    return step_max
+
+
 def _to_gib(val: float, unit: str) -> float:
     u = unit.lower()
     if u == "bytes":
@@ -1435,7 +1460,10 @@ def cmd_diagnose_oom(args: argparse.Namespace) -> None:
     alloc_gib = grab(_OOM_ALLOC_RE)
     unalloc_gib = grab(_OOM_UNALLOC_RE)
     host_oom_hits = [line for line in lines if _HOST_OOM_RE.search(line)]
-    gpu_oom_hits = [line for line in lines if re.search(r"OutOfMemoryError|(?:HIP|CUDA) out of memory", line, re.I)]
+    gpu_oom_re = re.compile(r"OutOfMemoryError|(?:HIP|CUDA) out of memory", re.I)
+    gpu_oom_hits = [line for line in lines if gpu_oom_re.search(line)]
+    steps = steps_before_oom(lines, gpu_oom_re)
+    early_oom = steps is not None and steps < LEAK_MIN_STEPS
 
     vram_series = [r["vram"] for r in mon if r.get("vram") is not None]
     rss_series = [r["rss"] for r in mon if r.get("rss") is not None]
@@ -1455,16 +1483,21 @@ def cmd_diagnose_oom(args: argparse.Namespace) -> None:
         action = "Set PYTORCH_HIP_ALLOC_CONF=expandable_segments:True to eliminate reserved-but-unallocated fragmentation."
         can_test_expandable = True
         checks = [{"name": "reserved-but-unallocated VRAM >= 1 GiB and >= 25% of the request", "pass": True, "value": unalloc_gib}]
-    elif vram_growth is not None and vram_growth >= 15.0:
+    elif vram_growth is not None and vram_growth >= 15.0 and not early_oom:
         cause, title = "gpu_leak", "GPU OOM from monotonic VRAM growth (memory leak)"
         owner = "model owner"
         action = "Inspect tensors retained across steps (detached losses, history lists, caches) and capture a PyTorch memory snapshot."
-        checks = [{"name": "VRAM grew >= 15 pts before OOM", "pass": True, "value": round(vram_growth, 1)}]
+        checks = [{"name": "VRAM grew >= 15 pts before OOM", "pass": True, "value": round(vram_growth, 1)},
+                  {"name": f"OOM after >= {LEAK_MIN_STEPS} finished steps", "pass": steps is not None,
+                   "value": steps if steps is not None else "no step counter in log"}]
     elif gpu_oom_hits or req_gib is not None or (peak_vram is not None and peak_vram >= 95.0):
         cause, title = "gpu_capacity", "GPU OOM: workload exceeds VRAM capacity"
         owner = "model owner"
         action = "Lower batch size / sequence length / max_num_seqs (--arg), enable activation checkpointing, or increase tensor parallelism."
         checks = [{"name": "GPU OOM with low unallocated reserved memory", "pass": True, "value": alloc_gib or peak_vram}]
+        if early_oom:
+            checks.append({"name": f"OOM within the first {LEAK_MIN_STEPS} steps (growth is the step itself, not a leak)",
+                           "pass": True, "value": steps})
     else:
         cause, title = "unknown_oom", "OOM cause not determined from log alone"
         owner = "model owner"
@@ -1478,6 +1511,7 @@ def cmd_diagnose_oom(args: argparse.Namespace) -> None:
         "max_gpu_peak_vram_pct": round(max_gpu_peak, 1) if max_gpu_peak is not None else None,
         "per_gpu_peak_vram_pct": per_gpu_peaks or None,
         "vram_growth_pct": round(vram_growth, 1) if vram_growth is not None else None,
+        "steps_before_oom": steps,
         "rss_growth_mb": round(rss_growth, 1) if rss_growth is not None else None,
     }.items() if v is not None}
     emit({"cause": cause, "title": title, "owner": owner, "action": action,

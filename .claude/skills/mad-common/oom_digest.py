@@ -26,6 +26,32 @@ _HOST_OOM_RE = re.compile(r"MemoryError|oom-killer|Out of memory: Killed process
 _GPU_OOM_RE = re.compile(r"OutOfMemoryError|(?:HIP|CUDA) out of memory", re.I)
 
 
+# A progress bar "n/total [" (tqdm, Hugging Face Trainer) or a "step N" line before the OOM.
+_PROGRESS_RE = re.compile(r"(?<![\d./])(\d+)/(\d+)\s*\[")
+_STEP_LINE_RE = re.compile(r"\b(?:step|iter(?:ation)?)\b[\s:=#]*([0-9]+)", re.I)
+LEAK_MIN_STEPS = 2  # memory climbing inside the first steps is activations and optimizer state, not a leak
+
+
+def steps_before_oom(lines: list[str], oom_re: re.Pattern) -> int | None:
+    """Training steps finished before the first OOM line; None when the log shows no step counter.
+
+    Only the last progress bar counts: earlier bars are dataset tokenization or loading.
+    """
+    end = next((i for i, line in enumerate(lines) if oom_re.search(line)), len(lines))
+    last_total, done, step_max = None, {}, None
+    for line in lines[:end]:
+        for m in _PROGRESS_RE.finditer(line):
+            n, total = int(m.group(1)), int(m.group(2))
+            last_total = total
+            done[total] = max(done.get(total, 0), n)
+        m = _STEP_LINE_RE.search(line)
+        if m:
+            step_max = max(step_max or 0, int(m.group(1)))
+    if last_total is not None:
+        return done[last_total]
+    return step_max
+
+
 def _to_gib(val: float, unit: str) -> float:
     u = unit.lower()
     if u == "bytes":
@@ -178,6 +204,7 @@ def build_digest(
 
     host_hits = [ln for ln in lines if _HOST_OOM_RE.search(ln)]
     gpu_hits = [ln for ln in lines if _GPU_OOM_RE.search(ln)]
+    steps = steps_before_oom(lines, _GPU_OOM_RE)
 
     per_gpu_peaks, max_peak, max_growth = _parse_monitor_per_gpu(monitor_path)
     snap = _load_snapshot(snapshot_path)
@@ -190,8 +217,11 @@ def build_digest(
     elif unalloc_gib is not None and unalloc_gib >= 1.0 and (req_gib is None or unalloc_gib >= 0.25 * req_gib):
         classification, confidence = "gpu_fragmentation", "high"
         can_test_expandable = True
-    elif leak_diff or (max_growth is not None and max_growth >= 15.0):
-        classification, confidence = "gpu_leak", "high" if leak_diff else "medium"
+    elif leak_diff:
+        classification, confidence = "gpu_leak", "high"
+    elif max_growth is not None and max_growth >= 15.0 and (steps is None or steps >= LEAK_MIN_STEPS):
+        # Growth with no step counter is weak evidence: it may be one large forward pass.
+        classification, confidence = "gpu_leak", "low" if steps is None else "medium"
     elif gpu_hits or req_gib is not None or (max_peak is not None and max_peak >= 95.0):
         classification, confidence = "gpu_capacity", "high" if (gpu_hits or snap) else "medium"
     else:
@@ -204,6 +234,7 @@ def build_digest(
         "max_gpu_peak_vram_pct": max_peak,
         "per_gpu_peak_vram_pct": per_gpu_peaks,
         "max_gpu_vram_growth_pct": max_growth,
+        "steps_before_oom": steps,
         "oom_request_gib": req_gib,
         "capacity_gib": cap_gib,
         "free_gib": free_gib,

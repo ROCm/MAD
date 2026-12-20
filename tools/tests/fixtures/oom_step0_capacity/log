@@ -1,0 +1,10 @@
+Running tokenizer on dataset:  52%|█████▏    | 19000/36718 [00:00<00:00, 57173.57 examples/s]
+Running tokenizer on dataset:  74%|███████▎  | 27000/36718 [00:00<00:00, 25943.89 examples/s]
+Running tokenizer on dataset:  90%|████████▉ | 33000/36718 [00:00<00:00, 31542.77 examples/s]
+Running tokenizer on dataset: 100%|██████████| 36718/36718 [00:01<00:00, 36105.65 examples/s]
+Running tokenizer on dataset:   0%|          | 0/3760 [00:00<?, ? examples/s]Caching processed dataset at /root/.cache/huggingface/datasets/Salesforce___wikitext/wikitext-2-raw-v1/0.0.0/b08601e04326c79dfdd32d625aee71d232d685c3/cache-eb048484e8a3c3a9.arrow
+Running tokenizer on dataset: 100%|██████████| 3760/3760 [00:00<00:00, 52900.12 examples/s]
+Grouping texts in chunks of 1024:   0%|          | 0/36718 [00:00<?, ? examples/s]Caching processed dataset at /root/.cache/huggingface/datasets/Salesforce___wikitext/wikitext-2-raw-v1/0.0.0/b08601e04326c79dfdd32d625aee71d232d685c3/cache-317d234592b47c89.arrow
+Grouping texts in chunks of 1024: 100%|██████████| 36718/36718 [00:00<00:00, 146729.97 examples/s]
+  0%|          | 0/150 [00:00<?, ?it/s][rank0]: Traceback (most recent call last):
+[rank0]: torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 27.16 GiB. GPU 0 has a total capacity of 287.98 GiB of which 92.00 MiB is free. Of the allocated memory 282.67 GiB is allocated by PyTorch, and 3.36 GiB is reserved by PyTorch but unallocated. If reserved but unallocated memory is large try setting PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True to avoid fragmentation.  See documentation for Memory Management  (https://docs.pytorch.org/docs/stable/notes/cuda.html#optimizing-memory-usage-with-pytorch-cuda-alloc-conf)
