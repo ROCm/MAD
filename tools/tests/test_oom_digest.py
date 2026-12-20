@@ -102,6 +102,32 @@ class TestOomDigestAndPerGpuMax(unittest.TestCase):
             self.assertEqual(d["category_breakdown_gib"]["activations_and_temp"], 64.0)
             self.assertEqual(d["category_breakdown_gib"]["optimizer_states"], 40.0)
 
+    def test_oom_digest_category_uses_innermost_frames(self) -> None:
+        # training_step is an outer frame of every allocation in a step: it must not make
+        # forward-pass activations count as optimizer state.
+        gib = 1024**3
+        inner_act = {"filename": "/workspace/modeling_gpt2.py", "line": 329, "name": "forward"}
+        trainer = {"filename": "/workspace/transformers/trainer.py", "line": 3800, "name": "training_step"}
+        with tempfile.TemporaryDirectory() as td:
+            snap = Path(td) / "snap.pickle"
+            out = Path(td) / "digest.json"
+            log = Path(td) / "oom.log"
+            log.write_text(
+                "torch.OutOfMemoryError: HIP out of memory. Tried to allocate 16.00 GiB. "
+                "GPU 0 has a total capacity of 288.00 GiB of which 12.00 GiB is free. "
+                "250.00 GiB is allocated by PyTorch, and 0.20 GiB is reserved by PyTorch but unallocated.\n"
+            )
+            with snap.open("wb") as f:
+                pickle.dump({"segments": [{"blocks": [
+                    {"state": "active_allocated", "size": int(30 * gib), "frames": [inner_act, trainer]},
+                ]}]}, f)
+            subprocess.run(
+                [sys.executable, str(OOM_DIGEST), "--log", str(log), "--snapshot", str(snap), "--out", str(out)],
+                check=True,
+            )
+            d = json.loads(out.read_text())
+            self.assertEqual(d["category_breakdown_gib"], {"activations_and_temp": 30.0})
+
     def test_oom_digest_leak_snapshot_diff(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             early = Path(td) / "early.json"

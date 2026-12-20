@@ -78,6 +78,19 @@ VALUE = r"[\s:=]+([0-9][0-9,]*(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)"
 STEP_RE = re.compile(r"\b(?:step|iter(?:ation)?)\b[\s:=#]*([0-9]+)", re.I)
 
 NUMERIC_RE = re.compile(r"\bnan\b|\binf\b|non-?finite|not finite|nan_step|grad_norm:\s*(?:nan|inf)", re.I)
+# tqdm progress bars (Hugging Face Trainer and similar): "9766/100000 [07:22<...".
+TQDM_RE = re.compile(r"(?<![\d./])(\d+)/\d+\s*\[")
+
+
+def _tail_progressing(lines: list[str]) -> bool:
+    """True when the log tail shows a step counter moving (two or more distinct values)."""
+    seen: set[int] = set()
+    for line in lines:
+        for rx in (STEP_RE, TQDM_RE):
+            m = rx.search(line)
+            if m:
+                seen.add(int(m.group(1)))
+    return len(seen) >= 2
 NUMERIC_SYMPTOM_RE = re.compile(
     r"\bnan\b|\binf\b|non-?finite|diverg|explod|wrong\b[\w\s-]{0,25}\b(?:values?|outputs?|tokens?|logits?|results?)|"
     r"garbage|loss spike|parity|non-?determinis", re.I)
@@ -1325,6 +1338,7 @@ def cmd_diagnose_hang(args: argparse.Namespace) -> None:
     coll_hits = [line for line in lines if _COLLECTIVE_HANG_RE.search(line)]
     dl_hits = [line for line in lines if _DATALOADER_HANG_RE.search(line)]
     lock_hits = [line for line in lines if _HOST_LOCK_RE.search(line)]
+    progressing = _tail_progressing(lines)
     ranks_seen = sorted({int(m.group(1)) for line in coll_hits for m in [_RANK_RE.search(line)] if m})
 
     tail_mon = mon[max(0, len(mon) - max(3, len(mon) // 4)):] if mon else []
@@ -1341,11 +1355,17 @@ def cmd_diagnose_hang(args: argparse.Namespace) -> None:
         checks = [{"name": "collective/watchdog lines in log", "pass": True, "value": len(coll_hits)}]
         if ranks_seen:
             checks.append({"name": "ranks mentioned in collective lines", "pass": True, "value": ranks_seen})
-    elif tail_util is not None and tail_util >= 90.0:
+    elif tail_util is not None and tail_util >= 90.0 and not progressing:
         cause, title = "gpu_busy_hang", "GPU busy-wait / stuck kernel hang"
         owner = "kernel or ROCm owner"
         action = "Capture a short rocprofv3 dispatch trace and rocm-smi --showpids while hung to identify the stuck kernel."
         checks = [{"name": "tail GPU utilization >= 90% with no step progress", "pass": True, "value": round(tail_util, 1)}]
+    elif tail_util is not None and tail_util >= 90.0:
+        # Busy GPUs and a moving step counter: the run was live when it was stopped.
+        cause, title = "unknown_hang", "No hang: the run was still making step progress when it stopped"
+        owner = "n/a"
+        action = "Not a hang. The run was live at the stop (timeout or kill). Lengthen the sample or its timeout."
+        checks = [{"name": "tail GPU utilization >= 90% with no step progress", "pass": False, "value": round(tail_util, 1)}]
     elif dl_hits:
         cause, title = "dataloader_hang", "DataLoader worker or shared-memory hang"
         owner = "model owner (data pipeline)"
@@ -1367,7 +1387,8 @@ def cmd_diagnose_hang(args: argparse.Namespace) -> None:
         checks = []
 
     numbers: dict = {"collective_lines": len(coll_hits), "dataloader_lines": len(dl_hits),
-                     "lock_lines": len(lock_hits), "ranks_seen": ranks_seen}
+                     "lock_lines": len(lock_hits), "ranks_seen": ranks_seen,
+                     "tail_step_progress": progressing}
     if tail_util is not None:
         numbers["tail_gpu_util_pct"] = round(tail_util, 1)
     if tail_util_max is not None:
@@ -1428,12 +1449,12 @@ def cmd_diagnose_oom(args: argparse.Namespace) -> None:
         owner = "model owner (host memory / data loader)"
         action = "Reduce DataLoader num_workers, disable pin_memory, or shrink in-memory dataset caches."
         checks = [{"name": "host OOM signature in log", "pass": True, "value": len(host_oom_hits)}]
-    elif unalloc_gib is not None and (unalloc_gib >= 1.0 or (req_gib is not None and unalloc_gib >= req_gib)):
+    elif unalloc_gib is not None and unalloc_gib >= 1.0 and (req_gib is None or unalloc_gib >= 0.25 * req_gib):
         cause, title = "gpu_fragmentation", "GPU OOM from allocator fragmentation"
         owner = "model owner"
         action = "Set PYTORCH_HIP_ALLOC_CONF=expandable_segments:True to eliminate reserved-but-unallocated fragmentation."
         can_test_expandable = True
-        checks = [{"name": "reserved-but-unallocated VRAM >= 1 GiB or >= requested", "pass": True, "value": unalloc_gib}]
+        checks = [{"name": "reserved-but-unallocated VRAM >= 1 GiB and >= 25% of the request", "pass": True, "value": unalloc_gib}]
     elif vram_growth is not None and vram_growth >= 15.0:
         cause, title = "gpu_leak", "GPU OOM from monotonic VRAM growth (memory leak)"
         owner = "model owner"

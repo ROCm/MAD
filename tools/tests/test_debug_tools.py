@@ -589,6 +589,14 @@ class DebugToolsTest(unittest.TestCase):
         d2 = jtool("diagnose-hang", "--log", str(busy_log), "--monitor", str(mon))
         self.assertEqual(d2["cause"], "gpu_busy_hang")
 
+        # Same busy GPUs, but the step counter moves in the tail: live run, not a hang.
+        moving_log = self.tmp / "moving.log"
+        moving_log.write_text("".join(f"10%|#| {s}/100000 [07:{s % 60:02d}<1:00, 24it/s]\n" for s in range(9700, 9712)))
+        d3 = jtool("diagnose-hang", "--log", str(moving_log), "--monitor", str(mon))
+        self.assertEqual(d3["cause"], "unknown_hang")
+        self.assertTrue(d3["title"].startswith("No hang"))
+        self.assertTrue(d3["numbers"]["tail_step_progress"])
+
     def test_diagnose_oom_fragmentation_capacity_and_host(self) -> None:
         frag = self.tmp / "frag.log"
         frag.write_text(
@@ -610,6 +618,18 @@ class DebugToolsTest(unittest.TestCase):
         dc = jtool("diagnose-oom", "--log", str(cap))
         self.assertEqual(dc["cause"], "gpu_capacity")
         self.assertFalse(dc["can_test_expandable"])
+
+        # Real MI350X run: 3.36 GiB unallocated against a 27 GiB request, 255 GiB allocated.
+        # That is capacity, not fragmentation: unallocated is under 25% of the request.
+        small_frag = self.tmp / "small_frag.log"
+        small_frag.write_text(
+            "torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 27.16 GiB. "
+            "GPU 0 has a total capacity of 287.98 GiB of which 27.25 GiB is free. "
+            "255.51 GiB is allocated by PyTorch, and 3.36 GiB is reserved by PyTorch but unallocated.\n"
+        )
+        dsf = jtool("diagnose-oom", "--log", str(small_frag))
+        self.assertEqual(dsf["cause"], "gpu_capacity")
+        self.assertFalse(dsf["can_test_expandable"])
 
         host = self.tmp / "host.log"
         host.write_text("Out of memory: Killed process 12345 (python3)\n")

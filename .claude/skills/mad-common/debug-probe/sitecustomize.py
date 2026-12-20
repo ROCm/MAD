@@ -177,7 +177,13 @@ if _PATH:
 
 
 def _install_hang_dump() -> None:
-    """Opt-in timed faulthandler stack dump for mad-debug hang captures."""
+    """Opt-in periodic faulthandler stack dumps for mad-debug hang captures.
+
+    Writes every MAD_DEBUG_HANG_DUMP_SEC seconds for as long as the process lives, one
+    numbered file per dump (rank_R_pid_P_dumpNNN.txt). A one-shot timer would have to be
+    set against the run timeout, but model setup time is not known in advance, so it
+    fired after the kill. The last dump before a kill is close to the stop.
+    """
     raw = os.environ.get("MAD_DEBUG_HANG_DUMP_SEC")
     if not raw:
         return
@@ -186,14 +192,23 @@ def _install_hang_dump() -> None:
         if sec <= 0:
             return
         import faulthandler
+        import threading
         stack_dir = os.environ.get("MAD_DEBUG_HANG_STACK_DIR")
-        if stack_dir:
-            os.makedirs(stack_dir, exist_ok=True)
-            out_path = os.path.join(stack_dir, f"rank_{_rank()}_pid_{os.getpid()}.txt")
-            fh = open(out_path, "w")  # intentionally kept open for faulthandler timer
-            faulthandler.dump_traceback_later(sec, repeat=False, file=fh)
-        else:
-            faulthandler.dump_traceback_later(sec, repeat=False)
+        if not stack_dir:
+            faulthandler.dump_traceback_later(sec, repeat=True)
+            return
+        os.makedirs(stack_dir, exist_ok=True)
+        base = f"rank_{_rank()}_pid_{os.getpid()}"
+
+        def _dump_loop() -> None:
+            n = 0
+            while True:
+                time.sleep(sec)
+                n += 1
+                with open(os.path.join(stack_dir, f"{base}_dump{n:03d}.txt"), "w") as fh:
+                    faulthandler.dump_traceback(file=fh, all_threads=True)
+
+        threading.Thread(target=_dump_loop, name="mad-debug-hang-dump", daemon=True).start()
     except Exception as exc:  # noqa: BLE001 - never break training
         print(f"[debug-probe] hang stack dump disabled: {exc}", file=sys.stderr)
 

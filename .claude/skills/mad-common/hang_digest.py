@@ -35,6 +35,8 @@ _HOST_LOCK_RE = re.compile(
 )
 _FRAME_RE = re.compile(r'^\s*File "([^"]+)", line (\d+) in (.+)$')
 _RANK_FILE_RE = re.compile(r"rank[_-]?(\d+)", re.I)
+_DUMP_IDX_RE = re.compile(r"_dump(\d+)\.txt$")
+_THREAD_HEADER_RE = re.compile(r"^(?:Current thread|Thread) 0x")
 
 
 def _tail_lines(path: Path | None, n: int) -> list[str]:
@@ -44,26 +46,57 @@ def _tail_lines(path: Path | None, n: int) -> list[str]:
     return lines[-n:] if n > 0 and len(lines) > n else lines
 
 
+_STEP_RE = re.compile(r"\b(?:step|iter(?:ation)?)\b[\s:=#]*([0-9]+)", re.I)
+_TQDM_RE = re.compile(r"(?<![\d./])(\d+)/\d+\s*\[")
+_UTIL_KEYS = ("util_pct", "gpu_util", "util", "gfx_activity")
+
+
+def _tail_progressing(lines: list[str]) -> bool:
+    """True when the log tail shows a step counter moving (two or more distinct values)."""
+    seen: set[int] = set()
+    for line in lines:
+        for rx in (_STEP_RE, _TQDM_RE):
+            m = rx.search(line)
+            if m:
+                seen.add(int(m.group(1)))
+    return len(seen) >= 2
+
+
 def _parse_monitor(path: Path | None) -> tuple[float | None, float | None]:
-    """Return (tail_util_mean, tail_util_max) from gpu-monitor.sh CSV."""
+    """Return (tail_util_mean, tail_util_max) over the GPUs that carry the run.
+
+    A GPU carries the run when its tail mean is at least 50%; the busiest GPU is
+    enough to pass that test, and idle GPUs on the node are left out. Each sample
+    is the mean over those GPUs. Other GPUs on the node would otherwise make any
+    busy job look like a busy-wait hang.
+    """
     if not path or not path.is_file():
         return None, None
-    rows: list[float] = []
+    by_t: dict[float, dict[str, float]] = defaultdict(dict)
     with path.open(newline="", errors="replace") as f:
-        reader = csv.DictReader(f)
-        for row in reader:
-            for key in ("util_pct", "gpu_util", "util", "gfx_activity"):
-                val = row.get(key)
-                if val is not None and val != "":
-                    try:
-                        rows.append(float(val))
-                        break
-                    except ValueError:
-                        pass
-    if not rows:
+        for row in csv.DictReader(f):
+            val = next((row[k] for k in _UTIL_KEYS if row.get(k) not in (None, "")), None)
+            if val is None:
+                continue
+            try:
+                by_t[float(row.get("t", 0) or 0)][str(row.get("gpu", ""))] = float(val)
+            except ValueError:
+                continue
+    if not by_t:
         return None, None
-    tail = rows[max(0, len(rows) - max(3, len(rows) // 4)):]
-    return round(statistics.mean(tail), 1), round(max(tail), 1)
+    times = sorted(by_t)
+    tail_t = times[max(0, len(times) - max(3, len(times) // 4)):]
+    per_gpu: dict[str, list[float]] = defaultdict(list)
+    for t in tail_t:
+        for gpu, util in by_t[t].items():
+            per_gpu[gpu].append(util)
+    gpu_mean = {gpu: statistics.mean(vals) for gpu, vals in per_gpu.items()}
+    busy = {gpu for gpu, m in gpu_mean.items() if m >= 50.0} or set(gpu_mean)
+    series = [statistics.mean([by_t[t][g] for g in busy if g in by_t[t]])
+              for t in tail_t if any(g in by_t[t] for g in busy)]
+    if not series:
+        return None, None
+    return round(statistics.mean(series), 1), round(max(series), 1)
 
 
 def _parse_flight_recorder(fr_dir: Path | None) -> dict | None:
@@ -158,6 +191,16 @@ def _parse_stacks(stacks_path: Path | None) -> dict | None:
         return None
     files = sorted(stacks_path.iterdir()) if stacks_path.is_dir() else [stacks_path]
     files = [f for f in files if f.is_file()]
+    # The probe writes a numbered dump every interval (rank_R_pid_P_dumpNNN.txt). Only the
+    # latest dump of each process describes the state at the stop.
+    latest: dict[str, tuple[int, Path]] = {}
+    for f in files:
+        m = _DUMP_IDX_RE.search(f.name)
+        key = _DUMP_IDX_RE.sub(".txt", f.name)
+        idx = int(m.group(1)) if m else 0
+        if key not in latest or idx > latest[key][0]:
+            latest[key] = (idx, f)
+    files = [v[1] for v in sorted(latest.values(), key=lambda v: v[1].name)]
     if not files:
         return None
 
@@ -165,20 +208,27 @@ def _parse_stacks(stacks_path: Path | None) -> dict | None:
     for idx, fpath in enumerate(files):
         m = _RANK_FILE_RE.search(fpath.name)
         rank = int(m.group(1)) if m else idx
-        frames: list[tuple[str, str, str]] = []
+        # One dump holds every thread. Read each thread block on its own, most-recent frame
+        # first, and skip the probe's own dump thread (it is the thread that writes the file).
+        blocks: list[list[tuple[str, str, str]]] = []
         for line in fpath.read_text(errors="replace").splitlines():
+            if _THREAD_HEADER_RE.match(line):
+                blocks.append([])
+                continue
             fm = _FRAME_RE.match(line)
-            if fm:
-                frames.append((fm.group(1), fm.group(2), fm.group(3).strip()))
-        # faulthandler prints most-recent frame first inside a thread block
-        top = _top_app_frame(frames)
-        if top:
-            groups[top].append(rank)
+            if fm and blocks:
+                blocks[-1].append((fm.group(1), fm.group(2), fm.group(3).strip()))
+        for frames in blocks:
+            if any("sitecustomize.py" in p for p, _, _ in frames):
+                continue
+            top = _top_app_frame(frames)
+            if top:
+                groups[top].append(rank)
 
     if not groups:
         return None
     grouped = [
-        {"ranks": sorted(ranks), "top_app_frame": frame}
+        {"ranks": sorted(set(ranks)), "top_app_frame": frame}
         for frame, ranks in sorted(groups.items(), key=lambda kv: -len(kv[1]))
     ]
     return {"grouped_by_frame": grouped[:6]}
@@ -195,6 +245,7 @@ def build_digest(
     coll_hits = [ln for ln in tail if _COLLECTIVE_HANG_RE.search(ln)]
     dl_hits = [ln for ln in tail if _DATALOADER_HANG_RE.search(ln)]
     lock_hits = [ln for ln in tail if _HOST_LOCK_RE.search(ln)]
+    progressing = _tail_progressing(tail)
 
     util_mean, util_max = _parse_monitor(monitor_path)
     fr = _parse_flight_recorder(fr_dir)
@@ -204,8 +255,12 @@ def build_digest(
     if (fr and fr.get("stalled_op")) or coll_hits:
         classification = "collective_hang"
         confidence = "high" if (fr and fr.get("stalled_op")) else "medium"
-    elif util_max is not None and util_max >= 90.0:
+    elif util_max is not None and util_max >= 90.0 and not progressing:
         classification = "gpu_busy_hang"
+        confidence = "high"
+    elif util_max is not None and util_max >= 90.0:
+        # Busy GPUs and a moving step counter: the run was live when it was stopped, not hung.
+        classification = "no_hang_progressing"
         confidence = "high"
     elif dl_hits:
         classification = "dataloader_hang"
@@ -223,6 +278,7 @@ def build_digest(
         "tail_lines_scanned": len(tail),
         "tail_gpu_util_mean_pct": util_mean,
         "tail_gpu_util_max_pct": util_max,
+        "tail_step_progress": progressing,
         "flight_recorder": fr,
         "stacks": stacks,
         "log_tail_signals": (coll_hits or dl_hits or lock_hits)[:5],

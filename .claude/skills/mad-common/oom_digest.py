@@ -89,12 +89,25 @@ def _frame_label(frames: list[dict]) -> str:
     return f"{Path(str(fr.get('filename', '?'))).name}:{fr.get('line', '?')} in {fr.get('name', '?')}"
 
 
+_OPTIMIZER_NAMES = {"step", "zero_grad", "adam", "adamw", "sgd", "_single_tensor_adam", "_multi_tensor_adam", "_fused_adam"}
+
+
 def _classify_category(frames: list[dict]) -> str:
-    joined = " ".join(f"{fr.get('filename', '')} {fr.get('name', '')}" for fr in frames).lower()
-    if any(k in joined for k in ("optimizer", "adam", "sgd", "zero", "step")):
-        return "optimizer_states"
-    if any(k in joined for k in ("parameter", "weight", "load_state_dict", "backward", "grad")):
-        return "parameters_and_grads"
+    """Category of one allocation, decided by its innermost frames.
+
+    Outer frames such as a trainer's `training_step` are on the stack of every allocation in a
+    step, so matching the whole stack would file activations as optimizer state.
+    """
+    inner = frames[:6]
+    for fr in inner:
+        fn = str(fr.get("filename", "")).lower()
+        name = str(fr.get("name", "")).lower()
+        if "optim" in fn or "adam" in fn or name in _OPTIMIZER_NAMES:
+            return "optimizer_states"
+    for fr in inner:
+        name = str(fr.get("name", "")).lower()
+        if any(k in name for k in ("backward", "grad", "load_state_dict", "parameter", "weight")):
+            return "parameters_and_grads"
     return "activations_and_temp"
 
 
@@ -174,7 +187,7 @@ def build_digest(
     can_test_expandable = False
     if host_hits and not gpu_hits:
         classification, confidence = "host_oom", "high"
-    elif unalloc_gib is not None and (unalloc_gib >= 1.0 or (req_gib is not None and unalloc_gib >= req_gib)):
+    elif unalloc_gib is not None and unalloc_gib >= 1.0 and (req_gib is None or unalloc_gib >= 0.25 * req_gib):
         classification, confidence = "gpu_fragmentation", "high"
         can_test_expandable = True
     elif leak_diff or (max_growth is not None and max_growth >= 15.0):

@@ -626,7 +626,8 @@ if (triage.route === 'hang') {
         TORCH_FR_DUMP_ON_TIMEOUT: '1',
         TORCH_NCCL_DUMP_ON_TIMEOUT: '1',
         TORCH_FR_DUMP_TEMP_FILE: '/mad_debug/fr_trace_',
-        MAD_DEBUG_HANG_DUMP_SEC: String(Math.max(30, hangTimeout - 15)),
+        // Periodic dumps: the last one before the kill is near the stop, whatever the setup time.
+        MAD_DEBUG_HANG_DUMP_SEC: String(Math.max(30, Math.floor(hangTimeout / 4))),
         MAD_DEBUG_HANG_STACK_DIR: '/mad_debug/stacks',
       },
       purpose: 'hang: monitored sample',

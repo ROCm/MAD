@@ -131,10 +131,76 @@ class TestHangDigestAndTailScoping(unittest.TestCase):
                 [sys.executable, "-c", "import time; time.sleep(0.6)"],
                 env=env, check=True,
             )
-            files = list(stack_dir.glob("rank_2_pid_*.txt"))
-            self.assertEqual(len(files), 1)
+            # Periodic: one numbered dump per interval while the process lives; no empty file at start.
+            files = sorted(stack_dir.glob("rank_2_pid_*_dump*.txt"))
+            self.assertGreaterEqual(len(files), 2)
+            for f in files:
+                self.assertGreater(f.stat().st_size, 0, f.name)
             text = files[0].read_text()
             self.assertIn("Thread 0x", text)
+
+    def test_hang_digest_busy_run_with_progress_is_not_a_hang(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            log = Path(td) / "train.log"
+            mon = Path(td) / "monitor.csv"
+            out = Path(td) / "digest.json"
+            # tqdm bar moving: the run was live when the kill came
+            log.write_text("\n".join(
+                f"10%|#| {step}/100000 [07:{step % 60:02d}<1:00, 24.2it/s]" for step in range(9700, 9720)) + "\n")
+            mon.write_text("t,gpu,gpu_util\n" + "".join(f"{i},0,95\n" for i in range(1, 9)))
+            subprocess.run(
+                [sys.executable, str(HANG_DIGEST), "--log", str(log), "--monitor", str(mon), "--out", str(out)],
+                check=True,
+            )
+            d = json.loads(out.read_text())
+            self.assertEqual(d["classification"], "no_hang_progressing")
+            self.assertTrue(d["tail_step_progress"])
+
+    def test_hang_digest_skips_probe_dump_thread_and_dedupes_ranks(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            stacks_dir = Path(td) / "stacks"
+            out = Path(td) / "digest.json"
+            stacks_dir.mkdir()
+            # The probe's own dump thread is printed first (it writes the file); the training thread follows.
+            (stacks_dir / "rank_0_pid_7_dump001.txt").write_text(
+                'Current thread 0x1 (most recent call first):\n'
+                '  File "/mad_debug_probe/sitecustomize.py", line 209 in _dump_loop\n'
+                '  File "/usr/lib/python3.12/threading.py", line 355 in wait\n'
+                '\n'
+                'Thread 0x2 (most recent call first):\n'
+                '  File "/usr/lib/python3.12/threading.py", line 1010 in run\n'
+                '  File "/workspace/train.py", line 99 in training_step\n'
+            )
+            (stacks_dir / "rank_0_pid_8_dump001.txt").write_text(
+                'Current thread 0x3 (most recent call first):\n'
+                '  File "/mad_debug_probe/sitecustomize.py", line 209 in _dump_loop\n'
+                '\n'
+                'Thread 0x4 (most recent call first):\n'
+                '  File "/workspace/train.py", line 99 in training_step\n'
+            )
+            subprocess.run(
+                [sys.executable, str(HANG_DIGEST), "--stacks", str(stacks_dir), "--out", str(out)],
+                check=True,
+            )
+            groups = json.loads(out.read_text())["stacks"]["grouped_by_frame"]
+            self.assertEqual(groups, [{"ranks": [0], "top_app_frame": "train.py:99 in training_step"}])
+
+    def test_hang_digest_stacks_keep_latest_dump_per_process(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            stacks_dir = Path(td) / "stacks"
+            out = Path(td) / "digest.json"
+            stacks_dir.mkdir()
+            (stacks_dir / "rank_0_pid_7_dump001.txt").write_text(
+                'Current thread 0x1:\n  File "/workspace/train.py", line 10 in early_step\n')
+            (stacks_dir / "rank_0_pid_7_dump002.txt").write_text(
+                'Current thread 0x1:\n  File "/workspace/train.py", line 99 in late_step\n')
+            subprocess.run(
+                [sys.executable, str(HANG_DIGEST), "--stacks", str(stacks_dir), "--out", str(out)],
+                check=True,
+            )
+            groups = json.loads(out.read_text())["stacks"]["grouped_by_frame"]
+            frames = [g["top_app_frame"] for g in groups]
+            self.assertEqual(frames, ["train.py:99 in late_step"])
 
 
 if __name__ == "__main__":
