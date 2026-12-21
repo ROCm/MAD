@@ -1,0 +1,679 @@
+diff --git a/models/qwen4_exp/amd/hyperconnection.py b/models/qwen4_exp/amd/hyperconnection.py
+index eb1f967..970bc3d 100644
+--- a/models/qwen4_exp/amd/hyperconnection.py
++++ b/models/qwen4_exp/amd/hyperconnection.py
+@@ -45,6 +45,8 @@ from .ops.hc import (
+     hc_combine,
+     hc_combine_norm,
+     hc_gate_mix,
++    hc_hip_combine_and_mix,
++    hc_hip_supported,
+     hc_silu,
+ )
+ 
+@@ -282,6 +284,33 @@ class GatedResidual(nn.Module):
+                 self.hc_two_stage_max_tokens,
+             )
+ 
++        if (
++            self.use_combine
++            and isinstance(self.input_mix_weight_up, ReplicatedLinear)
++            and isinstance(
++                self.input_mix_weight_down_block_inject, MergedColumnParallelLinear
++            )
++            and hc_hip_supported(
++                hidden_states,
++                prev_block_output,
++                prev_injection,
++                self.hc_norm.weight,
++                self.input_mix_weight_down_block_inject.weight,
++                self.input_mix_weight_up.weight,
++                self.hc_count,
++                self.hc_lowrank,
++            )
++        ):
++            return hc_hip_combine_and_mix(
++                hidden_states,
++                prev_block_output,
++                prev_injection,
++                self.hc_norm.weight,
++                self.input_mix_weight_down_block_inject.weight,
++                self.input_mix_weight_up.weight,
++                self.config.rms_norm_eps,
++            )
++
+         hidden_states, xn = hc_combine_norm(
+             hidden_states,
+             prev_block_output,
+diff --git a/models/qwen4_exp/amd/ops/hc.py b/models/qwen4_exp/amd/ops/hc.py
+index fc059d5..cbf6017 100644
+--- a/models/qwen4_exp/amd/ops/hc.py
++++ b/models/qwen4_exp/amd/ops/hc.py
+@@ -374,10 +374,512 @@ def hc_combine_norm(
+     return out, y
+ 
+ 
++# ---------------------------------------------------------------------------
++# HIP fused decode path (M <= 32): 2 launches instead of 5.
++#   K1: combine + per-stream RMSNorm (recomputed per CTA, kept in registers)
++#       + down/inject GEMV row + silu epilogue
++#   K2: up GEMV (K=256) + sigmoid gate mix
++# ---------------------------------------------------------------------------
++_HIP_SRC = r"""
++#include <hip/hip_runtime.h>
++#include <hip/hip_bf16.h>
++#include <stdint.h>
++typedef unsigned short bf16_t;
++__device__ __forceinline__ float lo(unsigned int u) { return __uint_as_float(u << 16); }
++__device__ __forceinline__ float hi(unsigned int u) { return __uint_as_float(u & 0xffff0000u); }
++__device__ __forceinline__ unsigned int pk(float a, float b) {
++  __hip_bfloat16 x = __float2bfloat16(a), y = __float2bfloat16(b);
++  return (unsigned int)__bfloat16_as_ushort(x) | ((unsigned int)__bfloat16_as_ushort(y) << 16);
++}
++__device__ __forceinline__ bf16_t f2bf(float f) { return __bfloat16_as_ushort(__float2bfloat16(f)); }
++__device__ __forceinline__ float bf2f(unsigned int u) { return __uint_as_float(u << 16); }
++__device__ __forceinline__ float rbf(float f) { return bf2f((unsigned int)f2bf(f)); }
++__device__ __forceinline__ float sigm(float x) { return __builtin_amdgcn_rcpf(1.0f + __expf(-x)); }
++__device__ __forceinline__ void unpack(const uint4& v, float* o) {
++  o[0] = lo(v.x); o[1] = hi(v.x); o[2] = lo(v.y); o[3] = hi(v.y);
++  o[4] = lo(v.z); o[5] = hi(v.z); o[6] = lo(v.w); o[7] = hi(v.w);
++}
++__device__ __forceinline__ uint4 pack(const float* f) {
++  uint4 r;
++  r.x = pk(f[0], f[1]); r.y = pk(f[2], f[3]); r.z = pk(f[4], f[5]); r.w = pk(f[6], f[7]);
++  return r;
++}
++template <int CTRL, int RM = 0xF, int BM = 0xF>
++__device__ __forceinline__ float dppadd(float v) {
++  return v + __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(v), CTRL, RM, BM, false));
++}
++// sum within each row of 16 lanes (result in every lane of the row), VALU only
++__device__ __forceinline__ float rred16(float a) {
++  a = dppadd<0xB1>(a); a = dppadd<0x4E>(a); a = dppadd<0x141>(a); a = dppadd<0x140>(a);
++  return a;
++}
++// sum over the 64-lane wave (uniform scalar result)
++__device__ __forceinline__ float wred(float a) {
++  a = rred16(a);
++  a = dppadd<0x142, 0xA, 0xF>(a);
++  a = dppadd<0x143, 0xC, 0xF>(a);
++  return __int_as_float(__builtin_amdgcn_readlane(__float_as_int(a), 63));
++}
++
++// k0: combine + norm. grid (M), block 1024: 4 streams x 256 threads, 8 elems per thread.
++// Shared per-token body used by k0 and fused k1.
++struct CN { float o[8]; float ss; };
++__device__ __forceinline__ CN cn_stage1(uint4 r, uint4 b, float s) {
++  CN c; float rf[8], bfv[8];
++  unpack(r, rf); unpack(b, bfv);
++  c.ss = 0.f;
++#pragma unroll
++  for (int i = 0; i < 8; i++) { float x = rbf(rf[i] + bfv[i] * s); c.o[i] = x; c.ss += x * x; }
++  return c;
++}
++__device__ __forceinline__ uint4 cn_stage2(const CN& c, uint4 nv, float rr) {
++  float nwf[8], y[8];
++  unpack(nv, nwf);
++#pragma unroll
++  for (int i = 0; i < 8; i++) { float yy = c.o[i] * rr; yy += yy * nwf[i]; y[i] = yy; }
++  return pack(y);
++}
++
++__global__ __launch_bounds__(1024) void k0(
++    const bf16_t* __restrict__ res, const bf16_t* __restrict__ blk,
++    const bf16_t* __restrict__ inj, const bf16_t* __restrict__ nw,
++    bf16_t* __restrict__ outp, bf16_t* __restrict__ xnp, float eps) {
++  __shared__ float sm[16];
++  const int tid = threadIdx.x, wave = tid >> 6, lane = tid & 63, stream = tid >> 8, c = tid & 255;
++  const int m = blockIdx.x;
++  const int e = stream * 2048 + c * 8;
++  uint4 nv = *(const uint4*)(nw + e);
++  uint4 r = *(const uint4*)(res + (size_t)m * 8192 + e);
++  uint4 b = *(const uint4*)(blk + (size_t)m * 2048 + c * 8);
++  float s = 2.0f * sigm(bf2f(inj[m * 4 + stream]) * 0.25f);
++  CN cn = cn_stage1(r, b, s);
++  *(uint4*)(outp + (size_t)m * 8192 + e) = pack(cn.o);
++  float ss = wred(cn.ss);
++  if (lane == 0) sm[wave] = ss;
++  __syncthreads();
++  float tot = sm[stream * 4] + sm[stream * 4 + 1] + sm[stream * 4 + 2] + sm[stream * 4 + 3];
++  float rr = rsqrtf(tot * (1.0f / 2048.0f) + eps);
++  *(uint4*)(xnp + (size_t)m * 8192 + e) = cn_stage2(cn, nv, rr);
++}
++
++// down GEMV (+silu epilogue). FUSED: recompute combine+norm in-CTA; otherwise read xn.
++// grid (ceil(260/R), ceil(M/MC)), block 1024.
++template <int MC, int R, bool FUSED>
++__global__ __launch_bounds__(1024) void k1(
++    const bf16_t* __restrict__ res, const bf16_t* __restrict__ blk,
++    const bf16_t* __restrict__ inj, const bf16_t* __restrict__ nw,
++    const bf16_t* __restrict__ wd, bf16_t* __restrict__ outp,
++    bf16_t* __restrict__ xnp, bf16_t* __restrict__ low, bf16_t* __restrict__ injo,
++    int M, float eps) {
++  __shared__ float smss[16][MC];
++  __shared__ float smd[16][MC * R];
++  const int tid = threadIdx.x, wave = tid >> 6, lane = tid & 63, stream = tid >> 8, c = tid & 255;
++  const int row0 = blockIdx.x * R, m0 = blockIdx.y * MC;
++  const int e = stream * 2048 + c * 8;
++  uint4 wv[R];
++#pragma unroll
++  for (int r = 0; r < R; r++) wv[r] = *(const uint4*)(wd + (size_t)(row0 + r) * 8192 + e);
++  uint4 yv[MC];
++  if (FUSED) {
++    uint4 nv = *(const uint4*)(nw + e);
++    CN cn[MC];
++#pragma unroll
++    for (int t = 0; t < MC; t++) {
++      const int m = m0 + t;
++      cn[t].ss = 0.f;
++      if (m < M) {
++        uint4 r4 = *(const uint4*)(res + (size_t)m * 8192 + e);
++        uint4 b4 = *(const uint4*)(blk + (size_t)m * 2048 + c * 8);
++        float s = 2.0f * sigm(bf2f(inj[m * 4 + stream]) * 0.25f);
++        cn[t] = cn_stage1(r4, b4, s);
++        if (blockIdx.x == 0) *(uint4*)(outp + (size_t)m * 8192 + e) = pack(cn[t].o);
++      }
++    }
++#pragma unroll
++    for (int t = 0; t < MC; t++) { float x = wred(cn[t].ss); if (lane == 0) smss[wave][t] = x; }
++    __syncthreads();
++#pragma unroll
++    for (int t = 0; t < MC; t++) {
++      const int m = m0 + t;
++      float tot = smss[stream * 4][t] + smss[stream * 4 + 1][t] + smss[stream * 4 + 2][t] + smss[stream * 4 + 3][t];
++      float rr = rsqrtf(tot * (1.0f / 2048.0f) + eps);
++      yv[t] = cn_stage2(cn[t], nv, rr);
++      if (blockIdx.x == 0 && m < M) *(uint4*)(xnp + (size_t)m * 8192 + e) = yv[t];
++    }
++  } else {
++#pragma unroll
++    for (int t = 0; t < MC; t++) {
++      const int m = m0 + t;
++      yv[t] = make_uint4(0, 0, 0, 0);
++      if (m < M) yv[t] = *(const uint4*)(xnp + (size_t)m * 8192 + e);
++    }
++  }
++  float part[MC][R];
++#pragma unroll
++  for (int r = 0; r < R; r++) {
++    float wf[8];
++    unpack(wv[r], wf);
++#pragma unroll
++    for (int t = 0; t < MC; t++) {
++      float yf[8];
++      unpack(yv[t], yf);
++      float acc = 0.f;
++#pragma unroll
++      for (int i = 0; i < 8; i++) acc += yf[i] * wf[i];
++      part[t][r] = acc;
++    }
++  }
++#pragma unroll
++  for (int t = 0; t < MC; t++)
++#pragma unroll
++    for (int r = 0; r < R; r++) {
++      float a = wred(part[t][r]);
++      if (lane == 0) smd[wave][t * R + r] = a;
++    }
++  __syncthreads();
++  if (tid < MC * R) {
++    const int t = tid / R, r = tid % R;
++    const int m = m0 + t, row = row0 + r;
++    if (m < M && row < 260) {
++      float a = 0.f;
++#pragma unroll
++      for (int w = 0; w < 16; w++) a += smd[w][tid];
++      a = rbf(a);
++      if (row < 256) {
++        float x = a * 0.25f;
++        low[m * 256 + row] = f2bf(x * sigm(x));
++      } else {
++        injo[m * 4 + (row - 256)] = f2bf(a);
++      }
++    }
++  }
++}
++
++// up GEMV + gate mix. grid (512, ceil(M/TM)), block 256: wave -> one j; 16 lanes per stream row.
++template <int TM>
++__global__ __launch_bounds__(256) void k2(
++    const bf16_t* __restrict__ low, const bf16_t* __restrict__ xn,
++    const bf16_t* __restrict__ wu, bf16_t* __restrict__ outp, int M) {
++  const int tid = threadIdx.x, wave = tid >> 6, lane = tid & 63;
++  const int s = lane >> 4, l16 = lane & 15;
++  const int j = blockIdx.x * 4 + wave;
++  const int n = s * 2048 + j;
++  const int m0 = blockIdx.y * TM;
++  const uint4* wp = (const uint4*)(wu + (size_t)n * 256 + l16 * 16);
++  uint4 w0 = wp[0], w1 = wp[1];
++  float wf[16];
++  unpack(w0, wf); unpack(w1, wf + 8);
++  float xv[TM], av[TM];
++#pragma unroll
++  for (int t = 0; t < TM; t++) {
++    int m = m0 + t;
++    xv[t] = 0.f; av[t] = 0.f;
++    if (m < M) {
++      xv[t] = bf2f(xn[(size_t)m * 8192 + n]);
++      const uint4* lp = (const uint4*)(low + (size_t)m * 256 + l16 * 16);
++      uint4 a0 = lp[0], a1 = lp[1];
++      float lf[16];
++      unpack(a0, lf); unpack(a1, lf + 8);
++      float acc = 0.f;
++#pragma unroll
++      for (int i = 0; i < 16; i++) acc += lf[i] * wf[i];
++      av[t] = acc;
++    }
++  }
++#pragma unroll
++  for (int t = 0; t < TM; t++) {
++#pragma unroll
++    for (int off = 8; off >= 1; off >>= 1) av[t] += __shfl_xor(av[t], off);
++    float g = rbf(av[t]);
++    float v = sigm(g) * xv[t];
++    v += __shfl_xor(v, 16);
++    v += __shfl_xor(v, 32);
++    int m = m0 + t;
++    if (lane == 0 && m < M) outp[(size_t)m * 2048 + j] = f2bf(v * 0.25f);
++  }
++}
++
++// ---- weight-shared multi-token MFMA path (M 5..64): k0 + k1m + k2m ----
++typedef __bf16 bf16x8 __attribute__((ext_vector_type(8)));
++typedef float f32x4 __attribute__((ext_vector_type(4)));
++__device__ __forceinline__ bf16x8 as8(const uint4& v) { union { uint4 u; bf16x8 b; } c; c.u = v; return c.b; }
++
++// k1m: down/inject GEMM on MFMA 16x16x32. CTA = (row tile of 16 rows, stream); 4 waves split the stream's
++// K=2048 into 4 slices of 512 (16 MFMA k-steps). A = xn tokens, B = w_down rows; all MT token tiles reuse
++// each B fragment, so the weights are read exactly once. fp32 partials -> part[(m*260+row)*4+s].
++template <int MT, int NS>
++__global__ __launch_bounds__(256) void k1m(
++    const bf16_t* __restrict__ xn, const bf16_t* __restrict__ wd, float* __restrict__ part, int M) {
++  __shared__ float red[4][MT][256];
++  constexpr int KW = 8192 / NS / 4, KKN = KW / 32;
++  const int tid = threadIdx.x, wave = tid >> 6, lane = tid & 63;
++  const int rt = blockIdx.x, s = blockIdx.y, tt = blockIdx.z * 16 * MT;
++  const int l16 = lane & 15, lq = lane >> 4;
++  const int kbase = s * (8192 / NS) + wave * KW + lq * 8;
++  const bf16_t* wp = wd + (size_t)(rt * 16 + l16) * 8192 + kbase;
++  uint4 bw[KKN];
++#pragma unroll
++  for (int kk = 0; kk < KKN; kk++) bw[kk] = *(const uint4*)(wp + kk * 32);
++  f32x4 acc[MT];
++#pragma unroll
++  for (int mt = 0; mt < MT; mt++) acc[mt] = (f32x4){0.f, 0.f, 0.f, 0.f};
++#pragma unroll
++  for (int mt = 0; mt < MT; mt++) {
++    int m = tt + mt * 16 + l16;
++    const bool ok = m < M;
++    m = ok ? m : 0;
++    const bf16_t* ap = xn + (size_t)m * 8192 + kbase;
++    uint4 av[KKN];
++#pragma unroll
++    for (int kk = 0; kk < KKN; kk++) av[kk] = *(const uint4*)(ap + kk * 32);
++#pragma unroll
++    for (int kk = 0; kk < KKN; kk++) {
++      uint4 a = ok ? av[kk] : make_uint4(0, 0, 0, 0);
++      acc[mt] = __builtin_amdgcn_mfma_f32_16x16x32_bf16(as8(a), as8(bw[kk]), acc[mt], 0, 0, 0);
++    }
++  }
++#pragma unroll
++  for (int mt = 0; mt < MT; mt++)
++#pragma unroll
++    for (int i = 0; i < 4; i++) red[wave][mt][(lq * 4 + i) * 16 + l16] = acc[mt][i];
++  __syncthreads();
++#pragma unroll
++  for (int mt = 0; mt < MT; mt++) {
++    float v = red[0][mt][tid] + red[1][mt][tid] + red[2][mt][tid] + red[3][mt][tid];
++    const int m = tt + mt * 16 + (tid >> 4), row = rt * 16 + (tid & 15);
++    if (m < M && row < 260) part[((size_t)m * 260 + row) * NS + s] = v;
++  }
++}
++
++template <int NS>
++__device__ __forceinline__ float rowsum(const float* p) {
++  float a = 0.f;
++#pragma unroll
++  for (int i = 0; i < NS; i += 4) { float4 v = *(const float4*)(p + i); a += (v.x + v.y) + (v.z + v.w); }
++  return a;
++}
++// k2m: up GEMM on MFMA + sigmoid gate mix. CTA = one 16-wide j tile, wave = stream.
++// low (bf16-rounded silu of the summed stream partials) is built once per CTA in LDS.
++template <int MT, int NS>
++__global__ __launch_bounds__(256) void k2m(
++    const float* __restrict__ part, const bf16_t* __restrict__ xn, const bf16_t* __restrict__ wu,
++    bf16_t* __restrict__ outp, bf16_t* __restrict__ injo, int M) {
++  __shared__ bf16_t lowl[MT * 16][264];
++  __shared__ float xr[4][MT][16][16];
++  const int tid = threadIdx.x, wave = tid >> 6, lane = tid & 63;
++  const int l16 = lane & 15, lq = lane >> 4;
++  const int j0 = blockIdx.x * 16, s = wave, tt = blockIdx.y * 16 * MT;
++  uint4 bw[8];
++  {
++    const bf16_t* wp = wu + (size_t)(s * 2048 + j0 + l16) * 256 + lq * 8;
++#pragma unroll
++    for (int kk = 0; kk < 8; kk++) bw[kk] = *(const uint4*)(wp + kk * 32);
++  }
++  float xv[MT][4];
++#pragma unroll
++  for (int mt = 0; mt < MT; mt++)
++#pragma unroll
++    for (int i = 0; i < 4; i++) {
++      int m = tt + mt * 16 + lq * 4 + i;
++      m = m < M ? m : 0;
++      xv[mt][i] = bf2f(xn[(size_t)m * 8192 + s * 2048 + j0 + l16]);
++    }
++  float pp[MT * 16];
++#pragma unroll
++  for (int m = 0; m < MT * 16; m++) {
++    const int mm = tt + m < M ? tt + m : 0;
++    pp[m] = rowsum<NS>(part + ((size_t)mm * 260 + tid) * NS);
++  }
++#pragma unroll
++  for (int m = 0; m < MT * 16; m++) {
++    float v = 0.f;
++    if (tt + m < M) {
++      float a = rbf(pp[m]);
++      float x = a * 0.25f;
++      v = rbf(x * sigm(x));
++    }
++    lowl[m][tid] = f2bf(v);
++  }
++  if (blockIdx.x == 0 && blockIdx.y == 0 && tid < 4 * M) {
++    const int m = tid >> 2, q = tid & 3;
++    injo[m * 4 + q] = f2bf(rowsum<NS>(part + ((size_t)m * 260 + 256 + q) * NS));
++  }
++  __syncthreads();
++  f32x4 acc[MT];
++#pragma unroll
++  for (int mt = 0; mt < MT; mt++) acc[mt] = (f32x4){0.f, 0.f, 0.f, 0.f};
++#pragma unroll
++  for (int kk = 0; kk < 8; kk++)
++#pragma unroll
++    for (int mt = 0; mt < MT; mt++) {
++      uint4 a = *(const uint4*)(&lowl[mt * 16 + l16][kk * 32 + lq * 8]);
++      acc[mt] = __builtin_amdgcn_mfma_f32_16x16x32_bf16(as8(a), as8(bw[kk]), acc[mt], 0, 0, 0);
++    }
++  // lane holds D[token = mt*16 + lq*4 + i][j = j0 + l16] for stream s
++#pragma unroll
++  for (int mt = 0; mt < MT; mt++)
++#pragma unroll
++    for (int i = 0; i < 4; i++) xr[s][mt][lq * 4 + i][l16] = sigm(rbf(acc[mt][i])) * xv[mt][i];
++  __syncthreads();
++#pragma unroll
++  for (int mt = 0; mt < MT; mt++) {
++    const int ml = tid >> 4, m = tt + mt * 16 + ml;
++    float v = (xr[0][mt][ml][l16] + xr[1][mt][ml][l16]) + (xr[2][mt][ml][l16] + xr[3][mt][ml][l16]);
++    if (m < M) outp[(size_t)m * 2048 + j0 + l16] = f2bf(v * 0.25f);
++  }
++}
++
++extern "C" void hc_launch(const void* res, const void* blk, const void* inj, const void* nw,
++                          const void* wd, const void* wu, void* outp, void* xn, void* low,
++                          void* injo, void* bi, int M, float eps, int cfg, void* stream) {
++  // cfg bits: [0:2) log2(MC)  [2:5) R index  [5:8) log2(TM)  [8] fused  [9] skip k1  [10] skip k2
++  hipStream_t st = (hipStream_t)stream;
++  if ((cfg >> 12) & 1) {
++    // MFMA path: k0 (combine+norm) + k1m + k2m, token tiles MT = ceil(M/16) in {1,2,4}
++    if (!((cfg >> 11) & 1)) hipLaunchKernelGGL(k0, dim3(M), dim3(1024), 0, st, (const bf16_t*)res, (const bf16_t*)blk,
++        (const bf16_t*)inj, (const bf16_t*)nw, (bf16_t*)outp, (bf16_t*)xn, eps);
++#define KM(MT, NSV) \
++    if (!((cfg >> 9) & 1)) hipLaunchKernelGGL((k1m<MT, NSV>), dim3(17, NSV, (M + 16 * MT - 1) / (16 * MT)), dim3(256), 0, st, (const bf16_t*)xn, (const bf16_t*)wd, (float*)low, M); \
++    if (!((cfg >> 10) & 1)) hipLaunchKernelGGL((k2m<MT, NSV>), dim3(128, (M + 16 * MT - 1) / (16 * MT)), dim3(256), 0, st, (const float*)low, (const bf16_t*)xn, (const bf16_t*)wu, (bf16_t*)bi, (bf16_t*)injo, M)
++    if (M <= 16) { KM(1, 8); } else { KM(1, 4); }
++    return;
++  }
++  int mc = 1 << (cfg & 3), ri = (cfg >> 2) & 7, tm = 1 << ((cfg >> 5) & 7);
++  bool fused = (cfg >> 8) & 1;
++  int R = ri == 0 ? 1 : (ri == 1 ? 2 : 4);
++  if (!fused && !((cfg >> 11) & 1)) hipLaunchKernelGGL(k0, dim3(M), dim3(1024), 0, st, (const bf16_t*)res, (const bf16_t*)blk,
++      (const bf16_t*)inj, (const bf16_t*)nw, (bf16_t*)outp, (bf16_t*)xn, eps);
++#define K1(MC, RR, F) hipLaunchKernelGGL((k1<MC, RR, F>), dim3((260 + RR - 1) / RR, (M + MC - 1) / MC), dim3(1024), 0, st, \
++    (const bf16_t*)res, (const bf16_t*)blk, (const bf16_t*)inj, (const bf16_t*)nw, (const bf16_t*)wd, \
++    (bf16_t*)outp, (bf16_t*)xn, (bf16_t*)low, (bf16_t*)injo, M, eps)
++#define K1R(MC, F) if (R == 1) K1(MC, 1, F); else if (R == 2) K1(MC, 2, F); else K1(MC, 4, F)
++  if (!((cfg >> 9) & 1)) {
++    if (fused) {
++      if (mc == 1) { K1R(1, true); } else if (mc == 2) { K1R(2, true); } else { K1R(4, true); }
++    } else {
++      if (mc == 1) { K1R(1, false); } else if (mc == 2) { K1R(2, false); } else { K1R(4, false); }
++    }
++  }
++#define K2(TM) hipLaunchKernelGGL(k2<TM>, dim3(512, (M + TM - 1) / TM), dim3(256), 0, st, \
++    (const bf16_t*)low, (const bf16_t*)xn, (const bf16_t*)wu, (bf16_t*)bi, M)
++  if (!((cfg >> 10) & 1)) {
++    if (tm == 1) K2(1); else if (tm == 2) K2(2); else if (tm == 4) K2(4); else K2(8);
++  }
++}
++"""
++
++_hip_lib = None
++_hip_failed = False
++
++
++def _load_hip():
++    global _hip_lib, _hip_failed
++    if _hip_lib is not None or _hip_failed:
++        return _hip_lib
++    import ctypes
++    import hashlib
++    import os
++    import subprocess
++
++    try:
++        tag = hashlib.md5(_HIP_SRC.encode()).hexdigest()[:10]
++        d = "/tmp/vllm_hc_hip_ext"
++        os.makedirs(d, exist_ok=True)
++        so = f"{d}/hc_{tag}.so"
++        if not os.path.exists(so):
++            src = f"{d}/hc_{tag}.cpp"
++            with open(src, "w") as f:
++                f.write(_HIP_SRC)
++            arch = torch.cuda.get_device_properties(0).gcnArchName.split(":")[0]
++            tmp = f"{so}.{os.getpid()}"
++            subprocess.check_call(
++                ["hipcc", "-O3", "-shared", "-fPIC", f"--offload-arch={arch}", src, "-o", tmp],
++                stdout=subprocess.DEVNULL,
++                stderr=subprocess.DEVNULL,
++            )
++            os.replace(tmp, so)
++        lib = ctypes.CDLL(so)
++        lib.hc_launch.argtypes = [ctypes.c_void_p] * 11 + [
++            ctypes.c_int,
++            ctypes.c_float,
++            ctypes.c_int,
++            ctypes.c_void_p,
++        ]
++        lib.hc_launch.restype = None
++        _hip_lib = lib
++    except Exception:
++        _hip_failed = True
++    return _hip_lib
++
++
++HC_HIP_MAX_TOKENS = 64
++
++
++def _hc_cfg(M: int) -> int:
++    # bits: [0:2) log2(MC) [2:5) R idx (0:1,1:2,2:4) [5:8) log2(TM) [8] fused
++    # Fused 2-launch path for tiny M; 3-launch path for M in 5..8; above that the
++    # stock chain wins (the fused kernels re-read weights per token chunk).
++    if M == 1:
++        return (1 << 2) | (1 << 8)
++    if M <= 6:
++        return (2 << 2) | (1 << 8)
++    return 1 << 12  # MFMA weight-shared path (k0 + k1m + k2m)
++
++
++def hc_hip_supported(residual, block_output, injection, norm_weight, w_down, w_up,
++                     hc_count, hc_lowrank) -> bool:
++    M = residual.shape[0]
++    if not (1 <= M <= HC_HIP_MAX_TOKENS) or hc_count != 4 or hc_lowrank != 256:
++        return False
++    bf = torch.bfloat16
++    if not (
++        residual.dtype == block_output.dtype == injection.dtype == norm_weight.dtype
++        == w_down.dtype == w_up.dtype == bf
++    ):
++        return False
++    if residual.shape[1] != 8192 or block_output.shape[1] != 2048:
++        return False
++    if tuple(w_down.shape) != (272, 8192) or tuple(w_up.shape) != (8192, 256):
++        return False
++    if norm_weight.numel() != 8192:
++        return False
++    if not (
++        residual.is_contiguous() and block_output.is_contiguous()
++        and injection.is_contiguous() and norm_weight.is_contiguous()
++        and w_down.is_contiguous() and w_up.is_contiguous()
++    ):
++        return False
++    return _load_hip() is not None
++
++
++def hc_hip_combine_and_mix(residual, block_output, injection, norm_weight, w_down,
++                           w_up, eps):
++    M = residual.shape[0]
++    lib = _load_hip()
++    out = torch.empty_like(residual)
++    xn = torch.empty_like(residual)
++    cfg = _hc_cfg(M)
++    if (cfg >> 12) & 1:  # fp32 per-stream partials of the down GEMM
++        low = torch.empty((M, 260, 16), dtype=torch.float32, device=residual.device)
++    else:
++        low = torch.empty((M, 256), dtype=residual.dtype, device=residual.device)
++    injo = torch.empty((M, 4), dtype=residual.dtype, device=residual.device)
++    bi = torch.empty((M, 2048), dtype=residual.dtype, device=residual.device)
++    lib.hc_launch(
++        residual.data_ptr(), block_output.data_ptr(), injection.data_ptr(),
++        norm_weight.data_ptr(), w_down.data_ptr(), w_up.data_ptr(),
++        out.data_ptr(), xn.data_ptr(), low.data_ptr(), injo.data_ptr(),
++        bi.data_ptr(), M, float(eps), cfg, torch.cuda.current_stream().cuda_stream,
++    )
++    return out, bi, injo
++
++
+ __all__ = [
+     "grouped_gemma_rmsnorm",
+     "hc_combine",
+     "hc_combine_norm",
+     "hc_gate_mix",
+     "hc_silu",
++    "hc_hip_supported",
++    "hc_hip_combine_and_mix",
+ ]
+diff --git a/run_in_docker.sh b/run_in_docker.sh
+new file mode 100644
+index 0000000..0f3d286
+--- /dev/null
++++ b/run_in_docker.sh
+@@ -0,0 +1,12 @@
++#!/bin/bash
++# Runs a python script inside the MAD vllm image with this workspace's modifiable files overlaid on the installed vllm.
++W="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++P=/usr/local/lib/python3.14/dist-packages/vllm
++IMG=ci-vllm_pyt_vllm_qwen4-35b-a3b_fp8_pyt_vllm_qwen4.ubuntu.amd
++GPU="${GEAK_DOCKER_GPU:-${HIP_VISIBLE_DEVICES:-0}}"
++M=()
++for f in models/qwen4_exp/amd/ops/hc.py models/qwen4_exp/amd/hyperconnection.py; do
++  M+=(-v "$W/$f:$P/$f:ro")
++done
++exec docker run --rm --device=/dev/kfd --device=/dev/dri --group-add video --ipc=host --network=none \
++  -e HIP_VISIBLE_DEVICES=$GPU -e AITER_LOG_LEVEL=ERROR "${M[@]}" -e PYTHONSAFEPATH=1 -v "$W/test_harness.py:/opt/test_harness.py:ro" -w /tmp "$IMG" python3 "$@"
+diff --git a/test_harness.py b/test_harness.py
+new file mode 100644
+index 0000000..df3d17a
+--- /dev/null
++++ b/test_harness.py
+@@ -0,0 +1,91 @@
++"""Workload harness for Qwen4 GatedResidual.combine_and_mix (HC glue: combine_norm, down+inject GEMM, hc_silu, up GEMM, gate_mix).
++Qwen4-35B-A3B: hc_count=4, hidden=2048 (K=8192), hc_lowrank=256, per-branch norm, bf16, eps=1e-6. Run via run_in_docker.sh.
++Modes: --correctness | --profile | --benchmark | --full-benchmark. Latency = HIP-graph replay per call (ms), decode token counts."""
++import sys, math, torch
++mode = sys.argv[1] if len(sys.argv) > 1 else "--correctness"
++from vllm.config import VllmConfig, set_current_vllm_config
++from vllm.models.qwen4_exp.amd.hyperconnection import GatedResidual, HyperConnectionConfig
++HC, HS, LR, EPS = 4, 2048, 256, 1e-6
++D = HC * HS
++dev = "cuda"; dt = torch.bfloat16
++# (M tokens per step, count): regime_prior, decode-dominated serving (graph pad sizes 1,2,4,8,..), small M more frequent
++CASES = [("m1", 1, 8), ("m2", 2, 4), ("m4", 4, 4), ("m8", 8, 4), ("m16", 16, 4), ("m32", 32, 2), ("m64", 64, 2), ("m128", 128, 1)]
++def build():
++    import os, tempfile
++    from vllm.distributed import init_distributed_environment, initialize_model_parallel
++    os.environ.setdefault("MASTER_ADDR", "127.0.0.1"); os.environ.setdefault("MASTER_PORT", "29511")
++    os.environ.setdefault("RANK", "0"); os.environ.setdefault("WORLD_SIZE", "1"); os.environ.setdefault("LOCAL_RANK", "0")
++    cfg0 = VllmConfig()
++    with set_current_vllm_config(cfg0):
++        init_distributed_environment(world_size=1, rank=0, local_rank=0, distributed_init_method="tcp://127.0.0.1:29511", backend="gloo")
++        initialize_model_parallel(1, 1)
++    cfg = HyperConnectionConfig(hc_count=HC, hidden_size=HS, params_dtype=dt, hc_lowrank=LR, rms_norm_eps=EPS, hc_per_branch_norm=True)
++    with set_current_vllm_config(VllmConfig()), torch.device(dev):
++        m = GatedResidual(cfg, use_combine=True, prefix="hc")
++    g = torch.Generator(device=dev).manual_seed(1234)
++    with torch.no_grad():
++        m.hc_norm.weight.copy_((torch.randn(D, device=dev, generator=g) * 0.1).to(dt))
++        m.input_mix_weight_down_block_inject.weight.copy_((torch.randn_like(m.input_mix_weight_down_block_inject.weight, dtype=torch.float32) * 0.02).to(dt))
++        m.input_mix_weight_up.weight.copy_((torch.randn_like(m.input_mix_weight_up.weight, dtype=torch.float32) * 0.05).to(dt))
++        m.process_weights_after_loading()
++    return m
++def make_inputs(M, seed=0):
++    g = torch.Generator(device=dev).manual_seed(seed + M)
++    res = torch.randn(M, D, device=dev, generator=g).to(dt)
++    blk = torch.randn(M, HS, device=dev, generator=g).to(dt)
++    inj = torch.randn(M, HC, device=dev, generator=g).to(dt)
++    return res, blk, inj
++def run(m, res, blk, inj):
++    return m.combine_and_mix(res, blk, inj)
++def reference(m, res, blk, inj):
++    f = torch.float32
++    s = 2.0 * torch.sigmoid(inj.float() / HC)                      # [M,HC]
++    r = res.float().view(-1, HC, HS) + blk.float().unsqueeze(1) * s.unsqueeze(-1)
++    out = r.to(dt).view(-1, D)                                                  # bf16 rounding before norm
++    o = out.float().view(-1, HC, HS)
++    xn = (o * torch.rsqrt(o.square().mean(-1, keepdim=True) + EPS)).view(-1, D)
++    xn = (xn * (1.0 + m.hc_norm.weight.float())).to(dt)
++    down = (xn.float() @ m.input_mix_weight_down_block_inject.weight.float().t()).to(dt)
++    low = down[:, :LR].float() / HC
++    low = (low * torch.sigmoid(low)).to(dt)
++    gate = (low.float() @ m.input_mix_weight_up.weight.float().t()).to(dt)
++    bi = (torch.sigmoid(gate.float()) * xn.float()).view(-1, HC, HS).sum(1) / HC
++    return out, bi.to(dt), down[:, LR:LR + HC]
++def correctness():
++    m = build(); ok = True
++    print("two_stage_max_tokens=", m.hc_two_stage_max_tokens)
++    for name, M, _ in CASES:
++        res, blk, inj = make_inputs(M)
++        outs = run(m, res, blk, inj); torch.cuda.synchronize()
++        refs = reference(m, res, blk, inj)
++        for tag, y, r in zip(("out", "block_input", "injection"), outs, refs):
++            err = (y.float() - r.float()).abs().max().item(); scale = r.float().abs().max().item()
++            tol = 0.01 * scale + 1e-3
++            good = tuple(y.shape) == tuple(r.shape) and y.dtype == dt and bool(torch.isfinite(y.float()).all()) and err <= tol
++            ok &= good
++            print(f"CORRECTNESS {name} {tag} max_err={err:.4g} tol={tol:.4g} ref_absmax={scale:.4g} {'PASS' if good else 'FAIL'}")
++    print("ALL_PASS" if ok else "SOME_FAIL"); sys.exit(0 if ok else 1)
++def bench(m, M, iters, warm, reps=20):
++    res, blk, inj = make_inputs(M)
++    s = torch.cuda.Stream()
++    with torch.cuda.stream(s):
++        for _ in range(5): run(m, res, blk, inj)
++    torch.cuda.synchronize()
++    g = torch.cuda.CUDAGraph()
++    with torch.cuda.graph(g):
++        for _ in range(reps): run(m, res, blk, inj)
++    for _ in range(warm): g.replay()
++    torch.cuda.synchronize(); ts = []
++    for _ in range(iters):
++        a = torch.cuda.Event(enable_timing=True); b = torch.cuda.Event(enable_timing=True)
++        a.record(); g.replay(); b.record(); torch.cuda.synchronize(); ts.append(a.elapsed_time(b) / reps)
++    ts.sort(); return ts[len(ts) // 2]
++if mode == "--correctness": correctness()
++iters, warm = {"--benchmark": (30, 10), "--full-benchmark": (100, 10), "--profile": (3, 1)}[mode]
++cases = CASES[:2] if mode == "--profile" else CASES
++m = build(); lat = []; tot = 0.0
++for name, M, cnt in cases:
++    ms = bench(m, M, iters, warm); lat.append(ms); tot += cnt * ms
++    print(f"GEAK_RESULT_LATENCY_MS={ms:.6f} case={name} m={M} count={cnt}")
++print(f"GEAK_GEOMEAN_MS={math.exp(sum(math.log(v) for v in lat) / len(lat)):.6f}")
++print(f"GEAK_WEIGHTED_TOTAL_MS={tot:.6f}")

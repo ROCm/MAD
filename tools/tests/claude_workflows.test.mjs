@@ -650,3 +650,46 @@ test('both workflows hold a counter run to the same stall rule', async () => {
   const rule = r => r.calls.find(c => c.opts.phase === 'Kernel' || c.opts.label === 'kernel').prompt.match(STALL_RULE)[0]
   assert.equal(rule(tune).replace(/such as \S+,/, ''), rule(opt).replace(/such as \S+,/, ''))
 })
+
+test('optimize: --opt-mode, --geak-mode, --verify-kernel and fusion cluster enrich GEAK task', async () => {
+  const { parseCli, geakTaskFor } = await helpersOf(OPT)
+  const cfg = parseCli('--tag foo --kernel _hc_ --opt-mode fusion --geak-mode author --target-language hip --verify-kernel --budget 2')
+  assert.equal(cfg.optMode, 'fusion')
+  assert.equal(cfg.geakMode, 'author')
+  assert.equal(cfg.targetLanguage, 'hip')
+  assert.equal(cfg.verifyKernel, true)
+  assert.equal(cfg.budget, 2)
+
+  const clusterProfile = {
+    kernelName: '_hc_combine_norm_kernel',
+    topKernel: 'amd/ops/hc.py cluster (12.4%)',
+    inSourceTree: true,
+    sourceFiles: ['models/qwen4_exp/amd/ops/hc.py'],
+    callerFiles: ['models/qwen4_exp/amd/hyperconnection.py'],
+    fusionCluster: ['_hc_combine_norm_kernel', '_hc_silu_kernel', '_hc_gate_mix_kernel'],
+  }
+  const fusionTask = geakTaskFor(clusterProfile, { bound: 'latency', line: '_hc_combine_norm_kernel: latency' }, 'fusion')
+  assert.match(fusionTask, /Editable kernel source: models\/qwen4_exp\/amd\/ops\/hc\.py/)
+  assert.match(fusionTask, /Callsite\(s\): models\/qwen4_exp\/amd\/hyperconnection\.py/)
+  assert.match(fusionTask, /Co-located kernel cluster/)
+  assert.match(fusionTask, /Go beyond launch-config tables: edit and write Triton\/HIP kernel code to fuse/)
+
+  const codeTask = geakTaskFor({ kernelName: 'fused_moe_kernel', topKernel: 'fused_moe_kernel 11.1%', inSourceTree: true }, null, 'code')
+  assert.match(codeTask, /Go beyond launch-config JSON tables: modify the kernel source code/)
+
+  const { result, logs } = await run(OPT, '--tag pyt_fam_fastwam_geak --opt-mode fusion --geak-mode bakeoff --verify-kernel', optAgent())
+  assert.equal(result.status, 'planned')
+  assert.equal(result.optMode, 'fusion')
+  assert.equal(result.geakMode, 'bakeoff')
+  assert.equal(result.verifyKernel, true)
+  assert.equal(result.geakInvocation.args.mode, 'bakeoff')
+  assert.match(result.profileCommand, /kernel-tools\.py targets/)
+  assert.match(result.verifyKernelCommand, /kernel-tools\.py diff/)
+  assert.ok(logs.some(l => l.includes('Post-patch kernel verification')))
+
+  const execRes = await run(OPT, '--tag pyt_fam_fastwam_geak --opt-mode fusion --verify-kernel --execute', optAgent({
+    profile: { status: 'ran', ...clusterProfile, performance: 25, metric: 'ms' },
+  }))
+  assert.equal(execRes.result.status, 'kept')
+  assert.ok(execRes.calls.some(c => c.opts.label === 'verify_kernel'), 'post-patch kernel verification ran after gate passed')
+})

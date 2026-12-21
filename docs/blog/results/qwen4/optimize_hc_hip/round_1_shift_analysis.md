@@ -1,0 +1,7 @@
+# Round 1 re-profile (new best: HIP fused M<=32 path)
+Device: MI350X gfx950 CDNA4, 256 CU. Profiler: rocprofv3 --kernel-trace inside docker (profile_output_r1/docker_rpv3); host-wrapped run saw no kernels. No HW counters.
+Dispatch: 5 launches -> 2 per call (k1 combine+norm+down/inject GEMV+silu; k2 up GEMV+gate mix). Profile case is M=1 (k1<1,4,true> and k1<1,2,true> are row-split instantiations, 2 kernels/call? see below).
+Per-kernel avg (GPU time, ns): k1<1,4,true> 5361 (29%), k1<1,2,true> 4545 (25%), k2<1> 4216 (46% share by count of 170 calls). VGPR 36-48, scratch 0, LDS 512B on k1.
+Benchmark: m1 12.2->7.47us, m2 13.2->8.59, m4 ->11.5, m8 15.1, m16 16.7, m32 17.1, m64 23.2, m128 25.3 (stock path). Weighted total 0.373 ms.
+BEFORE: overhead-bound, 5 launches ~4us each. AFTER: 2 kernels at ~4-5us each, still near per-launch/dependency floor (weights ~8MB = ~1us at HBM peak); k1->k2 serial dependency and low per-kernel work. Remaining gap at M>=4 is growth with M (7.5us -> 17us at M=32), indicating per-M redundant weight re-read / CTA count, not launch count. m64/m128 on stock path unchanged (hard gate).
+Next: (1) k1 is redundantly recomputing combine+norm per CTA - try cluster-wide split so more CTAs share less work; (2) overlap k2 weight prefetch with k1 (PDL-like via same-stream early L2 prefetch of w_up); (3) for M 4..32 share weight loads across M inside a CTA (loop M in registers) rather than grid over M; (4) single persistent kernel with grid barrier (risky under graph).

@@ -1,38 +1,44 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="290" viewBox="0 0 720 290" role="img" aria-label="Scatter plot of median TPOT vs median TTFT. Lower-left is better. GEAK MoE improves TPOT without raising TTFT; AITER cuts TPOT further at a +19% TTFT cost.">
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="295" viewBox="0 0 720 295" role="img" aria-label="Scatter plot of median TPOT vs median TTFT. Lower-left is better. Stacked GEAK HIP C++ + MoE JSON cuts TPOT 16.9% with flat TTFT; AITER cuts TPOT further at a +19% TTFT cost.">
 <title>Decode speed vs time to first token across Qwen4 configurations</title>
 <defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6" fill="#c45911"/></marker></defs>
 <rect width="100%" height="100%" fill="#ffffff"/>
 <style>text{font-family:sans-serif;fill:#1a1a1a} .muted{fill:#555} .b{font-weight:600}</style>
 <text x="16" y="24" font-size="16" text-anchor="start" class="b">Latency trade-off: decode (TPOT) vs prefill (TTFT)</text>
 <text x="16" y="44" font-size="12" text-anchor="start" class="muted">Lower-left is better on both axes. Concurrency 1, 1024 in / 1024 out on one MI350X.</text>
-<line x1="90.0" y1="68" x2="90.0" y2="233" stroke="#eee" stroke-width="1"/>
-<text x="90.0" y="249" font-size="10.5" text-anchor="middle" class="muted">4.0 ms</text>
-<line x1="280.0" y1="68" x2="280.0" y2="233" stroke="#eee" stroke-width="1"/>
-<text x="280.0" y="249" font-size="10.5" text-anchor="middle" class="muted">4.5 ms</text>
-<line x1="470.0" y1="68" x2="470.0" y2="233" stroke="#eee" stroke-width="1"/>
-<text x="470.0" y="249" font-size="10.5" text-anchor="middle" class="muted">5.0 ms</text>
-<line x1="660.0" y1="68" x2="660.0" y2="233" stroke="#eee" stroke-width="1"/>
-<text x="660.0" y="249" font-size="10.5" text-anchor="middle" class="muted">5.5 ms</text>
-<line x1="90" y1="233.0" x2="660" y2="233.0" stroke="#eee" stroke-width="1"/>
-<text x="82" y="237.0" font-size="10.5" text-anchor="end" class="muted">70 ms</text>
-<line x1="90" y1="195.5" x2="660" y2="195.5" stroke="#eee" stroke-width="1"/>
-<text x="82" y="199.5" font-size="10.5" text-anchor="end" class="muted">75 ms</text>
-<line x1="90" y1="158.0" x2="660" y2="158.0" stroke="#eee" stroke-width="1"/>
-<text x="82" y="162.0" font-size="10.5" text-anchor="end" class="muted">80 ms</text>
-<line x1="90" y1="120.5" x2="660" y2="120.5" stroke="#eee" stroke-width="1"/>
-<text x="82" y="124.50000000000001" font-size="10.5" text-anchor="end" class="muted">85 ms</text>
-<line x1="90" y1="83.0" x2="660" y2="83.0" stroke="#eee" stroke-width="1"/>
-<text x="82" y="87.0" font-size="10.5" text-anchor="end" class="muted">90 ms</text>
-<rect x="90" y="68" width="570" height="165" fill="none" stroke="#888" stroke-width="1"/>
-<text x="375.0" y="267" font-size="11.5" text-anchor="middle" class="b">Median time per output token (TPOT, ms) — lower is faster decode</text>
-<text x="20" y="150.5" font-size="11.5" text-anchor="start" class="b">TTFT</text>
-<line x1="567.9" y1="201.0" x2="444.5" y2="186.2" stroke="#2e6b4f" stroke-dasharray="4,3" stroke-width="1.5"/>
-<line x1="567.9" y1="201.0" x2="187.1" y2="95.0" stroke="#c45911" stroke-dasharray="4,3" stroke-width="1.5"/>
-<circle cx="567.9" cy="201.0" r="7" fill="#1f4e79" stroke="#fff" stroke-width="1.8"/>
-<text x="573.9066673469599" y="221.0206107790582" font-size="11" text-anchor="end" class="b">Baseline (5.26 ms, 74.3 ms)</text>
-<circle cx="444.5" cy="186.2" r="7" fill="#2e6b4f" stroke="#fff" stroke-width="1.8"/>
-<text x="432.4578561062796" y="204.2062329875771" font-size="11" text-anchor="end" class="b">GEAK MoE JSON (-6.2% E2EL) (4.93 ms, 76.2 ms)</text>
-<circle cx="187.1" cy="95.0" r="7" fill="#c45911" stroke="#fff" stroke-width="1.8"/>
-<text x="199.12788018777627" y="99.03912902274169" font-size="11" text-anchor="start" class="b">AITER on (-18.6% E2EL) (4.26 ms, 88.4 ms)</text>
-<text x="16" y="280" font-size="10.5" text-anchor="start" class="muted">GEAK MoE moves almost horizontally left (faster decode, flat TTFT); AITER moves left and up (fastest decode, +14.1 ms TTFT).</text>
+<line x1="90.0" y1="68" x2="90.0" y2="236" stroke="#eee" stroke-width="1"/>
+<text x="90.0" y="252" font-size="10.5" text-anchor="middle" class="muted">4.0 ms</text>
+<line x1="280.0" y1="68" x2="280.0" y2="236" stroke="#eee" stroke-width="1"/>
+<text x="280.0" y="252" font-size="10.5" text-anchor="middle" class="muted">4.5 ms</text>
+<line x1="470.0" y1="68" x2="470.0" y2="236" stroke="#eee" stroke-width="1"/>
+<text x="470.0" y="252" font-size="10.5" text-anchor="middle" class="muted">5.0 ms</text>
+<line x1="660.0" y1="68" x2="660.0" y2="236" stroke="#eee" stroke-width="1"/>
+<text x="660.0" y="252" font-size="10.5" text-anchor="middle" class="muted">5.5 ms</text>
+<line x1="90" y1="236.0" x2="660" y2="236.0" stroke="#eee" stroke-width="1"/>
+<text x="82" y="240.0" font-size="10.5" text-anchor="end" class="muted">70 ms</text>
+<line x1="90" y1="197.8" x2="660" y2="197.8" stroke="#eee" stroke-width="1"/>
+<text x="82" y="201.8181818181818" font-size="10.5" text-anchor="end" class="muted">75 ms</text>
+<line x1="90" y1="159.6" x2="660" y2="159.6" stroke="#eee" stroke-width="1"/>
+<text x="82" y="163.63636363636363" font-size="10.5" text-anchor="end" class="muted">80 ms</text>
+<line x1="90" y1="121.5" x2="660" y2="121.5" stroke="#eee" stroke-width="1"/>
+<text x="82" y="125.45454545454547" font-size="10.5" text-anchor="end" class="muted">85 ms</text>
+<line x1="90" y1="83.3" x2="660" y2="83.3" stroke="#eee" stroke-width="1"/>
+<text x="82" y="87.27272727272728" font-size="10.5" text-anchor="end" class="muted">90 ms</text>
+<rect x="90" y="68" width="570" height="168" fill="none" stroke="#888" stroke-width="1"/>
+<text x="375.0" y="270" font-size="11.5" text-anchor="middle" class="b">Median time per output token (TPOT, ms) — lower is faster decode</text>
+<text x="20" y="152.0" font-size="11.5" text-anchor="start" class="b">TTFT</text>
+<line x1="567.9" y1="203.4" x2="444.5" y2="188.4" stroke="#2e6b4f" stroke-dasharray="4,3" stroke-width="1.4"/>
+<line x1="567.9" y1="203.4" x2="388.4" y2="187.4" stroke="#0f766e" stroke-dasharray="4,3" stroke-width="1.4"/>
+<line x1="567.9" y1="203.4" x2="248.8" y2="202.9" stroke="#15803d" stroke-dasharray="4,3" stroke-width="1.4"/>
+<line x1="567.9" y1="203.4" x2="187.1" y2="95.5" stroke="#c45911" stroke-dasharray="4,3" stroke-width="1.4"/>
+<circle cx="567.9" cy="203.4" r="6.5" fill="#1f4e79" stroke="#fff" stroke-width="1.8"/>
+<text x="573.9066673469599" y="223.43916733867744" font-size="10.5" text-anchor="end" class="b">Baseline (5.26, 74.3 ms)</text>
+<circle cx="444.5" cy="188.4" r="6.5" fill="#2e6b4f" stroke="#fff" stroke-width="1.8"/>
+<text x="444.4578561062796" y="174.35543722371486" font-size="10.5" text-anchor="start" class="b">GEAK MoE (-6.2%) (4.93, 76.2 ms)</text>
+<circle cx="388.4" cy="187.4" r="6.5" fill="#0f766e" stroke="#fff" stroke-width="1.8"/>
+<text x="376.4119728798972" y="173.36711400340903" font-size="10.5" text-anchor="end" class="b">GEAK HIP HC (-9.8%) (4.79, 76.4 ms)</text>
+<circle cx="248.8" cy="202.9" r="6.5" fill="#15803d" stroke="#fff" stroke-width="1.8"/>
+<text x="248.77733048310105" y="222.8815511973067" font-size="10.5" text-anchor="middle" class="b">Stacked HIP+MoE (-16.7%) (4.42, 74.3 ms)</text>
+<circle cx="187.1" cy="95.5" r="6.5" fill="#c45911" stroke="#fff" stroke-width="1.8"/>
+<text x="199.12788018777627" y="99.53074955042791" font-size="10.5" text-anchor="start" class="b">AITER on (-18.6%) (4.26, 88.4 ms)</text>
+<text x="16" y="285" font-size="10.5" text-anchor="start" class="muted">Stacked GEAK HIP+MoE moves horizontally left (-16.7% E2EL, flat TTFT); AITER moves left and up (-18.6% E2EL, +14.1 ms TTFT).</text>
 </svg>

@@ -9,6 +9,8 @@ writes its JSON result there, so a later step (or another agent) can read it.
               thread trace, all sharing one code-object cache; write the
               counter file
     rank      rank kernels by GPU time from the dispatch trace
+    targets   map ranked kernels to editable source files and fusion clusters
+    diff      compare baseline vs patched kernel_rank.json before/after
     card      turn the rocprofv3 counter CSVs into a kernel card: duration,
               bytes, MFMA FLOPs, roofline position, bound, instruction mix
     asm       summarize the kernel's code object: registers, LDS, spills,
@@ -839,6 +841,237 @@ def cmd_rank(args: argparse.Namespace) -> None:
     })
 
 
+# ---------------------------------------------------------------- targets / diff
+
+_SOURCE_SUFFIXES = {".py", ".triton", ".hip", ".cu", ".cuh"}
+_SKIP_DIRS = {".git", "__pycache__", "build", "dist", "node_modules", ".venv", "venv"}
+
+
+def _kernel_stem(name: str) -> str:
+    """Extract a grep-friendly identifier from a demangled HIP/Triton kernel name."""
+    s = name.strip()
+    if "(" in s:
+        s = s.split("(", 1)[0]
+    if "<" in s:
+        s = s.split("<", 1)[0]
+    s = s.strip().split()[-1]
+    if "::" in s:
+        s = s.split("::")[-1]
+    return s
+
+
+def _platform_rank(rel_path: str) -> tuple[int, str]:
+    """Prefer AMD/ROCm implementations over NVIDIA/XPU/CUDA when multiple exist."""
+    low = rel_path.lower().replace("\\", "/")
+    parts = set(low.split("/"))
+    if parts & {"amd", "rocm", "hip"}:
+        return (0, rel_path)
+    if parts & {"nvidia", "cuda", "xpu", "cpu", "tpu"}:
+        return (2, rel_path)
+    return (1, rel_path)
+
+
+def _iter_source_files(source_dir: Path) -> list[tuple[str, str]]:
+    files: list[tuple[str, str]] = []
+    for root, dirs, names in os.walk(source_dir):
+        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS and not d.endswith(".egg-info"))
+        for fname in sorted(names):
+            p = Path(root) / fname
+            if p.suffix.lower() not in _SOURCE_SUFFIXES:
+                continue
+            try:
+                text = p.read_text(errors="ignore")
+            except OSError:
+                continue
+            files.append((str(p.relative_to(source_dir)), text))
+    return files
+
+
+def cmd_targets(args: argparse.Namespace) -> None:
+    run_dir = Path(args.run_dir)
+    rank_path = Path(args.rank) if args.rank else run_dir / "kernel_rank.json"
+    if not rank_path.is_file():
+        sys.exit(f"no {rank_path}; run kernel-tools.py rank first")
+    rank = json.loads(rank_path.read_text())
+    source_dir = Path(args.source_dir).resolve()
+    if not source_dir.is_dir():
+        sys.exit(f"source dir not found: {source_dir}")
+
+    sources = _iter_source_files(source_dir)
+    entries = []
+    clusters_by_file: dict[str, list[dict]] = collections.defaultdict(list)
+    wrapper_names_by_file: dict[str, set[str]] = collections.defaultdict(set)
+
+    for k in rank.get("kernels", []):
+        raw_name = k["kernel"]
+        stem = _kernel_stem(raw_name)
+        def_pat = re.compile(
+            rf"(?:^\s*def\s+{re.escape(stem)}\b|__global__\b[^;{{]{{0,160}}\b{re.escape(stem)}\b)",
+            re.MULTILINE,
+        )
+        defining = []
+        referencing = []
+        for rel, text in sources:
+            if stem and stem in text:
+                if def_pat.search(text):
+                    defining.append(rel)
+                else:
+                    referencing.append(rel)
+        defining.sort(key=_platform_rank)
+        referencing.sort(key=_platform_rank)
+        editable = bool(defining)
+        primary_file = defining[0] if defining else None
+
+        # Also collect public wrapper functions in the primary defining file so we can find callers.
+        callers = [
+            rel for rel in referencing
+            if not (primary_file and _platform_rank(primary_file)[0] == 0 and _platform_rank(rel)[0] == 2)
+        ]
+        if primary_file:
+            wrapper_stem = stem.lstrip("_")
+            if wrapper_stem.endswith("_kernel"):
+                wrapper_stem = wrapper_stem[: -len("_kernel")]
+            if wrapper_stem and len(wrapper_stem) >= 3:
+                wrapper_names_by_file[primary_file].add(wrapper_stem)
+                call_pat = re.compile(rf"\b{re.escape(wrapper_stem)}\s*\(")
+                for rel, text in sources:
+                    if rel == primary_file or rel in callers:
+                        continue
+                    if _platform_rank(rel)[0] == 2 and _platform_rank(primary_file)[0] == 0:
+                        continue
+                    if wrapper_stem in text and call_pat.search(text):
+                        callers.append(rel)
+        callers.sort(key=_platform_rank)
+
+        entry = {
+            "kernel": raw_name,
+            "stem": stem,
+            "dispatches": k["dispatches"],
+            "total_us": k["total_us"],
+            "avg_us": k["avg_us"],
+            "share_pct": k["share_pct"],
+            "editable": editable,
+            "primary_file": primary_file,
+            "defining_files": defining[:5],
+            "caller_files": callers[:5],
+        }
+        entries.append(entry)
+        if editable and primary_file:
+            clusters_by_file[primary_file].append(entry)
+
+    clusters = []
+    for fpath, members in clusters_by_file.items():
+        combined_share = round(sum(m["share_pct"] for m in members), 1)
+        combined_us = round(sum(m["total_us"] for m in members), 1)
+        caller_set: list[str] = []
+        for m in members:
+            for c in m["caller_files"]:
+                if c not in caller_set:
+                    caller_set.append(c)
+        clusters.append({
+            "file": fpath,
+            "kernels": [m["stem"] for m in members],
+            "kernel_count": len(members),
+            "combined_share_pct": combined_share,
+            "combined_total_us": combined_us,
+            "dispatches": [m["dispatches"] for m in members],
+            "avg_us": [m["avg_us"] for m in members],
+            "caller_files": caller_set[:5],
+            "fusion_candidate": len(members) >= 2 or any(m["avg_us"] <= 10.0 for m in members),
+        })
+    clusters.sort(key=lambda c: (-c["combined_share_pct"], c["file"]))
+
+    selected = None
+    if args.kernel:
+        needle = args.kernel.lower()
+        matching_clusters = [
+            c for c in clusters
+            if needle in c["file"].lower() or any(needle in kn.lower() for kn in c["kernels"])
+        ]
+        matching_entries = [
+            e for e in entries
+            if needle in e["kernel"].lower() or needle in e["stem"].lower()
+        ]
+        if matching_clusters:
+            selected = {"kind": "cluster", **matching_clusters[0]}
+        elif matching_entries:
+            e = matching_entries[0]
+            selected = {"kind": "kernel", "file": e["primary_file"], "kernels": [e["stem"]],
+                        "combined_share_pct": e["share_pct"], "caller_files": e["caller_files"],
+                        "editable": e["editable"], "fusion_candidate": e["avg_us"] <= 10.0}
+    elif clusters:
+        selected = {"kind": "cluster", **clusters[0]}
+
+    out = {
+        "source_dir": str(source_dir),
+        "rank_file": str(rank_path),
+        "busy_us": rank.get("busy_us"),
+        "dispatches": rank.get("dispatches"),
+        "recommended_target": selected,
+        "clusters": clusters,
+        "kernels": entries,
+    }
+    run_dir.mkdir(parents=True, exist_ok=True)
+    write_json(run_dir, "kernel_targets.json", out)
+
+
+def cmd_diff(args: argparse.Namespace) -> None:
+    base = json.loads(Path(args.baseline).read_text())
+    patch = json.loads(Path(args.patched).read_text())
+    bmap = {k["kernel"]: k for k in base.get("kernels", [])}
+    pmap = {k["kernel"]: k for k in patch.get("kernels", [])}
+
+    ordered = list(dict.fromkeys(list(bmap.keys()) + list(pmap.keys())))
+    if args.kernel:
+        needle = args.kernel.lower()
+        ordered = [k for k in ordered if needle in k.lower() or needle in _kernel_stem(k).lower()]
+    else:
+        ordered = ordered[: args.top]
+
+    rows = []
+    for name in ordered:
+        b = bmap.get(name)
+        p = pmap.get(name)
+        b_us = b["total_us"] if b else 0.0
+        p_us = p["total_us"] if p else 0.0
+        b_avg = b["avg_us"] if b else 0.0
+        p_avg = p["avg_us"] if p else 0.0
+        delta_pct = round((p_us - b_us) / b_us * 100, 2) if b_us else None
+        speedup = round(b_us / p_us, 3) if b_us and p_us else None
+        rows.append({
+            "kernel": name,
+            "stem": _kernel_stem(name),
+            "base_dispatches": b["dispatches"] if b else 0,
+            "patched_dispatches": p["dispatches"] if p else 0,
+            "base_avg_us": b_avg,
+            "patched_avg_us": p_avg,
+            "base_total_us": b_us,
+            "patched_total_us": p_us,
+            "delta_total_pct": delta_pct,
+            "speedup": speedup,
+            "base_share_pct": b["share_pct"] if b else 0.0,
+            "patched_share_pct": p["share_pct"] if p else 0.0,
+        })
+
+    b_busy = base.get("busy_us") or 0.0
+    p_busy = patch.get("busy_us") or 0.0
+    out = {
+        "baseline": str(Path(args.baseline)),
+        "patched": str(Path(args.patched)),
+        "base_busy_us": b_busy,
+        "patched_busy_us": p_busy,
+        "busy_delta_pct": round((p_busy - b_busy) / b_busy * 100, 2) if b_busy else None,
+        "base_dispatches": base.get("dispatches"),
+        "patched_dispatches": patch.get("dispatches"),
+        "kernels": rows,
+    }
+    if args.run_dir:
+        Path(args.run_dir).mkdir(parents=True, exist_ok=True)
+        write_json(Path(args.run_dir), "kernel_diff.json", out)
+    else:
+        print(json.dumps(out, indent=2))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -862,6 +1095,19 @@ def main() -> None:
     p.add_argument("--run-dir", required=True)
     p.add_argument("--top", type=int, default=20)
     p.set_defaults(func=cmd_rank)
+    p = sub.add_parser("targets", help="map ranked kernels to editable source files and fusion clusters")
+    p.add_argument("--run-dir", required=True)
+    p.add_argument("--source-dir", required=True, help="editable kernel source tree (--kernel-path)")
+    p.add_argument("--rank", default="", help="optional path to kernel_rank.json (default <run-dir>/kernel_rank.json)")
+    p.add_argument("--kernel", default="", help="optional substring filter for kernel or file")
+    p.set_defaults(func=cmd_targets)
+    p = sub.add_parser("diff", help="compare baseline vs patched kernel_rank.json")
+    p.add_argument("--baseline", required=True, help="baseline kernel_rank.json")
+    p.add_argument("--patched", required=True, help="patched kernel_rank.json")
+    p.add_argument("--run-dir", default="", help="optional dir to write kernel_diff.json")
+    p.add_argument("--kernel", default="", help="optional substring filter")
+    p.add_argument("--top", type=int, default=12)
+    p.set_defaults(func=cmd_diff)
     for name, func, help_text in (("card", cmd_card, "kernel card from counter CSVs"),
                                   ("asm", cmd_asm, "code-object summary"),
                                   ("pcsample", cmd_pcsample, "PC-sampling summary"),

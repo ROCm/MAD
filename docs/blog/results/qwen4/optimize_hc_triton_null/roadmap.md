@@ -1,0 +1,3 @@
+# Roadmap: HC combine_and_mix fusion (Qwen4-35B-A3B, bf16, gfx950)
+Kernel: Triton, models/qwen4_exp/amd/ops/hc.py + hyperconnection.py (callsite). Decode path = 5 launches: combine_norm -> GEMM(8192->272 padded) -> hc_silu -> GEMM(256->8192) -> gate_mix. Latency/launch bound (~4us each).
+Round plan: (1) algorithm: fuse silu+up-proj+gate_mix (one Triton kernel, K=256 tiny) for M<=32; (2) algorithm: fuse combine_norm + down/inject GEMV (K=8192, split over streams) ; (3) host_runtime: M-guarded dispatch, small-M single-kernel megafusion with atomics/last-block; (4) compute: num_warps/BLOCK tuning of gate_mix, PDL. Guard by M, keep stock path for M>=64. Parity: bf16 rounding of out before norm, bf16 rounding of GEMM outputs between stages must be preserved.

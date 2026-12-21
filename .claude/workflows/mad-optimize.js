@@ -14,8 +14,9 @@ export const meta = {
 
 // ARGS — a structured object or a CLI string:
 //   --tag pyt_fam_fastwam_geak [--smoke-tag pyt_fam_fastwam_geak2_smoke]
-//   [--budget 1] [--repeats 2] [--geak-home DIR] [--kernel-path DIR]
-//   [--mount /container=/host] [-c '<ctx>'] [--execute]
+//   [--kernel NAME] [--opt-mode auto|code|fusion|config] [--geak-mode optimize|author|bakeoff]
+//   [--target-language triton|hip] [--verify-kernel] [--budget 1] [--repeats 2] [--geak-home DIR]
+//   [--kernel-path DIR] [--mount /container=/host] [-c '<ctx>'] [--execute]
 //
 // Plans by default. --execute clones GEAK when the pinned checkout is missing,
 // copies kernel source, measures a clean baseline, profiles, runs
@@ -122,6 +123,14 @@ function parseCli(s) {
       cfg.kernelPath = next()
     } else if (t === '--kernel') {
       cfg.kernel = next()
+    } else if (t === '--opt-mode') {
+      cfg.optMode = next()
+    } else if (t === '--geak-mode') {
+      cfg.geakMode = next()
+    } else if (t === '--target-language') {
+      cfg.targetLanguage = next()
+    } else if (t === '--verify-kernel') {
+      cfg.verifyKernel = true
     } else if (t === '--budget') {
       cfg.budget = parseInt(next(), 10)
     } else if (t === '--repeats') {
@@ -197,13 +206,35 @@ const BOUND_HINT = {
   latency: 'raise occupancy or cut stalls and launches (fewer registers or LDS per workgroup, prefetch, fusing small launches)',
 }
 
-function geakTaskFor(profile, card) {
+const OPT_MODES = new Set(['auto', 'code', 'fusion', 'config'])
+const GEAK_MODES = new Set(['optimize', 'author', 'bakeoff'])
+
+function geakTaskFor(profile, card, optMode = 'auto') {
   if (!profile.kernelName) return profile.topKernel
+  const mode = OPT_MODES.has(optMode) ? optMode : 'auto'
+  const cluster = Array.isArray(profile.fusionCluster) ? profile.fusionCluster.filter(Boolean) : []
+  const sourceFiles = Array.isArray(profile.sourceFiles) ? profile.sourceFiles.filter(Boolean) : []
+  const callerFiles = Array.isArray(profile.callerFiles) ? profile.callerFiles.filter(Boolean) : []
+
   let task = `Optimize the hottest GPU kernel "${profile.kernelName}" (${profile.topKernel}) under the kernel_path tree.`
   if (profile.inSourceTree === false)
     task += ' It is not defined in that tree (likely torch.compile/Inductor generated): optimize the code in kernel_path that produces it, and say so if nothing there can change it.'
   if (card && BOUND_HINT[card.bound])
     task += ` Kernel card: ${card.line || card.bound + '-bound'}. It is ${card.bound}-bound, so ${BOUND_HINT[card.bound]}.`
+  if (sourceFiles.length)
+    task += ` Editable kernel source: ${sourceFiles.join(', ')}.`
+  if (callerFiles.length)
+    task += ` Callsite(s): ${callerFiles.join(', ')}.`
+  if (cluster.length >= 2)
+    task += ` Co-located kernel cluster in the same module: [${cluster.join(', ')}].`
+
+  if (mode === 'fusion' || (mode === 'auto' && cluster.length >= 2)) {
+    task += ' Go beyond launch-config tables: edit and write Triton/HIP kernel code to fuse adjacent kernels and/or adjacent skinny projections with their epilogues in the callsite, cutting kernel launches and intermediate HBM round-trips. Guard decode-specific fast paths by token count M so large-batch/prefill shapes do not regress, and verify strict numerical parity (torch.allclose in bf16/fp32) against the original path.'
+  } else if (mode === 'code') {
+    task += ' Go beyond launch-config JSON tables: modify the kernel source code itself (vectorized loads/stores, register/LDS layout, instruction scheduling, or epilogue fusion) while preserving strict numerical parity (torch.allclose) across both decode and prefill shapes.'
+  } else if (mode === 'config') {
+    task += ' Restrict changes to launch-config / autotune tables without rewriting kernel math.'
+  }
   return task
 }
 
@@ -247,6 +278,10 @@ const execute = cfg.execute === true
 const timeout = cfg.timeout || null
 const kernelPathArg = cfg.kernelPath || null
 const kernelArg = cfg.kernel || null
+const optMode = OPT_MODES.has(cfg.optMode) ? cfg.optMode : 'auto'
+const geakMode = GEAK_MODES.has(cfg.geakMode) ? cfg.geakMode : 'optimize'
+const targetLanguage = cfg.targetLanguage ? String(cfg.targetLanguage).trim().toLowerCase() : null
+const verifyKernel = cfg.verifyKernel === true
 const smokeTag = cfg.smokeTag || null
 const mount = parseMount(cfg.mount)
 let budget = Number(cfg.budget == null ? 1 : cfg.budget)
@@ -302,7 +337,7 @@ function runCmd(modelTag, outFile, payload) {
 }
 
 if (!execute) log('Plan mode: the clone command and the GEAK handoff are printed. Nothing is cloned and no GPU run starts. Pass --execute to run them.')
-log(`mad-optimize "${tag}". budget=${budget}. repeats=${repeats}. execute=${execute}. geak=${geakHome}.`)
+log(`mad-optimize "${tag}". budget=${budget}. repeats=${repeats}. optMode=${optMode}. geakMode=${geakMode}. verifyKernel=${verifyKernel}. execute=${execute}. geak=${geakHome}.`)
 
 phase('Resolve')
 const RESOLVE_SCHEMA = {
@@ -372,6 +407,15 @@ const profileCommand = [
   `${KERNEL_TOOLS} context --mode dispatch --run-dir ${kernelRunDir}${kernelCtxArg}`,
   ctxRun('perf_opt_profile.csv', 'dispatch'),
   `${KERNEL_TOOLS} rank --run-dir ${kernelRunDir}`,
+  `${KERNEL_TOOLS} targets --run-dir ${kernelRunDir} --source-dir ${shellQuote(hostPath)}${kernelArg ? ' --kernel ' + shellQuote(kernelArg) : ''}`,
+].join('\n')
+const patchedKernelRunDir = `${kernelRunDir}_patched`
+const patchedKernelCtxArg = patchedPayload ? ` --context ${shellQuote(patchedPayload)}` : ''
+const verifyKernelCommand = [
+  `${KERNEL_TOOLS} context --mode dispatch --run-dir ${patchedKernelRunDir}${patchedKernelCtxArg}`,
+  `madengine run --tags ${shellQuote(model.name)} --live-output -o perf_opt_${runStamp}_verify_dispatch.csv${timeout ? ' --timeout ' + timeout : ''} --additional-context-file ${patchedKernelRunDir}/context_dispatch.json`,
+  `${KERNEL_TOOLS} rank --run-dir ${patchedKernelRunDir}`,
+  `${KERNEL_TOOLS} diff --baseline ${kernelRunDir}/kernel_rank.json --patched ${patchedKernelRunDir}/kernel_rank.json --run-dir ${patchedKernelRunDir}`,
 ].join('\n')
 // The retry for a stalled counter run is the same four commands plus
 // --serialize, writing its own CSV.
@@ -388,17 +432,20 @@ function kernelCommands(kernelName, serialize = false) {
 
 const evalDir = `$HOME/.mad-optimize/${safeName(model.name)}/geak_eval`
 function geakInvocation(task) {
+  const argsObj = {
+    kernel_path: hostPath,
+    workflow_dir: workflowDir,
+    budget,
+    gpu_ids: '0',
+    task,
+    apply_to_original: 'true',
+    eval_dir: evalDir,
+  }
+  if (geakMode !== 'optimize') argsObj.mode = geakMode
+  if (targetLanguage) argsObj.target_language = targetLanguage
   return {
     scriptPath: kernelWorkflow,
-    args: {
-      kernel_path: hostPath,
-      workflow_dir: workflowDir,
-      budget,
-      gpu_ids: '0',
-      task,
-      apply_to_original: 'true',
-      eval_dir: evalDir,
-    },
+    args: argsObj,
   }
 }
 // kernel_workflow.js is a Workflow script. Workflows do not nest and subagents have no Workflow
@@ -428,16 +475,18 @@ if (!execute) {
   for (const c of kernelCommands(kernelArg)) log(`Kernel card (${kernelArg ? `target kernel "${kernelArg}"` : 'top kernel from the profile'}): ${c}`)
   for (const c of kernelCommands(null, true)) log(`Kernel card retry, only if the counter run stalls: ${c}`)
   for (const c of patchedCommands) log(`Patched (source mounted): ${c}`)
+  if (verifyKernel) log(`Post-patch kernel verification (only if the gate passes): ${verifyKernelCommand}`)
   if (smokeTag) log(`Smoke, only if the gate passes: ${runCmd(smokeTag, 'perf_opt_smoke.csv', patchedPayload)}`)
   return {
     execute: false, status: 'planned', model: model.name,
-    cloneCommand, geakHome, kernelWorkflow, workflowDir, budget,
+    cloneCommand, geakHome, kernelWorkflow, workflowDir, budget, optMode, geakMode, verifyKernel,
     geakInvocation: plannedInvocation,
     geakLaunch,
     containerPath, hostPath,
     baselineCommands: baseCommands,
     patchedCommands,
     profileCommand,
+    verifyKernelCommand: verifyKernel ? verifyKernelCommand : null,
     kernelCommands: kernelCommands(null),
     kernelRetryCommands: kernelCommands(null, true),
   }
@@ -538,6 +587,9 @@ const PROFILE_SCHEMA = {
     topKernel: { type: 'string' },
     kernelName: { type: 'string' },
     inSourceTree: { type: ['boolean', 'null'] },
+    sourceFiles: { type: 'array', items: { type: 'string' } },
+    callerFiles: { type: 'array', items: { type: 'string' } },
+    fusionCluster: { type: 'array', items: { type: 'string' } },
     performance: { type: ['number', 'null'] },
     metric: { type: ['string', 'null'] },
     notes: { type: 'string' },
@@ -548,7 +600,7 @@ const profile = await agent(
 The first Bash call is the first line below and nothing else. Each later line is its own later call.
 ${profileCommand}
 ${RUN_HOW}
-Run id opt_warm, then opt_profile. The context line writes the file the madengine line reads. Then run the rank command (no GPU). The warm-up perf number is not a score. Read ${kernelRunDir}/kernel_rank.json and ${kernelArg ? `select the hottest kernel matching "${kernelArg}" (instead of the overall #1 kernel); set topKernel to that kernel line (name and share) and kernelName to just that kernel's name` : `set topKernel to the single hottest kernel line (name and share) and kernelName to just that kernel's name`}. Then grep -rl kernelName (or its distinctive stem) under ${hostPath}; set inSourceTree true if an editable source file defines or generates it, false if not (for example an Inductor-generated triton_* kernel). The performance value on this run is evidence. Do not treat it as the score.
+Run id opt_warm, then opt_profile. The context line writes the file the madengine line reads. Then run the rank and targets commands (no GPU). The warm-up perf number is not a score. Read ${kernelRunDir}/kernel_targets.json (and ${kernelRunDir}/kernel_rank.json). ${kernelArg ? `Select the hottest kernel or cluster matching "${kernelArg}"` : `Prefer recommended_target from kernel_targets.json (the highest-share editable kernel or co-located fusion cluster in ${hostPath}); fall back to the #1 kernel in kernel_rank.json only when no ranked kernel is editable`}. Set topKernel to the target line (kernel/cluster name and share), kernelName to the primary kernel name, inSourceTree true if editable in ${hostPath} else false, sourceFiles to its defining file(s), callerFiles to its caller file(s), and fusionCluster to the list of co-located kernel names when multiple ranked kernels live in the same file. The performance value on this run is evidence. Do not treat it as the score.
 If no GPU or no trace, status "error" and topKernel "".`,
   { label: 'profile', phase: 'Profile', schema: PROFILE_SCHEMA, agentType: 'mad-benchmark-runner' }
 )
@@ -596,7 +648,7 @@ if (card && kernelProfile.serialized)
 log(`Kernel card: ${card ? card.line || card.bound : `none (${(kernelProfile && (kernelProfile.notes || (kernelProfile.status === 'error' ? 'the counter run stalled twice or failed' : ''))) || 'no kernel name from the profile'})`}`)
 
 phase('GEAK')
-const geakTask = geakTaskFor(profile, card)
+const geakTask = geakTaskFor(profile, card, optMode)
 if (profile.inSourceTree === false)
   log(`Warning: "${profile.kernelName}" was not found in ${hostPath}; GEAK may have nothing editable to patch.`)
 const liveInvocation = geakInvocation(geakTask)
@@ -610,10 +662,12 @@ const GEAK_SCHEMA = {
     reason: { type: 'string' },
   },
 }
+const geakArgKeys = Object.keys(liveInvocation.args)
+const geakDumpCmd = `python3 -I -c 'import json,sys; keys=sys.argv[1].split(","); json.dump(dict(zip(keys, sys.argv[2:])), open("/tmp/opt_geak_args.json","w"))' '${geakArgKeys.join(',')}' ${geakArgKeys.map(k => `'<${k}>'`).join(' ')}`
 const geak = await agent(
   `Run GEAK kernel_workflow for "${model.name}". You have no Workflow tool and must not try to use one. kernel_workflow.js is started in its own headless Claude session by the helper ${GEAK_RUN}, which holds the same GPU lock as ${MAD_RUN}.
 1. Write /tmp/opt_geak_args.json with one Bash call in exactly this shape. Do not use a heredoc, a brace, or a JSON literal in the command: those are denied and the phase stops. Expand $HOME to an absolute path in kernel_path and eval_dir. The task value is the task field below, as one argument:
-python3 -I -c 'import json,sys; json.dump(dict(kernel_path=sys.argv[1], workflow_dir=sys.argv[2], budget=sys.argv[3], gpu_ids=sys.argv[4], task=sys.argv[5], apply_to_original=sys.argv[6], eval_dir=sys.argv[7]), open("/tmp/opt_geak_args.json","w"))' '<kernel_path>' '<workflow_dir>' '<budget>' '<gpu_ids>' '<task>' 'true' '<eval_dir>'
+${geakDumpCmd}
 Fields:
 ${Object.entries(liveInvocation.args).map(([k, v]) => k + ': ' + v).join('\n')}
 2. If eval_dir already exists and is not empty, return status "error" with that reason. Do not delete it.
@@ -638,6 +692,28 @@ Run ids opt_patched_r1, opt_patched_r2, ... Parse "performance: <value> <unit>".
 )
 const candStats = stats(patchedRun && patchedRun.samples)
 const verdict = gate(baseStats, candStats, baselineRun.metric, patchedRun && patchedRun.metric, false)
+
+let kernelDiff = null
+if (verdict.pass && verifyKernel) {
+  phase('Profile')
+  kernelDiff = await agent(
+    `Verify the patched kernel(s) for "${model.name}" with a post-patch rocprofv3 dispatch trace and diff against the baseline rank.
+Run each command below as its own Bash call, in order:
+${verifyKernelCommand}
+${RUN_HOW}
+Run id opt_verify_dispatch. Then read ${patchedKernelRunDir}/kernel_diff.json and return status, busyDeltaPct, and targetKernels (array of {kernel, baseAvgUs, patchedAvgUs, speedup, deltaTotalPct}).`,
+    { label: 'verify_kernel', phase: 'Profile', schema: {
+      type: 'object',
+      required: ['status'],
+      properties: {
+        status: { type: 'string', enum: ['ran', 'skipped', 'error'] },
+        busyDeltaPct: { type: ['number', 'null'] },
+        targetKernels: { type: 'array', items: { type: 'object' } },
+        notes: { type: 'string' },
+      },
+    }, agentType: 'mad-benchmark-runner' }
+  )
+}
 
 let smoke = null
 if (verdict.pass && smokeTag) {
@@ -685,6 +761,9 @@ const reportBody = {
   profiledPerformance: profile.performance,
   topKernel: profile.topKernel,
   kernelCard: card,
+  kernelDiff,
+  optMode,
+  geakMode,
   geakTask,
   smoke,
 }
@@ -692,7 +771,7 @@ phase('Smoke')
 const report = await agent(
   `Write the mad-optimize report for this one model. Use only the JSON below. Do not invent numbers.
 The profiled performance is evidence, not the score. GEAK's geomean does not decide. The gate does.
-Say whether the patch is kept, both medians, the spread, the gate reason, the exp dir, the kernel card line as given (or that there was none), and the smoke rate when one was measured.
+Say whether the patch is kept, both medians, the spread, the gate reason, the exp dir, the kernel card line as given (or that there was none), the post-patch kernel diff when measured, and the smoke rate when one was measured.
 ${JSON.stringify(reportBody)}`,
   { phase: 'Smoke', agentType: 'mad-perf-analyst' }
 )
@@ -701,10 +780,11 @@ return {
   execute: true,
   status: kept ? 'kept' : 'rejected',
   model: model.name,
-  cloneCommand, geakHome, kernelWorkflow, workflowDir, budget,
+  cloneCommand, geakHome, kernelWorkflow, workflowDir, budget, optMode, geakMode,
   geakInvocation: liveInvocation,
   containerPath, hostPath, expDir,
   kernelCard: card,
+  kernelDiff,
   baseline: baseStats,
   patched: candStats,
   gate: verdict,

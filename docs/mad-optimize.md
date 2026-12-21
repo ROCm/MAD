@@ -13,6 +13,13 @@ mad-optimize --tag pyt_fam_fastwam_geak \
 
 Add `--execute` to run it. `--budget` defaults to 1 and is printed, not spent, in plan mode. `--repeats` defaults to 2 and is clamped to 2..5.
 
+Additional flags for code-level optimization and kernel verification:
+
+- `--kernel <name>` — target a specific kernel or file substring instead of the top editable target from `kernel-tools.py targets`.
+- `--opt-mode <auto|code|fusion|config>` — shapes the GEAK task: `auto` (default; enables code/fusion instructions automatically when `kernel-tools.py targets` finds a co-located multi-kernel cluster), `code` (instructs GEAK to modify kernel source rather than stop at a launch-config JSON), `fusion` (instructs GEAK to fuse adjacent kernels / projections + epilogues in the callsite with decode `M` guards and `torch.allclose` parity), or `config` (launch-config tables only).
+- `--geak-mode <optimize|author|bakeoff>` — forwards `mode` to GEAK's `kernel_workflow.js` (default `optimize`).
+- `--verify-kernel` — after the clean latency gate passes, runs a post-patch rocprofv3 dispatch trace and `kernel-tools.py diff` against the baseline rank to prove kernel-level speedup and launch-count reduction.
+
 ## What execute does
 
 1. Resolve the tag with `madengine discover`. The tag must be exactly one model.

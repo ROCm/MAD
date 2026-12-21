@@ -1,0 +1,7 @@
+# Roadmap
+Kernel: GatedResidual.combine_and_mix decode path (5 launches, ~11.9us at M=1). Weights: down+inject 272x8192 bf16 (4.4MB), up 8192x256 (4MB) -> ~1us HBM; cost is launch/dependency latency + low CU use, not bandwidth.
+Plan: custom HIP via load_inline (fixed build dir /tmp/vllm_hc_hip_ext), M<=32 fast path, stock path M>32. No Triton tl.dot / cross-block atomics.
+K1: grid over down-rows (e.g. 272/4=68 or /8=34 blocks x M). Each block redundantly recomputes combine + per-stream RMSNorm (reads 16KB res + 4KB block; cheap) into LDS in bf16-rounded form (match stock rounding of `out` before norm), then wave64 dot-products for its rows (bf16x2/float4 loads, fp32 acc, shuffle reduce). Rows < 256 apply silu(x/HC) -> lowrank; rows 256..259 -> injection (raw). Block 0 also writes out and xn (needed by K2). No atomics.
+K2: grid over (m, inner tile of 2048). Each thread/wave computes 4 gate columns (one per HC stream) for K=256 with lowrank in LDS, sigmoid, mix with xn, /HC, write [M,2048] directly; no [M,8192] gate in HBM. Up weight read coalesced along K (w_up is [8192,256], row-major so K contiguous: wave-per-row, shuffle reduce).
+Rounding parity: stock rounds down/gate to bf16 between GEMMs (rocm_unquantized_gemm outputs bf16), silu out bf16, gate bf16 before sigmoid, block_input bf16. Replicate those bf16 roundings for allclose.
+Later: PDL-free stream ordering, 3-kernel variant if K1 too slow, launch_bounds/occupancy, tune rows per block, HIP-graph capture safety (no allocations in launch; preallocated outputs via torch.empty ok under graph pool).

@@ -1,0 +1,337 @@
+{
+ "test_cases": [
+  {
+   "name": "m1",
+   "latency_ms": 0.01221,
+   "params": "M=1 hc=4 hidden=2048 lowrank=256 bf16 combine_and_mix (Triton chain)",
+   "dims": [
+    [
+     1,
+     8192
+    ],
+    [
+     1,
+     2048
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     272,
+     8192
+    ],
+    [
+     8192,
+     256
+    ]
+   ],
+   "dtypes": [
+    "bf16",
+    "bf16",
+    "bf16",
+    "bf16",
+    "bf16"
+   ],
+   "count": 8,
+   "weight": 0.09768,
+   "weight_source": "regime_prior"
+  },
+  {
+   "name": "m2",
+   "latency_ms": 0.013178,
+   "params": "M=2 hc=4 hidden=2048 lowrank=256 bf16 combine_and_mix (Triton chain)",
+   "dims": [
+    [
+     2,
+     8192
+    ],
+    [
+     2,
+     2048
+    ],
+    [
+     2,
+     4
+    ],
+    [
+     272,
+     8192
+    ],
+    [
+     8192,
+     256
+    ]
+   ],
+   "dtypes": [
+    "bf16",
+    "bf16",
+    "bf16",
+    "bf16",
+    "bf16"
+   ],
+   "count": 4,
+   "weight": 0.052712,
+   "weight_source": "regime_prior"
+  },
+  {
+   "name": "m4",
+   "latency_ms": 0.016192,
+   "params": "M=4 hc=4 hidden=2048 lowrank=256 bf16 combine_and_mix (Triton chain)",
+   "dims": [
+    [
+     4,
+     8192
+    ],
+    [
+     4,
+     2048
+    ],
+    [
+     4,
+     4
+    ],
+    [
+     272,
+     8192
+    ],
+    [
+     8192,
+     256
+    ]
+   ],
+   "dtypes": [
+    "bf16",
+    "bf16",
+    "bf16",
+    "bf16",
+    "bf16"
+   ],
+   "count": 4,
+   "weight": 0.064768,
+   "weight_source": "regime_prior"
+  },
+  {
+   "name": "m8",
+   "latency_ms": 0.017746,
+   "params": "M=8 hc=4 hidden=2048 lowrank=256 bf16 combine_and_mix (Triton chain)",
+   "dims": [
+    [
+     8,
+     8192
+    ],
+    [
+     8,
+     2048
+    ],
+    [
+     8,
+     4
+    ],
+    [
+     272,
+     8192
+    ],
+    [
+     8192,
+     256
+    ]
+   ],
+   "dtypes": [
+    "bf16",
+    "bf16",
+    "bf16",
+    "bf16",
+    "bf16"
+   ],
+   "count": 4,
+   "weight": 0.070984,
+   "weight_source": "regime_prior"
+  },
+  {
+   "name": "m16",
+   "latency_ms": 0.016556,
+   "params": "M=16 hc=4 hidden=2048 lowrank=256 bf16 combine_and_mix (Triton chain)",
+   "dims": [
+    [
+     16,
+     8192
+    ],
+    [
+     16,
+     2048
+    ],
+    [
+     16,
+     4
+    ],
+    [
+     272,
+     8192
+    ],
+    [
+     8192,
+     256
+    ]
+   ],
+   "dtypes": [
+    "bf16",
+    "bf16",
+    "bf16",
+    "bf16",
+    "bf16"
+   ],
+   "count": 4,
+   "weight": 0.066224,
+   "weight_source": "regime_prior"
+  },
+  {
+   "name": "m32",
+   "latency_ms": 0.017058,
+   "params": "M=32 hc=4 hidden=2048 lowrank=256 bf16 combine_and_mix (Triton chain)",
+   "dims": [
+    [
+     32,
+     8192
+    ],
+    [
+     32,
+     2048
+    ],
+    [
+     32,
+     4
+    ],
+    [
+     272,
+     8192
+    ],
+    [
+     8192,
+     256
+    ]
+   ],
+   "dtypes": [
+    "bf16",
+    "bf16",
+    "bf16",
+    "bf16",
+    "bf16"
+   ],
+   "count": 2,
+   "weight": 0.034116,
+   "weight_source": "regime_prior"
+  },
+  {
+   "name": "m64",
+   "latency_ms": 0.023134,
+   "params": "M=64 hc=4 hidden=2048 lowrank=256 bf16 combine_and_mix (Triton chain)",
+   "dims": [
+    [
+     64,
+     8192
+    ],
+    [
+     64,
+     2048
+    ],
+    [
+     64,
+     4
+    ],
+    [
+     272,
+     8192
+    ],
+    [
+     8192,
+     256
+    ]
+   ],
+   "dtypes": [
+    "bf16",
+    "bf16",
+    "bf16",
+    "bf16",
+    "bf16"
+   ],
+   "count": 2,
+   "weight": 0.046268,
+   "weight_source": "regime_prior"
+  },
+  {
+   "name": "m128",
+   "latency_ms": 0.025336,
+   "params": "M=128 hc=4 hidden=2048 lowrank=256 bf16 combine_and_mix (Triton chain)",
+   "dims": [
+    [
+     128,
+     8192
+    ],
+    [
+     128,
+     2048
+    ],
+    [
+     128,
+     4
+    ],
+    [
+     272,
+     8192
+    ],
+    [
+     8192,
+     256
+    ]
+   ],
+   "dtypes": [
+    "bf16",
+    "bf16",
+    "bf16",
+    "bf16",
+    "bf16"
+   ],
+   "count": 1,
+   "weight": 0.025336,
+   "weight_source": "regime_prior"
+  }
+ ],
+ "geomean_ms": 0.017198073715334328,
+ "workload_aligned": true,
+ "baseline_weighted_total_ms": 0.458088,
+ "num_test_cases": 8,
+ "reliable": true,
+ "runs_ms": [
+  [
+   0.01221,
+   0.013178,
+   0.016192,
+   0.017746,
+   0.016556,
+   0.017058,
+   0.022876,
+   0.02556
+  ],
+  [
+   0.011848,
+   0.01321,
+   0.016046,
+   0.017782,
+   0.016592,
+   0.017118,
+   0.023134,
+   0.02528
+  ],
+  [
+   0.01229,
+   0.01314,
+   0.016256,
+   0.017688,
+   0.01653,
+   0.01703,
+   0.023164,
+   0.025336
+  ]
+ ]
+}

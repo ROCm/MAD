@@ -228,6 +228,67 @@ class KernelToolsTest(unittest.TestCase):
                          ["co/triton/ABC/_fw_skmm_kernel.hsaco"])
         self.assertAlmostEqual(by_code[("9",)]["by_class"]["mfma"]["latency_share"], 0.6)
 
+    def test_targets_maps_editable_clusters_and_prefers_amd(self) -> None:
+        src = self.tmp / "src"
+        (src / "amd" / "ops").mkdir(parents=True)
+        (src / "nvidia" / "ops").mkdir(parents=True)
+        (src / "amd" / "ops" / "hc.py").write_text(
+            "def _hc_silu_kernel(x): pass\n"
+            "def hc_silu(x): return _hc_silu_kernel(x)\n"
+            "def _hc_gate_mix_kernel(x): pass\n"
+            "def hc_gate_mix(x): return _hc_gate_mix_kernel(x)\n"
+        )
+        (src / "amd" / "hyperconnection.py").write_text(
+            "from .ops.hc import hc_silu, hc_gate_mix\n"
+            "def run(x): return hc_gate_mix(hc_silu(x))\n"
+        )
+        (src / "nvidia" / "ops" / "hc.py").write_text(
+            "def _hc_silu_kernel(x): pass\n"
+        )
+        rank = {
+            "dispatches": 300,
+            "busy_us": 1000.0,
+            "kernels": [
+                {"kernel": "void wvSplitK_hf_sml_<int>(int)", "dispatches": 100, "total_us": 500.0, "avg_us": 5.0, "share_pct": 50.0},
+                {"kernel": "_hc_silu_kernel", "dispatches": 100, "total_us": 260.0, "avg_us": 2.6, "share_pct": 26.0},
+                {"kernel": "_hc_gate_mix_kernel", "dispatches": 100, "total_us": 240.0, "avg_us": 2.4, "share_pct": 24.0},
+            ],
+        }
+        (self.tmp / "kernel_rank.json").write_text(json.dumps(rank))
+        out = run("targets", "--run-dir", str(self.tmp), "--source-dir", str(src))
+        rec = out["recommended_target"]
+        self.assertEqual(rec["file"], "amd/ops/hc.py")
+        self.assertEqual(rec["kernels"], ["_hc_silu_kernel", "_hc_gate_mix_kernel"])
+        self.assertAlmostEqual(rec["combined_share_pct"], 50.0)
+        self.assertEqual(rec["caller_files"], ["amd/hyperconnection.py"])
+        self.assertTrue(rec["fusion_candidate"])
+        self.assertFalse(out["kernels"][0]["editable"])
+
+    def test_diff_computes_per_kernel_speedup(self) -> None:
+        base = {
+            "dispatches": 200, "busy_us": 1000.0,
+            "kernels": [
+                {"kernel": "fused_moe_kernel", "dispatches": 100, "total_us": 400.0, "avg_us": 4.0, "share_pct": 40.0},
+                {"kernel": "other_kernel", "dispatches": 100, "total_us": 600.0, "avg_us": 6.0, "share_pct": 60.0},
+            ],
+        }
+        patched = {
+            "dispatches": 200, "busy_us": 850.0,
+            "kernels": [
+                {"kernel": "fused_moe_kernel", "dispatches": 100, "total_us": 250.0, "avg_us": 2.5, "share_pct": 29.4},
+                {"kernel": "other_kernel", "dispatches": 100, "total_us": 600.0, "avg_us": 6.0, "share_pct": 70.6},
+            ],
+        }
+        bpath, ppath = self.tmp / "base.json", self.tmp / "patched.json"
+        bpath.write_text(json.dumps(base))
+        ppath.write_text(json.dumps(patched))
+        out = run("diff", "--baseline", str(bpath), "--patched", str(ppath), "--run-dir", str(self.tmp))
+        self.assertAlmostEqual(out["busy_delta_pct"], -15.0)
+        moe = next(k for k in out["kernels"] if k["stem"] == "fused_moe_kernel")
+        self.assertAlmostEqual(moe["speedup"], 1.6)
+        self.assertAlmostEqual(moe["delta_total_pct"], -37.5)
+        self.assertTrue((self.tmp / "kernel_diff.json").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
