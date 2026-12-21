@@ -72,11 +72,6 @@ releases:
 # entry; a later run adds to its evidence.
 verified:
 
-  - {framework: global_univ2, tag: pyt_huggingface_bert, scope: huggingface_bert, gfx: gfx942,
-     docker: "rocm/pytorch:latest",
-     evidence: "madengine build of the pyt_huggingface_bert card's image (docker/global_univ2, rocm/pytorch:latest): build only, no model run (log/madengine.build.pyt_huggingface_bert.log)"}
-  - {rocm: "10.0", framework: vllm, image: vllm-0.33,
-     evidence: "release image: pyt_vllm_qwen3-8b through madengine (2026-12-08), its stack read from the image (2026-12-14), 30 vLLM model cards served with dummy weights (2026-12-14); from its wheels on ubuntu:22.04: pyt_vllm_llama-3.1-8b_fp8 through madengine and the standalone commands (2026-12-09), rebuilt from every recorded file and Llama-3.1-8B-Instruct-FP8-KV through the standalone commands (2026-12-15); all on gfx942"}
   - {rocm: "10.0", framework: vllm, image: vllm-0.34,
      evidence: "release image: pyt_vllm_qwen3-8b through madengine (2026-12-08), its stack read from the image (2026-12-14); from its wheels on ubuntu:22.04: pyt_vllm_llama-3.1-8b_fp8 through madengine and the standalone commands (2026-12-09), rebuilt from every recorded file and Llama-3.1-8B-Instruct-FP8-KV through the standalone commands (2026-12-15); all on gfx942"}
   - {rocm: "10.1", framework: vllm, image: vllm-0.35,
