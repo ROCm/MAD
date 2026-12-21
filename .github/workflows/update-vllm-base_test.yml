@@ -84,7 +84,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           # One standing PR from the fork's branch, updated by each run until it merges.
-          EXISTING=$(gh pr list --head "bmedishe:update_vllm_docker" --state open --json number --jq '.[0].number // empty')
+          EXISTING=$(gh pr list --head "ggankhuy:update_vllm_docker" --state open --json number --jq '.[0].number // empty')
           if [[ -n "$EXISTING" ]]; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
             echo "pr_number=$EXISTING" >> "$GITHUB_OUTPUT"
@@ -165,7 +165,7 @@ jobs:
           esac
 
           git push fork HEAD:update_vllm_docker --force
-          echo "Pushed ${NAME} to bmedishe/MAD:update_vllm_docker"
+          echo "Pushed ${NAME} to ggankhuy/MAD:update_vllm_docker"
 
       - name: Create or update the PR
         if: steps.release.outputs.recorded == 'false'
@@ -211,7 +211,7 @@ jobs:
             gh pr edit "$PR_NUMBER" --title "$TITLE" --body-file /tmp/pr-body.md
             echo "Updated PR #${PR_NUMBER}"
           else
-            gh pr create --head "bmedishe:update_vllm_docker" --base develop --title "$TITLE" --body-file /tmp/pr-body.md
+            gh pr create --head "ggankhuy:update_vllm_docker" --base develop --title "$TITLE" --body-file /tmp/pr-body.md
             echo "Created the PR for ${NAME}"
           fi
 
