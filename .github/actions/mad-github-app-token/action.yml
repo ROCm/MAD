@@ -1,0 +1,101 @@
+name: MAD GitHub App installation token
+description: Generate an installation access token via GitHub App credentials
+inputs:
+  app_id:
+    description: GitHub App ID
+    required: true
+  private_key:
+    description: GitHub App private key (PEM)
+    required: true
+  use_openssl_gh_token:
+    description: If true generate the token with openssl; if false (default) use tibdex/github-app-token.
+    required: false
+    default: "false"
+  revoke:
+    description: If true (default), tibdex revokes the installation token when the job ends.
+    required: false
+    default: "true"
+outputs:
+  token:
+    description: Installation access token for API/git
+    value: ${{ steps.app-token-gen.outputs.token }}
+runs:
+  using: composite
+  steps:
+    - name: Print action inputs
+      shell: bash
+      run: |
+        echo "===== mad-github-app-token inputs ====="
+        echo "app_id: ${{ inputs.app_id }}"
+        echo "private_key: (redacted)"
+        echo "use_openssl_gh_token: ${{ inputs.use_openssl_gh_token }}"
+        echo "revoke: ${{ inputs.revoke }}"
+        echo "======================================="
+
+    - name: Generate GitHub App token
+      if: ${{ inputs.use_openssl_gh_token == 'true' }}
+      id: app-token-gen
+      shell: bash
+      env:
+        APP_ID: ${{ inputs.app_id }}
+        APP_PRIVATE_KEY: ${{ inputs.private_key }}
+        GITHUB_REPOSITORY: ${{ github.repository }}
+      run: |
+        echo "Generate using openssl."
+        set -euo pipefail  # no -x: tracing would print the key and the minted token
+        for cmd in jq openssl curl; do
+          command -v "$cmd" >/dev/null || { echo "::error::$cmd required"; exit 1; }
+        done
+
+        key_file=$(mktemp)
+        trap 'rm -f "$key_file"' EXIT
+        chmod 600 "$key_file"
+
+        key_body=$(printf '%b\n' "$APP_PRIVATE_KEY" \
+          | sed -e '/-----BEGIN [A-Z ]*-----/d' -e '/-----END [A-Z ]*-----/d' -e '/^[[:space:]]*$/d')
+        pem_label=""
+        for label in "RSA PRIVATE KEY" "PRIVATE KEY"; do
+          {
+            printf -- '-----BEGIN %s-----\n' "$label"
+            printf '%s\n' "$key_body"
+            printf -- '-----END %s-----\n' "$label"
+          } > "$key_file"
+          if printf 'probe' | openssl dgst -sha256 -sign "$key_file" -out /dev/null 2>/dev/null; then
+            pem_label="$label"
+            break
+          fi
+        done
+        [[ -n "$pem_label" ]] \
+          || { echo "::error::private_key is neither PKCS#1 (RSA PRIVATE KEY) nor PKCS#8 (PRIVATE KEY)"; exit 1; }
+        echo "private_key accepted as: ${pem_label}"
+
+        iat=$(($(date +%s) - 60))
+        exp=$(($(date +%s) + 600))
+        b64url() { openssl base64 -e -A | tr '+/' '-_' | tr -d '=\n'; }
+        header=$(printf '{"alg":"RS256","typ":"JWT"}' | b64url)
+        payload=$(printf '{"iat":%s,"exp":%s,"iss":"%s"}' "$iat" "$exp" "$APP_ID" | b64url)
+        unsigned="${header}.${payload}"
+        sig=$(printf '%s' "$unsigned" | openssl dgst -sha256 -sign "$key_file" | b64url)
+        jwt="${unsigned}.${sig}"
+
+        repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY not set}"
+        installation_id=$(curl -fsSL \
+          -H "Authorization: Bearer ${jwt}" \
+          -H "Accept: application/vnd.github+json" \
+          -H "X-GitHub-Api-Version: 2022-11-28" \
+          "https://api.github.com/repos/${repo}/installation" \
+          | jq -r '.id // empty')
+        [[ -n "$installation_id" && "$installation_id" != "null" ]] \
+          || { echo "::error::No GitHub App installation for ${repo}"; exit 1; }
+
+        token=$(curl -fsSL -X POST \
+          -H "Authorization: Bearer ${jwt}" \
+          -H "Accept: application/vnd.github+json" \
+          -H "X-GitHub-Api-Version: 2022-11-28" \
+          "https://api.github.com/app/installations/${installation_id}/access_tokens" \
+          | jq -r '.token // empty')
+        [[ -n "$token" && "$token" != "null" ]] \
+          || { echo "::error::Installation access token POST failed"; exit 1; }
+
+        echo "::add-mask::${token}"
+        echo "token=${token}" >> "$GITHUB_OUTPUT"
