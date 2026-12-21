@@ -116,6 +116,9 @@ from the others. Read the case files whose condition holds:
   to one `tl.*` op, `step5n-compiled.md` C2, or an `inductor.*` / `triton.*` op capsule captured directly):
   `step7-case-compiled.md`.
 * **Model / numerics NaN** (`<NAN_ORIGIN>` = `model`): `step7-case-model.md`.
+* **A fault below user space** (the data is wrong before any GPU kernel computes on it, for example a copy whose
+  result differs from its finite source): `step7-case-driver.md` (30k: read it alone, whole, with the Read
+  tool -- SKILL.md rule 9). Track (b) does not apply.
 
 Then, per hypothesis (a `system` NaN), e.g.:
 
