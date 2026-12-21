@@ -547,6 +547,32 @@ class CompareSpellingTest(unittest.TestCase):
         self.assertEqual(self.cr.cmp_kernel("lib fusedreduce TwoShotReduce",
                                             "lib custom_ar cross_device_reduce_1stage"), "DIFFERENT")
 
+    def test_one_kernel_symbol_in_prose_is_the_same_kernel(self) -> None:
+        for a, b in (("torch triton_tem_fused_flex_attention_0", "triton_tem_fused_flex_attention_0"),
+                     ("bag_kernels _bag_max_kernel",
+                      "_bag_max_kernel (bag_kernels.py), compiled by Triton 3.9.0 for gfx950"),
+                     ("pytorch coalesceValuesKernel", "at::native::apply::coalesceValuesKernel (ROCm branch)")):
+            self.assertEqual(self.cr.cmp_kernel(a, b), "SAME", a)
+
+    def test_a_shared_file_or_short_name_is_not_one_kernel(self) -> None:
+        self.assertEqual(self.cr.cmp_kernel("_bag_max_kernel (Triton)", "_bag_sum_kernel in bag_kernels.py"),
+                         "DIFFERENT")
+        self.assertEqual(self.cr.cmp_kernel("aotriton flyc_attn_fwd", "AOTriton attn_fwd / bwd"), "DIFFERENT")
+
+    def test_a_kernel_in_another_spelling_makes_op_and_shape_notes(self) -> None:
+        run = {"bug": {"op": "aten.native_layer_norm", "geometry": "[100663296, 128] bf16",
+                       "kernel": {"name": "pytorch vectorized_layer_norm_kernel"}}}
+        card = {"kind": "expected", "bug": {"op": "aten::native_layer_norm (SpectralMLP.norm_in)",
+                                            "geometry": "M=100663296 N=128 bf16",
+                                            "kernel": {"name": "at::native::vectorized_layer_norm_kernel"}}}
+        _, levels, _ = self.cr.compare(run, card)
+        self.assertEqual(levels["bug"], "SAME")
+
+    def test_a_commented_change_is_the_same_change(self) -> None:
+        verdict, _ = self.cr.cmp_set(["train.py:Attention.forward"],
+                                     ["train.py:Attention.forward (varlen path: pad each row)"])
+        self.assertEqual(verdict, "SAME")
+
     def test_a_leading_underscore_on_a_function_name_is_spelling(self) -> None:
         verdict, _ = self.cr.cmp_set(["KernelWriter.py:KernelWriter._makeSubIterSchedule"],
                                      ["KernelWriter.py:KernelWriter.makeSubIterSchedule"])

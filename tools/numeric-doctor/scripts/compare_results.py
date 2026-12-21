@@ -37,6 +37,9 @@ def norm(s):
     `--flag value` / `--flag=value` as `flag=value` (`-` and `_` one character: 2026-12-17, `--lr-schedule manual` on a
     card and `lr_schedule=manual` in a run were the same setting)."""
     s = str(s).strip()
+    # a `file:function` site with a trailing parenthetical: the parenthetical is commentary (2026-12-21:
+    # `train.py:Attention.forward (varlen path: pad ...)` on a card, `train.py:Attention.forward` in a run)
+    s = re.sub(r"^([^\s:=@]+\.\w+:[\w.:]+)\s+\(.*\)$", r"\1", s)
     m = re.match(r"^--?([A-Za-z][\w-]*)(?:[ =]+(\S.*))?$", s)
     if m:
         s = "%s=%s" % (m.group(1), m.group(2) if m.group(2) is not None else "1")
@@ -175,6 +178,20 @@ def cmp_kernel(a, b):
     ca, cb = core(a), core(b)
     if ca and cb and (ca <= cb or cb <= ca) and min(len(ca), len(cb)) >= 2:
         return "SAME"
+    # one kernel symbol both name -- `snake_case` or `camelCase`, 12+ characters, not a file -- whatever prose
+    # surrounds it: "torch triton_tem_fused_flex_attention_0" == "triton_tem_fused_flex_attention_0",
+    # "bag_kernels _bag_max_kernel" == "_bag_max_kernel (bag_kernels.py), compiled by Triton 3.9.0 for gfx950",
+    # "pytorch coalesceValuesKernel" == "at::native::apply::coalesceValuesKernel" (2026-12-21: held-out convergence
+    # cards in prose scored 1-6% strict while 73-80% of the runs named the right kernel)
+    def symbols(s):
+        s = re.sub(r"\s+via\s+\S+.*$", "", str(s or ""))
+        prev = None
+        while prev != s:
+            prev, s = s, re.sub(r"\([^()]*\)|<[^<>]*>", " ", s)
+        return {w.lstrip("_") for w in re.findall(r"[A-Za-z_][A-Za-z0-9_]*(?![A-Za-z0-9_]*\.\w)", s)
+                if len(w.lstrip("_")) >= 12 and ("_" in w.strip("_") or re.search(r"[a-z][A-Z]", w))}
+    if symbols(a) & symbols(b):
+        return "SAME"
     return "DIFFERENT"
 
 
@@ -230,7 +247,10 @@ def compare(A, B):
         # the same kernel reached through another op (aten.mm / aten.addmm, 2026-11-20): the kernel is the
         # bug's identity, the op only how this run's capture met it. A kernel the card accepts as an
         # alternative (one fault in several GEMMs) also carries its own shape: op and geometry are notes
-        via = (k == "op" and ka and ka == kb) or (k in ("op", "geometry") and kv == "REFINED")
+        # (also one kernel under two spellings: a card naming it in prose writes its op and shape in prose too,
+        # 2026-12-21)
+        via = (k == "op" and ka and ka == kb) or (k in ("op", "geometry") and kv == "REFINED") or (
+            k in ("op", "geometry") and kv == "SAME" and ka and kb and ka != kb)
         if via:
             if ba.get(k) != bb.get(k):
                 row("notes", "bug." + k, "-", ba.get(k), bb.get(k), "kernel %s: the %s is the call path" % (kb, k))
