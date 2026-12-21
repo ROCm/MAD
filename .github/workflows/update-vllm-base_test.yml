@@ -9,11 +9,20 @@ on:
         description: 'Force a specific vLLM tag (e.g. v0.35.0). Leave empty to auto-detect latest.'
         required: false
         type: string
+      security_checkout:
+        description: 'Credential that checks out the repository and pushes the branch: gh_app, ssh or PAT.'
+        required: false
+        type: choice
+        default: ssh
+        options: [gh_app, ssh, PAT]
 
-# The workflow's own token only reads and opens the PR; the branch is pushed to a fork with the MAD GitHub App token.
+# The workflow's own token only reads and opens the PR; the branch is pushed to a fork with the credential security_checkout selects.
 permissions:
   contents: read
   pull-requests: write
+
+env:
+  SECURITY_CHECKOUT: ${{ inputs.security_checkout || 'ssh' }}   # a scheduled run has no inputs and takes ssh
 
 jobs:
   check-and-update:
@@ -22,7 +31,9 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ github.ref }}
-          persist-credentials: false   # the MAD GitHub App token, not this token, pushes the branch
+          ssh-key: ${{ env.SECURITY_CHECKOUT == 'ssh' && secrets.SSH_GG || '' }}
+          token: ${{ env.SECURITY_CHECKOUT == 'PAT' && secrets.PAT_GG || github.token }}
+          persist-credentials: ${{ env.SECURITY_CHECKOUT != 'gh_app' }}   # ssh and PAT stay in the git config and push the branch
 
       - name: What the vLLM release is made of (upstream)
         id: release
@@ -83,7 +94,7 @@ jobs:
           fi
 
       - name: Generate MAD GitHub App token
-        if: steps.release.outputs.recorded == 'false'
+        if: steps.release.outputs.recorded == 'false' && env.SECURITY_CHECKOUT == 'gh_app'
         id: generate-mad-github-app-token
         uses: ./.github/actions/mad-github-app-token
         with:
@@ -92,7 +103,7 @@ jobs:
           use_openssl_gh_token: 'true'
 
       - name: Inject GitHub App token into credential.json
-        if: steps.release.outputs.recorded == 'false'
+        if: steps.release.outputs.recorded == 'false' && env.SECURITY_CHECKOUT == 'gh_app'
         env:
           GITHUB_APP_TOKEN: ${{ steps.generate-mad-github-app-token.outputs.token }}
         run: |
@@ -142,7 +153,17 @@ jobs:
 
           git add compat/
           git commit -m "compat: add ${NAME} (vLLM ${NEW_TAG}, ROCm ${ROCM}, Python ${PYTHON})"
-          git remote add fork https://x-access-token:${GITHUB_APP_TOKEN}@github.com/ggankhuy/MAD.git
+
+          # The fork remote for the credential security_checkout selected: gh_app carries the App token in
+          # its URL; ssh and PAT push with what the checkout left in the local git config.
+
+          case "$SECURITY_CHECKOUT" in
+            gh_app) git remote add fork https://x-access-token:${GITHUB_APP_TOKEN}@github.com/ggankhuy/MAD.git ;;
+            ssh)    git remote add fork git@github.com:ggankhuy/MAD.git ;;
+            PAT)    git remote add fork https://github.com/ggankhuy/MAD.git ;;
+            *)      echo "::error::unknown security_checkout: ${SECURITY_CHECKOUT}"; exit 1 ;;
+          esac
+
           git push fork HEAD:update_vllm_docker --force
           echo "Pushed ${NAME} to bmedishe/MAD:update_vllm_docker"
 
@@ -195,7 +216,7 @@ jobs:
           fi
 
       - name: Restore credential.json
-        if: always() && steps.release.outputs.recorded == 'false'
+        if: always() && steps.release.outputs.recorded == 'false' && env.SECURITY_CHECKOUT == 'gh_app'
         run: |
           if [ -f credential.json.mad-ci-backup ]; then
             if grep -q 'ghs_' credential.json.mad-ci-backup; then
