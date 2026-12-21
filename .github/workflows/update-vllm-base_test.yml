@@ -1,4 +1,4 @@
-name: Update vLLM Base Image /test/
+name: Update vLLM Base Image Test
 
 on:
   schedule:
