@@ -33,7 +33,10 @@ import json
 import time
 import yaml
 import shlex
-import psutil
+try:
+    import psutil
+except ImportError:  # only a real run needs it; --recipe must work without it
+    psutil = None
 import shutil
 import signal
 import argparse
@@ -592,7 +595,18 @@ def parse_args():
                             required=False,
                             default=None,
                         )
+    parser.add_argument('--recipe',
+                            type=str,
+                            metavar='PATH',
+                            help='Write the commands this run would execute to PATH as JSON, '
+                                 'then exit. Nothing is downloaded, started or benchmarked, and '
+                                 'no perf_config.yaml, acc_config.yaml or CSV is written.',
+                            required=False,
+                            default=None,
+                        )
     args = parser.parse_args()
+    if args.recipe and args.profile:
+        parser.error("--recipe cannot be combined with --profile")
     return args
 
 def expand_configs(args, configs: List[Dict]):
@@ -781,13 +795,15 @@ def read_last_json_line(path: str):
     return json.loads(lines[-1])
 
 
-def _warmup(model, config):
-    """Send 1×concurrency warmup requests (OSL=2) to trigger Triton JIT and decode compilation."""
+def _warmup_command(model, config):
+    """The ``python3 -c`` command a warmup run executes.
+
+    ``python3`` is what a person runs inside the container. ``_warmup`` runs the
+    same script with this process's interpreter.
+    """
     concurrency = int(config['max_concurrency'])
     inp = int(config['inp'])
     num_warmups = concurrency
-    print(f"Warmup: sending {num_warmups} requests "
-          f"(ISL={inp}, OSL=2, concurrency={concurrency})...")
     warmup_script = (
         "import asyncio, aiohttp, random, string, sys, time\n"
         "VOCAB = [c + d for c in string.ascii_lowercase for d in string.ascii_lowercase]\n"
@@ -824,23 +840,46 @@ def _warmup(model, config):
         f"            print(f'Warmup complete: {num_warmups} requests in {{elapsed:.1f}}s', flush=True)\n"
         "asyncio.run(main())\n"
     )
-    result = subprocess.run([sys.executable, "-c", warmup_script], check=False)
+    return shlex.join(["python3", "-c", warmup_script])
+
+
+def _warmup(model, config):
+    """Send 1×concurrency warmup requests (OSL=2) to trigger Triton JIT and decode compilation."""
+    concurrency = int(config['max_concurrency'])
+    inp = int(config['inp'])
+    num_warmups = concurrency
+    print(f"Warmup: sending {num_warmups} requests "
+          f"(ISL={inp}, OSL=2, concurrency={concurrency})...")
+    argv = shlex.split(_warmup_command(model, config))
+    argv[0] = sys.executable
+    result = subprocess.run(argv, check=False)
     if result.returncode != 0:
         print("WARNING: Warmup subprocess failed — proceeding with benchmark anyway")
 
 
-def run_serving(model, config):
+def plan_serving(model, config, tokenizer_arg=None):
+    """Return the commands `run_serving` executes for one config, running nothing.
+
+    Shared by `run_serving` and `--recipe`, so a recipe cannot drift from a real
+    run. `config` is not modified; its `env` and `extra_args` are strings.
+    `tokenizer_arg` is the `--tokenizer-path` fragment; None looks it up from the
+    model's files (which may reach the Hub), '' leaves it out.
+
+    Returns a dict with `num_prompts`, `output_json`, `server_cmd` and `bench_cmd`,
+    and `warmup_cmd` when the config asks for a warmup.
+    """
     # by default use num_prompts = 10 * max_concurrency if not specified
-    if not config.get("num_prompts"):
-        config["num_prompts"] = str(10 * int(config["max_concurrency"]))
+    num_prompts = config.get("num_prompts") or str(10 * int(config["max_concurrency"]))
     variant_suffix = f"_{config['variant']}" if config.get('variant') else ""
     output_json = (
-        f"{config['model']}_serving{variant_suffix}_{config['tp']}_{config['inp']}_{config['out']}_{config['num_prompts']}_{config['max_concurrency']}.json"
+        f"{config['model']}_serving{variant_suffix}_{config['tp']}_{config['inp']}_{config['out']}_{num_prompts}_{config['max_concurrency']}.json"
     )
+    if tokenizer_arg is None:
+        tokenizer_arg = resolve_tokenizer_arg(model)
     server_cmd = (
         "python -m sglang.launch_server "
         f"--model-path {model} "
-        + resolve_tokenizer_arg(model)
+        + tokenizer_arg
         + f"--dtype {config['dtype']} "
         + (f"--quantization {config['quantization']} " if config.get('quantization') else "")
         + (f"--kv-cache-dtype {config['kv_cache_dtype']} " if config.get('kv_cache_dtype') else "")
@@ -849,10 +888,48 @@ def run_serving(model, config):
         f"--port 8000 "
         f"--disable-radix-cache "
     )
+    server_cmd = f"{config.get('env', '')} {server_cmd} {config.get('extra_args', '')}".strip()
+
+    bench_cmd = (
+        "python -m sglang.bench_serving "
+        f"--backend sglang "
+        f"--base-url http://localhost:8000 "
+        f"--model {model} "
+        f"--dataset-name random "
+        f"--request-rate inf "
+        f"--random-range-ratio {config.get('random_range_ratio', 1.0)} "
+        f"--max-concurrency {config['max_concurrency']} "
+        f"--num-prompts {num_prompts} "
+        f"--random-input-len {config['inp']} "
+        f"--random-output-len {config['out']} "
+        f"--output-file {output_json}"
+    )
+    bench_args_str = ""
+    for k, v in (config.get('bench_args') or {}).items():
+        if isinstance(v, bool):
+            bench_args_str += f"{k} "
+        else:
+            bench_args_str += f"{k} {v} "
+    bench_cmd = f"{bench_cmd} {bench_args_str}".strip()
+    plan = {
+        "num_prompts": num_prompts,
+        "output_json": output_json,
+        "server_cmd": server_cmd,
+        "bench_cmd": bench_cmd,
+    }
+    if config.get("warmup"):
+        plan["warmup_cmd"] = _warmup_command(model, config)
+    return plan
+
+
+def run_serving(model, config):
+    plan = plan_serving(model, config)
+    config["num_prompts"] = plan["num_prompts"]
+    output_json = plan["output_json"]
     # pop env and extra args from config
-    env = config.pop('env', "")
-    extra_args = config.pop('extra_args', "")
-    server_cmd = f"{env} {server_cmd} {extra_args}".strip()
+    config.pop('env', "")
+    config.pop('extra_args', "")
+    server_cmd = plan["server_cmd"]
     config["cmd"] = server_cmd
 
     # start server
@@ -872,28 +949,8 @@ def run_serving(model, config):
             _warmup(model, config)
 
         # run benchmark
-        bench_cmd = (
-            "python -m sglang.bench_serving "
-            f"--backend sglang "
-            f"--base-url http://localhost:8000 "
-            f"--model {model} "
-            f"--dataset-name random "
-            f"--request-rate inf "
-            f"--random-range-ratio {config.get('random_range_ratio', 1.0)} "
-            f"--max-concurrency {config['max_concurrency']} "
-            f"--num-prompts {config['num_prompts']} "
-            f"--random-input-len {config['inp']} "
-            f"--random-output-len {config['out']} "
-            f"--output-file {output_json}"
-        )
-        bench_args = config.pop('bench_args', {})
-        bench_args_str = ""
-        for k, v in bench_args.items():
-            if isinstance(v, bool):
-                bench_args_str += f"{k} "
-            else:
-                bench_args_str += f"{k} {v} "
-        bench_cmd = f"{bench_cmd} {bench_args_str}".strip()
+        config.pop('bench_args', None)  # bench-only; keep it out of the CSV row
+        bench_cmd = plan["bench_cmd"]
         
         config["cmd"] = f"{server_cmd};{bench_cmd}"
         print(bench_cmd)
@@ -1998,6 +2055,58 @@ def run_video_latency(model, config, hf_pipeline_tag):
     return results
 
 
+RECIPE_UNSUPPORTED = "recipe mode covers the text-generation serving benchmark only"
+
+
+def build_recipe(args, configs):
+    """Return one recipe entry per expanded config, running nothing.
+
+    A text-generation serving entry carries the `sglang.launch_server` and
+    `sglang.bench_serving` commands from `plan_serving`, the same ones a real run
+    executes. The model is the repo id: no download, MAD_DATAHOME substitution or
+    token is involved, and the tokenizer is left to SGLang's default (a model that
+    ships only a tekken tokenizer needs `--tokenizer-path`). A `benchmark: all`
+    entry is its serving half; anything else gets an entry with `supported` false.
+    """
+    recipes = []
+    for config in configs:
+        repo = config['model']
+        entry = {"model": repo, "benchmark": config["benchmark"]}
+        if (config["benchmark"] not in ("serving", "all")
+                or config.get("hf_pipeline_tag", "text-generation") != "text-generation"):
+            recipes.append({**entry, "supported": False, "reason": RECIPE_UNSUPPORTED})
+            continue
+
+        env_vars = dict(config.get("env") or {})
+        extra_args = config.get("extra_args") or {}
+        extra_args_str = ""
+        for k, v in extra_args.items():
+            extra_args_str += f" {k}" if isinstance(v, bool) else f" {k} {v}"
+        planned = {
+            **config,
+            "model": os.path.basename(repo),
+            "benchmark": "serving",
+            "env": " ".join(FIXED_ENV_VARS + [f"{k}={v}" for k, v in env_vars.items()]),
+            "extra_args": extra_args_str,
+        }
+        if getattr(args, "warmup", False):
+            planned["warmup"] = True
+        plan = plan_serving(repo, planned, tokenizer_arg="")
+        recipes.append({
+            **entry,
+            "benchmark": "serving",
+            "supported": True,
+            **{k: planned[k] for k in ("tp", "inp", "out", "dtype", "max_concurrency")},
+            "num_prompts": plan["num_prompts"],
+            "env": {k.split("=", 1)[0]: k.split("=", 1)[1] for k in FIXED_ENV_VARS} | env_vars,
+            "server_cmd": plan["server_cmd"],
+            "bench_cmd": plan["bench_cmd"],
+            **({"warmup_cmd": plan["warmup_cmd"]} if "warmup_cmd" in plan else {}),
+            "result_filename": plan["output_json"],
+        })
+    return recipes
+
+
 def main():
     args = parse_args()
 
@@ -2034,12 +2143,13 @@ def main():
                         f"    env added:          {s['env_added']}\n"
                         f"    env skipped:        {s['env_skipped']} (already set in base)"
                     )
-                with open(perf_output, 'w') as f:
-                    yaml.safe_dump(configs, f, sort_keys=False, default_flow_style=False)
-                print(
-                    f"Wrote merged config to {perf_output} "
-                    f"(original {args.config} left untouched)"
-                )
+                if not args.recipe:
+                    with open(perf_output, 'w') as f:
+                        yaml.safe_dump(configs, f, sort_keys=False, default_flow_style=False)
+                    print(
+                        f"Wrote merged config to {perf_output} "
+                        f"(original {args.config} left untouched)"
+                    )
             else:
                 print(
                     f"No perf entries matched any model in {args.config}; "
@@ -2127,12 +2237,13 @@ def main():
                     )
 
             if matched_any:
-                with open(acc_output, 'w') as f:
-                    yaml.safe_dump(configs, f, sort_keys=False, default_flow_style=False)
-                print(
-                    f"Wrote merged accuracy config to {acc_output} "
-                    f"(original {args.config} left untouched)"
-                )
+                if not args.recipe:
+                    with open(acc_output, 'w') as f:
+                        yaml.safe_dump(configs, f, sort_keys=False, default_flow_style=False)
+                    print(
+                        f"Wrote merged accuracy config to {acc_output} "
+                        f"(original {args.config} left untouched)"
+                    )
             else:
                 print(
                     f"No acc entries matched any model in {args.config}; "
@@ -2154,6 +2265,13 @@ def main():
             )
 
     print(f"Running configs: ", *configs, sep='\n')
+
+    if args.recipe:
+        recipes = build_recipe(args, configs)
+        with open(args.recipe, 'w') as f:
+            json.dump(recipes, f, indent=2)
+        print(f"Wrote {len(recipes)} recipe(s) to {args.recipe}; nothing was run")
+        return
 
     # Iterate over configs
     for config in configs:

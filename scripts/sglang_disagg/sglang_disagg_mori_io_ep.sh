@@ -7,6 +7,29 @@ _MORI_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT_DIR="${_MORI_SCRIPT_DIR}"
 
 # -----------------------------------------------------------------------------
+# DRY_RUN=1: print the server and router commands this node would run, with the
+# environment this script added, then exit. Nothing is installed, no barrier is
+# waited at, no server starts. tools/dashboard/oob.py reads this output for the
+# out-of-box recipe, so the recipe cannot drift from a real run. DRY_RUN_HOST_IP
+# names the node by a placeholder instead of the machine this runs on.
+# -----------------------------------------------------------------------------
+_DRY_RUN=0
+[[ "${DRY_RUN:-0}" == "1" ]] && _DRY_RUN=1
+[[ "$_DRY_RUN" == "1" ]] && _DRYRUN_BASE_ENV="$(env | sort)"
+
+# _dryrun_emit LOG_PREFIX ROLE COMMAND: the command is the one string the launcher evals.
+_dryrun_emit() {
+    echo "===DRYRUN backend=sglang log_prefix=$1 role=$2 NODE_RANK=${NODE_RANK}==="
+    printf '%s\n' "$(set -f; echo $3)"
+    echo "===END==="
+    echo "===DRYENV log_prefix=$1==="
+    comm -13 <(printf '%s\n' "${_DRYRUN_BASE_ENV:-}") <(env | sort) \
+        | grep -E '^[A-Za-z_][A-Za-z0-9_]*=' \
+        | grep -Ev '^(_|SHLVL|PWD|OLDPWD|LS_COLORS|BASH_[A-Z_]*|DRY_RUN|NODE_RANK)=' || true
+    echo "===ENDENV==="
+}
+
+# -----------------------------------------------------------------------------
 # DP_MODE=1 allowlist (MoRI IO EP). Must stay in sync with run_xPyD_models.slurm.
 # -----------------------------------------------------------------------------
 MORI_DP_MODE1_ALLOWED_MODELS=(
@@ -76,12 +99,15 @@ BARRIER_PORT="${BARRIER_PORT:-4342}"
 # Dependencies and Environment Setup
 # =============================================================================
 
-pip install py-spy
-pip install --ignore-installed --force-reinstall flask
-pip install pyyaml
+if [[ "$_DRY_RUN" != "1" ]]; then
+    pip install py-spy
+    pip install --ignore-installed --force-reinstall flask
+    pip install pyyaml
+fi
 
 
 host_ip=$(ip route get 1.1.1.1 | awk '/src/ {print $7}')
+[[ "$_DRY_RUN" == "1" && -n "${DRY_RUN_HOST_IP:-}" ]] && host_ip="${DRY_RUN_HOST_IP}"
 host_name=$(hostname)
 
 if [[ "$PARALLEL_MODE" != "dp" && "$PARALLEL_MODE" != "tp" ]]; then
@@ -276,18 +302,30 @@ fi
 echo "PREFILL_ARGS: $PREFILL_ARGS"
 echo "DECODE_ARGS: $DECODE_ARGS"
 
+# The router command, from the backend URLs above. Shared by the real launch and DRY_RUN.
+_router_cmd() {
+    echo "python3 -m sglang_router.launch_router \
+        --pd-disaggregation \
+        ${PREFILL_ARGS} \
+        ${DECODE_ARGS} \
+        --host 0.0.0.0 \
+        --port 2322"
+}
+
 
 # =============================================================================
 # Container Synchronization
 # =============================================================================
 
-echo "Waiting at the container creation barrier on $host_name"
-python $MOONCAKE_COOKBOOK_PATH/socket_barrier.py \
-    --local-ip ${host_ip} \
-    --local-port ${BARRIER_PORT} \
-    --enable-port \
-    --node-ips ${IPADDRS} \
-    --node-ports ${BARRIER_PORT}
+if [[ "$_DRY_RUN" != "1" ]]; then
+    echo "Waiting at the container creation barrier on $host_name"
+    python $MOONCAKE_COOKBOOK_PATH/socket_barrier.py \
+        --local-ip ${host_ip} \
+        --local-port ${BARRIER_PORT} \
+        --enable-port \
+        --node-ips ${IPADDRS} \
+        --node-ports ${BARRIER_PORT}
+fi
 
 
 # =============================================================================
@@ -299,10 +337,12 @@ python $MOONCAKE_COOKBOOK_PATH/socket_barrier.py \
 # NODE_RANK 0 (DP_MODE=0): waits for all worker logs; (DP_MODE=1): waits for master prefill (NODE 0) + master decode (NODE xP) only.
 # Workers sync on MASTER_ADDR:2322 and wait for proxy shutdown.
 
-cd /sgl-workspace/sglang || {
-    echo "ERROR: cd /sgl-workspace/sglang failed"
-    exit 1
-}
+if [[ "$_DRY_RUN" != "1" ]]; then
+    cd /sgl-workspace/sglang || {
+        echo "ERROR: cd /sgl-workspace/sglang failed"
+        exit 1
+    }
+fi
 
 unset PREFILL_CMD DECODE_CMD ROUTER_CMD 2>/dev/null || true
 
@@ -350,7 +390,7 @@ _wait_for_tcp() {
 if [[ "$NODE_RANK" -eq 0 ]]; then
     echo "${host_name}:${host_ip} is Prefill Node 0 + Router/proxy (NODE_RANK=0, co-located)"
 
-    mkdir -p "/run_logs/${SLURM_JOB_ID:-0}"
+    [[ "$_DRY_RUN" == "1" ]] || mkdir -p "/run_logs/${SLURM_JOB_ID:-0}"
 
     # --- Launch first prefill server on this node (co-located with router) ---
     setup_sglang_worker_env
@@ -388,6 +428,13 @@ if [[ "$NODE_RANK" -eq 0 ]]; then
         --log-level-http warning"
 
     export _prefill_cmd PREFILL_NODE_RANK
+
+    if [[ "$_DRY_RUN" == "1" ]]; then
+        _dryrun_emit prefill master "$_prefill_cmd"
+        _dryrun_emit router proxy "$(_router_cmd)"
+        echo "[dry-run] node 0 prefill server and router emitted."
+        exit 0
+    fi
 
     PREFILL_LOG="/run_logs/${SLURM_JOB_ID:-0}/prefill_NODE${NODE_RANK}.log"
     {
@@ -464,12 +511,7 @@ if [[ "$NODE_RANK" -eq 0 ]]; then
     # 0.0.0.0 so bench_serving (--host 127.0.0.1 in benchmark_xPyD.sh) can connect; binding only ${host_ip} rejects loopback.
     # PREFILL_ARGS / DECODE_ARGS already contain --prefill/--decode for all xP/yD nodes.
     # Use them for both DP_MODE=0 and DP_MODE=1 so xP>1 or yD>1 registers all backends.
-    ROUTER_CMD="python3 -m sglang_router.launch_router \
-        --pd-disaggregation \
-        ${PREFILL_ARGS} \
-        ${DECODE_ARGS} \
-        --host 0.0.0.0 \
-        --port 2322"
+    ROUTER_CMD="$(_router_cmd)"
     export ROUTER_CMD
 
     echo "========== ROUTER_CMD (NODE_RANK=0, DP_MODE=${DP_MODE}) ==========" >&2
@@ -637,6 +679,11 @@ elif [[ "$NODE_RANK" -ge 1 && "$NODE_RANK" -lt "$xP" ]]; then
 
     export PREFILL_CMD PREFILL_NODE_RANK
 
+    if [[ "$_DRY_RUN" == "1" ]]; then
+        _dryrun_emit prefill worker "$PREFILL_CMD"
+        exit 0
+    fi
+
     # NOTE: do NOT gate PREFILL_NODE_RANK>=1 on port 5757 being open.
     # Same rendezvous deadlock as decode: all prefill nodes must launch concurrently.
     if [[ "$DP_MODE" == "1" ]] && (( PREFILL_NODE_RANK >= 1 )); then
@@ -724,6 +771,12 @@ elif [[ "$NODE_RANK" -ge $xP && "$NODE_RANK" -le $((xP + yD - 1)) ]]; then
         --log-level-http warning"
 
     export DECODE_CMD DECODE_NODE_RANK
+
+    if [[ "$_DRY_RUN" == "1" ]]; then
+        _dryrun_emit decode master "$DECODE_CMD"
+        echo "[dry-run] decode server emitted."
+        exit 0
+    fi
 
     DECODE_LOG="/run_logs/${SLURM_JOB_ID:-0}/decode_NODE${NODE_RANK}.log"
     mkdir -p "$(dirname "$DECODE_LOG")"

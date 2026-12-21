@@ -91,8 +91,12 @@ FROM ${BASE_IMAGE}
 ENTRYPOINT []
 WORKDIR /app
 
-ARG GFX_COMPILATION_ARCH="gfx942"
-ARG PYTORCH_ROCM_ARCH="gfx942"
+# The GPU architecture follows MAD_SYSTEM_GPU_ARCHITECTURE (madengine and the MAD Recipes site pass
+# it as a build arg), so one Dockerfile builds for gfx942 or gfx950. Unset => gfx942, as before; an
+# explicit --build-arg GFX_COMPILATION_ARCH / PYTORCH_ROCM_ARCH still wins.
+ARG MAD_SYSTEM_GPU_ARCHITECTURE
+ARG GFX_COMPILATION_ARCH="${MAD_SYSTEM_GPU_ARCHITECTURE:-gfx942}"
+ARG PYTORCH_ROCM_ARCH="${MAD_SYSTEM_GPU_ARCHITECTURE:-gfx942}"
 ARG MAX_JOBS=32
 # NIXL/RIXL transport for the rixl connector. GLM-5.1 is served over MoRI-EP, so this
 # stack is dead weight here. Default 0 => lean MoRI-EP-only image, which is how the
@@ -118,7 +122,7 @@ ARG MORI_REPO=https://github.com/ROCm/mori.git
 # from source at this pinned commit by DEFAULT; WITH_MORI_BUILD=0 falls back for debug.
 ARG WITH_MORI_BUILD=1
 ARG MORI_REF=624002c897a3
-ENV MORI_GPU_ARCHS=gfx942
+ENV MORI_GPU_ARCHS=${MAD_SYSTEM_GPU_ARCHITECTURE:-gfx942}
 # Newer MoRI added the UMBP subsystem which requires gRPC (grpcpp/grpcpp.h) not
 # present in this base; UMBP is unrelated to the EP dispatch/combine kernels, so
 # disable it to avoid pulling in a gRPC build dependency.
