@@ -345,6 +345,12 @@ def compare(A, B):
         # by nature -- REFINED with it, not DIFFERENT (2026-12-01 blind round)
         if sv == "DIFFERENT" and note.startswith("the run's change(s) are the expected card's alternative"):
             sv = "REFINED"
+        # one setting, two labels: step9-report.md does not say whether a library's settings file (a TunableOp results
+        # row) or variable is `library_env` or `config_change`, and runs pick either -- with the same changes, the
+        # label is not judged (2026-12-22: 6 of 8 dit_fp8 failures shipped the card's change labelled library_env)
+        if (k == "kind" and sv == "DIFFERENT" and v != "DIFFERENT"
+                and {fa.get(k), fb.get(k)} == {"library_env", "config_change"}):
+            sv = "REFINED"
         row("fix", k, sv, fa.get(k), fb.get(k))
     row("fix", "changes", v, " ".join(sorted(nset(fa.get("changes"))))[:60],
         " ".join(sorted(nset(fb.get("changes"))))[:60], note)

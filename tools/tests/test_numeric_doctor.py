@@ -574,6 +574,14 @@ class CompareSpellingTest(unittest.TestCase):
         self.assertEqual(self.cr.cmp_geometry("M=896 N=1280 K=896 TN", "M896_N1280_K896_NT_lda896"), "DIFFERENT")
         self.assertEqual(self.cr.cmp_geometry("M896 N1280 K1024", "M896_N1280_K896_TN"), "DIFFERENT")
 
+    def test_one_setting_labelled_library_env_or_config_change_is_one_fix(self) -> None:
+        row = "tunableop:ScaledGemmTunableOp_Float8_e5m2_Float8_e4m3fn_BFloat16_TN=Default"
+        card = {"kind": "expected", "fix": {"status": "WORKAROUND", "kind": "config_change", "changes": [row]}}
+        run = {"fix": {"status": "WORKAROUND", "kind": "library_env", "changes": [row]}}
+        self.assertEqual(self.cr.compare(run, card)[1]["fix"], "REFINED")
+        run["fix"].update(kind="source_patch", changes=["route.py:_scaled_mm"])
+        self.assertEqual(self.cr.compare(run, card)[1]["fix"], "DIFFERENT")
+
     def test_a_commented_change_is_the_same_change(self) -> None:
         verdict, _ = self.cr.cmp_set(["train.py:Attention.forward"],
                                      ["train.py:Attention.forward (varlen path: pad each row)"])
