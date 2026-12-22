@@ -195,6 +195,24 @@ def cmp_kernel(a, b):
     return "DIFFERENT"
 
 
+def cmp_geometry(a, b):
+    """cmp_scalar, except that one GEMM problem written two ways is the same shape: M, N and K equal and, when both
+    name it, the same transpose code (2026-12-21: `M896 N1280 K896 fp32 TN, ...` in a run against the card's key
+    `M896_N1280_K896_TN_lda896_ldb896_ldd896`)."""
+    if cmp_scalar(a, b) == "SAME":
+        return "SAME"
+
+    def dims(s):
+        s = str(s or "")
+        d = {m.group(1): m.group(2) for m in re.finditer(r"(?<![A-Za-z])([MNK])\s*[=:_]?\s*(\d+)(?!\d)", s)}
+        t = re.search(r"(?<![A-Za-z])(NN|NT|TN|TT)(?![A-Za-z])", s)
+        return d, t.group(1) if t else None
+    (da, ta), (db, tb) = dims(a), dims(b)
+    if len(da) == 3 and da == db and (not ta or not tb or ta == tb):
+        return "SAME"
+    return "DIFFERENT"
+
+
 def kernel_id(k):
     if not k:
         return None
@@ -255,7 +273,7 @@ def compare(A, B):
             if ba.get(k) != bb.get(k):
                 row("notes", "bug." + k, "-", ba.get(k), bb.get(k), "kernel %s: the %s is the call path" % (kb, k))
             continue
-        row("bug", k, cmp_scalar(ba.get(k), bb.get(k)), ba.get(k), bb.get(k))
+        row("bug", k, (cmp_geometry if k == "geometry" else cmp_scalar)(ba.get(k), bb.get(k)), ba.get(k), bb.get(k))
     row("bug", "kernel", kv, ka, kb, "the expected card's kernel alternative" if kv == "REFINED" else "")
     va, vb = A.get("convergence") or {}, B.get("convergence") or {}
     if va or vb:

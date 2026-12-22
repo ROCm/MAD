@@ -568,6 +568,12 @@ class CompareSpellingTest(unittest.TestCase):
         _, levels, _ = self.cr.compare(run, card)
         self.assertEqual(levels["bug"], "SAME")
 
+    def test_one_gemm_problem_in_two_spellings_is_the_same_shape(self) -> None:
+        self.assertEqual(self.cr.cmp_geometry("M896 N1280 K896 fp32 TN, compute c_xf32_r (TF32 emulation)",
+                                              "M896_N1280_K896_TN_lda896_ldb896_ldd896"), "SAME")
+        self.assertEqual(self.cr.cmp_geometry("M=896 N=1280 K=896 TN", "M896_N1280_K896_NT_lda896"), "DIFFERENT")
+        self.assertEqual(self.cr.cmp_geometry("M896 N1280 K1024", "M896_N1280_K896_TN"), "DIFFERENT")
+
     def test_a_commented_change_is_the_same_change(self) -> None:
         verdict, _ = self.cr.cmp_set(["train.py:Attention.forward"],
                                      ["train.py:Attention.forward (varlen path: pad each row)"])
