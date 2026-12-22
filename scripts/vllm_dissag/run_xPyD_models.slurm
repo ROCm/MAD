@@ -94,6 +94,8 @@ VALID_MODELS=( \
     "GLM-5.3-Flash-MXFP4-gfx942" \
     "Kimi-K3.1-Pro-gfx942" \
     "Kimi-K3.1-Pro-gfx942-dspark" \
+    "MiniMax-M3.1-Flash-NVFP4-gfx950" \
+    "MiniMax-M3-NVFP4-gfx950" \
 )
 
 # Models allowed for CONNECTOR=moriio WIDE_EP=1 (MoRI-EP; legacy RUN_MORI=1)
@@ -200,7 +202,7 @@ model_is_wide_ep_only() {
 }
 
 # TP models that run only on CONNECTOR=moriio (the Kimi-K3.1 cards need MoRIIO READ mode).
-MORIIO_TP_ONLY_MODELS=( "Kimi-K3.1-Pro-gfx942" "Kimi-K3.1-Pro-gfx942-dspark" )
+MORIIO_TP_ONLY_MODELS=( "Kimi-K3.1-Pro-gfx942" "Kimi-K3.1-Pro-gfx942-dspark" "MiniMax-M3.1-Flash-NVFP4-gfx950" "MiniMax-M3-NVFP4-gfx950" )
 model_is_moriio_tp_only() {
   local m="$1"
   for x in "${MORIIO_TP_ONLY_MODELS[@]}"; do [[ "$m" == "$x" ]] && return 0; done
@@ -614,6 +616,14 @@ _EP_WIDTH=$(( yD * ${GPUS_PER_NODE:-8} ))
 if [ "$_EP_WIDTH" -ge 32 ]; then _GPU_MEM_UTIL_LAUNCHER_DEFAULT=0.70; else _GPU_MEM_UTIL_LAUNCHER_DEFAULT=0.8; fi
 echo "GPU_MEMORY_UTILIZATION launcher fallback: ${_GPU_MEM_UTIL_LAUNCHER_DEFAULT} (decode EP width ${_EP_WIDTH})"
 
+# DOCKER_PRIVILEGED=0 for clusters whose docker authz plugin rejects --privileged: the devices are mounted
+# explicitly above/below, so only memlock-pinning (RDMA) and the render group are added instead.
+if [ "${DOCKER_PRIVILEGED:-1}" = "1" ]; then
+    _DOCKER_PRIV_ARGS="--privileged"
+else
+    _DOCKER_PRIV_ARGS="--cap-add IPC_LOCK --group-add $(getent group render | cut -d: -f3)"
+fi
+
 docker run --rm \
     --device /dev/dri \
     --device /dev/kfd \
@@ -623,7 +633,7 @@ docker run --rm \
     --group-add video \
     --cap-add SYS_PTRACE \
     --security-opt seccomp=unconfined \
-    --privileged \
+    ${_DOCKER_PRIV_ARGS} \
     -v $HOME:$HOME \
     -v /shared_inference:/shared_inference \
     -v /mnt/m2m_nobackup:/mnt/m2m_nobackup \

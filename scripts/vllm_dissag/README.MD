@@ -61,6 +61,8 @@ recipes need the wideEP serve path).
 | `GLM-5.3-Flash-MXFP4-gfx942` | MoE + DSA + KDA | 3 (moriio wideEP only) | same image and recipe as the FP8 card; MXFP4 experts as exact FP8 blocks on prefill, 4-bit on decode |
 | `Kimi-K3.1-Pro-gfx942` | MoE + DSA + KDA | 2 (moriio TP only) | gfx942 (MI325X); own image (`kimik31pro.gfx942` Dockerfile); TP8 + DCP8 on every leg, MXFP4 experts as int4 per-group-32, prefill prefix-cache retention, sticky routing; run 2P/1D |
 | `Kimi-K3.1-Pro-gfx942-dspark` | MoE + DSA + KDA | 2 (moriio TP only) | the K3.1 card plus DSpark speculative decoding on both legs (draft next to the checkpoint) |
+| `MiniMax-M3.1-Flash-NVFP4-gfx950` | MoE + sparse attn (MSA) | 2 (moriio TP only) | gfx950 (MI355X); own image (`minimaxm3.gfx950` Dockerfile); **native NVFP4 experts on both legs** (vLLM NVFP4 MoE backend `AITER` = `aiter.ops.moe_nvfp4`, W4A16 via `--quantization-config.moe.activation null`), TP4 per worker, 1P/1D and 1P/2D; see [MiniMax NVFP4 on MI355X](#minimax-m3-nvfp4-on-mi355x-gfx950) |
+| `MiniMax-M3-NVFP4-gfx950` | MoE + sparse attn (MSA) | 2 (moriio TP only) | same image; `nvidia/MiniMax-M3-NVFP4` (ModelOpt) on the same native NVFP4 path, Triton attention |
 
 ## Prerequisites
 
@@ -205,6 +207,92 @@ On Broadcom Thor2 NICs also export `MORI_IB_GID_INDEX=3 NCCL_IB_GID_INDEX=3`.
 Then `export DOCKER_IMAGE_NAME=<tag>` (or a published image) before submitting. The slurm
 `docker pull`s the image on every node, so a local-only tag must be pushed to a registry the nodes
 can reach.
+
+## MiniMax-M3 NVFP4 on MI355X (gfx950)
+
+`MiniMax-M3.1-Flash` ships its routed experts as **NVFP4** (ModelOpt MXFP8 checkpoint with NVFP4-pack experts, trained with per-token NVFP4 QAT), and `nvidia/MiniMax-M3-NVFP4` is a ModelOpt MIXED_PRECISION NVFP4 export.
+
+**How the cards serve them.** Both cards keep the checkpoint's NVFP4 experts on **both** legs and run them on vLLM's NVFP4 MoE backend `AITER` (`AiterNvFp4Experts` → AITER `moe_nvfp4`, vllm-project/vllm#73444), selected by `--quantization-config.moe.activation null` (W4A16; without it vLLM runs per-token NVFP4 W4A4 emulation):
+- the e2m1 codes and E4M3 block-16 scales are decoded exactly in registers (`v_cvt_scalef32_pk_f16_fp4`), with the per-tensor scale in the fp32 epilogue
+- the f16 MFMA takes bf16→f16 activations (activations are not quantized)
+- no `--quantization-config.moe <format>` is passed, so nothing is re-quantized
+- attention, dense layers and the shared expert stay MXFP8 (native on gfx950)
+- the MiniMax glue runs its fused decode op and SP prefill on these experts (bf16 rows into `moe_nvfp4`)
+- Flash uses the NVFP4 KV cache + NVFP4 indexer cache (2.4× the KV of FP8); M3 keeps FP8 KV (Triton attention)
+
+**Why not convert to MXFP4.** NVFP4 block scales are not powers of two, so NVFP4 → MXFP4 is a second 4-bit quantization (≈ 11% added weight error vs ≈ 2% for MXFP8).
+
+**Full report:** [docs/MiniMax-NVFP4-MI355X.md](docs/MiniMax-NVFP4-MI355X.md) has the theory, kernel, architecture, all accuracy and performance results, the comparison with Quark MXFP4, and lessons learned.
+
+### Image
+`docker/vllm_disagg_inference.minimaxm3.gfx950.ubuntu.amd.Dockerfile`:
+- base `vllm/vllm-openai-rocm:nightly` (pinned digest; vLLM 44d15cc43d, AITER 0.1.31.post1 with `moe_nvfp4`)
+- plus the Python-only commits of `raviguptaamd/vllm@aiter-nvfp4-w4a16` (cc7d343f53):
+  - vllm-project/vllm#73444 (unchanged): `NvFp4MoeBackend.AITER` in the NVFP4 MoE oracle, MiniMax glue fused decode on it
+  - follow-up: ModelOpt NVFP4 (M3) honors `moe.activation null`; glue SP prefill on NVFP4 experts (bf16 rows)
+- plus the `vllm-router` binary
+
+The build checks that the base vLLM commit matches and that the fork changed no compiled sources, and it verifies the NVFP4 path.
+```bash
+docker build -t <your-registry>/vllm-disagg:minimaxm3-gfx950 \
+  -f docker/vllm_disagg_inference.minimaxm3.gfx950.ubuntu.amd.Dockerfile .
+# optional GPU check inside the image (MI355X):
+docker run --rm --device /dev/kfd --device /dev/dri --group-add video <image> \
+  bash -c "pip install -q pytest && cd /app/vllm-tests && python3 -m pytest -q quantization/test_gfx950_moe.py"
+```
+
+### Run
+```bash
+# 1P/1D (2 nodes); weights at <root>/MiniMax-M3.1-Flash (MODEL_WEIGHTS_NAME)
+DOCKER_IMAGE_NAME=<image> MODEL_NAME=MiniMax-M3.1-Flash-NVFP4-gfx950 MODEL_WEIGHTS_NAME=MiniMax-M3.1-Flash \
+  CONNECTOR=moriio WIDE_EP=0 xP=1 yD=1 sbatch -N 2 -n 2 run_xPyD_models.slurm
+# Long prompts (~100K) are prefill-bound: 2P/1D (xP=2, -N 3 -n 3) doubles 1P/1D throughput and cuts TTFT ~3x.
+# 1P/2D for decode-bound (short-prompt) traffic: yD=2, -N 3 -n 3.
+# M3: MODEL_NAME=MiniMax-M3-NVFP4-gfx950 MODEL_WEIGHTS_NAME=MiniMax-M3-NVFP4
+```
+
+### Recipe notes
+- **TP4 per worker:** 4 KV heads, so TP8 stores every KV head twice; decode context parallelism is not available for MiniMax sparse attention in vLLM.
+- **Do not set `VLLM_KV_CACHE_LAYOUT=BLHNC`.** With MoRIIO it corrupts the transferred KV above the 2,048-token sparse window and poisons the decode prefix cache. MoRIIO selects LBHNC itself, and `connectors/moriio.sh` unsets BLHNC for MiniMax.
+- **`GPU_MEMORY_UTILIZATION` 0.6:** on hosts without GPU peer memory, MoRIIO RDMA registers the KV pool through dma-buf, which costs device memory roughly proportional to the pool; 0.9 runs out of memory under load.
+- **RDMA is rail-matched:** rank i ↔ rank i, so prefill and decode both use GPUs 0–3.
+- **Clusters whose docker authz rejects `--privileged`:** set `DOCKER_PRIVILEGED=0`.
+
+### Validated results: native NVFP4 recipe (this card: glue + SP, NVFP4 KV for Flash, prefill chunks 16384, gmu 0.6, prefix caching off)
+
+| Flash | Users | Total tok/s | TTFT med | TPOT med |
+|---|---|---|---|---|
+| 1P/1D (8 GPUs), 100K in / 1K out | 8 / 16 / 32 | 30,897 / 34,266 / 34,921 | 17.6 / 40.5 / 86.2 s | 5.1 ms |
+| 1P/1D (8 GPUs), 8K in / 1K out | 8 / 16 / 32 | 10,000 / 15,587 / 24,316 | 0.32 / 0.32 / 0.57 s | 6.5 / 8.2 / 10.1 ms |
+| 2P/1D (12 GPUs), 100K in / 1K out | 8 / 16 / 32 | 54,395 / 66,265 / 68,174 | 5.2 / 16.4 / 38.8 s | 6.2–6.4 ms |
+| M3 1P/1D (8 GPUs, FP8 KV), 8K in / 1K out | 8 / 16 / 32 | 9,604 / 15,073 / 23,378 | 0.35–0.56 s | 6.7 / 8.4 / 10.3 ms |
+
+- GSM8K through the router: Flash 95.75 (1P/1D), 95.45 (2P/1D); M3 95.38. All paired-equal to the single engine.
+- NIAH (~100K tokens, 8 concurrent users): 100% for every configuration.
+
+### This card's image (vLLM 44d15cc43d + #73444 + follow-up), Flash, NVFP4 KV, prefix caching off
+
+| Flash | Users | Total tok/s | TPOT med |
+|---|---|---|---|
+| 1P/1D (8 GPUs), 100K in / 1K out | 8 / 32 | 33,047 / 35,040 | 5.1 ms |
+| 1P/1D (8 GPUs), 8K in / 1K out | 8 / 32 | 9,941 / 24,405 | — |
+| single engine TP4 (4 GPUs), 100K in / 1K out | 8 / 32 | 26,636 / 31,327 | — |
+| single engine TP4 (4 GPUs), 8K in / 1K out | 8 / 32 | 8,738 / 16,898 | — |
+
+- GSM8K through the 1P/1D router: 95.83 (paired vs the fork-image 1P/1D p = 0.85).
+- Single engine TP4, FP8 KV: Flash 95.98 (p = 0.57), M3 94.62 (p = 0.43). 295 vLLM unit tests pass on MI355X.
+- Layer level (E=128, top-4, H=6144, I=768, CUDA graphs): AITER W4A16 15 / 42 / 168 / 471 µs at M = 1 / 8 / 128 / 2048, vs the per-token NVFP4 W4A4 emulation default at 124 / 252 / 730 / 1073 µs (2.3–8.1×).
+- The validated-results table above (16 users, 2P/1D, M3) was measured with the previous fork image, which has the same backend, kernels and glue paths. Where this image ran the same rows, it matches or beats it: within 1% everywhere, except +7% at 100K with 8 users.
+
+### Earlier validation (MI355X, vLLM a7969e711d + fork, TP4, FP8 KV)
+
+| | Native NVFP4 (this card) | AMD Quark MXFP4 |
+|---|---|---|
+| M3.1-Flash AIME26 (4 × 16 × 30, paired) | 92.76 | 92.14 |
+| M3 AIME26 (4 × 16 × 30, paired) | **85.94** | 79.17 (−6.8 pp, p = 0.001) |
+| M3.1-Flash GSM8K: single engine / cross-node 1P1D / 1P2D | 95.60 / 95.45 / 95.98 | — |
+| M3.1-Flash NIAH (single needle, 0–100% depth), to ~966K tokens | 100% | — |
+| M3.1-Flash 1k/1k out tok/s at c128: 1P1D / 1P2D (TPOT ms) | 6,788 (17.2) / 8,899 (12.8) | — |
 
 ## Quick start
 

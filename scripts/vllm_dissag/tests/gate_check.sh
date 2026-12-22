@@ -30,11 +30,12 @@ _run_gate() {
     # --- mirror of run_xPyD_models.slurm gate (keep in sync) ---
     VALID_MODELS=( "Llama-3.1-405B-Instruct-FP8-KV" "amd-Llama-3.3-70B-Instruct-FP8-KV" \
       "DeepSeek-V3" "DeepSeek-V3-5layer" "gpt-oss-120b" "DeepSeek-R1" "Qwen3-32B" "Qwen3-30B-A3B" \
-      "GLM-5.1-FP8" "GLM-5.3-Flash-FP8-gfx942" "GLM-5.3-Flash-MXFP4-gfx942" "Kimi-K3.1-Pro-gfx942" "Kimi-K3.1-Pro-gfx942-dspark" )
+      "GLM-5.1-FP8" "GLM-5.3-Flash-FP8-gfx942" "GLM-5.3-Flash-MXFP4-gfx942" "Kimi-K3.1-Pro-gfx942" "Kimi-K3.1-Pro-gfx942-dspark" \
+      "MiniMax-M3.1-Flash-NVFP4-gfx950" "MiniMax-M3-NVFP4-gfx950" )
     MORI_EP_VALID_MODELS=( "DeepSeek-V3" "DeepSeek-V3-5layer" "DeepSeek-R1" "GLM-5.1-FP8" "GLM-5.3-Flash-FP8-gfx942" "GLM-5.3-Flash-MXFP4-gfx942" )
     DEEPEP_VALID_MODELS=( "DeepSeek-V3" "DeepSeek-V3-5layer" "DeepSeek-R1" )
     WIDE_EP_ONLY_MODELS=( "DeepSeek-V3" "DeepSeek-V3-5layer" "DeepSeek-R1" "GLM-5.1-FP8" "GLM-5.3-Flash-FP8-gfx942" "GLM-5.3-Flash-MXFP4-gfx942" )
-    MORIIO_TP_ONLY_MODELS=( "Kimi-K3.1-Pro-gfx942" "Kimi-K3.1-Pro-gfx942-dspark" )
+    MORIIO_TP_ONLY_MODELS=( "Kimi-K3.1-Pro-gfx942" "Kimi-K3.1-Pro-gfx942-dspark" "MiniMax-M3.1-Flash-NVFP4-gfx950" "MiniMax-M3-NVFP4-gfx950" )
     MODEL_NAME="${MODEL_NAME:-None}"
     _in(){ local n="$1"; shift; for x in "$@"; do [[ "$n" == "$x" ]] && return 0; done; return 1; }
     _in "$MODEL_NAME" "${VALID_MODELS[@]}" || { echo REJECT; exit 0; }
@@ -114,6 +115,12 @@ _case REJECT "K31 rixl wideEP(deepep)"  Kimi-K3.1-Pro-gfx942              rixl  
 _case REJECT "K31 rixl TP"              Kimi-K3.1-Pro-gfx942              rixl   0
 _case REJECT "K31 dspark rixl TP"       Kimi-K3.1-Pro-gfx942-dspark       rixl   0
 _case REJECT "K31 no CONNECTOR (->rixl TP)" Kimi-K3.1-Pro-gfx942          ""     ""
+# MiniMax-M3(.1) NVFP4 gfx950 — moriio TP only
+_case ALLOW  "MM31F nvfp4 moriio TP"    MiniMax-M3.1-Flash-NVFP4-gfx950   moriio 0
+_case ALLOW  "MM3 nvfp4 moriio TP"      MiniMax-M3-NVFP4-gfx950           moriio 0
+_case REJECT "MM31F moriio wideEP"      MiniMax-M3.1-Flash-NVFP4-gfx950   moriio 1
+_case REJECT "MM31F rixl TP"            MiniMax-M3.1-Flash-NVFP4-gfx950   rixl   0
+_case REJECT "MM3 rixl wideEP"          MiniMax-M3-NVFP4-gfx950           rixl   1
 # cross-pairs
 _case REJECT "DSV3 moriio+deepep xpair" DeepSeek-V3                       moriio 1 deepep
 _case REJECT "DSV3 rixl+mori xpair"     DeepSeek-V3                       rixl   1 mori
