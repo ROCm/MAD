@@ -113,7 +113,10 @@ def facts(A):
     f["nan_signal"] = (submitted(A, "NAN_SIGNAL") or last(r"\bNAN_SIGNAL='([^']*)'", led) or last(
         r"\bNAN_SIGNAL=(?!')(.+?)(?=\s*;|\s+\(|\s+[A-Z][A-Z0-9_]{2,}=|\s*$)", led))
     pr = last(r"\bPRIORS=(use|none)\b", led)
-    f["priors"] = pr or ("none" if any("prior: skipped" in l for l in led) else "use")
+    # no PRIORS= line (a toolbox run has no step 1): the variable that set it (2026-12-22: drafted "use" with
+    # NUMERIC_DOCTOR_NO_PRIORS=1 exported)
+    f["priors"] = pr or ("none" if any("prior: skipped" in l for l in led)
+                         or os.environ.get("NUMERIC_DOCTOR_NO_PRIORS") == "1" else "use")
     # the skill version that RAN (ledger.py records SKILL_COMMIT= at `start step1`); the card's own
     # commit is only when it was drafted -- a re-drafted old run would claim today's skill
     f["skill_commit"] = last(r"\bSKILL_COMMIT=(\w+)", led)
