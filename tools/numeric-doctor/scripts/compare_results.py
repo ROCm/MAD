@@ -2,7 +2,7 @@
 """Same result? Compare two debug-numeric result cards (result_card.py) -- two runs of one example,
 or one example under two versions of the skill.
 
-    python3 scripts/compare_results.py <ART_A | A/result.json> <ART_B | B/result.json> [--json]
+    python3 scripts/compare_results.py <ART_A | A/result.json> <ART_B | B/result.json> [--json] [--verdict-family]
 
 Three judged levels, each SAME / REFINED / DIFFERENT, and the overall result is the worst of them:
   bug         verdict, op, problem shape, kernel (solution index, or the kernel name when there is none)
@@ -243,7 +243,23 @@ def catalogue_switches():
         return set()
 
 
-def compare(A, B):
+# --verdict-family (A/B scoring across reproducer paths only): one class of finding, reached by another path,
+# is REFINED, not DIFFERENT. The default keeps the verdicts apart (CompareVerdictTest: a NATIVE_KERNEL_BUG where a
+# card says KERNEL_BUG is a stale card or a regression to explain); an A/B of a skill variant whose reproducer comes
+# from a native script or the run's own test asks only whether it found the same kind of fault (2026-12-23).
+VERDICT_FAMILY = {v: "kernel" for v in ("KERNEL_BUG", "KERNEL_BUG_UNVERIFIED", "NATIVE_KERNEL_BUG", "NATIVE_UNVERIFIED",
+                                        "COLLECTIVE_FAULT")}
+VERDICT_FAMILY.update({v: "numerics" for v in ("FP32_OVERFLOW?", "NATIVE_MATH", "NATIVE_FP32_OVERFLOW")})
+
+
+def cmp_verdict(a, b, family=False):
+    v = cmp_scalar(a, b)
+    if v == "DIFFERENT" and family and a in VERDICT_FAMILY and VERDICT_FAMILY.get(a) == VERDICT_FAMILY.get(b):
+        return "REFINED"
+    return v
+
+
+def compare(A, B, verdict_family=False):
     rows = []      # (level, field, verdict, a, b, note)
     exp_a, exp_b = A.get("kind") == "expected", B.get("kind") == "expected"
 
@@ -273,7 +289,8 @@ def compare(A, B):
             if ba.get(k) != bb.get(k):
                 row("notes", "bug." + k, "-", ba.get(k), bb.get(k), "kernel %s: the %s is the call path" % (kb, k))
             continue
-        row("bug", k, (cmp_geometry if k == "geometry" else cmp_scalar)(ba.get(k), bb.get(k)), ba.get(k), bb.get(k))
+        judge = {"geometry": cmp_geometry, "verdict": lambda a, b: cmp_verdict(a, b, verdict_family)}.get(k, cmp_scalar)
+        row("bug", k, judge(ba.get(k), bb.get(k)), ba.get(k), bb.get(k))
     row("bug", "kernel", kv, ka, kb, "the expected card's kernel alternative" if kv == "REFINED" else "")
     va, vb = A.get("convergence") or {}, B.get("convergence") or {}
     if va or vb:
@@ -334,7 +351,9 @@ def compare(A, B):
         # to 0 vs the card's one-count change at the same site).
         for card, run in ((A, fb), (B, fa)):
             alts = nset((card.get("fix") or {}).get("alternatives"))
-            got = nset(run.get("changes"))
+            # a path written shorter or longer than the card's is the same site (unify_paths; 2026-12-23: a run's
+            # `compiler.py:HIPBackend.make_llir` against the card's `triton/backends/amd/compiler.py:...`)
+            got = unify_paths(alts, nset(run.get("changes")))
             if card.get("kind") == "expected" and got and got <= alts:
                 v, note = "REFINED", "the run's change(s) are the expected card's alternative(s): %s" % (
                     " ".join(sorted(got))[:150])
@@ -400,9 +419,11 @@ def main():
     ap.add_argument("a")
     ap.add_argument("b")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--verdict-family", action="store_true",
+                    help="A/B scoring: a verdict of the same class (kernel / numerics) reached another way is REFINED")
     x = ap.parse_args()
     (A, pa), (B, pb) = load(x.a), load(x.b)
-    rows, levels, overall = compare(A, B)
+    rows, levels, overall = compare(A, B, x.verdict_family)
     if x.json:
         print(json.dumps({"a": pa, "b": pb, "levels": levels, "overall": overall,
                           "rows": [dict(zip(("level", "field", "verdict", "a", "b", "note"), r)) for r in rows]},

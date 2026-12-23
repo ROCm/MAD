@@ -514,6 +514,14 @@ class CompareVerdictTest(unittest.TestCase):
         row = self.bug_verdict_row("KERNEL_BUG", "NATIVE_KERNEL_BUG")
         self.assertEqual(row["verdict"], "DIFFERENT")
 
+    def test_verdict_family_is_opt_in_for_ab_scoring(self) -> None:
+        cr = load_script("compare_results")
+        self.assertEqual(cr.cmp_verdict("NATIVE_KERNEL_BUG", "KERNEL_BUG"), "DIFFERENT")
+        self.assertEqual(cr.cmp_verdict("NATIVE_KERNEL_BUG", "KERNEL_BUG", family=True), "REFINED")
+        self.assertEqual(cr.cmp_verdict("NATIVE_MATH", "FP32_OVERFLOW?", family=True), "REFINED")
+        self.assertEqual(cr.cmp_verdict("NATIVE_MATH", "KERNEL_BUG", family=True), "DIFFERENT")
+        self.assertEqual(cr.cmp_verdict(None, "KERNEL_BUG", family=True), "DIFFERENT")
+
     def test_identical_verdicts_are_the_same(self) -> None:
         row = self.bug_verdict_row("KERNEL_BUG", "KERNEL_BUG")
         self.assertEqual(row["verdict"], "SAME")
@@ -581,6 +589,13 @@ class CompareSpellingTest(unittest.TestCase):
         self.assertEqual(self.cr.compare(run, card)[1]["fix"], "REFINED")
         run["fix"].update(kind="source_patch", changes=["route.py:_scaled_mm"])
         self.assertEqual(self.cr.compare(run, card)[1]["fix"], "DIFFERENT")
+
+    def test_an_alternative_named_with_a_shorter_path_is_the_alternative(self) -> None:
+        card = {"kind": "expected", "fix": {"status": "WORKAROUND", "kind": "compiler_override",
+                                            "changes": ["inductor:sqrt=libdevice.sqrt"],
+                                            "alternatives": ["triton/backends/amd/compiler.py:HIPBackend.make_llir"]}}
+        run = {"fix": {"status": "FIX", "kind": "source_patch", "changes": ["compiler.py:HIPBackend.make_llir"]}}
+        self.assertEqual(self.cr.compare(run, card)[1]["fix"], "REFINED")
 
     def test_a_commented_change_is_the_same_change(self) -> None:
         verdict, _ = self.cr.cmp_set(["train.py:Attention.forward"],
