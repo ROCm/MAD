@@ -1,0 +1,9 @@
+# ROCm 10.1: the plain OS bases its stacks are supported on, and the images of each framework
+# built on it. Referenced from compat/rocm.yaml, which describes the format.
+
+# None yet: vLLM 0.35's wheel requires amd-quark==0.12.post1, which is not published for Python 3.14,
+# so its stack installs only as its release image ships it.
+bases: []
+frameworks:
+  vllm:
+    images:
