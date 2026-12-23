@@ -122,6 +122,14 @@ on:
         type: boolean
       args:
         description: 'Extra argv for the model run.sh (replaces the model card args field)'
+      model_run_option:
+        description: 'model run option'
+        required: true
+        default: 'madengine run'
+        type: choice
+        options:
+          - 'madengine run'
+          - 'docker build and run'
 
 jobs:
   mad-benchmark:
@@ -578,6 +586,7 @@ jobs:
           registry: docker.io
 
       - name: Run MADEngine
+        if: ${{ inputs.model_run_option == 'madengine run' }}
         env:
           MAD_SECRETS_HFTOKEN: ${{ secrets.MAD_SECRETS_HFTOKEN }}
           HF_TOKEN: ${{ secrets.MAD_SECRETS_HFTOKEN }}
@@ -678,6 +687,16 @@ jobs:
           fi
 
           echo "MADEngine run completed successfully for all tags"
+
+      - name: Docker build and run
+        if: ${{ inputs.model_run_option == 'docker build and run' }}
+        uses: ./.github/actions/model_run_option
+        with:
+          tags: ${{ steps.parse_tags.outputs.TAGS_ARRAY }}
+          context_file: madengine_context.json
+          scripts_dir: scripts
+          arch: ${{ inputs.arch }}
+          skip_model_run: ${{ inputs.skip_model_run }}
 
       - name: Extract Performance Results
         id: perf_results
