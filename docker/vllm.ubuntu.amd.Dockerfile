@@ -67,14 +67,11 @@ USER root
 # (torch's compiler builds Triton's kernel launchers; it brings libgomp) and libnuma. A base whose Python
 # holds vLLM keeps its Python, whatever its version. PYTHON_VERSION: the one the image's wheels are built
 # for (compat/rocm.yaml `python`; the build says so when it differs).
-RUN if python3 -c 'import vllm' >/dev/null 2>&1; then echo "Python $(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])'): the base's, with vLLM"; exit 0; fi; \
-    if command -v "python${PYTHON_VERSION}" >/dev/null 2>&1; then echo "Python ${PYTHON_VERSION}: the base's"; exit 0; fi; \
+RUN 
     apt-get update -y; \
-    apt-get install -y software-properties-common curl git; \
     add-apt-repository -y ppa:deadsnakes/ppa; \
-    apt-get update -y; \
-    apt-get install -y "python${PYTHON_VERSION}" "python${PYTHON_VERSION}-dev" "python${PYTHON_VERSION}-venv" python-is-python3 \
-      build-essential libnuma1; \
+    apt-get install -y "python${PYTHON_VERSION}" "python${PYTHON_VERSION}-dev" "python${PYTHON_VERSION}-venv" python-is-python3 software-properties-common curl git build-essential libnuma1 ca-certificates curl git jq wget libatomic1 libgomp1 build-essential cmake ninja-build ccache libssl-dev pkg-config
+
     update-alternatives --install /usr/bin/python3 python3 "/usr/bin/python${PYTHON_VERSION}" 1; \
     curl -sS https://bootstrap.pypa.io/get-pip.py | PIP_CONSTRAINT= PIP_FIND_LINKS= "python${PYTHON_VERSION}"
 
@@ -134,9 +131,6 @@ RUN if ! grep -q '_COMMIT=' /opt/mad/rocm.env; then echo "nothing built from sou
     sed -i 's|http://|https://|g' /etc/apt/sources.list /etc/apt/sources.list.d/*.list \
       /etc/apt/sources.list.d/*.sources 2>/dev/null || true; \
     pip install meson==0.64.0 'pybind11[global]' tqdm prettytable; \
-    apt-get update -y; \
-    apt-get install -y --no-install-recommends ca-certificates curl git jq wget libatomic1 libgomp1 \
-      build-essential cmake ninja-build ccache libssl-dev pkg-config
 
 # The image's checks (compat/rocm.yaml `checks`), and whether it holds what was verified (the verdict
 # also goes into /opt/mad/rocm.env, which stays in the image: what it was built with).
