@@ -1,0 +1,899 @@
+name: MAD Benchmark Workflow
+run-name: "tag: ${{ inputs.tag }}, node: ${{ inputs.node_label }}, branch: ${{ inputs.mad_internal_branch || github.ref_name }}"
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Model tag name(s), comma-separated for serial runs'
+        required: true
+        default: 'pyt_huggingface_bert'
+        type: string
+      mad_internal_branch:
+        description: 'MAD-Internal branch (defaults to current branch when empty)'
+        required: false
+        default: ''
+        type: string
+      mad_internal_pr:
+        description: 'MAD-Internal PR number (fetched via pull/<number>/head)'
+        required: false
+        default: ''
+        type: string
+      mad_internal_commit:
+        description: 'MAD-Internal commit (checked out after branch or PR checkout)'
+        required: false
+        default: ''
+        type: string
+      madengine_branch:
+        description: 'MADEngine branch'
+        required: true
+        default: 'main'
+        type: string
+      mad_public_branch:
+        description: 'MAD public submodule branch'
+        required: false
+        default: ''
+        type: string
+      mad_private_branch:
+        description: 'MAD private submodule branch'
+        required: false
+        default: ''
+        type: string
+      arch:
+        description: 'Architecture'
+        required: true
+        default: 'MI350'
+        type: choice
+        options:
+          - MI300
+          - MI350
+      node_label:
+        description: 'Node label'
+        required: true
+        default: 'linux-mad-internal-mi350-1'
+        type: string
+      registry:
+        description: 'Docker registry for madengine --registry (required to build slurm_multi models)'
+        required: false
+        default: ''
+        type: string
+      override_base_docker:
+        description: 'Override base docker (leave empty for default)'
+        required: false
+        default: ''
+        type: string
+      override_additional_context:
+        description: 'Override additional context (JSON)'
+        required: false
+        default: ''
+        type: string
+      run_mad_ut:
+        description: 'Run MAD Unit Tests'
+        required: true
+        default: false
+        type: boolean
+      db_upload:
+        description: 'Upload to Database'
+        required: true
+        default: false
+        type: boolean
+      upload_artifacts_gh:
+        description: 'Upload artifacts.'
+        required: false
+        default: false
+        type: boolean
+      timeout:
+        description: 'Timeout for model run in seconds (madengine --timeout; empty uses madengine default)'
+        required: false
+        default: '36000'
+        type: string
+      use_openssl_gh_token:
+        description: 'Use openssl for github app token'
+        required: true
+        default: true
+        type: boolean
+      setup_harbor_registry:
+        description: 'Setup Harbor registry CA on host'
+        required: true
+        default: false
+        type: boolean
+      clean_docker_env:
+        description: 'Wipe and recreate ~/.docker before logging in'
+        required: false
+        default: false
+        type: boolean
+      generate_gh_app_token:
+        description: 'Generate MAD GitHub App token and patch credential.json'
+        required: true
+        default: 'yes'
+        type: choice
+        options:
+
+          - 'yes'
+          - 'no'
+      force_init_submodule:
+        description: 'true = remove every submodule then re-init; false = no submodule clone, checkout or fetch at all'
+        required: false
+        default: false
+        type: boolean
+      skip_model_run:
+        description: 'Build and validate the model image without running the model script'
+        required: false
+        default: false
+        type: boolean
+      args:
+        description: 'Extra argv for the model run.sh (replaces the model card args field)'
+      model_run_option:
+        description: 'model run option'
+        required: true
+        default: 'madengine run'
+        type: choice
+        options:
+          - 'madengine run'
+          - 'docker build and run'
+
+jobs:
+  mad-benchmark:
+    runs-on: ${{ inputs.node_label }}
+    env:
+      MAD_SECRETS_AMD_GITHUB_TOKEN: ${{ secrets.AMD_GITHUB_USER }}:${{secrets.AMD_GITHUB_PAT }}
+      MAD_SECRETS_HFTOKEN: ${{ secrets.MAD_SECRETS_HFTOKEN }}
+      DISCOVER_MODELS: 'false'
+      HF_TOKEN: ${{ secrets.MAD_SECRETS_HFTOKEN }}
+      VALIDATE_TAG: 'false'
+
+      # Single source of truth for every submodule this workflow touches.
+      # Steps import these two; no step names a submodule path.
+
+      SUBMODULE_LIST_ACTIVE: |
+        scripts/MAD
+        scripts/MAD-private
+
+      SUBMODULE_BRANCH_MAP: |
+        scripts/MAD=${{ inputs.mad_public_branch }}
+        scripts/MAD-private=${{ inputs.mad_private_branch }}
+
+    steps:
+      - name: Record workflow start time
+        run: echo "TS_MAD_WORKFLOW_SETUP_START_0=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Parse model tags
+        id: parse_tags
+        run: |
+          TAGS_ARRAY=$(echo "${{ inputs.tag }}" | sed 's/[[:space:]]*,[[:space:]]*/,/g; s/^[[:space:]]*//; s/[[:space:]]*$//')
+          echo "TAGS_ARRAY=$TAGS_ARRAY" >> "$GITHUB_OUTPUT"
+          echo "TAGS_ARRAY=$TAGS_ARRAY" >> "$GITHUB_ENV"
+     
+      - name: Print workflow inputs
+        run: |
+          echo "===== Workflow inputs ====="
+          echo "tag: $TAGS_ARRAY"
+          echo "mad_internal_branch: ${{ inputs.mad_internal_branch }}"
+          echo "mad_internal_pr: ${{ inputs.mad_internal_pr }}"
+          echo "mad_internal_commit: ${{ inputs.mad_internal_commit }}"
+          echo "arch: ${{ inputs.arch }}"
+          echo "node_label: ${{ inputs.node_label }}"
+          echo "override_base_docker: ${{ inputs.override_base_docker }}"
+          echo "override_additional_context: ${{ inputs.override_additional_context }}"
+          echo "madengine_branch: ${{ inputs.madengine_branch }}"
+          echo "run_mad_ut: ${{ inputs.run_mad_ut }}"
+          echo "db_upload: ${{ inputs.db_upload }}"
+          echo "upload_artifacts_gh: ${{ inputs.upload_artifacts_gh }}"
+          echo "timeout: ${{ inputs.timeout }}"
+          echo "use_openssl_gh_token: ${{ inputs.use_openssl_gh_token }}"
+          echo "setup_harbor_registry: ${{ inputs.setup_harbor_registry }}"
+          echo "generate_gh_app_token: ${{ inputs.generate_gh_app_token }}"
+          echo "force_init_submodule: ${{ inputs.force_init_submodule }}"
+          echo "==========================="
+
+      - name: Validate node availability
+        if: ${{ !env.ACT }}
+        run: |
+          echo "Running on node with label: ${{ inputs.node_label }}"
+          if [ -z "$RUNNER_NAME" ]; then
+            echo "::error::No node found with label ${{ inputs.node_label }}"
+            exit 1
+          fi
+          echo "Node found: $RUNNER_NAME"
+
+      - name: Checkout MAD-Internal
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+#          submodules: 'recursive'
+#          token: ${{ secrets.GITHUB_TOKEN }}
+#          persist-credentials: true
+#          path: ${{ github.workspace }} # Dynamically targets the exact runner directory
+      - name: Resolve MAD-Internal ref
+        if: ${{ inputs.mad_internal_branch != '' || inputs.mad_internal_pr != '' || inputs.mad_internal_commit != '' }}
+        env:
+          MAD_INTERNAL_BRANCH: ${{ inputs.mad_internal_branch }}
+          MAD_INTERNAL_PR: ${{ inputs.mad_internal_pr }}
+          MAD_INTERNAL_COMMIT: ${{ inputs.mad_internal_commit }}
+        run: |
+          set -euo pipefail
+          branch="${MAD_INTERNAL_BRANCH:-}"
+          pr="${MAD_INTERNAL_PR:-}"
+          commit="${MAD_INTERNAL_COMMIT:-}"
+
+          key=""
+          if [ -n "$branch" ]; then
+            key="${key}B"
+          fi
+          if [ -n "$pr" ]; then
+            key="${key}P"
+          fi
+          if [ -n "$commit" ]; then
+            key="${key}C"
+          fi
+
+          case "$key" in
+            "")
+              ;;
+            B)
+              git fetch --no-tags --prune origin "$branch"
+              git checkout "origin/$branch" || git checkout "$branch" || { echo "::error::Failed to checkout mad_internal_branch '$branch'"; exit 1; }
+              ;;
+            P)
+              git fetch --no-tags --prune origin "pull/${pr}/head:refs/remotes/origin/pr-${pr}" || { echo "::error::Failed to fetch mad_internal_pr '$pr'"; exit 1; }
+              git checkout "refs/remotes/origin/pr-${pr}" || { echo "::error::Failed to checkout mad_internal_pr '$pr'"; exit 1; }
+              ;;
+            BP)
+              git fetch --no-tags --prune origin "$branch"
+              git fetch --no-tags --prune origin "pull/${pr}/head:refs/remotes/origin/pr-${pr}" || { echo "::error::Failed to fetch mad_internal_pr '$pr'"; exit 1; }
+              git checkout "refs/remotes/origin/pr-${pr}" || git checkout "origin/$branch" || git checkout "$branch" || { echo "::error::Failed to checkout mad_internal branch/PR combination (branch='$branch', pr='$pr')"; exit 1; }
+              ;;
+            BC)
+              git fetch --no-tags --prune origin "$branch"
+              git checkout "origin/$branch" || git checkout "$branch" || { echo "::error::Failed to checkout mad_internal_branch '$branch'"; exit 1; }
+              git checkout "$commit" || { echo "::error::Failed to checkout commit '$commit' after branch '$branch'"; exit 1; }
+              ;;
+            PC)
+              git fetch --no-tags --prune origin "pull/${pr}/head:refs/remotes/origin/pr-${pr}" || { echo "::error::Failed to fetch mad_internal_pr '$pr'"; exit 1; }
+              git checkout "refs/remotes/origin/pr-${pr}" || { echo "::error::Failed to checkout mad_internal_pr '$pr'"; exit 1; }
+              git checkout "$commit" || { echo "::error::Failed to checkout commit '$commit' after pr '$pr'"; exit 1; }
+              ;;
+            *)
+              echo "::error::Invalid combination of mad_internal_branch, mad_internal_pr, mad_internal_commit"
+              exit 1
+              ;;
+          esac
+
+      - name: install_tools
+        uses: ./.github/actions/install_tools
+        with:
+          docker: 'true'
+          node: 'true'
+          jq: 'true'
+          git: 'true'
+
+      - name: Determine if GitHub App token is needed
+        id: check-token-needed
+        run: |
+          TOKEN_SETTING="${{ inputs.generate_gh_app_token }}"
+          NEED_TOKEN="false"
+
+          if [ "$TOKEN_SETTING" = "yes" ]; then
+            NEED_TOKEN="true"
+          else
+            NEED_TOKEN="false"
+          fi
+      - name: Generate MAD GitHub App token
+        if: steps.check-token-needed.outputs.need_token == 'true' && format('{0}', inputs.use_openssl_gh_token) == 'true'
+        id: generate-mad-github-app-token
+        uses: ./.github/actions/mad-github-app-token
+        with:
+          app_id:      ${{ secrets.GH_APP_ID }}
+          private_key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          use_openssl_gh_token: ${{ inputs.use_openssl_gh_token }}
+
+      - name: Generate MAD GitHub App token
+        if: steps.check-token-needed.outputs.need_token == 'true' && format('{0}', inputs.use_openssl_gh_token) != 'true'
+        id: generate-mad-github-app-token-tibdex
+        uses: ./.github/actions/mad-github-app-token-tibdex
+        with:
+          app_id:      ${{ secrets.GH_APP_ID }}
+          private_key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+
+      - name: Inject GitHub App token into credential.json
+        if: steps.check-token-needed.outputs.need_token == 'true'
+        env:
+          GITHUB_APP_TOKEN: ${{ steps.generate-mad-github-app-token.outputs.token || steps.generate-mad-github-app-token-tibdex.outputs.token }}
+        run: |
+          if grep -q 'ghs_' credential.json; then
+            echo "::error::stale data in credential.json"
+            exit 1
+          fi
+          rm -f credential.json.mad-ci-backup
+          cp -p credential.json credential.json.mad-ci-backup
+          python3 - <<'PY'
+          import json, os
+          with open('credential.json') as f:
+              creds = json.load(f)
+          user = 'x-access-token'
+          token = os.environ['GITHUB_APP_TOKEN']
+          for key in ['ROCmSoftwarePlatform', 'PUBLIC_GITHUB_ROCM_KEY', 'rastra-automation']:
+              creds[key] = {'username': user, 'password': token}
+          with open('credential.json', 'w') as f:
+              json.dump(creds, f, indent=2)
+          PY
+          chmod 600 credential.json
+
+      - name: Submodule init and checkout
+        if: ${{ format('{0}', inputs.force_init_submodule) == 'true' }}
+        env:
+          GITHUB_APP_TOKEN: ${{ steps.generate-mad-github-app-token.outputs.token || steps.generate-mad-github-app-token-tibdex.outputs.token }}
+        run: |
+          # Fail on error/unset vars; trace every command.
+          set -euo pipefail
+          set -x
+          REPO_ROOT="$GITHUB_WORKSPACE"
+          # Allow git ops on the bind-mounted workspace (safe.directory).
+          git config --global --add safe.directory "$REPO_ROOT"
+
+          # Job-wide active submodule allowlist (paths only).
+          mapfile -t submodule_list_active < <(grep -v '^[[:space:]]*$' <<< "$SUBMODULE_LIST_ACTIVE")
+
+          # Iterate over SUBMODULE_BRANCH_MAP, dict type: {SUBMODULE: BRANCH}
+          # iteration will assign map_path to submodule name, map_branch to
+          # to branch which will be checked against input.<submodule>_branch value. If not empty, will populate the submodule_branch_list_active.
+          declare -A submodule_branch_list_active=()
+          while IFS='=' read -r map_path map_branch; do
+            [ -n "$map_path" ] || continue
+            submodule_branch_list_active["$map_path"]="$map_branch"
+          done < <(grep -v '^[[:space:]]*$' <<< "$SUBMODULE_BRANCH_MAP")
+          # Load submodule_setup / submodule_init / submodule_branch_checkout from .github/actions/submodule/action.yml.
+          eval "$(sed -n '/^        submodule_setup() {$/,/^        }$/p;/^        submodule_init() {$/,/^        }$/p;/^        submodule_branch_checkout() {$/,/^        }$/p' "$REPO_ROOT/.github/actions/submodule/action.yml" | sed 's/^        //')"
+
+          # and-d output of submodule_list_active and actual available submodule from .gitsubmodule so that we know what to git clone.
+          for submodule_path in "${submodule_list_active[@]}"; do
+            submodule_setup "${GITHUB_APP_TOKEN:-}" "$submodule_path"
+            if ! submodule_init "${GITHUB_APP_TOKEN:-}" "$submodule_path" "${{ inputs.force_init_submodule }}"; then
+              continue
+            fi
+
+            # Do the actual checkout if current iteration is available in submodule_branch_list_active.
+            if [[ ! -v submodule_branch_list_active["$submodule_path"] ]]; then continue ; fi
+
+            branch="${submodule_branch_list_active[$submodule_path]}"
+            # Empty input => leave at pinned SHA from update --init.
+            if [ -z "$branch" ]; then continue ; fi
+
+            submodule_branch_checkout "${GITHUB_APP_TOKEN:-}" "$submodule_path"
+          done
+
+      - name: Verify branch checkout
+        if: ${{ inputs.mad_internal_branch != '' || inputs.mad_internal_pr != '' || inputs.mad_internal_commit != '' }}
+        env:
+          MAD_INTERNAL_BRANCH: ${{ inputs.mad_internal_branch || github.ref_name }}
+        run: |
+          CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD)
+          echo "Current branch: $CURRENT_BRANCH"
+
+          if [ -z "$MAD_INTERNAL_BRANCH" ] || \
+             ! printf '%s\n' "$MAD_INTERNAL_BRANCH" | grep -Eq '^[A-Za-z0-9._/-]+$' || \
+             printf '%s\n' "$MAD_INTERNAL_BRANCH" | grep -Eq '(^[./]|[./]$|//|\.\.)'; then
+            echo "::error::Invalid branch name: $MAD_INTERNAL_BRANCH"
+            exit 1
+          fi
+
+          if ! git show-ref --verify --quiet "refs/heads/$MAD_INTERNAL_BRANCH" && \
+             ! git show-ref --verify --quiet "refs/remotes/origin/$MAD_INTERNAL_BRANCH"; then
+            echo "::error::Branch $MAD_INTERNAL_BRANCH not found"
+            exit 1
+          fi
+          echo "Successfully checked out branch: $MAD_INTERNAL_BRANCH"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Python dependencies and jq
+        run: |
+          python -m pip install --upgrade pip
+
+          if [ "${{ inputs.run_mad_ut }}" == "true" ]; then
+             python -m pip install pytest
+          fi
+
+      - name: Run MAD Unit Tests
+        if: inputs.run_mad_ut == true
+        id: unit_tests
+        run: |
+          set -o pipefail
+          echo "Running MAD unit tests..."
+
+          # Run unit tests and capture output
+          python -m pytest test/ -v --tb=short --junit-xml=test-results.xml 2>&1 | tee unit_test_output.log
+          PYTEST_EXIT_CODE=${PIPESTATUS[0]}
+          if [ "$PYTEST_EXIT_CODE" -ne 0 ]; then
+            echo "::warning::Some unit tests failed, but continuing workflow"
+          fi
+
+          # Parse test results if pytest was successful
+          if [ -f test-results.xml ]; then
+            PASSED=$(grep -oP 'tests="\K\d+' test-results.xml | head -1 || echo "0")
+            FAILURES=$(grep -oP 'failures="\K\d+' test-results.xml | head -1 || echo "0")
+            SKIPPED=$(grep -oP 'skipped="\K\d+' test-results.xml | head -1 || echo "0")
+          else
+            # Fallback to log parsing
+            PASSED=$(grep -c "PASSED" unit_test_output.log || echo "0")
+            FAILURES=$(grep -c "FAILED" unit_test_output.log || echo "0")
+            SKIPPED=$(grep -c "SKIPPED" unit_test_output.log || echo "0")
+          fi
+
+          echo "=== Unit Test Summary ==="
+          echo "Passed: $PASSED"
+          echo "Failed: $FAILURES"
+          echo "Skipped: $SKIPPED"
+          echo "========================"
+
+          # Save summary to file
+          {
+            echo "MAD Unit Test Results"
+            echo "====================="
+            echo "Passed:  $PASSED"
+            echo "Failed:  $FAILURES"
+            echo "Skipped: $SKIPPED"
+            echo "Total:   $((PASSED + FAILURES + SKIPPED))"
+          } > unit_test_summary.txt
+
+          cat unit_test_summary.txt
+
+      - name: Upload Unit Test Results
+        if: inputs.run_mad_ut == true && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-results
+          path: |
+            unit_test_summary.txt
+            unit_test_output.log
+            test-results.xml
+          retention-days: 30
+
+      - name: Install MADEngine
+        # An empty branch (as opposed to the 'main' default) means: do not clone
+        # or reinstall, use the madengine already installed on this node.
+        if: ${{ inputs.madengine_branch != '' }}
+        uses: ./.github/actions/install_madengine
+        with:
+          pr: ${{ inputs.madengine_pr }}
+          commit: ${{ inputs.madengine_commit }}
+          branch: ${{ inputs.madengine_branch }}
+
+      - name: Discover Models
+        id: discover
+        if: ${{ env.DISCOVER_MODELS == 'true' }}
+        run: |
+          set +e
+          set -x
+          echo "Discovering models using MADEngine..."
+
+          if [ -n "${MADENGINE_BIN:-}" ] && [ -x "${MADENGINE_BIN}" ]; then
+            "${MADENGINE_BIN}" discover > model_discovery.json
+          else
+            echo "::error::MADENGINE_BIN not set or not executable; see install_madengine step logs"
+            exit 1
+          fi
+
+          echo "Model discovery completed"
+          cat model_discovery.json
+
+      - name: Validate Model Tag
+        if: ${{ env.VALIDATE_TAG == 'true' }}
+        run: |
+          IFS=',' read -ra TAGS <<< "$TAGS_ARRAY"
+          for TAG in "${TAGS[@]}"; do
+            echo "Validating model tag: $TAG"
+            if ! jq -e --arg tag "$TAG" '.. | strings | select(. == $tag)' model_discovery.json > /dev/null; then
+              echo "::error::Model tag '$TAG' not found in model discovery"
+              echo "Available models:"
+              cat model_discovery.json
+              exit 1
+            fi
+            echo "Model tag '$TAG' found successfully"
+          done
+
+      - id: addl_ctx_file
+        uses: ./.github/actions/addl_ctx_file
+        with:
+          additional_context: ${{ inputs.override_additional_context }}
+          override_base_docker: ${{ inputs.override_base_docker }}
+          arch: ${{ inputs.arch }}
+          args: ${{ inputs.args }}
+
+      - name: Prepare MADEngine Context
+        id: prepare_context
+        env:
+          ADDITIONAL_CONTEXT: ${{ steps.addl_ctx_file.outputs.ADDITIONAL_CONTEXT }}
+        run: |
+          echo "$ADDITIONAL_CONTEXT" > madengine_context.json
+          echo "context<<EOF" >> "$GITHUB_OUTPUT"
+          echo "$ADDITIONAL_CONTEXT" >> "$GITHUB_OUTPUT"
+          echo "EOF" >> "$GITHUB_OUTPUT"
+      - name: Construct Build Commands
+        id: build_cmds
+        uses: ./.github/actions/build_madengine_docker_cmd
+        with:
+          tags: ${{ steps.parse_tags.outputs.TAGS_ARRAY }}
+          context_file: madengine_context.json
+          scripts_dir: scripts
+      - name: Provision registry-sc-harbor CA on host docker daemon
+        if: inputs.setup_harbor_registry == true
+        run: |
+          set -euo pipefail
+          REGISTRY="registry-sc-harbor.amd.com"
+          CERT_URL="https://compute-artifactory.amd.com:443/artifactory/rocm-generic-experimental/registry-sc-harbor-cert/registry-sc-harbor.amd.crt"
+          CERT_NAME="registry-sc-harbor.amd.crt"
+
+          HARBOR_CA_DEST_BARE_METAL=""
+          if [[ -r /etc/os-release ]]; then
+            . /etc/os-release
+          fi
+          case "${ID:-}" in
+            debian|ubuntu|linuxmint|pop|kali|elementary|raspbian|zorin)
+              HARBOR_CA_DEST_BARE_METAL="/usr/local/share/ca-certificates/${CERT_NAME}"
+              ;;
+            fedora|rhel|centos|rocky|almalinux|ol|openEuler|amzn|mariner|photon)
+              HARBOR_CA_DEST_BARE_METAL="/etc/pki/ca-trust/source/anchors/${CERT_NAME}"
+              ;;
+            *)
+              echo "ERROR: unsupported OS ID=${ID:-} for Harbor CA install" >&2
+              exit 1
+              ;;
+          esac
+
+          if [[ -s "$HARBOR_CA_DEST_BARE_METAL" ]]; then
+            echo "Harbor CA already installed at $HARBOR_CA_DEST_BARE_METAL"
+          else
+            TMP_DIR=$(mktemp -d)
+            trap 'rm -rf "$TMP_DIR"' EXIT
+            if command -v wget >/dev/null 2>&1; then
+              wget -q "$CERT_URL" -O "$TMP_DIR/$CERT_NAME"
+            elif command -v curl >/dev/null 2>&1; then
+              curl -fsSL "$CERT_URL" -o "$TMP_DIR/$CERT_NAME"
+            else
+              echo "ERROR: need wget or curl to download Harbor CA" >&2
+              exit 1
+            fi
+
+            [[ -s "$TMP_DIR/$CERT_NAME" ]] || { echo "ERROR: downloaded Harbor CA is missing or empty" >&2; exit 1; }
+
+            sudo mkdir -p "$(dirname "$HARBOR_CA_DEST_BARE_METAL")"
+            sudo cp "$TMP_DIR/$CERT_NAME" "$HARBOR_CA_DEST_BARE_METAL"
+
+            case "$HARBOR_CA_DEST_BARE_METAL" in
+              /usr/local/share/ca-certificates/*)
+                sudo update-ca-certificates
+                ;;
+              /etc/pki/ca-trust/source/anchors/*)
+                sudo update-ca-trust
+                ;;
+            esac
+          fi
+          HARBOR_CA_DEST_DOCKER="/etc/docker/certs.d/${REGISTRY}/ca.crt"
+          sudo mkdir -p "$(dirname "$HARBOR_CA_DEST_DOCKER")"
+          sudo cp "$HARBOR_CA_DEST_BARE_METAL" "$HARBOR_CA_DEST_DOCKER"
+          [[ -s "$HARBOR_CA_DEST_DOCKER" ]] || { echo "ERROR: $HARBOR_CA_DEST_DOCKER is empty after copy." >&2; exit 1; }
+          ls -l "$HARBOR_CA_DEST_DOCKER"
+
+      - name: Docker Login
+        uses: ./.github/actions/docker-login
+        with:
+          username: ${{ secrets.USERNAME_DOCKER }}
+          password: ${{ secrets.PASSWORD_DOCKER }}
+          clean_docker_env: ${{ inputs.clean_docker_env }}
+          registry: docker.io
+
+      - name: Run MADEngine
+        if: ${{ inputs.model_run_option == 'madengine run' }}
+        env:
+          MAD_SECRETS_HFTOKEN: ${{ secrets.MAD_SECRETS_HFTOKEN }}
+          HF_TOKEN: ${{ secrets.MAD_SECRETS_HFTOKEN }}
+        run: |
+          set -o pipefail
+          set -x
+          TS_MAD_WORKFLOW_SETUP_END_0=$(date +%s)
+          TS_MAD_WORKFLOW_BUILD_EXEC_START_0=$(date +%s)
+          echo "TS_MAD_WORKFLOW_SETUP_END_0=$TS_MAD_WORKFLOW_SETUP_END_0" >> "$GITHUB_ENV"
+          echo "TS_MAD_WORKFLOW_BUILD_EXEC_START_0=$TS_MAD_WORKFLOW_BUILD_EXEC_START_0" >>"$GITHUB_ENV"
+
+          # Use trap to always display result regardless of build/exec result.
+          trap 'TS_MAD_WORKFLOW_BUILD_EXEC_END_0=$(date +%s) ; echo "TS_MAD_WORKFLOW_BUILD_EXEC_END_0=$TS_MAD_WORKFLOW_BUILD_EXEC_END_0" >> "$GITHUB_ENV" ' EXIT
+          echo "Running MADEngine for model tag(s): $TAGS_ARRAY"
+          echo "Architecture: ${{ inputs.arch }}"
+          echo "Timeout: ${{ inputs.timeout }}"
+
+          # Step `Prepare MADEngine Context` sets only the `context` output and
+          # writes madengine_context.json, so the file name is printed directly.
+
+          echo "Additional context file: madengine_context.json"
+          echo "Additional context: $(cat madengine_context.json)"
+
+          echo $MADENGINE_BIN
+          MADENGINE_CMD=$MADENGINE_BIN
+          if [[ -z $MADENGINE_CMD ]] || [[ ! -f $MADENGINE_CMD ]] ; then
+            MADENGINE_CMD=$(find / -type f -name madengine -perm -u+x 2>/dev/null | head -1)
+            [[ -f $MADENGINE_CMD ]] || { echo "::error::madengine not found on this node"; exit 1; }
+            MADENGINE_CMD="$(sed -n '1s/^#!//p' "$MADENGINE_CMD") $MADENGINE_CMD"
+          fi
+
+          TIMEOUT_ARGS=()
+          if [ -n "${{ inputs.timeout }}" ]; then
+            TIMEOUT_ARGS+=(--timeout "${{ inputs.timeout }}")
+          fi
+
+          REGISTRY_ARGS=()
+          if [ -n "${{ inputs.registry }}" ]; then
+            REGISTRY_ARGS+=(--registry "${{ inputs.registry }}")
+          fi
+
+          : > madengine_output.log
+          IFS=',' read -ra TAGS <<< "$TAGS_ARRAY"
+          FAILED_TAGS=()
+          for IDX in "${!TAGS[@]}"; do
+            TAG="${TAGS[$IDX]}"
+            [ -z "$TAG" ] && continue
+
+            echo "========== Running MADEngine for model: $TAG =========="
+            SAFE_TAG="${TAG//\//_}"
+            LOG_FILE="madengine_output_${IDX}_${SAFE_TAG}.log"
+            if [ "${{ inputs.skip_model_run }}" = "true" ]; then
+              echo "========== MADEngine command =========="
+
+              # The printed command names the same madengine_context.json that
+              # the MADEngine run below receives.
+
+              printf '%s run --tags %q --additional-context-file %q --live-output --clean-docker-cache --skip-model-run' "$MADENGINE_CMD" "$TAG" madengine_context.json
+              [ ${#REGISTRY_ARGS[@]} -gt 0 ] && printf ' %q' "${REGISTRY_ARGS[@]}"
+              [ ${#TIMEOUT_ARGS[@]} -gt 0 ] && printf ' %q' "${TIMEOUT_ARGS[@]}"
+              echo
+            fi
+
+            # MADEngine reads the additional context from madengine_context.json,
+            # the file that step `Prepare MADEngine Context` writes. The
+            # `context_file` output of that step is never set, so the argument
+            # was empty and MADEngine built with its default context.
+
+            if ! $MADENGINE_CMD run \
+                --tags "$TAG" \
+                --additional-context-file madengine_context.json \
+                --live-output \
+                --clean-docker-cache \
+                ${{ inputs.skip_model_run && '--skip-model-run' || '' }} \
+                "${REGISTRY_ARGS[@]}" \
+                "${TIMEOUT_ARGS[@]}" \
+                2>&1 | tee "$LOG_FILE"; then
+              echo "::error::MADEngine run failed for tag: $TAG"
+              FAILED_TAGS+=("$TAG")
+            fi
+            if [ "${{ inputs.skip_model_run }}" = "true" ]; then
+              echo "========== Docker build command =========="
+              grep -a 'DOCKER BUILD OPERATION: ' "$LOG_FILE" \
+                | sed 's/\x1b\[[0-9;]*[mK]//g; s/.*DOCKER BUILD OPERATION: //' \
+                || echo "(docker build command not found in MADEngine output)"
+            fi
+            {
+              echo "========== $TAG =========="
+              cat "$LOG_FILE"
+              echo ""
+            } >> madengine_output.log
+          done
+          set +x
+
+          if [ ${#FAILED_TAGS[@]} -gt 0 ]; then
+            echo "::error::MADEngine run failed for tag(s): ${FAILED_TAGS[*]}"
+            exit 1
+          fi
+
+          echo "MADEngine run completed successfully for all tags"
+
+      - name: Docker build and run
+        if: ${{ inputs.model_run_option == 'docker build and run' }}
+        uses: ./.github/actions/model_run_option
+        with:
+          tags: ${{ steps.parse_tags.outputs.TAGS_ARRAY }}
+          context_file: madengine_context.json
+          scripts_dir: scripts
+          arch: ${{ inputs.arch }}
+          skip_model_run: ${{ inputs.skip_model_run }}
+
+      - name: Extract Performance Results
+        id: perf_results
+        if: always()
+        run: |
+          echo "Extracting performance results..."
+
+          : > perf_results.txt
+          IFS=',' read -ra TAGS <<< "$TAGS_ARRAY"
+          for IDX in "${!TAGS[@]}"; do
+            TAG="${TAGS[$IDX]}"
+            [ -z "$TAG" ] && continue
+            SAFE_TAG="${TAG//\//_}"
+            LOG_FILE="madengine_output_${IDX}_${SAFE_TAG}.log"
+            {
+              echo "========== $TAG =========="
+              if [ -f "$LOG_FILE" ]; then
+                grep -A 20 "Performance Results" "$LOG_FILE" || tail -n 50 "$LOG_FILE"
+              else
+                echo "(no log file — MADEngine did not run for this tag)"
+              fi
+              echo ""
+            } >> perf_results.txt
+          done
+
+          echo "=== Performance Results ==="
+          cat perf_results.txt
+          echo "==========================="
+
+      - name: Upload Performance Results
+        uses: actions/upload-artifact@v4
+        if: always() && !env.ACT && inputs.upload_artifacts_gh == true
+        with:
+          name: performance-results
+          path: |
+            perf_results.txt
+            madengine_output.log
+            madengine_output_*.log
+            madengine_context.json
+            model_discovery.json
+          retention-days: 30
+
+      - name: Database Upload
+        if: inputs.db_upload == true && github.ref == 'refs/heads/main'
+        run: |
+          echo "Database upload requested"
+
+          # Verify both the requested checkout branch and the workflow execution ref are main
+          if [ "${{ inputs.mad_internal_branch || github.ref_name }}" != "main" ] || [ "${{ github.ref_name }}" != "main" ]; then
+            echo "::error::Database upload is only allowed when both mad_internal_branch (or current branch when empty) and the workflow ref are 'main'. Current mad_internal_branch: ${{ inputs.mad_internal_branch || github.ref_name }}, workflow ref: ${{ github.ref_name }}"
+            exit 1
+          fi
+
+          echo "Uploading results to database..."
+
+          IFS=',' read -ra TAGS <<< "$TAGS_ARRAY"
+          for TAG in "${TAGS[@]}"; do
+            echo "Uploading database results for tag: $TAG"
+            if madengine db_upload \
+              --tags "$TAG" \
+              --results perf_results.txt || \
+              python -m madengine db_upload \
+              --tags "$TAG" \
+              --results perf_results.txt; then
+              echo "Database upload completed successfully for tag: $TAG"
+            else
+              echo "::error::Database upload failed for tag: $TAG"
+              exit 1
+            fi
+          done
+
+      - name: Restore credential.json
+        if: always() && steps.check-token-needed.outputs.need_token == 'true'
+        run: |
+          if [ -f credential.json.mad-ci-backup ]; then
+            if grep -q 'ghs_' credential.json.mad-ci-backup; then
+              echo "::error::credential.json.mad-ci-backup contains a GitHub token (x-access-token); refusing to restore a token-tainted backup"
+              exit 1
+            fi
+            mv -f credential.json.mad-ci-backup credential.json
+          fi
+
+      - name: Workflow Summary
+        if: always()
+        run: |
+          if [ -n "${ACT:-}" ]; then
+            GITHUB_STEP_SUMMARY="${GITHUB_WORKSPACE:-$PWD}/summary.md"
+            : > "$GITHUB_STEP_SUMMARY"
+          fi
+          TS_MAD_WORKFLOW_SETUP_END="${TS_MAD_WORKFLOW_SETUP_END_0:-0}"
+          TS_MAD_WORKFLOW_SETUP_START="${TS_MAD_WORKFLOW_SETUP_START_0:-0}"
+          TS_MAD_WORKFLOW_BUILD_EXEC_START="${TS_MAD_WORKFLOW_BUILD_EXEC_START_0:-0}"
+          TS_MAD_WORKFLOW_BUILD_EXEC_END="${TS_MAD_WORKFLOW_BUILD_EXEC_END_0:-0}"
+          DURATION_MAD_WORKFLOW_SETUP=0
+          DURATION_MAD_WORKFLOW_BUILD_EXEC=0
+          if [ "$TS_MAD_WORKFLOW_SETUP_START" -gt 0 ] 2>/dev/null; then
+            DURATION_MAD_WORKFLOW_SETUP=$((TS_MAD_WORKFLOW_SETUP_END - TS_MAD_WORKFLOW_SETUP_START))
+          fi
+          if [ "$TS_MAD_WORKFLOW_BUILD_EXEC_START" -gt 0 ] 2>/dev/null; then
+            DURATION_MAD_WORKFLOW_BUILD_EXEC=$((TS_MAD_WORKFLOW_BUILD_EXEC_END - TS_MAD_WORKFLOW_BUILD_EXEC_START))
+          fi
+
+          echo "# MAD Benchmark Workflow Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "## Configuration" >> $GITHUB_STEP_SUMMARY
+          echo "- **Model Tag:** ${{ steps.parse_tags.outputs.TAGS_ARRAY }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **dockerFile: :** ${{ steps.parse_tags.outputs.DOCKERFILE_PATH }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **MAD-Internal Branch:** ${{ inputs.mad_internal_branch || github.ref_name }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Architecture:** ${{ inputs.arch }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Node Label:** ${{ inputs.node_label }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **MAD-Internal Branch:** ${{ inputs.mad_internal_branch || github.ref_name }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **MADEngine Branch:** ${{ inputs.madengine_branch }}" >> $GITHUB_STEP_SUMMARY
+          mapfile -t submodule_list_active < <(grep -v '^[[:space:]]*$' <<< "$SUBMODULE_LIST_ACTIVE")
+          for submodule_path in "${submodule_list_active[@]}"; do
+            if [ -e "$submodule_path/.git" ] && git -C "$submodule_path" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+              submodule_branch="$(git -C "$submodule_path" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
+              submodule_sha="$(git -C "$submodule_path" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+              if [ "$submodule_branch" = "HEAD" ]; then
+                submodule_branch="(detached)"
+              fi
+              echo "- **${submodule_path} Branch:** ${submodule_branch} (${submodule_sha})" >> $GITHUB_STEP_SUMMARY
+            else
+              echo "- **${submodule_path} Branch:** (not checked out)" >> $GITHUB_STEP_SUMMARY
+            fi
+          done
+          echo "- **Run Unit Tests:** ${{ inputs.run_mad_ut }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Database Upload:** ${{ inputs.db_upload }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Upload Performance Results:** ${{ inputs.upload_artifacts_gh }}" >> $GITHUB_STEP_SUMMARY
+          DOCKER_BUILD_ARGS=""
+          if [ -f build_manifest.json ]; then
+            DOCKER_BUILD_ARGS=$(jq -r '.context.docker_build_arg // {} | to_entries | map("\(.key)=\(.value)") | join(", ")' build_manifest.json)
+          fi
+          if [ -z "$DOCKER_BUILD_ARGS" ] || [ "$DOCKER_BUILD_ARGS" = "null" ]; then
+            DOCKER_BUILD_ARGS="(none)"
+          fi
+          if [ "${{ inputs.skip_model_run }}" = "true" ]; then
+            echo "- **Docker Build Args:** ${DOCKER_BUILD_ARGS}" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "## Build Commands" >> $GITHUB_STEP_SUMMARY
+            MADENGINE_BUILD_CMD="${{ steps.build_cmds.outputs.madengine_build_cmd }}"
+            DOCKER_BUILD_CMD="${{ steps.build_cmds.outputs.docker_build_cmd }}"
+            DOCKER_BUILD_CMD="${DOCKER_BUILD_CMD//$'\n'/ }"
+            echo "- **MADEngine Build Command:** ${MADENGINE_BUILD_CMD}" >> $GITHUB_STEP_SUMMARY
+            echo "- **Docker Build Command:** ${DOCKER_BUILD_CMD}" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+          fi
+
+          if [ "$DURATION_MAD_WORKFLOW_SETUP" -gt 0 ] 2>/dev/null; then
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "## Timing" >> $GITHUB_STEP_SUMMARY
+            echo "- **Workflow setup time:** ${DURATION_MAD_WORKFLOW_SETUP} seconds or $((DURATION_MAD_WORKFLOW_SETUP / 60)) mins." >> $GITHUB_STEP_SUMMARY
+          fi
+
+          if [ "$DURATION_MAD_WORKFLOW_BUILD_EXEC" -gt 0 ] 2>/dev/null; then
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "- **Total Build + Execution time:** ${DURATION_MAD_WORKFLOW_BUILD_EXEC} seconds or $((DURATION_MAD_WORKFLOW_BUILD_EXEC / 60)) mins." >> $GITHUB_STEP_SUMMARY
+          fi
+
+          if [ "${{ inputs.run_mad_ut }}" == "true" ] && [ -f unit_test_summary.txt ]; then
+            echo "## Unit Test Results" >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+            cat unit_test_summary.txt >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+          fi
+          echo "## Performance Results" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          if [ -f perf_results.txt ]; then
+            cat perf_results.txt >> $GITHUB_STEP_SUMMARY
+          else
+            echo "(no performance data — Extract Performance Results did not run)" >> $GITHUB_STEP_SUMMARY
+          fi
+          echo '```' >> $GITHUB_STEP_SUMMARY
+
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Effective context passed to MADEngine" >> $GITHUB_STEP_SUMMARY
+          echo '```json' >> $GITHUB_STEP_SUMMARY
+          cat madengine_context.json >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "## Extracted Build / Execution Results" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          EXTRACTED_ANY=false
+          IFS=',' read -ra TAGS <<< "$TAGS_ARRAY"
+          for IDX in "${!TAGS[@]}"; do
+            TAG="${TAGS[$IDX]}"
+            [ -z "$TAG" ] && continue
+            SAFE_TAG="${TAG//\//_}"
+            LOG_FILE="madengine_output_${IDX}_${SAFE_TAG}.log"
+            if [ -f "$LOG_FILE" ]; then
+              EXTRACTED_ANY=true
+              echo "$TAG" >> $GITHUB_STEP_SUMMARY
+              { grep -inE "build result|execution result" "$LOG_FILE" -A 5 || true; } >> $GITHUB_STEP_SUMMARY
+              echo "" >> $GITHUB_STEP_SUMMARY
+            fi
+          done
+          if [ "$EXTRACTED_ANY" = false ]; then
+            echo "(no build/execution logs — MADEngine did not run)" >> $GITHUB_STEP_SUMMARY
+          fi
+          echo '```' >> $GITHUB_STEP_SUMMARY

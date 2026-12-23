@@ -1,0 +1,57 @@
+name: 'Construct MADEngine and Docker build commands'
+description: 'Build MADENGINE_BUILD_CMD and DOCKER_BUILD_CMD from tags and additional context'
+
+inputs:
+  tags:
+    description: 'Comma-separated model tags'
+    required: true
+  context_file:
+    description: 'Path to madengine additional-context JSON'
+    required: true
+  scripts_dir:
+    description: 'Directory that contains model models.json files'
+    required: true
+
+outputs:
+  madengine_build_cmd:
+    description: 'madengine build command'
+    value: ${{ steps.construct.outputs.madengine_build_cmd }}
+  docker_build_cmd:
+    description: 'docker build command'
+    value: ${{ steps.construct.outputs.docker_build_cmd }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: construct_madengine_cmd_build and construct_docker_build_cmd
+      id: construct
+      shell: bash
+      env:
+        TAGS: ${{ inputs.tags }}
+        CONTEXT_FILE: ${{ inputs.context_file }}
+        SCRIPTS_DIR: ${{ inputs.scripts_dir }}
+      run: |
+        construct_madengine_cmd_build() {
+          printf 'madengine build --tags %q --additional-context %q --live-output --clean-docker-cache' "$1" "$(jq -c . "$2")"
+        }
+        construct_docker_build_cmd() {
+          local guest_os build_args tag mj m df ctx img
+          guest_os=$(jq -r '.guest_os // "UBUNTU"' "$2" | tr '[:upper:]' '[:lower:]')
+          build_args=$(jq -r '.docker_build_arg // {} | to_entries[] | "--build-arg \(.key)=\(.value | @sh)"' "$2" | tr '\n' ' ')
+          IFS=',' read -ra TAGS <<< "$1"
+          for tag in "${TAGS[@]}"; do
+            tag="$(echo "$tag" | xargs)"
+            mj=$(grep -rlE --include=models.json "\"name\": *\"$tag\"" "$3" | head -1)
+            [ -z "$mj" ] && continue
+            m=$(jq -c --arg t "$tag" '.[] | select(.name == $t)' "$mj")
+            df=$(realpath -m --relative-to=. "$(dirname "$mj")/$(jq -r .dockerfile <<< "$m").${guest_os}.amd.Dockerfile")
+            ctx=$(jq -r '.dockercontext // "./docker"' <<< "$m")
+            img="ci-$(basename "$(dirname "$mj")")_${tag}_$(basename "$df" .Dockerfile)"
+            printf 'docker build --no-cache --network=host --build-context tools=docker/common -t %s --pull -f %s %s%s\n' "${img,,}" "$df" "$build_args" "$ctx"
+          done
+        }
+        MADENGINE_BUILD_CMD=$(construct_madengine_cmd_build "$TAGS" "$CONTEXT_FILE")
+        DOCKER_BUILD_CMD=$(construct_docker_build_cmd "$TAGS" "$CONTEXT_FILE" "$SCRIPTS_DIR")
+        { echo "madengine_build_cmd<<EOF"; echo "$MADENGINE_BUILD_CMD"; echo "EOF"; } >> "$GITHUB_OUTPUT"
+        { echo "docker_build_cmd<<EOF"; echo "$DOCKER_BUILD_CMD"; echo "EOF"; } >> "$GITHUB_OUTPUT"
+        echo "$MADENGINE_BUILD_CMD"; echo "$DOCKER_BUILD_CMD"

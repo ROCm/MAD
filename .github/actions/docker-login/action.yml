@@ -1,0 +1,69 @@
+name: 'Docker Login'
+description: 'Login to Docker Hub using username and password'
+
+inputs:
+  username:
+    description: 'Docker username'
+    required: true
+    type: string
+
+  password:
+    description: 'Docker password or Personal Access Token'
+    required: true
+    type: string
+
+  registry:
+    description: 'Registry to login to (default: Docker Hub)'
+    required: false
+    default: 'https://registry-1.docker.io/v2/'
+    type: string
+
+  clean_docker_env:
+    description: 'Wipe and recreate ~/.docker before logging in'
+    required: false
+    default: 'false'
+    type: string
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Materialize Docker config from secrets
+      env:
+        DOCKER_USERNAME: ${{ inputs.username }}
+        DOCKER_PASSWORD: ${{ inputs.password }}
+        DOCKER_REGISTRY: ${{ inputs.registry }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [ -f ~/.docker/config.json ]; then
+          echo "Skipping Docker config write; ~/.docker/config.json already exists"
+          exit 0
+        fi
+        mkdir -p ~/.docker
+        REG="${DOCKER_REGISTRY:-docker.io}"
+        case "$REG" in
+          docker.io|https://registry-1.docker.io/v2/|https://registry-1.docker.io/v2|registry-1.docker.io)
+            AUTH_KEY="https://index.docker.io/v1/"
+            ;;
+          *)
+            AUTH_KEY="$REG"
+            ;;
+        esac
+        AUTH=$(printf '%s:%s' "$DOCKER_USERNAME" "$DOCKER_PASSWORD" | base64 -w0)
+        umask 077
+        printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$AUTH_KEY" "$AUTH" > ~/.docker/config.json
+        chmod 600 ~/.docker/config.json
+
+#runs:
+#  using: 'composite'
+#  steps:
+#    - name: Login to Docker without writing to home
+#      shell: bash
+#      env:
+#        DOCKER_CONFIG: /tmp/docker-config-${{ github.run_id }}   # Unique temp folder per run
+#      run: |
+#        # Create temp config directory in /tmp (usually writable)
+#        mkdir -p "$DOCKER_CONFIG"
+#
+        # Perform login using the temp config
+#        echo "${{ inputs.password }}" | docker login -u "${{ inputs.username }}" --password-stdin

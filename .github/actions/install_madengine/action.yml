@@ -1,0 +1,28 @@
+name: 'Install MADEngine'
+description: 'Clone MADEngine, install editable, and resolve the madengine binary absolute path (exports MADENGINE_BIN)'
+
+inputs:
+  branch:
+    description: 'MADEngine branch to checkout'
+    required: true
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Checkout MADEngine and install editable; resolve madengine abs path
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        BRANCH: ${{ inputs.branch }}
+      run: |
+        cd "$GITHUB_WORKSPACE"
+        rm -rf madengine-act
+        git clone -b "$BRANCH" https://github.com/ROCm/madengine.git madengine-act
+        git config --global --add safe.directory "$GITHUB_WORKSPACE/madengine"
+        cd madengine-act && python3 -m pip install --break-system-packages -e .
+        PIP_LOC="$(python3 -m pip show madengine | awk -F': ' '/^Location:/ {print $2}')"
+        MADENGINE_REL="$(python3 -m pip show -f madengine | awk '/\/bin\/madengine$/ {print $1; exit}')"
+        MADENGINE_BIN="$(python3 -c 'import os,sys; print(os.path.realpath(os.path.join(sys.argv[1], sys.argv[2])))' "$PIP_LOC" "$MADENGINE_REL")"
+        echo "Resolved MADENGINE_BIN=$MADENGINE_BIN"
+        test -x "$MADENGINE_BIN"
+        echo "MADENGINE_BIN=$MADENGINE_BIN" >> "$GITHUB_ENV"

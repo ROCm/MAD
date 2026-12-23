@@ -1,0 +1,66 @@
+name: 'Prepare MADEngine additional context'
+description: 'Returns ADDITIONAL_CONTEXT from exactly one of additional_context or override_base_docker, with arch and model_args added'
+
+inputs:
+  additional_context:
+    description: 'Additional context (JSON string)'
+    required: false
+    default: ''
+  override_base_docker:
+    description: 'Optional base_docker override'
+    required: false
+    default: ''
+  arch:
+    description: 'Architecture'
+    required: true
+  args:
+    description: 'Optional model_args override'
+    required: false
+    default: ''
+
+outputs:
+  ADDITIONAL_CONTEXT:
+    description: 'Additional context JSON for MADEngine'
+    value: ${{ steps.prepare.outputs.ADDITIONAL_CONTEXT }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Prepare context JSON
+      id: prepare
+      shell: bash
+      env:
+        ADDITIONAL_CONTEXT: ${{ inputs.additional_context }}
+        OVERRIDE_BASE_DOCKER: ${{ inputs.override_base_docker }}
+        ARCH: ${{ inputs.arch }}
+        MODEL_ARGS: ${{ inputs.args }}
+      run: |
+
+        # Exactly one of additional_context and
+        # override_base_docker supplies ADDITIONAL_CONTEXT; every other
+        # combination fails the action.
+
+        case "${ADDITIONAL_CONTEXT:+context}${OVERRIDE_BASE_DOCKER:+base_docker}" in
+          context)
+            ;;
+          base_docker)
+            ADDITIONAL_CONTEXT="$(jq -c -n --arg base_docker "$OVERRIDE_BASE_DOCKER" '{"base_docker": $base_docker}')"
+            ;;
+          *)
+            echo "::error::Set exactly one of additional_context and override_base_docker."
+            exit 1
+            ;;
+        esac
+
+        # The arch input, and the args input when set, are added to
+        # ADDITIONAL_CONTEXT as the arch and model_args keys.
+
+        ADDITIONAL_CONTEXT="$(echo "$ADDITIONAL_CONTEXT" | jq -c --arg arch "$ARCH" '. + {"arch": $arch}')"
+
+        if [ -n "$MODEL_ARGS" ]; then
+          ADDITIONAL_CONTEXT="$(echo "$ADDITIONAL_CONTEXT" | jq -c --arg model_args "$MODEL_ARGS" '. + {"model_args": $model_args}')"
+        fi
+
+        echo "ADDITIONAL_CONTEXT<<EOF" >> "$GITHUB_OUTPUT"
+        echo "$ADDITIONAL_CONTEXT" >> "$GITHUB_OUTPUT"
+        echo "EOF" >> "$GITHUB_OUTPUT"

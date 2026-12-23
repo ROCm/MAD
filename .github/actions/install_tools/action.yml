@@ -1,0 +1,116 @@
+name: 'Install Tools'
+description: 'Install selected build/runtime tools via .github/api/ghaction_api.sh'
+
+inputs:
+  docker:
+    description: 'Install Docker (install_docker)'
+    required: false
+    default: 'false'
+  node:
+    description: 'Install Node.js (install_node)'
+    required: false
+    default: 'false'
+  jq:
+    description: 'Install jq (install_jq)'
+    required: false
+    default: 'false'
+  git:
+    description: 'Install git (install_git)'
+    required: false
+    default: 'false'
+  parallel:
+    description: 'Install GNU parallel (install_parallel)'
+    required: false
+    default: 'false'
+  aws_cli:
+    description: 'Install AWS CLI (install_aws_cli)'
+    required: false
+    default: 'false'
+  login_hf:
+    description: 'Install huggingface_hub and login (install_login_hf)'
+    required: false
+    default: 'false'
+  hf_token:
+    description: 'HuggingFace token consumed by install_login_hf (pass secrets.MAD_SECRETS_HFTOKEN from the workflow)'
+    required: false
+    default: ''
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Install requested tools
+      shell: bash --noprofile --norc -e {0}
+      working-directory: ${{ github.workspace }}
+      env:
+        MAD_SECRETS_HFTOKEN: ${{ inputs.hf_token }}
+        INSTALL_DOCKER: ${{ inputs.docker }}
+        INSTALL_NODE: ${{ inputs.node }}
+        INSTALL_JQ: ${{ inputs.jq }}
+        INSTALL_GIT: ${{ inputs.git }}
+        INSTALL_PARALLEL: ${{ inputs.parallel }}
+        INSTALL_AWS_CLI: ${{ inputs.aws_cli }}
+        INSTALL_LOGIN_HF: ${{ inputs.login_hf }}
+      run: |
+        set -x
+        set +e
+        export ENABLE_APT_UPDATE=1
+        apt-get update -y ; apt install sudo -y
+        # install_docker pipes curl into `gpg --dearmor -o <keyring>`; drop any
+        # stale keyring so gpg does not prompt to overwrite (no /dev/tty here).
+        sudo rm -f /usr/share/keyrings/docker-archive-keyring.gpg
+
+        # Strip any unreachable Launchpad PPA before each apt refresh.
+        apt_get_update() {
+            local f
+            for f in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+                [[ -f "$f" ]] || continue
+                if grep -qE 'ppa\.launchpad(content)?\.net' "$f" 2>/dev/null; then
+                    sudo rm -f "$f"
+                fi
+            done
+            sudo apt-get update -y
+        }
+
+        stat=1
+        for i in ./.github/api/ghaction_api.sh ./docker/common/dockerfile_api_gh.sh ; do
+            if [[ -f $i ]] ; then
+                source $i
+                stat=0
+                break
+            fi
+        done
+
+        [[ $stat == 0 ]] || exit 1
+
+        if [[ "$INSTALL_DOCKER" == "true" ]]; then
+            install_docker
+            rm -rf /etc/apt/sources.list.d/docker.list
+            docker info
+        fi
+        if [[ "$INSTALL_NODE" == "true" ]]; then
+            install_node
+        fi
+        if [[ "$INSTALL_JQ" == "true" ]]; then
+            if ! command -v jq >/dev/null 2>&1; then
+                [[ "$ENABLE_APT_UPDATE" == "1" ]] && apt_get_update
+                sudo apt-get install -y jq
+            fi
+            jq --version
+        fi
+        if [[ "$INSTALL_GIT" == "true" ]]; then
+            if ! command -v git >/dev/null 2>&1; then
+                [[ "$ENABLE_APT_UPDATE" == "1" ]] && apt_get_update
+                sudo apt-get install -y git
+            fi
+            git --version
+        fi
+        if [[ "$INSTALL_PARALLEL" == "true" ]]; then
+            install_parallel
+        fi
+        if [[ "$INSTALL_AWS_CLI" == "true" ]]; then
+            install_aws_cli
+        fi
+        if [[ "$INSTALL_LOGIN_HF" == "true" ]]; then
+            install_login_hf
+        fi
+        exit 0
