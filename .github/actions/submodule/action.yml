@@ -1,0 +1,82 @@
+name: 'Submodule init'
+description: 'submodule_setup / submodule_init / submodule_branch_checkout'
+inputs:
+  github_app_token:
+    description: 'GitHub App installation token'
+    required: false
+    default: ''
+  submodule:
+    description: 'Submodule path'
+    required: true
+  force_init:
+    description: 'true = wipe and re-init; false = skip if already checked out'
+    required: true
+runs:
+  using: 'composite'
+  steps:
+    - name: submodule_init
+      shell: bash
+      env:
+        GITHUB_APP_TOKEN: ${{ inputs.github_app_token }}
+        SUBMODULE: ${{ inputs.submodule }}
+        FORCE_INIT: ${{ inputs.force_init }}
+      run: |
+        set -euo pipefail
+        REPO_ROOT="${GITHUB_WORKSPACE:-$(pwd)}"
+        # submodule_setup <github_app_token> <submodule>
+        submodule_setup() {
+          local github_app_token="$1"
+          local submodule="$2"
+
+          # Rewrite GitHub HTTPS/SSH remotes to tokenized HTTPS at fetch time
+          # (stored remote URLs unchanged; needed for private submodule clone).
+          if [ -n "${github_app_token:-}" ]; then
+            git config --global --replace-all url."https://x-access-token:${github_app_token}@github.com/".insteadOf "https://github.com/"
+            git config --global --add         url."https://x-access-token:${github_app_token}@github.com/".insteadOf "git@github.com:"
+          fi
+
+          git config --global --add safe.directory "$REPO_ROOT/$submodule"
+        }
+        # submodule_init <github_app_token> <submodule> <force_init>
+        submodule_init() {
+          local github_app_token="$1"
+          local submodule="$2"
+          local force_init="$3"
+
+          if ! git config -f .gitmodules --get "submodule.$submodule.path" >/dev/null 2>&1; then
+            echo "::warning::$submodule not declared in .gitmodules; skipping"
+            return 1
+          fi
+
+          if [ "$force_init" = "true" ]; then
+            echo "force_init_submodule: removing $submodule"
+            git submodule deinit -f -- "$submodule" || true
+            rm -rf "$REPO_ROOT/$submodule"
+            rm -rf "$REPO_ROOT/.git/modules/$submodule"
+            git config --remove-section "submodule.$submodule" 2>/dev/null || true
+          elif [ -e "$submodule/.git" ] && git -C "$submodule" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+            echo "$submodule already checked out; skipping sync/init"
+            return 1
+          fi
+
+          git submodule sync -- "$REPO_ROOT/$submodule"
+          git submodule update --init -- "$REPO_ROOT/$submodule"
+          return 0
+        }
+        # submodule_branch_checkout <github_app_token> <submodule>
+        # Caller sets branch= before invoking.
+        submodule_branch_checkout() {
+          local github_app_token="$1"
+          local submodule="$2"
+
+          git -C "$submodule" fetch --no-tags --prune origin "$branch" || true
+          if git -C "$submodule" show-ref --verify --quiet "refs/remotes/origin/$branch"; then
+            git -C "$submodule" submodule update --remote
+            git -C "$submodule" checkout -B "$branch" "origin/$branch"
+          else
+            echo "::warning::remote branch origin/$branch not found"
+            exit 1
+          fi
+        }
+        submodule_setup "${GITHUB_APP_TOKEN:-}" "$SUBMODULE"
+        submodule_init "${GITHUB_APP_TOKEN:-}" "$SUBMODULE" "$FORCE_INIT"
