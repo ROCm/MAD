@@ -21,40 +21,68 @@ This repository contains scripts and documentation to launch PD Disaggregation f
 
 
 ## Building the Docker image
-Access the Dockerfile located at `docker/sglang_disagg_inference.ubuntu.amd.Dockerfile`.
-It uses `lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x` as the base docker image.
+The cards build `docker/sglang.ubuntu.amd.Dockerfile`, target `sglang-di`
+(`"dockerfile": "../../docker/sglang"`, `"dockercontext": "."`,
+`"docker_build_arg": {"TARGET": "sglang-di", "ROCM": "7.2", "IMAGE": "sglang-di", "BASE_DOCKER_GFX942": ..., "BASE_DOCKER_GFX950": ...}`).
+The Dockerfile defaults to release 10.0 (the single-node image), so a DI build passes `ROCM=7.2`,
+`IMAGE=sglang-di` and release 7.2's SGLang base for its GPU (`BASE_DOCKER_GFX942` /
+`BASE_DOCKER_GFX950`; one release image per GPU). `MAD_SYSTEM_GPU_ARCHITECTURE` is required and picks
+the base: `lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x` on gfx942 (MoRI built at `158c7e83`),
+`rocm/sgl-dev:v0.5.20-rocm720-mi35x-20260924` on gfx950 (its own MoRI). What goes in comes from
+`compat/rocm.yaml`; see [docs/images.md](../../docs/images.md). From the MAD root:
 
 ```bash
-docker build  -t sglang_disagg_pd_image -f sglang_disagg_inference.ubuntu.amd.Dockerfile .
+docker build -f docker/sglang.ubuntu.amd.Dockerfile -t sglang_disagg_pd_image \
+  --build-arg TARGET=sglang-di --build-arg ROCM=7.2 --build-arg IMAGE=sglang-di \
+  --build-arg BASE_DOCKER_GFX942=<release 7.2's SGLang base for gfx942, from compat/rocm.yaml> \
+  --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 .
 ```
 
 ### Build arguments
 
 | Arg | Default | Description |
 |-----|---------|-------------|
-| `INSTALL_MORI` | `1` | When `1`, builds and installs MoRI at `MORI_COMMIT`. Set to any other value (e.g. `0`) to skip MoRI installation entirely. |
-| `MORI_COMMIT` | `158c7e8335a0b19b3f1f422ff134d7869252135e` | MoRI commit to check out and install when `INSTALL_MORI=1`. |
-| `BASE_DOCKER` | `lmsysorg/sglang:v0.5.12.post1-rocm720-mi30x` | Base SGLang ROCm image. |
-| `GPU_ARCH` | `gfx942` | Target AMD GPU architecture. |
+| `MAD_SYSTEM_GPU_ARCHITECTURE` | none, required | `gfx942` or `gfx950`; selects the base. |
+| `TARGET` | `sglang` | `sglang-di` for disaggregated serving (what the cards build). |
+| `ROCM` | `10.0` | `7.2` for these cards: the release whose SGLang bases and `sglang-di` image they use. |
+| `IMAGE` | empty | `sglang-di`: the named image with the router, py-spy, flask, pyyaml and MoRI. |
+| `BASE_DOCKER_GFX942`, `BASE_DOCKER_GFX950` | `BASE_DOCKER` (release 10.0's SGLang image) | Release 7.2's SGLang base for each GPU; `MAD_SYSTEM_GPU_ARCHITECTURE` picks one. `rocm.py check` holds them to `compat/rocm.yaml`. |
+| `MODEL` | empty | A recipe in `models.yaml` whose `image:` block changes the image. |
+| `SGLANG_ROUTER`, `PY_SPY`, `FLASK`, `PYYAML`, `MORI` | the `sglang-di` image's | Override one component: a build key from `compat/rocm.yaml`, a wheel URL, `git+<repo>@<commit>`, a pip requirement, or `none`. |
 
 Examples:
 
 ```bash
-# Default build: installs MoRI pinned at MORI_COMMIT
-docker build -t sglang_disagg_pd_image -f sglang_disagg_inference.ubuntu.amd.Dockerfile .
+# MI355X (gfx950)
+docker build -f docker/sglang.ubuntu.amd.Dockerfile -t sglang_disagg_pd_image \
+  --build-arg TARGET=sglang-di --build-arg ROCM=7.2 --build-arg IMAGE=sglang-di \
+  --build-arg BASE_DOCKER_GFX950=<release 7.2's SGLang base for gfx950, from compat/rocm.yaml> \
+  --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx950 .
 
 # Skip MoRI (e.g. when using Mooncake KV transfer only)
-docker build --build-arg INSTALL_MORI=0 -t sglang_disagg_pd_image -f sglang_disagg_inference.ubuntu.amd.Dockerfile .
+docker build -f docker/sglang.ubuntu.amd.Dockerfile -t sglang_disagg_pd_image \
+  --build-arg TARGET=sglang-di --build-arg ROCM=7.2 --build-arg IMAGE=sglang-di \
+  --build-arg BASE_DOCKER_GFX942=<release 7.2's SGLang base for gfx942, from compat/rocm.yaml> \
+  --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 --build-arg MORI=none .
 
-# Pin a different MoRI commit
-docker build --build-arg MORI_COMMIT=<sha> -t sglang_disagg_pd_image -f sglang_disagg_inference.ubuntu.amd.Dockerfile .
+# A different MoRI commit
+docker build -f docker/sglang.ubuntu.amd.Dockerfile -t sglang_disagg_pd_image \
+  --build-arg TARGET=sglang-di --build-arg ROCM=7.2 --build-arg IMAGE=sglang-di \
+  --build-arg BASE_DOCKER_GFX942=<release 7.2's SGLang base for gfx942, from compat/rocm.yaml> \
+  --build-arg MAD_SYSTEM_GPU_ARCHITECTURE=gfx942 \
+  --build-arg MORI=git+https://github.com/ROCm/mori.git@<sha> .
 ```
+
+The build prints its selection, and `NOT VERIFIED` when no run in `compat/rocm.yaml` `verified`
+covers it (it still builds). The older `docker/sglang_disagg_inference.ubuntu.amd.Dockerfile` is
+kept for building by hand; the cards build the framework Dockerfile.
 
 ## Scripts
 
 | File | Description |
 |------|-------------|
-| `run_xPyD_models.slurm` | SLURM script to launch docker containers on all nodes via `sbatch` |
+| `run_xPyD_models.slurm` | SLURM batch script: validates the run, picks the nodes and runs `node.sh` on each through `scripts/common/dispatch/dispatch.sh` |
+| `node.sh` | Per-node program: starts this node's container (shared parts in `scripts/common/node/node_lib.sh`) |
 | `sglang_disagg_mori_io_ep.sh` | Container entrypoint — starts prefill/decode servers, proxy, and benchmark |
 | `models.yaml` | Model-specific CLI flags for all supported models |
 | `mori_ep_env.sh` | RDMA/NCCL/Gloo environment variables |
@@ -62,6 +90,9 @@ docker build --build-arg MORI_COMMIT=<sha> -t sglang_disagg_pd_image -f sglang_d
 | `benchmark_parser.py` | Log parser for CONCURRENCY benchmark logs |
 
 ## Quick Start
+
+To run a card through madengine or with `sbatch` directly, with a cluster's allocation
+defaults, see [docs/multinode-running.md](../../docs/multinode-running.md).
 
 ```bash
 git clone https://github.com/ROCm/MAD.git
@@ -217,7 +248,10 @@ Agentic replay works for every model in the recipe allowlist. `DP_MODE=1` (MoRI 
 | amd-Llama-3.3-70B-Instruct-FP8-KV | 0 (TP) | |
 | Llama-3.1-405B-Instruct-FP8-KV | 0 (TP) | Needs larger topology |
 
-Topology is `xP` prefill + `yD` decode + 1 router node (minimum 3 nodes, i.e. 1P/1D).
+Topology is `xP` prefill + `yD` decode nodes, with the router on the first prefill node. With
+`ROUTER_NODE=1` the router and the benchmark client get a node of their own after decode
+(`xP + yD + 1` nodes; 3 for 1P/1D). Without it, the examples below use the first `xP + yD` nodes
+of their 3-node allocation. Roles follow the scheduler's node order, not the order in `--nodelist`.
 
 ### Invocation examples (agentic suite)
 

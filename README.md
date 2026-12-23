@@ -4,6 +4,9 @@
 
 MAD is a platform that consists of curated list of AI models that allow us to run on various GPU architectures seamlessly while tracking performance and generating dashboards for insights.
 
+**Documentation:** start at [docs/README.md](docs/README.md). It takes you from running your first
+model to running, configuring and extending the multinode inference workloads.
+
 ## Blueprints
 
 This repository provides state-of-the-art deep learning recipes for training, inference and easy deployment on AMD Instinct GPUs.
@@ -243,11 +246,16 @@ directories.
 | `data` | ❌ | Optional data path |
 | `timeout` | ❌ | Model-specific timeout override in seconds |
 | `multiple_results` | ❌ | CSV file for multiple results |
+| `dockercontext` | ❌ | Build context; `"."` (the MAD root) for the framework Dockerfiles |
+| `docker_build_arg` | ❌ | Build arguments, e.g. `{"BASE_DOCKER": "vllm/vllm-openai-rocm:v0.34.0"}` for another vLLM version |
 
 #### Step 3: Docker Setup
 
-Create `docker/<name>.ubuntu.amd.Dockerfile` (reuse an existing Dockerfile of
-the same stack when you can). The `# CONTEXT` header must be the first line:
+A single-node vLLM model uses the framework Dockerfile (`"dockerfile": "../../docker/vllm"`,
+`"dockercontext": "."`, and `docker_build_arg` `BASE_DOCKER`, the vLLM release image, for a version other
+than the default); what that image holds comes from `compat/rocm.yaml` ([docs/images.md](docs/images.md)). Otherwise create `docker/<name>.ubuntu.amd.Dockerfile`
+(reuse an existing Dockerfile of the same stack when you can). The `# CONTEXT` header must be the
+first line:
 
 ```dockerfile
 # CONTEXT {'gpu_vendor': 'AMD', 'guest_os': 'UBUNTU'}
@@ -275,6 +283,15 @@ RUN URL=https://example.com/model-data.zip && \
 # Set working directory
 WORKDIR /workspace
 ```
+
+#### vLLM and SGLang distributed-inference images
+
+The distributed-inference cards build one Dockerfile per framework,
+`docker/vllm_disagg.ubuntu.amd.Dockerfile` and
+`docker/sglang_disagg.ubuntu.amd.Dockerfile`, from the builds
+`compat/rocm.yaml` lists per release. A model that needs other builds runs on a named image of its
+own: its recipe names it (`image: <name>`) and its card builds it (`IMAGE`); there is no Dockerfile per model. See
+[docs/images.md](docs/images.md).
 
 #### Step 4: Script Implementation
 
