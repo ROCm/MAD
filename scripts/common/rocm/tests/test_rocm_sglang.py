@@ -594,8 +594,9 @@ class TheDockerfile(unittest.TestCase):
             self.assertEqual(syntax_result.returncode, 0, (syntax_result.stderr, run_script[:200]))
 
     def test_each_value_rocm_sglang_py_writes_is_read_by_the_step(self):
-        """Overview: each build argument reaches rocm_sglang.py, and the step reads the variable of
-        each kind of build the component may be (<PREFIX>_URL, <PREFIX>_REQUIREMENT).
+        """Overview: each build argument reaches rocm_sglang.py, the loop of the step passes over the
+        components in the order of COMPONENTS, and a pass reads, in bash, the variable of each kind of
+        build the component may be (<PREFIX>_URL, <PREFIX>_REQUIREMENT), named from its prefix.
 
         Input parameters:
             self: the test case, TheDockerfile
@@ -604,10 +605,15 @@ class TheDockerfile(unittest.TestCase):
             none: a failed assertion raises AssertionError
         """
         variable_suffixes = {"url": "URL", "requirement": "REQUIREMENT"}
+        self.assertIn('SHELL ["/bin/bash", "-eo", "pipefail", "-c"]', self.code)
+        loop_prefixes = re.search(r"for component_prefix in ([A-Z_ ]+); do", self.code).group(1).split()
+        self.assertEqual(loop_prefixes, [prefix for prefix, _ in rocm_sglang.COMPONENTS.values()])
         for component, (prefix, build_kinds) in rocm_sglang.COMPONENTS.items():
             self.assertIn(f'--set {prefix}="${prefix}"', self.code, prefix)
             for build_kind in build_kinds:
-                self.assertRegex(self.code, rf"\$\{{?{prefix}_{variable_suffixes[build_kind]}\b", (component, build_kind))
+                variable_name = f"component_{build_kind}_variable"
+                self.assertIn(f'{variable_name}="${{component_prefix}}_{variable_suffixes[build_kind]}"', self.code, (component, build_kind))
+                self.assertIn(f'pip install --no-cache-dir "${{!{variable_name}}}"', self.code, (component, build_kind))
 
     def test_the_image_is_set_up_as_the_cards_expect(self):
         """Overview: the Dockerfile builds on BASE_DOCKER as root in /workspace, reads every release

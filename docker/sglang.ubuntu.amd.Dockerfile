@@ -53,6 +53,10 @@ ARG IMAGE=
 # "none" (keep the base's).
 
 ARG TYPER= PYTORCH_FID= PILLOW=
+
+# bash runs the steps: the component loop below reads each variable of /opt/mad/rocm.env by its name.
+
+SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
 USER root
 
 # What to install: the release's components, the image the base names (or IMAGE), then the build
@@ -67,16 +71,20 @@ RUN set -e; python3 -c 'import yaml' 2>/dev/null || pip install -q --no-cache-di
       --rocm "$ROCM" --gfx "$MAD_SYSTEM_GPU_ARCHITECTURE" --image "$IMAGE" --base "$BASE_DOCKER" --set TYPER="$TYPER" --set PYTORCH_FID="$PYTORCH_FID" --set PILLOW="$PILLOW"; \
     rm -rf /tmp/pyyaml
 
-# What the benchmark scripts need besides SGLang: typer (the hf CLI of huggingface_hub 1.x needs 0.17
-# or newer), and pytorch-fid and pillow (the image-generation benchmarks). Each is a pip requirement,
-# or a wheel URL; one left out ("none") keeps what the base has. The base's own pip constraints (its
-# ENV PIP_CONSTRAINT, which pins its torch) stay in force, with the image's (compat/rocm.yaml
-# `pip_constraints`) after them.
+# What the benchmark scripts need besides SGLang, one component per pass of the loop, in this order:
+# typer (the hf CLI of huggingface_hub 1.x needs 0.17 or newer), and pytorch-fid and pillow (the
+# image-generation benchmarks). A pass runs pip install of the component's wheel URL, and pip install
+# of its pip requirement; one left out ("none") has neither and keeps what the base has. The base's
+# own pip constraints (its ENV PIP_CONSTRAINT, which pins its torch) stay in force, with the image's
+# (compat/rocm.yaml `pip_constraints`) after them.
 
 RUN set -e; . /opt/mad/rocm.env; export PIP_CONSTRAINT="${PIP_CONSTRAINT:+$PIP_CONSTRAINT }/opt/mad/pip-constraints.txt"; \
-    if [ -n "${TYPER_URL:-${TYPER_REQUIREMENT:-}}" ]; then pip install "${TYPER_URL:-$TYPER_REQUIREMENT}"; else echo "typer: the base's"; fi; \
-    if [ -n "${PYTORCH_FID_URL:-${PYTORCH_FID_REQUIREMENT:-}}" ]; then pip install --no-cache-dir "${PYTORCH_FID_URL:-$PYTORCH_FID_REQUIREMENT}"; else echo "pytorch-fid: the base's"; fi; \
-    if [ -n "${PILLOW_URL:-${PILLOW_REQUIREMENT:-}}" ]; then pip install --no-cache-dir "${PILLOW_URL:-$PILLOW_REQUIREMENT}"; else echo "pillow: the base's"; fi
+    for component_prefix in TYPER PYTORCH_FID PILLOW; do \
+      component_url_variable="${component_prefix}_URL"; \
+      component_requirement_variable="${component_prefix}_REQUIREMENT"; \
+      if [ -n "${!component_url_variable:-}" ]; then pip install --no-cache-dir "${!component_url_variable}"; fi; \
+      if [ -n "${!component_requirement_variable:-}" ]; then pip install --no-cache-dir "${!component_requirement_variable}"; fi; \
+    done
 
 # The image's checks (compat/rocm.yaml `checks`), and whether it holds what was verified (the verdict
 # also goes into /opt/mad/rocm.env, which stays in the image: what it was built with).
