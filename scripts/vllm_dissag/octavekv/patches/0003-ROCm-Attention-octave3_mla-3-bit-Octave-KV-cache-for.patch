@@ -1,0 +1,737 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ravgupta <ravgupta@amd.com>
+Date: Thu, 10 Dec 2026 15:04:59 -0800
+Subject: [PATCH 03/25] [ROCm][Attention] octave3_mla: 3-bit Octave KV cache
+ for sparse MLA latents
+
+Add kv_cache_dtype "octave3_mla" for the ROCm sparse MLA backend
+(ROCM_AITER_MLA_SPARSE). Each token's MLA latent is rotated (random signs,
+then an orthonormal Walsh-Hadamard over the whole latent), and each dim
+is coded with the nearest 3-bit Lloyd-Max level of N(0, 1) times a
+per-64-dim fp16 scale. Rows use ROCM_OCTAVE's 3-bit packing: a 2-bit
+plane, a 1-bit plane, then the scales. A 512-dim latent is 208 bytes
+(1024 in bf16).
+
+- ops/octave_mla: row layout, rotation, the Triton store (rotate,
+  quantize, pack) and the packed-row read (v_perm centroid lookup and an
+  interleave-tree unpack into dim order), plus a BF16 row expansion.
+- The ROCm sparse MLA Triton decode/prefill kernels read packed rows in
+  place (PACKED_KV); q is rotated into the cache's space.
+- Register the dtype in the cache config, platform and dtype maps.
+
+Sparse attention at T=16, H=64, top-k 2048 on MI355X: 250 us
+(mxfp4_mla 235, bf16 193).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: ravgupta <ravgupta@amd.com>
+---
+ vllm/config/cache.py                          |   1 +
+ .../layers/attention/mla_attention.py         |   3 +
+ vllm/platforms/interface.py                   |   3 +
+ vllm/utils/torch_utils.py                     |   1 +
+ .../backends/mla/rocm_aiter_mla_sparse.py     |  58 ++++++--
+ vllm/v1/attention/ops/octave_mla/__init__.py  |  53 ++++++++
+ vllm/v1/attention/ops/octave_mla/read.py      | 128 ++++++++++++++++++
+ vllm/v1/attention/ops/octave_mla/store.py     | 112 +++++++++++++++
+ .../v1/attention/ops/rocm_aiter_mla_sparse.py |  48 ++++---
+ 9 files changed, 376 insertions(+), 31 deletions(-)
+ create mode 100644 vllm/v1/attention/ops/octave_mla/__init__.py
+ create mode 100644 vllm/v1/attention/ops/octave_mla/read.py
+ create mode 100644 vllm/v1/attention/ops/octave_mla/store.py
+
+diff --git a/vllm/config/cache.py b/vllm/config/cache.py
+index a6849266..c1d72bf1 100644
+--- a/vllm/config/cache.py
++++ b/vllm/config/cache.py
+@@ -65,6 +65,7 @@ CacheDType = Literal[
+     "nvfp4",
+     "nvfp4_4over6",
+     "mxfp4_mla",
++    "octave3_mla",
+     # Recipes expanded by `CacheConfig` into per-attention-type dtypes; see
+     # `KV_CACHE_DTYPE_RECIPES`.
+     "nvfp4_swa_fp8",
+diff --git a/vllm/model_executor/layers/attention/mla_attention.py b/vllm/model_executor/layers/attention/mla_attention.py
+index ec3d6601..e3b08180 100644
+--- a/vllm/model_executor/layers/attention/mla_attention.py
++++ b/vllm/model_executor/layers/attention/mla_attention.py
+@@ -307,6 +307,7 @@ from vllm.v1.attention.backends.utils import (
+ from vllm.v1.attention.ops.dcp import MLADCPManager
+ from vllm.v1.attention.ops.merge_attn_states import merge_attn_states
+ from vllm.v1.attention.ops.mxfp4_mla import row_bytes as mxfp4_row_bytes
++from vllm.v1.attention.ops.octave_mla import row_bytes as octave3_row_bytes
+ from vllm.v1.attention.ops.pcp import (
+     finalize_mla_pcp_decode,
+     maybe_gather_mla_latent_cache_inputs,
+@@ -1830,6 +1831,8 @@ class MLAAttention(nn.Module, AttentionLayerBase):
+             state_content_bytes=(
+                 mxfp4_row_bytes(self.head_size)
+                 if self.kv_cache_dtype == "mxfp4_mla"
++                else octave3_row_bytes(self.head_size)
++                if self.kv_cache_dtype == "octave3_mla"
+                 else cast(MLAAttentionImpl, self.impl).get_fp8_ds_mla_row_bytes()
+                 if self.kv_cache_dtype == "fp8_ds_mla"
+                 else DS_MLA_STATE_CONTENT_BYTES.get(self.kv_cache_dtype)
+diff --git a/vllm/platforms/interface.py b/vllm/platforms/interface.py
+index 7ab4bbc0..43c6a812 100644
+--- a/vllm/platforms/interface.py
++++ b/vllm/platforms/interface.py
+@@ -1039,6 +1039,7 @@ class Platform:
+         # Compute attention page size for 1 token
+         if model_config.use_mla:
+             from vllm.v1.attention.ops.mxfp4_mla import row_bytes as mxfp4_row_bytes
++            from vllm.v1.attention.ops.octave_mla import row_bytes as octave3_row_bytes
+             from vllm.v1.kv_cache_interface import DS_MLA_STATE_CONTENT_BYTES
+ 
+             mla_spec = MLAAttentionSpec(
+@@ -1054,6 +1055,8 @@ class Platform:
+                 state_content_bytes=(
+                     mxfp4_row_bytes(model_config.get_head_size())
+                     if cache_config.cache_dtype == "mxfp4_mla"
++                    else octave3_row_bytes(model_config.get_head_size())
++                    if cache_config.cache_dtype == "octave3_mla"
+                     else DS_MLA_STATE_CONTENT_BYTES.get(cache_config.cache_dtype)
+                 ),
+             )
+diff --git a/vllm/utils/torch_utils.py b/vllm/utils/torch_utils.py
+index b3b8b003..5d624563 100644
+--- a/vllm/utils/torch_utils.py
++++ b/vllm/utils/torch_utils.py
+@@ -65,6 +65,7 @@ STR_DTYPE_TO_TORCH_DTYPE = {
+     "nvfp4": torch.uint8,
+     "nvfp4_4over6": torch.uint8,
+     "mxfp4_mla": torch.uint8,
++    "octave3_mla": torch.uint8,
+ }
+ 
+ TORCH_DTYPE_TO_NUMPY_DTYPE = {
+diff --git a/vllm/v1/attention/backends/mla/rocm_aiter_mla_sparse.py b/vllm/v1/attention/backends/mla/rocm_aiter_mla_sparse.py
+index 79e90319..14954654 100644
+--- a/vllm/v1/attention/backends/mla/rocm_aiter_mla_sparse.py
++++ b/vllm/v1/attention/backends/mla/rocm_aiter_mla_sparse.py
+@@ -59,6 +59,9 @@ from vllm.v1.attention.backends.utils import (
+ )
+ from vllm.v1.attention.ops.mxfp4_mla import row_bytes as mxfp4_row_bytes
+ from vllm.v1.attention.ops.mxfp4_mla.store import store_mxfp4_mla
++from vllm.v1.attention.ops.octave_mla import rotation as octave3_rotation
++from vllm.v1.attention.ops.octave_mla import row_bytes as octave3_row_bytes
++from vllm.v1.attention.ops.octave_mla.store import store_octave3_mla
+ from vllm.v1.attention.ops.rocm_aiter_mla_sparse import (
+     build_ragged_indices_from_dense,
+     rocm_sparse_attn_decode_bf16,
+@@ -654,6 +657,13 @@ def compact_topk_to_ragged(
+     )
+ 
+ 
++# Packed latent KV dtypes: name -> (row_bytes(latent), store(kv_c, slots, cache)).
++_PACKED_LATENT_DTYPES = {
++    "mxfp4_mla": (mxfp4_row_bytes, store_mxfp4_mla),
++    "octave3_mla": (octave3_row_bytes, store_octave3_mla),
++}
++
++
+ class ROCMAiterMLASparseBackend(AttentionBackend):
+     supported_dtypes: ClassVar[list[torch.dtype]] = [torch.float16, torch.bfloat16]
+     supported_kv_cache_dtypes: ClassVar[list[CacheDType]] = [
+@@ -663,6 +673,7 @@ class ROCMAiterMLASparseBackend(AttentionBackend):
+         "fp8",
+         "fp8_e4m3",
+         "mxfp4_mla",
++        "octave3_mla",
+         "fp8_ds_mla",
+     ]
+ 
+@@ -1420,7 +1431,7 @@ class ROCMAiterMLASparseImpl(SparseMLACommonImpl[ROCMAiterMLASparseMetadata]):
+         # Dense-MHA prefill gathers cache rows into a bf16 workspace and would
+         # misread packed mxfp4_mla rows.
+         self.supports_dense_mha_prefill = (  # type: ignore[misc]
+-            sinks is None and kv_cache_dtype != "mxfp4_mla"
++            sinks is None and kv_cache_dtype not in _PACKED_LATENT_DTYPES
+         )
+         self.masked_mha_available = False
+ 
+@@ -1447,16 +1458,19 @@ class ROCMAiterMLASparseImpl(SparseMLACommonImpl[ROCMAiterMLASparseMetadata]):
+         )
+         self.qk_rope_head_dim: int = mla_args["qk_rope_head_dim"]
+         rank = self.kv_lora_rank
+-        if kv_cache_dtype == "mxfp4_mla" and (rank < 128 or rank & (rank - 1)):
++        if kv_cache_dtype in _PACKED_LATENT_DTYPES and (
++            rank < 128 or rank & (rank - 1)
++        ):
+             # The read loads each packed row as int32 words into one
+             # power-of-two tile.
+             raise ValueError(
+-                f"mxfp4_mla needs kv_lora_rank to be a power of two >= 128, got {rank}"
++                f"{kv_cache_dtype} needs kv_lora_rank to be a power of two >= 128, "
++                f"got {rank}"
+             )
+-        if kv_cache_dtype == "mxfp4_mla" and self.qk_rope_head_dim != 0:
++        if kv_cache_dtype in _PACKED_LATENT_DTYPES and self.qk_rope_head_dim != 0:
+             raise ValueError(
+-                "mxfp4_mla stores only the latent, so it needs a rope-free (NoPE) "
+-                f"model; got qk_rope_head_dim={self.qk_rope_head_dim}"
++                f"{kv_cache_dtype} stores only the latent, so it needs a rope-free "
++                f"(NoPE) model; got qk_rope_head_dim={self.qk_rope_head_dim}"
+             )
+ 
+         self.pcp_dcp_kv_gather = self.pcp_world_size > 1 and self.dcp_world_size > 1
+@@ -1497,8 +1511,11 @@ class ROCMAiterMLASparseImpl(SparseMLACommonImpl[ROCMAiterMLASparseMetadata]):
+             raise ValueError(reason)
+ 
+         # ShardQ queries carry every rank's heads; only Triton takes any count.
+-        self.use_shardq = self.use_shardq and (
+-            kv_cache_dtype == "fp8_ds_mla" or self.use_aiter_sparse_mla
++        # octave3_mla is validated with head-sharded prefill only.
++        self.use_shardq = (
++            self.use_shardq
++            and kv_cache_dtype != "octave3_mla"
++            and (kv_cache_dtype == "fp8_ds_mla" or self.use_aiter_sparse_mla)
+         )
+         # Below this tile, ShardQ's all-head query covers more heads per KV
+         # read; at or above it, ShardQ only adds the exchange. Per-tensor fp8
+@@ -1570,7 +1587,7 @@ class ROCMAiterMLASparseImpl(SparseMLACommonImpl[ROCMAiterMLASparseMetadata]):
+         k_scale: torch.Tensor,
+         skip_scale: bool = False,
+     ) -> None:
+-        if kv_cache_dtype != "mxfp4_mla":
++        if kv_cache_dtype not in _PACKED_LATENT_DTYPES:
+             return super().do_kv_cache_update(
+                 kv_c_normed,
+                 k_pe,
+@@ -1583,10 +1600,12 @@ class ROCMAiterMLASparseImpl(SparseMLACommonImpl[ROCMAiterMLASparseMetadata]):
+         if kv_cache.numel() == 0:
+             return
+         assert k_pe.numel() == 0, (
+-            f"mxfp4_mla expects a rope-free latent, got k_pe with {k_pe.numel()} "
+-            "elements"
++            f"{kv_cache_dtype} expects a rope-free latent, got k_pe with "
++            f"{k_pe.numel()} elements"
++        )
++        _PACKED_LATENT_DTYPES[kv_cache_dtype][1](
++            kv_c_normed, slot_mapping.flatten(), kv_cache
+         )
+-        store_mxfp4_mla(kv_c_normed, slot_mapping.flatten(), kv_cache)
+ 
+     def record_logical_topk_ready(self) -> None:
+         # Only the HiSparse top-k conversion waits on this event.
+@@ -1658,12 +1677,21 @@ class ROCMAiterMLASparseImpl(SparseMLACommonImpl[ROCMAiterMLASparseMetadata]):
+                     self.sinks.reshape(1, self.num_heads, 1),
+                     q.shape[1],
+                 ).reshape(-1)
+-            is_mxfp4 = self.kv_cache_dtype == "mxfp4_mla"
+-            row_width = mxfp4_row_bytes(self.kv_lora_rank) if is_mxfp4 else q.shape[-1]
++            packed = _PACKED_LATENT_DTYPES.get(self.kv_cache_dtype)
++            row_width = packed[0](self.kv_lora_rank) if packed else q.shape[-1]
+             kv = kv_c_and_k_pe_cache.view(-1, 1, row_width)
+             if kv_indptr is None:
+                 kv_indptr = attn_metadata.paged_kv_indptr
+                 kv_indices = attn_metadata.paged_kv_indices
++            assert kv_indptr is not None
++            # octave3_mla rows hold the rotated latent: attend in that space.
++            rot = (
++                octave3_rotation(self.kv_lora_rank, q.device, q.dtype)
++                if self.kv_cache_dtype == "octave3_mla"
++                else None
++            )
++            if rot is not None:
++                q = q @ rot
+             decode_num_splits = (
+                 rocm_sparse_decode_bf16_num_splits(
+                     num_tokens,
+@@ -1706,6 +1734,8 @@ class ROCMAiterMLASparseImpl(SparseMLACommonImpl[ROCMAiterMLASparseMetadata]):
+                     ragged_indptr=kv_indptr,
+                     kv_cache_dtype=self.kv_cache_dtype,
+                 )
++            if rot is not None:
++                output = output @ rot.T
+             output = AiterMLAHelper.get_mla_unpadded_o(self.num_heads, output)
+             return output, None
+ 
+diff --git a/vllm/v1/attention/ops/octave_mla/__init__.py b/vllm/v1/attention/ops/octave_mla/__init__.py
+new file mode 100644
+index 00000000..cb5688e7
+--- /dev/null
++++ b/vllm/v1/attention/ops/octave_mla/__init__.py
+@@ -0,0 +1,53 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""Row layout of the octave3_mla KV cache (3-bit Octave codes for a NoPE MLA latent).
++
++The latent is rotated (random signs, then an orthonormal Walsh-Hadamard over the
++whole latent), then each dim gets the nearest 3-bit Lloyd-Max code of N(0, 1)
++and every 64 dims share one fp16 scale chosen so that x . x_hat = |x|^2.
++Attention runs in the rotated space: the absorbed query is rotated the same
++way and the output is rotated back, which is exact because the rotation is
++orthogonal and V is the latent itself.
++
++Row (bytes), latent L: ROCM_OCTAVE's 3-bit packing (a 2-bit plane of L / 4
++bytes, then a 1-bit plane of L / 8 bytes), then L / 64 fp16 scales.
++`row_bytes(512) == 208`.
++"""
++
++import functools
++import math
++
++import torch
++
++SCALE_GROUP = 64
++_SIGN_SEED = 0x5E17
++
++
++def row_bytes(latent_dim: int) -> int:
++    if latent_dim % SCALE_GROUP or latent_dim & (latent_dim - 1):
++        raise ValueError(
++            f"octave3_mla needs a power-of-two latent >= 64, got {latent_dim}"
++        )
++    return 3 * latent_dim // 8 + 2 * latent_dim // SCALE_GROUP
++
++
++@functools.cache
++def _rotation_cpu(n: int) -> torch.Tensor:
++    g = torch.Generator().manual_seed(_SIGN_SEED)
++    s = (torch.randint(0, 2, (n,), generator=g) * 2 - 1).to(torch.float32)
++    h = torch.ones(1, 1)
++    while h.shape[0] < n:
++        h = torch.cat([torch.cat([h, h], 1), torch.cat([h, -h], 1)], 0)
++    return s[:, None] * h / math.sqrt(n)  # R = diag(s) H / sqrt(n); rot(x) = x @ R
++
++
++_ROT: dict[tuple[int, str, torch.dtype], torch.Tensor] = {}
++
++
++def rotation(
++    n: int, device: torch.device, dtype: torch.dtype = torch.float32
++) -> torch.Tensor:
++    key = (n, str(device), dtype)
++    if key not in _ROT:
++        _ROT[key] = _rotation_cpu(n).to(device=device, dtype=dtype)
++    return _ROT[key]
+diff --git a/vllm/v1/attention/ops/octave_mla/read.py b/vllm/v1/attention/ops/octave_mla/read.py
+new file mode 100644
+index 00000000..e1178197
+--- /dev/null
++++ b/vllm/v1/attention/ops/octave_mla/read.py
+@@ -0,0 +1,128 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""Read-side unpack for the octave3_mla KV cache: gathered rows -> bf16 tile in
++the rotated space (layout in `__init__`). Four codes become four centroid bytes
++with one v_perm_b32 (ROCM_OCTAVE's trick); the bytes are the int8 centroids
++offset by 128, so each converts with one v_cvt_f32_ubyte and one FMA."""
++
++from vllm.triton_utils import tl, triton
++
++# Lloyd-Max 3-bit centroids (x 59) + 128 as bytes: codes 0..3 in _LUT_LO,
++# 4..7 in _LUT_HI.
++_LUT_LO = tl.constexpr(1 | 49 << 8 | 83 << 16 | 114 << 24)
++_LUT_HI = tl.constexpr(-3166834)  # 142 | 173 << 8 | 207 << 16 | 255 << 24 as int32
++_ASM_PERM = tl.constexpr("v_perm_b32 $0, $1, $2, $3")
++
++
++@triton.jit
++def _perm(sel):
++    return tl.inline_asm_elementwise(
++        asm=_ASM_PERM,
++        constraints="=v,v,v,v",
++        args=[
++            tl.full(sel.shape, _LUT_HI, tl.int32),
++            tl.full(sel.shape, _LUT_LO, tl.int32),
++            sel,
++        ],
++        dtype=tl.int32,
++        is_pure=True,
++        pack=1,
++    )
++
++
++@triton.jit
++def _byte(u, J: tl.constexpr, s):
++    """Centroid byte J of four looked-up codes, scaled: (b - 128) * s, bf16."""
++    return (((u >> (8 * J)) & 255).to(tl.float32) * s - 128.0 * s).to(tl.bfloat16)
++
++
++@triton.jit
++def _quad_values(w2, h2, s, QI: tl.constexpr):
++    """Dims 16 w + 4 QI + j (j = 0..3) of every 2-bit word w, as four [K, W] tiles."""
++    u = _perm(((w2 >> (2 * QI)) & 0x03030303) | (((h2 >> QI) & 0x01010101) << 2))
++    return _byte(u, 0, s), _byte(u, 1, s), _byte(u, 2, s), _byte(u, 3, s)
++
++
++@triton.jit
++def load_octave3_rows(
++    cache_ptr, slots, valid, row_pitch, BLOCK_K: tl.constexpr, LATENT: tl.constexpr
++):
++    """Gather BLOCK_K packed rows as a bf16 [BLOCK_K, LATENT] tile (rotated space).
++
++    2-bit word w holds dims 16 w + 4 i + j at bits 2 i of byte j; 1-bit word v
++    holds dims 32 v + 4 k + j at bit k of byte j. Per 2-bit word, quad i is one
++    v_perm; the 16 per-word streams are woven into dim order with interleaves
++    (no reshape), like the mxfp4 read.
++    """
++    base = cache_ptr + slots[:, None].to(tl.int64) * row_pitch  # [K, 1]
++    m = valid[:, None]
++    wp = base.to(tl.pointer_type(tl.int32))
++    w2 = tl.load(wp + tl.arange(0, LATENT // 16)[None, :], mask=m, other=0)
++    w1 = tl.load(
++        wp + LATENT // 16 + tl.arange(0, LATENT // 32)[None, :], mask=m, other=0
++    )
++    # 1-bit word for 2-bit word w: w1[w // 2] >> 4 (w % 2).
++    h2 = tl.interleave(w1, w1 >> 4)
++    sp = (base + 3 * (LATENT // 8)).to(tl.pointer_type(tl.float16))
++    s = tl.load(sp + tl.arange(0, LATENT // 64)[None, :], mask=m, other=0.0).to(
++        tl.float32
++    )
++    s = tl.interleave(s, s)
++    s = tl.interleave(s, s)  # [K, LATENT // 16]: the scale of word w
++    a0, a1, a2, a3 = _quad_values(w2, h2, s, 0)
++    b0, b1, b2, b3 = _quad_values(w2, h2, s, 1)
++    c0, c1, c2, c3 = _quad_values(w2, h2, s, 2)
++    d0, d1, d2, d3 = _quad_values(w2, h2, s, 3)
++    # Within word w the dim offset is 4 i + j: interleave over i's high bit,
++    # i's low bit, j's high bit, then j's low bit.
++    t00 = tl.interleave(tl.interleave(a0, c0), tl.interleave(b0, d0))
++    t01 = tl.interleave(tl.interleave(a1, c1), tl.interleave(b1, d1))
++    t10 = tl.interleave(tl.interleave(a2, c2), tl.interleave(b2, d2))
++    t11 = tl.interleave(tl.interleave(a3, c3), tl.interleave(b3, d3))
++    val = tl.interleave(tl.interleave(t00, t10), tl.interleave(t01, t11))
++    return tl.where(valid[:, None], val, 0.0)
++
++
++@triton.jit
++def _expand_octave3_kernel(
++    cache_ptr,
++    slots_ptr,
++    out_ptr,
++    n,
++    row_pitch,
++    num_slots,
++    LATENT: tl.constexpr,
++    BLOCK_K: tl.constexpr,
++):
++    rows = tl.program_id(0) * BLOCK_K + tl.arange(0, BLOCK_K)
++    live = rows < n
++    slots = tl.load(slots_ptr + rows, mask=live, other=-1)
++    valid = live & (slots >= 0) & (slots < num_slots)
++    tile = load_octave3_rows(
++        cache_ptr, tl.where(valid, slots, 0), valid, row_pitch, BLOCK_K, LATENT
++    )
++    out = out_ptr + rows[:, None].to(tl.int64) * LATENT + tl.arange(0, LATENT)[None, :]
++    tl.store(out, tile, mask=live[:, None])
++
++
++def expand_octave3_rows(cache, slots, latent_dim: int):
++    """BF16 latents (rotated space) of `slots` of a [rows, row_bytes] cache;
++    out-of-range slots give zero rows."""
++    import torch
++
++    out = torch.empty(
++        slots.shape[0], latent_dim, dtype=torch.bfloat16, device=cache.device
++    )
++    block_k = 32
++    _expand_octave3_kernel[(triton.cdiv(slots.shape[0], block_k),)](
++        cache,
++        slots,
++        out,
++        slots.shape[0],
++        cache.stride(0),
++        cache.shape[0],
++        LATENT=latent_dim,
++        BLOCK_K=block_k,
++        num_warps=4,
++    )
++    return out
+diff --git a/vllm/v1/attention/ops/octave_mla/store.py b/vllm/v1/attention/ops/octave_mla/store.py
+new file mode 100644
+index 00000000..565183c9
+--- /dev/null
++++ b/vllm/v1/attention/ops/octave_mla/store.py
+@@ -0,0 +1,112 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""Store kernel for the octave3_mla KV cache (layout in `__init__`)."""
++
++from __future__ import annotations
++
++import torch
++
++from vllm.triton_utils import tl, triton
++from vllm.v1.attention.ops.octave_mla import SCALE_GROUP, rotation, row_bytes
++
++
++@triton.jit
++def lut3(code):
++    return tl.where(
++        code < 4,
++        tl.where(
++            code < 2,
++            tl.where(code == 0, -127.0, -79.0),
++            tl.where(code == 2, -45.0, -14.0),
++        ),
++        tl.where(
++            code < 6, tl.where(code == 4, 14.0, 45.0), tl.where(code == 6, 79.0, 127.0)
++        ),
++    )
++
++
++@triton.jit
++def _octave3_mla_store_kernel(
++    kv_ptr,  # [num_tokens, LATENT] fp32, already rotated
++    slot_mapping_ptr,
++    cache_ptr,
++    kv_stride_token,
++    num_slots,
++    block_size,
++    block_stride_rows,
++    LATENT: tl.constexpr,
++    GROUP: tl.constexpr,
++    ROW_BYTES: tl.constexpr,
++):
++    token = tl.program_id(0).to(tl.int64)
++    slot = tl.load(slot_mapping_ptr + token).to(tl.int64)
++    if slot < 0 or slot >= num_slots:
++        return
++    NG: tl.constexpr = LATENT // GROUP
++    x = tl.load(
++        kv_ptr
++        + token * kv_stride_token
++        + tl.arange(0, NG)[:, None] * GROUP
++        + tl.arange(0, GROUP)[None, :]
++    )
++    ss = tl.sum(x * x, axis=1)
++    rms = tl.maximum(tl.sqrt(ss / GROUP), 1e-12)
++    # Nearest Lloyd-Max code of x / rms on the N(0, 1) table (x 59 as int8).
++    y = x / rms[:, None] * 59.0
++    code = (
++        (y > -103.0).to(tl.int32)
++        + (y > -62.0).to(tl.int32)
++        + (y > -29.5).to(tl.int32)
++        + (y > 0.0).to(tl.int32)
++        + (y > 29.5).to(tl.int32)
++        + (y > 62.0).to(tl.int32)
++        + (y > 103.0).to(tl.int32)
++    )
++    dot = tl.sum(x * lut3(code), axis=1)
++    scale = tl.where(dot > 0, ss / tl.maximum(dot, 1e-30), 0.0)  # x . x_hat = |x|^2
++
++    row_idx = (slot // block_size) * block_stride_rows + slot % block_size
++    row = cache_ptr + row_idx * ROW_BYTES
++    # ROCM_OCTAVE 3-bit packing: a 2-bit plane (uint32 per 16 dims, dim 4 i + b
++    # at bits 8 b + 2 i) then a 1-bit plane (uint32 per 32 dims, dim 4 i + b at
++    # bit 8 b + i); code = lo + 4 * hi.
++    flat = tl.reshape(code, (LATENT,))
++    lo = tl.reshape(flat & 3, (LATENT // 16, 16))
++    d16 = tl.arange(0, 16)[None, :]
++    w2 = tl.sum(lo << (8 * (d16 % 4) + 2 * (d16 // 4)), axis=1)
++    hi = tl.reshape(flat >> 2, (LATENT // 32, 32))
++    d32 = tl.arange(0, 32)[None, :]
++    w1 = tl.sum(hi << (8 * (d32 % 4) + d32 // 4), axis=1)
++    rp = row.to(tl.pointer_type(tl.int32))
++    tl.store(rp + tl.arange(0, LATENT // 16), w2)
++    tl.store(rp + LATENT // 16 + tl.arange(0, LATENT // 32), w1)
++    sp = (row + 3 * (LATENT // 8)).to(tl.pointer_type(tl.float16))
++    tl.store(sp + tl.arange(0, NG), scale.to(tl.float16))
++
++
++def store_octave3_mla(
++    kv_c_normed: torch.Tensor, slot_mapping: torch.Tensor, cache: torch.Tensor
++) -> None:
++    """Rotate, quantize and write the latent into the paged uint8 cache
++    (`[num_blocks, block_size, row_bytes]`, block stride may exceed a block)."""
++    num_tokens, latent = kv_c_normed.shape
++    if num_tokens == 0:
++        return
++    pitch = row_bytes(latent)
++    num_blocks, block_size, width = cache.shape
++    assert width == pitch and cache.stride()[1:] == (pitch, 1)
++    assert cache.stride(0) % pitch == 0
++    kv_rot = kv_c_normed.float() @ rotation(latent, kv_c_normed.device)
++    _octave3_mla_store_kernel[(num_tokens,)](
++        kv_rot,
++        slot_mapping,
++        cache,
++        kv_rot.stride(0),
++        num_blocks * block_size,
++        block_size,
++        cache.stride(0) // pitch,
++        LATENT=latent,
++        GROUP=SCALE_GROUP,
++        ROW_BYTES=pitch,
++        num_warps=4,
++    )
+diff --git a/vllm/v1/attention/ops/rocm_aiter_mla_sparse.py b/vllm/v1/attention/ops/rocm_aiter_mla_sparse.py
+index f813aaca..e07cadce 100644
+--- a/vllm/v1/attention/ops/rocm_aiter_mla_sparse.py
++++ b/vllm/v1/attention/ops/rocm_aiter_mla_sparse.py
+@@ -32,6 +32,7 @@ from vllm.v1.attention.backends.mla.indexer import (
+ )
+ from vllm.v1.attention.ops.common import pack_seq_triton, unpack_seq_triton
+ from vllm.v1.attention.ops.mxfp4_mla.read import load_mxfp4_rows
++from vllm.v1.attention.ops.octave_mla.read import load_octave3_rows
+ from vllm.v1.attention.ops.pcp import maybe_gather_indexer_k
+ from vllm.v1.worker.workspace import current_workspace_manager
+ 
+@@ -2729,6 +2730,11 @@ def _sparse_kv_row_offset(slot, stride):
+     return slot.to(tl.int64) * stride
+ 
+ 
++def packed_kv_code(kv_cache_dtype: str) -> int:
++    """Packed latent row format read by the sparse Triton kernels; 0 is bf16."""
++    return {"mxfp4_mla": 1, "octave3_mla": 2}.get(kv_cache_dtype, 0)
++
++
+ @triton.jit
+ def _sparse_attn_prefill_ragged_kernel(
+     q_ptr,
+@@ -2750,7 +2756,7 @@ def _sparse_attn_prefill_ragged_kernel(
+     num_kv,
+     scale,
+     HAS_ATTN_SINK: tl.constexpr,
+-    IS_MXFP4: tl.constexpr,
++    PACKED_KV: tl.constexpr,
+     OUT_DV: tl.constexpr,
+     BLOCK_H: tl.constexpr,
+     BLOCK_D: tl.constexpr,
+@@ -2792,11 +2798,15 @@ def _sparse_attn_prefill_ragged_kernel(
+         valid = in_range & (slot >= 0) & (slot < num_kv)
+         safe_slot = tl.where(valid, slot, 0)
+ 
+-        if IS_MXFP4:
+-            # mxfp4_mla: kv_stride_n is the packed row pitch in bytes.
++        # Packed rows (see packed_kv_code): kv_stride_n is the row pitch in bytes.
++        if PACKED_KV == 1:
+             kv = load_mxfp4_rows(
+                 kv_ptr, safe_slot, valid, kv_stride_n, BLOCK_K, BLOCK_D
+             ).to(q.dtype)
++        elif PACKED_KV == 2:
++            kv = load_octave3_rows(
++                kv_ptr, safe_slot, valid, kv_stride_n, BLOCK_K, BLOCK_D
++            ).to(q.dtype)
+         else:
+             kv = tl.load(
+                 kv_ptr
+@@ -2875,7 +2885,7 @@ def _sparse_attn_decode_ragged_bf16_partial_kernel(
+     head_dim,
+     num_kv,
+     scale,
+-    IS_MXFP4: tl.constexpr,
++    PACKED_KV: tl.constexpr,
+     BLOCK_H: tl.constexpr,
+     BLOCK_D: tl.constexpr,
+     BLOCK_K: tl.constexpr,
+@@ -2923,11 +2933,15 @@ def _sparse_attn_decode_ragged_bf16_partial_kernel(
+         valid = in_range & (slot >= 0) & (slot < num_kv)
+         safe_slot = tl.where(valid, slot, 0)
+ 
+-        if IS_MXFP4:
+-            # mxfp4_mla: kv_stride_n is the packed row pitch in bytes.
++        # Packed rows (see packed_kv_code): kv_stride_n is the row pitch in bytes.
++        if PACKED_KV == 1:
+             kv = load_mxfp4_rows(
+                 kv_ptr, safe_slot, valid, kv_stride_n, BLOCK_K, BLOCK_D
+             ).to(q.dtype)
++        elif PACKED_KV == 2:
++            kv = load_octave3_rows(
++                kv_ptr, safe_slot, valid, kv_stride_n, BLOCK_K, BLOCK_D
++            ).to(q.dtype)
+         else:
+             kv = tl.load(
+                 kv_ptr
+@@ -4143,7 +4157,7 @@ def _rocm_sparse_attn_prefill_ragged_triton(
+     nope_head_dim: int,
+     rope_head_dim: int,
+     out: torch.Tensor | None = None,
+-    is_mxfp4: bool = False,
++    packed_kv: int = 0,
+ ) -> torch.Tensor:
+     assert q.ndim == 3, f"expected q=[sq,h,d], got {q.shape}"
+     assert kv.ndim == 2, f"expected kv=[skv,d], got {kv.shape}"
+@@ -4203,7 +4217,7 @@ def _rocm_sparse_attn_prefill_ragged_triton(
+         kv.shape[0],
+         float(scale),
+         HAS_ATTN_SINK=has_attn_sink,
+-        IS_MXFP4=is_mxfp4,
++        PACKED_KV=packed_kv,
+         OUT_DV=out.shape[-1],
+         BLOCK_H=block_h,
+         BLOCK_D=block_d,
+@@ -4223,7 +4237,7 @@ def _rocm_sparse_attn_prefill_triton(
+     rope_head_dim: int,
+     topk_length: torch.Tensor | None = None,
+     out: torch.Tensor | None = None,
+-    is_mxfp4: bool = False,
++    packed_kv: int = 0,
+ ) -> torch.Tensor:
+     ragged_indices, ragged_indptr = build_ragged_indices_from_dense(
+         indices,
+@@ -4242,7 +4256,7 @@ def _rocm_sparse_attn_prefill_triton(
+         nope_head_dim=nope_head_dim,
+         rope_head_dim=rope_head_dim,
+         out=out,
+-        is_mxfp4=is_mxfp4,
++        packed_kv=packed_kv,
+     )
+ 
+ 
+@@ -4519,7 +4533,7 @@ def _rocm_sparse_attn_decode_ragged_bf16_triton(
+     rope_head_dim: int,
+     num_splits: int,
+     out: torch.Tensor | None = None,
+-    is_mxfp4: bool = False,
++    packed_kv: int = 0,
+ ) -> torch.Tensor:
+     """Split-K decode over an bf16 ragged KV cache.
+ 
+@@ -4537,7 +4551,7 @@ def _rocm_sparse_attn_decode_ragged_bf16_triton(
+         rope_head_dim: RoPE width of `d`.
+         num_splits: Number of KV splits per query.
+         out: Optional destination with `d` trailing elements.
+-        is_mxfp4: `kv` holds packed `mxfp4_mla` rows instead of bf16.
++        packed_kv: `kv` holds packed rows instead of bf16 (`packed_kv_code`).
+ 
+     Returns:
+         The attention output, `out` when provided.
+@@ -4613,7 +4627,7 @@ def _rocm_sparse_attn_decode_ragged_bf16_triton(
+         head_dim,
+         kv.shape[0],
+         float(scale),
+-        IS_MXFP4=is_mxfp4,
++        PACKED_KV=packed_kv,
+         BLOCK_H=block_h,
+         BLOCK_D=block_d,
+         BLOCK_K=block_k,
+@@ -5153,7 +5167,7 @@ def rocm_sparse_attn_prefill(
+             nope_head_dim=nope_head_dim,
+             rope_head_dim=rope_head_dim,
+             out=output,
+-            is_mxfp4=kv_cache_dtype == "mxfp4_mla",
++            packed_kv=packed_kv_code(kv_cache_dtype),
+         )
+     else:
+         assert indices is not None
+@@ -5168,7 +5182,7 @@ def rocm_sparse_attn_prefill(
+             rope_head_dim=rope_head_dim,
+             topk_length=topk_length,
+             out=output,
+-            is_mxfp4=kv_cache_dtype == "mxfp4_mla",
++            packed_kv=packed_kv_code(kv_cache_dtype),
+         )
+ 
+ 
+@@ -5201,7 +5215,7 @@ def rocm_sparse_attn_decode_bf16(
+         ragged_indptr: Segment offsets into `ragged_indices`, `[sq + 1]`.
+         num_splits: KV splits per query, from
+             `rocm_sparse_decode_bf16_num_splits`.
+-        kv_cache_dtype: `"mxfp4_mla"` reads `kv` as packed rows.
++        kv_cache_dtype: packed latent dtypes read `kv` as packed rows.
+ 
+     """
+     assert kv.ndim == 3 and kv.shape[1] == 1, (
+@@ -5235,7 +5249,7 @@ def rocm_sparse_attn_decode_bf16(
+         rope_head_dim=rope_head_dim,
+         num_splits=num_splits,
+         out=out,
+-        is_mxfp4=kv_cache_dtype == "mxfp4_mla",
++        packed_kv=packed_kv_code(kv_cache_dtype),
+     )
+     if not direct:
+         output.copy_(out[..., : output.shape[-1]])

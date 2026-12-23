@@ -1,0 +1,74 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ravgupta <ravgupta@amd.com>
+Date: Sat, 12 Dec 2026 00:03:15 -0800
+Subject: [PATCH 09/25] [Doc] Octave KV: document the octave3_mla sparse MLA
+ cache
+
+Describe the octave3_mla row format (276 B vs 656 B for fp8_ds_mla), the
+rotation folded into W_UK / W_UV, the store / prefill / decode paths, and the
+validated models (GLM-5.3, Kimi-K3.1), and list the dtype among the
+kv_cache_dtype options.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: ravgupta <ravgupta@amd.com>
+---
+ docs/design/rocm_octave.md                    | 33 +++++++++++++++++++
+ .../quantization/quantized_kvcache.md         |  1 +
+ 2 files changed, 34 insertions(+)
+
+diff --git a/docs/design/rocm_octave.md b/docs/design/rocm_octave.md
+index 13eb7e69..4d08f2b6 100644
+--- a/docs/design/rocm_octave.md
++++ b/docs/design/rocm_octave.md
+@@ -177,6 +177,39 @@ To add an architecture:
+    against the PyTorch reference, and `test_decode_matches_reference` runs
+    both the fast and the portable decode tier.
+ 
++## Sparse MLA latents: `octave3_mla`
++
++`--kv-cache-dtype octave3_mla` applies the same idea to the latent KV cache of
++sparse multi-head latent attention (DeepSeek-V3.2-style sparse MLA with a
++top-k indexer), served by `ROCM_AITER_MLA_SPARSE`. It is used for GLM-5.3 and
++Kimi-K3.1; the stock comparison is `fp8_ds_mla`.
++
++Row per token (head of 512 latent + 64 rope dims, 276 bytes vs 656 for
++`fp8_ds_mla`):
++
++| Part | Bytes | Encoding |
++| ------ | ------- | ---------- |
++| Latent codes | 192 | 512 dims after random signs + Walsh-Hadamard, nearest 3-bit Lloyd-Max code of N(0, 1) |
++| Latent scales | 16 | one fp16 per 64 dims, chosen so that x . x_hat = \|x\|^2 |
++| Rope dims | 64 | 64 unrotated rope dims in fp8 e4m3 |
++| Rope scale | 4 | one fp32 (amax / 448) |
++
++The rotation is folded into `W_UK` / `W_UV` at load time, so decode never
++applies an inverse rotation. The DSA indexer cache stays in its stock format.
++
++- Store: a Triton kernel rotates, quantizes and packs each new token's row in
++  place in the paged cache.
++- Prefill: the prefill requests' rows, including the step's own tokens as
++  stored in the packed cache, are expanded once to BF16 and the stock
++  sparse-MLA prefill runs on them.
++- Decode: the sparse-MLA Triton decode reads packed rows directly.
++
++Accuracy matches `fp8_ds_mla` on GLM-5.3 and Kimi-K3.1 (GSM8K within run-to-run
++spread; RULER-style needle retrieval 100% at 8k-967k tokens), with 2.2x (GLM-5.3)
++and 1.8x (Kimi-K3.1) the KV tokens on the same memory. Throughput gains appear
++once `fp8_ds_mla` runs out of KV (long context, many concurrent requests); at
++short context or low concurrency the two are within a few percent.
++
+ ## Results
+ 
+ ### Capacity
+diff --git a/docs/features/quantization/quantized_kvcache.md b/docs/features/quantization/quantized_kvcache.md
+index edf5a108..6b33a6ab 100644
+--- a/docs/features/quantization/quantized_kvcache.md
++++ b/docs/features/quantization/quantized_kvcache.md
+@@ -41,6 +41,7 @@ You can configure how the quantization scales are computed in vLLM using three d
+ - `kv_cache_dtype="fp8_e5m2"`: Supported on CUDA 11.8+
+ - `kv_cache_dtype="nvfp4"` on dense MLA models: see [NVFP4 KV Cache for Dense MLA](#nvfp4-kv-cache-for-dense-mla)
+ - `kv_cache_dtype="nvfp4_swa_fp8"` / `"nvfp4_4over6_swa_fp8"`: NVFP4 for full-attention layers and FP8 for sliding-window layers; see [Hybrid NVFP4/FP8 KV Cache for Sliding-Window Models](#hybrid-nvfp4fp8-kv-cache-for-sliding-window-models-nvfp4_swa_fp8)
++- `kv_cache_dtype="octave3_mla"`: 3-bit rotated latent cache for sparse MLA models on ROCm (`ROCM_AITER_MLA_SPARSE`); see [Octave KV](../../design/rocm_octave.md)
+ 
+ ### NVFP4 KV Cache for Dense MLA
+ 
