@@ -202,7 +202,8 @@ run_arm() { # run_arm <line> <gpu list>
   [ -n "${ARGARM[$base]:-}" ] && cmd="$CMD ${ARGARM[$base]}"
   [ -n "${CMDARM[$base]:-}" ] && cmd="${CMDARM[$base]}"
   # an arm that hangs (a candidate whose loader thread died and whose loop waits forever, 2026-12-17) is stopped after
-  # ARM_TIMEOUT seconds (nd run stops its container on TERM) and its partial curve set aside: the wave goes on
+  # ARM_TIMEOUT seconds (nd run stops its command on TERM, with KILL when it hangs on the GPU) and its partial curve set
+  # aside: the wave goes on
   timeout -s TERM "${ARM_TIMEOUT:-1800}" "$ND" run --gpus "$gl" --name "nd-diff-${SLURM_JOB_ID:-$$}-$arm" "${envs[@]}" -- \
     "echo DIFF_ARM $arm env=[$envw]${REF_ARGS:+ ref_args=[$REF_ARGS]}; $cmd" > "$OUT/$arm.log" 2>&1
   local rc=$? n

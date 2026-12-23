@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.join(HERE, "..", "..", "scripts")
@@ -76,6 +77,17 @@ def child(case):
         step[0] += 1
     if os.environ.get("ND_TEST_TERM"):              # stopped as torchrun / Slurm / ARM_TIMEOUT stop a rank: no atexit
         import signal
+        if os.environ["ND_TEST_TERM"] == "busy":    # minutes of queued kernels, as behind one that hangs
+            a = torch.randn(16384, 16384, device=dev)
+            torch.cuda.synchronize()
+            t0 = time.time()
+            for _ in range(5):
+                a @ a
+            torch.cuda.synchronize()
+            for _ in range(int(120 * 5 / (time.time() - t0))):
+                a @ a
+            print("BUSY %s" % (not torch.cuda.current_stream().query()))
+        print("TERM_AT %f" % time.time(), flush=True)
         os.kill(os.getpid(), signal.SIGTERM)
     print("CHILD_DONE")
 
@@ -86,6 +98,11 @@ def spawn(case, out, **env):
     r = subprocess.run([sys.executable, os.path.abspath(__file__), "--child", case], env=e, capture_output=True,
                        text=True, timeout=600)
     return r.stdout + r.stderr
+
+
+def _gpu():
+    import torch
+    return torch.cuda.is_available()
 
 
 def main():
@@ -131,6 +148,11 @@ def main():
     check("step tap: a run stopped by SIGTERM still writes its queued steps, and still dies of it",
           "CHILD_DONE" not in o and [r["i"] for r in steps if r.get("kind") == "step" and "loss" in r] == list(range(5)),
           (o, steps))
+    if _gpu():
+        o = spawn("train", os.path.join(tmp, "BUSY"), ND_TEST_TERM="busy")
+        took = time.time() - float(([ln[8:] for ln in o.splitlines() if ln.startswith("TERM_AT ")] or ["0"])[0])
+        check("step tap: SIGTERM while the GPU is busy ends the run without waiting for it",
+              "BUSY True" in o and "CHILD_DONE" not in o and "not written" in o and took < 30, (took, o))
     recs = [json.loads(ln) for ln in open(runs["REF"])]
     kinds = [(r["step"], r["kind"]) for r in recs if r["kind"] != "hparam"]
     check("telemetry: an hparam record (the optimizer's settings) per step", sum(r["kind"] == "hparam" for r in recs) == 5)

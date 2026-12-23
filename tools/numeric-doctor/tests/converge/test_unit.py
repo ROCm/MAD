@@ -210,5 +210,41 @@ own = text("own.log", ["it=%d val=%.2f" % (t, 1.0 + t) for t in range(3)])
 r = cc.load_run(own, [("loss", r"it=(\d+) val=" + cc.NUM)])
 check("--re pattern replaces the built-ins", r == {"loss": {0: 1.0, 1: 2.0, 2: 3.0}}, r)
 
+# ---- the step tap on SIGTERM: the queued scalars are read only when the GPU's streams go idle ----------------------
+import importlib.util  # noqa: E402
+import types  # noqa: E402
+
+os.environ.pop("ND_DIFF_OUT", None)
+spec = importlib.util.spec_from_file_location(
+    "nd_tap", os.path.join(HERE, "..", "..", "scripts", "diff_tap", "sitecustomize.py"))
+tap = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tap)
+
+
+class Stream:
+    def __init__(self, busy):          # busy: how many queries say so
+        self.busy = busy
+
+    def query(self):
+        self.busy -= 1
+        return self.busy < 0
+
+
+CUR = Stream(0)
+real_torch = sys.modules.get("torch")
+sys.modules["torch"] = types.SimpleNamespace(cuda=types.SimpleNamespace(current_stream=lambda d: CUR))
+val = types.SimpleNamespace(device="cuda:0")
+for name, own, cur, want in (("idle", 0, 0, True), ("a step in flight, then idle", 2, 0, True),
+                             ("a kernel that never ends", 10**9, 0, False),
+                             ("another kernel on the reading stream never ends", 0, 10**9, False)):
+    tap._PEND["q"], CUR = [(0, "loss", val, Stream(own))], Stream(cur)
+    check("tap on SIGTERM, %s: %s" % (name, "flush" if want else "no flush"), tap._drained(0.3) is want)
+tap._PEND["q"] = [(0, "loss", types.SimpleNamespace(device="cpu"), None)]
+check("tap on SIGTERM, CPU scalars: flush", tap._drained(0.3) is True)
+tap._PEND["q"] = []
+sys.modules.pop("torch")
+if real_torch:
+    sys.modules["torch"] = real_torch
+
 print("CONVERGE_UNIT=%s %d %d" % ("FAIL" if FAILS else "PASS", N[0], len(FAILS)))
 sys.exit(1 if FAILS else 0)

@@ -352,14 +352,50 @@ nd_job_record() {
 # its exit code is the command's (a `... | tee &` would report tee's).
 #   nd_exec_bg <name> <argv...>
 nd_exec_bg() {
-  local name=$1 bg rc stopping=0; shift
+  local name=$1 bg rc stopping=0 ND_STOP_WD=""; shift
   "$@" &
   bg=$!
   trap '[ "$stopping" = 1 ] || { stopping=1; rt_stop "'"$name"'" '"$bg"'; }' TERM INT
   nd_wait_pid "$bg"; rc=$?
   [ "$stopping" = 1 ] && [ "$rc" = 127 ] && rc=143
+  [ -n "$ND_STOP_WD" ] && nd_wait_pid "$ND_STOP_WD"      # what the command left behind is gone too
   trap - TERM INT
   return "$rc"
+}
+
+# rt_stop for a runtime whose command is an ordinary child of nd (native, apptainer): nothing like
+# `docker stop -t 20` KILLs it when it does not act on TERM -- a Python handler runs only once the main
+# thread is back in the interpreter, so a rank inside a hung GPU sync never sees the TERM, and `nd stop`
+# waited for the walltime.  TERM goes to <kill target>; ND_KILL_GRACE seconds (20, as docker; below the
+# `timeout -k 30` of nd x and the 60 s of the walltime warning) later the whole process tree is KILLed.
+# The tree, not the command's group: torchrun starts each rank in its own session, and a KILLed torchrun
+# cannot stop them any more.  In the background, so nd_exec_bg still gets the command's own rc.
+#   nd_stop_tree <pid> <kill target of the TERM: pid or -pgid>
+nd_stop_tree() {
+  local pid=$1 t; t=$(nd_proc_tree "$pid")       # before the TERM: an orphan is no descendant any more
+  kill -TERM -- "$2" 2>/dev/null || kill -TERM "$pid" 2>/dev/null
+  # shellcheck disable=SC2086
+  ( trap '' TERM INT
+    end=$((SECONDS + ${ND_KILL_GRACE:-20}))
+    while [ "$SECONDS" -lt "$end" ]; do nd_proc_live $t || exit 0; sleep 0.5; done
+    t="$t $(nd_proc_tree "$pid")"
+    nd_proc_live $t || exit 0
+    nd_say "still running ${ND_KILL_GRACE:-20} s after TERM: KILL"
+    kill -KILL -- $t 2>/dev/null ) &
+  ND_STOP_WD=$!
+}
+# The kill targets of <pid> and its descendants: -<pgid>, or the pid alone where the group is nd's own
+# (apptainer is not setsid'ed: its group is the job script's).  /proc, not ps: an image may have no procps.
+nd_proc_tree() {
+  cat /proc/[0-9]*/stat 2>/dev/null | awk -v root="$1" -v own="$$" '
+    { pid = $1; sub(/^.*\) /, ""); if ($1 != "Z") { pp[pid] = $2; pg[pid] = $3 } }
+    END { for (p in pp) { q = p; while (q != root && q in pp) q = pp[q]
+                          if (q == root) print (pg[p] == pg[own] ? p : "-" pg[p]) } }' | sort -u
+}
+nd_proc_live() {    # <kill target>...: does any of them still have a process (a zombie is none)?
+  [ -n "$(cat /proc/[0-9]*/stat 2>/dev/null | awk -v t="$*" '
+    BEGIN { n = split(t, a, " "); for (i = 1; i <= n; i++) want[a[i]] }
+    { pid = $1; sub(/^.*\) /, ""); if ($1 != "Z" && (pid in want || ("-" $3) in want)) print pid }')" ]
 }
 
 # Wait for a child until it has really ended and return its exit code.  A trapped signal

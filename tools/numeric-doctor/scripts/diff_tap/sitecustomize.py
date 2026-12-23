@@ -22,8 +22,9 @@
 #   ND_DIFF_TAP=<list>        restrict the taps: gen,step,fwd (default gen,step).
 #   One record = one host read of the outputs the caller is about to read anyway (gen); the step tap's scalars
 #   stay on the device and are read in batches (ND_DIFF_FLUSH steps, default 100; 1 in check mode), at exit and on
-#   SIGTERM: no host sync per training step, which would serialise the step with a loader's stream and hide a race
-#   (_defer below). A run killed by SIGKILL (the OOM killer) loses the unread batch: ND_DIFF_FLUSH=1 for that.
+#   SIGTERM (there only if the GPU goes idle): no host sync per training step, which would serialise the step with a
+#   loader's stream and hide a race (_defer below). A run killed by SIGKILL (the OOM killer) loses the
+#   unread batch: ND_DIFF_FLUSH=1 for that.
 #
 # CHECK MODE (ND_DIFF_REF=<reference outputs.jsonl>, ND_DIFF_THR=<diff.json from output_diff.py --json>):
 #   each record is judged against the reference's record of the same index as it is written; a divergence prints
@@ -555,6 +556,7 @@ def _patch_hf(mod):
 # -- one sync per batch, not per step. The records and their order are the same as a per-step read's.
 _FLUSH = max(1, int(os.environ.get("ND_DIFF_FLUSH") or (1 if _REF else 100)))
 _FLUSH_SEC = float(os.environ.get("ND_DIFF_FLUSH_SEC") or 60)
+_TERM_WAIT = 5.0        # s, on SIGTERM: well inside the 20 s before nd or docker KILLs
 _PEND = {"q": [], "steps": 0, "t": None}
 
 
@@ -579,10 +581,32 @@ def _defer(torch, i, field, t):
         _flush_steps()
 
 
+def _drained(wait):
+    """True once every stream the flush would wait for is idle, polled (a query never blocks) for up to `wait` s: a
+    healthy run has a step or so in flight, and this thread, in the handler, queues no more."""
+    import time
+    try:
+        import torch
+        streams = {q[3] for q in _PEND["q"] if q[3] is not None}
+        streams |= {torch.cuda.current_stream(d) for d in {q[2].device for q in _PEND["q"] if q[3] is not None}}
+        end = time.monotonic() + wait
+        while not all(s.query() for s in streams):
+            if time.monotonic() >= end:
+                return False
+            time.sleep(0.05)
+        return True
+    except Exception as e:                               # noqa: BLE001 -- a device in error: its read would fail too
+        _say("step tap: stream query failed: %r" % (e,))
+        return False
+
+
 def _flush_on_term():
     """SIGTERM skips atexit -- torchrun stopping the ranks after one failed, a Slurm cancel, diff_wave.sh's
     ARM_TIMEOUT -- and the queued steps are the last ones, the ones that matter: flush them, then do what the previous
-    handler would. SIGKILL (the OOM killer) cannot be caught: ND_DIFF_FLUSH=1 writes every step as it comes."""
+    handler would. The read waits for the GPU, and a GPU that hangs would keep the process alive: only when the
+    streams drain within _TERM_WAIT seconds, else the queued steps are lost. SIGKILL (the OOM killer, or nd's when the
+    main thread is inside a hung sync, where no Python handler runs) cannot be caught: ND_DIFF_FLUSH=1 writes every
+    step as it comes."""
     import signal
     try:
         prev = signal.getsignal(signal.SIGTERM)
@@ -590,7 +614,11 @@ def _flush_on_term():
         def on_term(sig, frame):
             if _LOCK.acquire(timeout=5):     # the signal may land while this thread holds it (in _defer)
                 _LOCK.release()
-                _flush_steps()
+                if _drained(_TERM_WAIT):
+                    _flush_steps()
+                else:
+                    _say("step tap: the GPU is not idle %g s after SIGTERM: %d queued scalars not written"
+                         % (_TERM_WAIT, len(_PEND["q"])))
             if callable(prev):
                 return prev(sig, frame)
             if prev != signal.SIG_IGN:

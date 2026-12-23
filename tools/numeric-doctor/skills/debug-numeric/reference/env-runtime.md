@@ -89,6 +89,9 @@ job (~35 min for ~25 GB), or `apptainer build <sif> <file>.def` for a run script
   the artifact dir). Ledger file, size, digest. No `/dev/kfd` on the node -> refused (a login node).
 * **native** (`runtime_native.sh`): `VENV=<dir>` (or `CONDA_ENV`), no mounts; the GPU check is
   `rocm-smi --showpids`. A package built from a venv run runs only where an equivalent venv exists.
+* **Stopping (any runtime):** TERM, then KILL after 20 s (a process inside a hung GPU sync does not act on TERM).
+  docker / podman: `stop -t 20`; native / apptainer: `nd run` KILLs the command's whole process tree, torchrun's
+  ranks included, after `ND_KILL_GRACE` seconds (20; keep it under 30, `nd x --timeout`'s own KILL).
 * **Exit codes (any runtime): read the markers, not the rc.** Some private torch builds register
   an atexit handler in `torch._C` that replaces the process exit status: under one such
   image every `import torch` process exits 0 (an uncaught exception too), under another 1. Check once: `nd run -- 'python3 -c "import torch,sys;
