@@ -43,6 +43,10 @@ argument replacing a component, and `verified` has an entry for the image; the e
                                   (in an image: an SGLang image, or one MAD built) whether it holds
                                   its image's stack; prints its verified entry, or the differences
 """
+
+# Only the standard library is imported here, because this runs early in an image build. PyYAML is
+# imported by the functions that read compat/.
+
 import argparse
 import importlib.util
 import json
@@ -50,6 +54,9 @@ import os
 import re
 import shlex
 import sys
+
+# The directory of this file is put on the import path, so that its sibling rocm.py is found from any
+# working directory.
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -106,6 +113,10 @@ def image_problems(layer):
     Output parameters:
         problems: one sentence per problem, empty when the image is valid, list of str
     """
+
+    # The GPUs must be stated because there are no device wheels to derive them from, and recorded
+    # wheels are refused because no step would install them.
+
     problems = []
     gpu_names = (layer or {}).get("gpus")
     if not isinstance(gpu_names, list) or not gpu_names or not all(re.fullmatch(r"gfx[0-9a-z]+", str(gpu_name)) for gpu_name in gpu_names):
@@ -245,6 +256,10 @@ def variables(selection):
         shell_variables: (name, value) pairs: <PREFIX>_BUILD, then <PREFIX>_URL, or <PREFIX>_REQUIREMENT
             with <PREFIX>_PACKAGE and <PREFIX>_VERSION when the requirement pins one version, list of tuple
     """
+
+    # These names are the interface between this script and the Dockerfile step. A component that is
+    # left out gets only its _BUILD label, so its step keeps what the base ships.
+
     shell_variables = []
     for component, (prefix, _) in COMPONENTS.items():
         if component not in selection["components"]:
@@ -288,6 +303,9 @@ def write(selection, output_directory):
         environment_text: the text of rocm.env (a header that says the image, the base and whether the
             selection is verified, then one `export` per shell variable), which the build prints, str
     """
+
+    # Gather the values shared by several of the files, so that they all describe the same selection.
+
     os.makedirs(output_directory, exist_ok=True)
     shell_variables = variables(selection)
     values_by_name = dict(shell_variables)
@@ -418,6 +436,10 @@ def add_image(path, rocm, name, base, python, gpus):
     Output parameters:
         release_path: the file of the release that now records the image, str
     """
+
+    # The name and the GPUs are validated before a file is touched, so a refused image leaves compat/
+    # unchanged.
+
     import yaml
     matrix = load_matrix(path)
     releases = matrix.get("releases") or {}
@@ -469,6 +491,10 @@ def stack_check(matrix, image, base=None, held_python=None):
         rocm: the ROCm release that records the image, str
         differences: one sentence per difference from the image's stack, empty when it holds it, list of str
     """
+
+    # The Python and the base are the only facts recorded for an SGLang image, so they are all that
+    # can be compared.
+
     rocm = rocm_module.release_for(matrix, FRAMEWORK, image=image)
     if not rocm:
         raise RocmError(f"no release in compat/rocm.yaml has {FRAMEWORK} image {image}")
@@ -493,6 +519,10 @@ def main(argv=None):
     Output parameters:
         exit_status: 0 when the command succeeded, 1 when it reported a problem, int
     """
+
+    # Each command has its own parser. --matrix is available wherever compat/ is read, so a command
+    # can run against another copy.
+
     argument_parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     command_parsers = argument_parser.add_subparsers(dest="command", required=True)
     resolve_parser = command_parsers.add_parser("resolve")
@@ -518,9 +548,17 @@ def main(argv=None):
     stack_parser.add_argument("--base", default="", help="what it was built on, when not its own SGLang image")
     stack_parser.add_argument("--evidence", default="")
     arguments = argument_parser.parse_args(argv)
+
+    # Every command reports an expected failure as a RocmError, so it is turned into a message and an
+    # exit status in one place.
+
     try:
         match arguments.command:
             case "resolve":
+
+                # The selection depends on this environment: a base that no image names is
+                # accepted only when SGLang is already installed in it.
+
                 matrix = load_matrix(arguments.matrix)
                 rocm = arguments.rocm or rocm_module.release_for(matrix, FRAMEWORK, base=arguments.base, image=arguments.image) or rocm_module.latest_release(matrix, FRAMEWORK)
                 overrides = dict(setting.split("=", 1) for setting in arguments.set)
@@ -528,6 +566,9 @@ def main(argv=None):
                 selection = select(matrix, rocm, arguments.gfx, arguments.base or None, overrides, arguments.image or None, base_has_framework)
                 print(write(selection, arguments.out), end="")
             case "check":
+
+                # Problems go to stderr and set the exit status, so CI fails and shows all of them.
+
                 problems = check(load_matrix(arguments.matrix))
                 for problem in problems:
                     print(f"rocm_sglang.py check: {problem}", file=sys.stderr)
@@ -535,6 +576,10 @@ def main(argv=None):
                     return 1
                 print("rocm_sglang.py check: the Dockerfile, releases, cards and the verified list agree")
             case "add-image":
+
+                # The digest is required up front, since check would reject the recorded image without
+                # it.
+
                 if "@sha256:" not in arguments.base:
                     raise RocmError(f"base {arguments.base} is not pinned by digest (@sha256:...)")
                 gpu_names = [gpu_name for gpu_name in re.split(r"[,\s]+", arguments.gpus) if gpu_name]
@@ -544,6 +589,10 @@ def main(argv=None):
             case "verify":
                 print(rocm_module.verify(arguments.out))
             case "stack":
+
+                # Only the entry itself goes to stdout, so it can be added to the verified list as it
+                # is.
+
                 rocm, differences = stack_check(load_matrix(arguments.matrix), arguments.image, arguments.base or None)
                 if differences:
                     print(f"rocm_sglang.py stack: {arguments.image}: not its stack: " + "; ".join(differences), file=sys.stderr)
