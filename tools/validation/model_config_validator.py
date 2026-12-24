@@ -254,7 +254,8 @@ class ModelConfigValidator:
         dockerfile = _str_field(model_entry, 'dockerfile')
         if dockerfile and name:
             expected_prefix = '_'.join(name.split('_')[:2])  # e.g., pyt_vllm
-            if expected_prefix not in dockerfile:
+            framework = expected_prefix.split('_')[-1]       # e.g., vllm: its framework Dockerfile
+            if expected_prefix not in dockerfile and not dockerfile.endswith(f"docker/{framework}"):
                 self.warnings.append(
                     f"Dockerfile path '{dockerfile}' doesn't match expected "
                     f"pattern 'docker/{expected_prefix}'"
