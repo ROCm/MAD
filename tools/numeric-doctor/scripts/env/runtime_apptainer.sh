@@ -134,5 +134,5 @@ rt_exec() {
   nd_exec_bg "$name" apptainer exec "${flags[@]}" "$sif" bash -lc "$ND_TERM_WRAP" nd-wrap "$cmd"
 }
 
-rt_stop() { kill -TERM "$2" 2>/dev/null || true; }
+rt_stop() { nd_stop_tree "$2" "$2"; }       # then KILL, after ND_KILL_GRACE seconds
 rt_kill() { :; }

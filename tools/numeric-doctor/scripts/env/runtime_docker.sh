@@ -4,7 +4,8 @@
 #   rt_prepare                make the image usable on this node (idempotent, safe concurrently)
 #   rt_exec <name> <gpus> <workdir> <cmd>   run cmd (bash -c) with ND_RUN_ENV, in the foreground of
 #                             nd_exec_bg; returns its exit code
-#   rt_stop <name> <pid>      graceful stop (SIGTERM reaches the command)
+#   rt_stop <name> <pid>      graceful stop (SIGTERM reaches the command), then KILL after 20 s: a command
+#                             that hangs on the GPU does not act on TERM (native, apptainer: nd_stop_tree)
 #   rt_kill <name>            hard cleanup, always called on exit
 #
 # Profile knobs: IMAGE (required), IMAGE_TAR (load when the node lacks IMAGE), DOCKER_PULL

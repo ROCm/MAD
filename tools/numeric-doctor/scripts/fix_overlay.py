@@ -77,9 +77,23 @@ def main():
     # Read back what the overlay actually holds: exactly the selected sites changed.
     want = sorted(s.addr for s in sites)
     before = {i.addr: i.text for i in t.insns}
-    after = {i.addr: i.text for i in cache.disassemble()}
+    back = cache.disassemble()
+    after = {i.addr: i.text for i in back}
     changed = sorted(a for a in before if after.get(a) != before[a])
     ok = changed == want
+    growth = args.payload in kp.REGION_PAYLOADS
+    if growth:
+        # an inserted instruction moves everything after it (and a kernel that did not fit its padding is
+        # read back from its out-of-line copy, shown at the original addresses): the check is the
+        # instruction stream -- the original plus exactly the payload's insertions at the selected sites
+        per = kp.sites_payload_mnemonics(args.payload) or []
+        at = {s.index for s in sites}
+        exp = []
+        for i, ins in enumerate(t.insns):
+            exp += [ins.mnemonic if m is None else m for m in per] if i in at else [ins.mnemonic]
+        ok = [i.mnemonic for i in back] == exp
+        print("READBACK stream: %d -> %d instructions, %s the original plus the %s insertions at %d site(s)"
+              % (len(t.insns), len(back), "equals" if ok else "DIFFERS FROM", args.payload, len(sites)))
     rec = {"overlay": overlay, "patched_co": cache.dst, "kernel": kernel,
            "selector": args.selector, "payload": args.payload,
            "changed": ["0x%X %s -> %s" % (a, before[a], after.get(a)) for a in changed],
@@ -96,8 +110,9 @@ def main():
         f.write(kernel + "\n")
     for line in rec["changed"]:
         print("  " + line)
-    print("READBACK=%s (%d instruction(s) differ, %d selected)"
-          % ("OK" if ok else "FAIL", len(changed), len(want)))
+    print("READBACK=%s (%d instruction(s) differ, %d selected%s)"
+          % ("OK" if ok else "FAIL", len(changed), len(want),
+             "; a growth payload: the addresses after the first site shift" if growth else ""))
     print("OVERLAY=%s" % overlay)
     print("LIBPATH=%s   (HIPBLASLT_TENSILE_LIBPATH / TENSILE_LIBPATH: the arch dir for a per-arch library)"
           % kp.tensile_libpath(overlay, t.arch))

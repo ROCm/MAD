@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Append to a debug-numeric <LEDGER> and do its timing arithmetic (SKILL.md rule 7).
+"""Append to a debug-numeric <LEDGER> and do its timing arithmetic (rules.md rule 7).
 
     L=<ARTIFACT_DIR>/ledger.md
     python3 scripts/ledger.py $L start step4
@@ -86,7 +86,7 @@ def append(path, step, text):
 # on are the ones the skill already requires: TARBALL, LADDER_RESULT=, HANDOVER announced,
 # ROOT_CAUSE= / NO_ROOT_CAUSE, FIX=.
 STATUS_SCHEMA = 1
-SESSIONS_TMP = '/tmp/numeric-doctor-sessions'
+SESSIONS_TMP = '/tmp/numeric-doctor-sessions'  # nosec B108 # a shared drop box: sticky, one small status file each
 
 
 def _first(rx, entries, steps=None):
@@ -491,7 +491,7 @@ def outside_compute(path):
 
 def close_earlier(path, step):
     """Starting step<N>[G] ends every still-open earlier visit of the same group (steps 5b-8 of a
-    group run in order, SKILL.md rule 8): the capture-to-reproducer job joined the agent's open
+    group run in order, rules.md rule 8): the capture-to-reproducer job joined the agent's open
     step5b[G1] visit, went on to step6[G1], and nobody ended 5b -- its 8.5-min sweep job then showed
     as "outside any step" (2026-12-07, two runs)."""
     m = re.match(r'step\d+[a-z]*\[(.+)\]$', step)
@@ -537,7 +537,7 @@ def warn_untagged(path, step):
     if PER_GROUP.match(step):
         # refused, not warned after the fact: the visit would already be in the ledger
         sys.exit('ledger: %s is a per-group step -- `start %s[G<i>]` (or `[native]`); nothing '
-                 'written (SKILL.md rule 7)' % (step, step))
+                 'written (rules.md rule 7)' % (step, step))
     base = step.split('[')[0]
     if base != step and PER_GROUP.match(base):
         entries = lines(path)

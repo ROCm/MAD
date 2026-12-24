@@ -12,4 +12,4 @@
   `$HOST` in log paths.
 * **Budget a stressed wave from stressed step lines**, never from an unstressed
   smoke test.
-* Read the wave with `wave_summary.py` (SKILL.md rule 9).
+* Read the wave with `wave_summary.py` (rules.md rule 9).
