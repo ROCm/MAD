@@ -219,10 +219,9 @@ ENV PRIMUS_ROOT=/workspace/Primus
 # $PRIMUS_ROOT/third_party/maxtext, which this image does not ship.
 ENV MAXTEXT_PATH=/workspace/maxtext
 ENV RCCL_HOME=${RCCL_INSTALL_DIR}
-# Prepend the candidate RCCL dir but KEEP the base image's paths (ROCm libs).
-# The candidate librccl is also installed over every on-disk copy + ldconfig, so
-# this is belt-and-suspenders rather than the sole resolution mechanism.
-ENV LD_LIBRARY_PATH=${RCCL_INSTALL_DIR}/lib:${LD_LIBRARY_PATH}
+# No LD_LIBRARY_PATH to the candidate: the copy in ${RCCL_INSTALL_DIR} has no
+# RUNPATH to the ROCm wheels, so on a base that sets no LD_LIBRARY_PATH (v26.10)
+# the JAX plugin fails to load and JAX falls back to CPU. The sweep below is enough.
 
 # Same label as primus_maxtext, so madengine treats this image the same way.
 LABEL mad.launcher=primus
