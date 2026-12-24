@@ -189,7 +189,8 @@ A run config sets the shape of each run (`benchmark`, `hf_pipeline_tag`, `model`
   `--no-perf-merge` to skip this step, or `--perf <yaml>` to use a different file.
 - **acc.yaml.** For accuracy runs, the runner first applies the task-level `evaluations` for the config's
   `hf_pipeline_tag` (for `text-generation`, 5-shot gsm8k through `local-completions`), then deep-merges the
-  model's own overrides on top. The merged result is written to `acc_config.yaml`.
+  model's own overrides on top; evaluations marked `suite` (set by the caller) are used as they are, apart from
+  the model's `trust_remote_code`. The merged result is written to `acc_config.yaml`.
 - **arch_overrides.** A run config can carry an `arch_overrides` map keyed by GPU architecture (for example
   `gfx950`). The block that matches `MAD_SYSTEM_GPU_ARCHITECTURE` is applied to that config.
 - **Number of prompts.** Unless a config sets `num_prompts`, each serving run sends
@@ -249,6 +250,10 @@ is the wrapper that MAD calls; it also installs `lm-eval` and moves the CSV up o
 |              | all                                     | Run serving, then accuracy, for each config |
 | filters      | `--tp`, `--inp`, `--out`, `--num_prompts`, `--max_concurrency` | Keep only the combinations that match |
 | --profile    |                                         | Kernel-profiling run; see [Kernel profiling](#kernel-profiling) |
+
+**Warmup.** `run.sh` (the MAD-integrated path) passes `--warmup` to `run_atom.py` by default; pass `--no-warmup` to `run.sh` to skip it.
+With `--warmup`, each `serving` config first sends `max_concurrency` prefill-only requests (a prompt of roughly the configured input length, 1 output token)
+so Triton kernels are compiled before measurement. `run_atom.py` run directly does not warm up unless `--warmup` is given. `--profile` and accuracy runs do not warm up.
 
 #### Run the benchmark tests 🏃
 
