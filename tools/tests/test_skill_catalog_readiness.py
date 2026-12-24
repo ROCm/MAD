@@ -16,8 +16,9 @@ CARD_SECTIONS = ("Description", "Owner", "License")
 
 # Skills that stay in this repo. primus-projection is the Expect step of the
 # Claude-only mad-tune-search workflow and needs the scripts/Primus submodule,
-# so it has no use in the catalog.
-NOT_FEDERATED = {"primus-projection"}
+# so it has no use in the catalog. mad-profiling and mad-slurm-multinode exist
+# only on mad-rccl.
+NOT_FEDERATED = {"primus-projection", "mad-profiling", "mad-slurm-multinode"}
 
 
 def skill_dirs():

@@ -14,6 +14,8 @@ import unittest
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pardir))
 DOCKER_DIR = os.path.join(REPO_ROOT, "docker")
 ANY = re.compile(r"(?<![\w-])sentencepiece(?![\w-])")
+# A check in the image that imports it or prints its version, not an install.
+USE = re.compile(r"^\s*import sentencepiece\b|sentencepiece\.__version__")
 PINNED = re.compile(r"(?<![\w-])sentencepiece==\d+(\.\d+)*(?![\w.])")
 
 
@@ -29,7 +31,7 @@ def sentencepiece_lines(path):
         for lineno, line in enumerate(fh, 1):
             if line.lstrip().startswith("#"):
                 continue
-            if ANY.search(line):
+            if ANY.search(line) and not USE.search(line):
                 yield lineno, line.rstrip("\n")
 
 

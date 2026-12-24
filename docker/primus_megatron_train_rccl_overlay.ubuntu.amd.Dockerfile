@@ -2,7 +2,7 @@
 #
 # Primus megatron-lm training image with a candidate RCCL built from source.
 #
-#   base : rocm/primus:v26.9
+#   base : rocm/primus:v26.10
 #   +    : Primus from the scripts/Primus submodule (replaces the base image's copy)
 #   +    : RCCL built from ${RCCL_REPO}@${RCCL_BRANCH}[/${RCCL_COMMIT}] for
 #          ${BUILD_GPU_TARGETS} (gfx942=MI300X/MI325X, gfx950=MI350X/MI355X)
@@ -33,7 +33,7 @@
 #   docker build -f docker/primus_megatron_train_rccl_overlay.ubuntu.amd.Dockerfile .
 # madengine picks "." by itself for any dockerfile path containing "primus".
 #
-ARG BASE_DOCKER=rocm/primus:v26.9
+ARG BASE_DOCKER=rocm/primus:v26.10
 
 # ---- shared base: apt mirror hygiene (so both stages resolve the same) ------
 FROM ${BASE_DOCKER} AS apt-base
