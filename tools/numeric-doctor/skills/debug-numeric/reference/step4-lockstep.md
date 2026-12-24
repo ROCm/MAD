@@ -33,7 +33,9 @@ nd wait lockstep --max 240     # TELEMETRY_RESULT=..., MODCHECK_RESULT=... befor
   DDP's buckets through a comm hook) is checked from the ranks' random-sign projections -- linear, so a correct
   SUM's output projection is the sum of the inputs' (`scripts/collcheck_compare.py`, per arm:
   `COLLCHECK_RESULT=WRONG step=<t> seq=<s> op=<op> ranks=<r> rel=<..>` / `OK calls=<n>`). A WRONG on A and OK on REF
-  = the collective path A takes (protocol, algorithm, the transport) -> `step7-case-collective.md`. Calls are
+  = the collective path A takes (protocol, algorithm, the transport) -> `step7-case-collective.md`.
+  `NONFINITE ... ranks=<r> origin=output`: finite inputs, a NaN / Inf output -- the collective made it (same next
+  step); `origin=input`: it came in on `<r>`, made before the call on those ranks -- not the collective. Calls are
   numbered per process group (tensor-, pipeline- and data-parallel groups each count their own); calls queued in
   torch's coalescing manager (Megatron's gradient sync) cannot be read before they run and are recorded `skipped`
   -- a Megatron run's `OK` covers its other collectives only. R3
@@ -52,8 +54,12 @@ nd wait lockstep --max 240     # TELEMETRY_RESULT=..., MODCHECK_RESULT=... befor
 |---|---|---|
 | `WRONG module=<m> result=<r> rel=<e> ratio=<x> consistency=<c>` | from the same state, A's `<r>` (out, grad_in0 = the gradient it passes down, grad.weight / grad.bias) is `<x>` times further from float64 than REF's. `consistency` ~1: the error repeats every step (a kernel wrong the same way -- the stuff of a slow convergence gap); ~0: noisier, not biased | the reproducer, below; then step 6 |
 | `WRONG module=<m> result=<r> step=<t> rel=<e> x<s> intermittent=<k>/<n>` | no result is off on its median, but at `<k>` of the window's `<n>` steps this one is `<s>` x its own median (`MODCHECK_SPIKE` lines): one call wrong, the others right -- a race or a contention-dependent kernel (clean modules stay within 1.2x of their median). The capsule of that call reproduces it only under contention | the reproducer with contention (below); a window of 10+ steps (`LOCKSTEP_STEPS`) gives a rare fault a chance to fire |
+| `NONFINITE module=<m> result=<r> step=<t> origin=<o> nonfinite=<k> [wrong=<m>:<r>]` | `<r>` is NaN / Inf in A and finite in REF, first at `<m>` (before any `WRONG`, which is often its victim). `origin=here`: the float64 recompute of the same call is finite -- `<m>`'s kernel made it; `math`: float64 is non-finite too, from finite inputs -- the formula (0/0, an overflow); `input`: it came in, from a module that was not checked | `here`: the reproducer, below (its capsule is the window's first step: a NaN at a later step may need more `--iters` or the contention); `math`: `step7-case-model.md`; `input`: `MODCHECK` on the module *Locate*'s `NONFINITE` line names, or the one before `<m>`. A NaN on most runs: the NaN ladder (`step4-run.md`) captures it directly |
 | `CLEAN results=<n>` | the checked modules (and, with `OPTCHECK=1`, the optimizer) compute alike in A and REF | not a kernel in what was checked: `step7-case-convergence.md` routes it (a formula, a schedule / config -- `TELEMETRY_HPARAM` --, the loop, the data) |
 | `NO_OVERLAP` | the arms checked different modules | the same `MODCHECK` on every arm (diff_wave does it) |
+
+`nonfinite_both=<n>` on any line: results non-finite in both arms at the same step (an fp16 loss-scale step that is
+skipped) -- no difference between them, left out of the judgement.
 
 `MODCHECK_NOTE ref_precision=higher`: REF runs in a higher precision than A (the `fp32` switch as REF): its float64
 distance is no yardstick for A's bf16, so A's results are judged against their own median instead -- a module

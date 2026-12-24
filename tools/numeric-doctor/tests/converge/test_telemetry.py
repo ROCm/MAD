@@ -188,5 +188,96 @@ check("equal hyperparameters -> no TELEMETRY_HPARAM line", "TELEMETRY_HPARAM" no
 _, out = result("--calibrate", "--a", run("calA", 1), "--ref", run("calR", 3))
 check("--calibrate: one line per kind", out.count("TELEMETRY_CALIBRATE kind=") == 3, out)
 
+# ---- NaN / Inf (2026-12-23 review: a tensor NaN in both A runs made the noise inf and was never flagged) ----------
+
+
+def poison(path, hit, order=None):
+    """The same telemetry with the tensors hit(step, kind, name) NaN; order: the grad records' order (as backward ran)."""
+    out = path.replace(".jsonl", "_nan.jsonl")
+    with open(path) as f, open(out, "w") as g:
+        for ln in f:
+            r = json.loads(ln)
+            r["v"] = {n: ([float("nan")] * len(x) if hit(r["step"], r["kind"], n) else x) for n, x in r["v"].items()}
+            if order and r["kind"] == "grad":
+                r["v"] = dict(sorted(r["v"].items(), key=lambda kv: order(kv[0])))
+            g.write(json.dumps(r) + "\n")
+    return out
+
+
+def from9(t, kind, n):          # layer 9's gradient goes NaN at step 2, the ones below it with it; then the weights
+    lay = int(n.split(".")[2])
+    return (kind == "grad" and t >= 2 and lay <= 9) or (kind == "param" and t >= 2) or (kind == "act" and t >= 3)
+
+
+back = lambda n: -int(n.split(".")[2])          # noqa: E731
+A, A2, R = run("nfA", 1), run("nfA2", 2), run("nfR", 3)
+line, _ = result("--a", poison(A, from9, back), "--a2", poison(A2, from9, back), "--ref", R)
+check("NaN in both A runs -> NONFINITE, the first tensor in backward order",
+      line.startswith("TELEMETRY_RESULT=NONFINITE step=2 phase=bwd kind=grad tensor=model.layers.9.") and "runs=A,A2 " in line, line)
+line, _ = result("--a", poison(A, from9), "--a2", A2, "--ref", R)
+check("NaN in one A run -> NONFINITE runs=A, not a spike of inf", " runs=A " in line and "NONFINITE" in line, line)
+line, _ = result("--a", A, "--a2", A2, "--ref", poison(R, from9))
+check("NaN in REF alone -> NONFINITE runs=REF", " runs=REF " in line, line)
+line, _ = result("--a", poison(run("nbA", 1, bwd), from9), "--a2", poison(run("nbA2", 2, bwd), from9), "--ref", R)
+check("a fault two steps before the NaN stays the result, nonfinite_step says the rest",
+      line.startswith("TELEMETRY_RESULT=FIRST step=0 phase=bwd kind=grad") and "nonfinite_step=2" in line, line)
+skip = lambda t, kind, n: kind == "grad" and t == 1          # noqa: E731
+line, _ = result("--a", poison(A, skip), "--a2", poison(A2, skip), "--ref", poison(R, skip))
+check("non-finite in every run at one event (a skipped fp16 step) -> NONE_ABOVE, counted",
+      line.startswith("TELEMETRY_RESULT=NONE_ABOVE") and "nonfinite_all=32" in line, line)
+line, _ = result("--a", poison(run("nsA", 1, bwd), skip), "--a2", poison(run("nsA2", 2, bwd), skip), "--ref", poison(R, skip))
+check("... and it breaks no fault's persistence", line.startswith("TELEMETRY_RESULT=FIRST step=0 phase=bwd kind=grad"), line)
+
+# ---- several ranks: which are replicas (2026-12-23 review: a rank off at the first record was alone, and AGREE) -----
+
+
+def ranks(tag, spec, init=True, topo=None):
+    """One run's rank files. spec: per rank (slice, shift before training, shift after the first update)."""
+    d = tempfile.mkdtemp(prefix=tag, dir=TMP)
+    paths = []
+    for r, (piece, s0, s1) in enumerate(spec):
+        p = os.path.join(d, "telemetry.jsonl" if r == 0 else "telemetry.r%d.jsonl" % r)
+        paths.append(p)
+        with open(p, "w") as f:
+            for t in range(-1 if init else 0, 3):
+                v = {}
+                for n in PARAMS[:6]:
+                    g = random.Random("%s|%s|%d" % (n, piece if "q_proj" in n else 0, t))     # up_proj: not sliced
+                    k = (s0 if t < 0 else s0 + s1) if n == PARAMS[2] else 0.0
+                    v[n] = [2.0 + k, 2.0] + [g.gauss(0, 1) + k for _ in range(K)]
+                f.write(json.dumps({"step": max(t, 0), "kind": "init" if t < 0 else "param", "v": v}) + "\n")
+        if topo:
+            with open(os.path.join(d, "topology.json" if r == 0 else "topology.r%d.json" % r), "w") as f:
+                json.dump({"rank": r, "dp_ranks": next(g for g in topo if r in g)}, f)
+    return tc.replicas(paths)
+
+
+dp4, one = [("a", 0, 0)] * 4, lambda s0, s1: [("a", 0, 0)] * 3 + [("a", s0, s1)]      # noqa: E731
+want = "TELEMETRY_REPLICAS=DIVERGE step=0 kind=%s tensor=" + PARAMS[2] + " ranks=%s (vs rank %d"
+out = ranks("ok", dp4)
+check("4 equal replicas -> AGREE groups=1", out[-1] == "TELEMETRY_REPLICAS=AGREE groups=1", out)
+for tag, kw in (("weights before the first update recorded", {}), ("an older recording", {"init": False}),
+                ("Megatron's topology", {"init": False, "topo": [[0, 1, 2, 3]]})):
+    out = ranks("late", one(0, 0.5), **kw)
+    check("a rank off after the first update -> DIVERGE (%s)" % tag, out[-1].startswith(want % ("param", "3", 0)), out)
+out = ranks("half", [("a", 0, 0)] * 2 + [("a", 0, 0.5)] * 2)
+check("half the ranks off after the first update -> DIVERGE", out[-1].startswith(want % ("param", "2,3", 0)), out)
+out = ranks("bc", one(0.5, 0))
+check("a rank whose weights already differ before training -> DIVERGE kind=init",
+      out[-1].startswith(want % ("init", "3", 0)) and "before the first update" in out[-1], out)
+tp2 = [("a", 0, 0), ("b", 0, 0)] * 4
+out = ranks("tp", tp2)
+check("TP 2 x DP 4: two groups, no false DIVERGE", out[-1] == "TELEMETRY_REPLICAS=AGREE groups=2" and "0,2,4,6 | 1,3,5,7" in out[0], out)
+for init in (True, False):
+    out = ranks("tpbad", tp2[:7] + [("b", 0.3 if init else 0, 0 if init else 0.3)], init=init)
+    check("TP 2 x DP 4, one odd rank (init=%s): compared with its own slice, not the bigger group" % init,
+          out[-1].startswith(want % ("init" if init else "param", "7", 1)), out)
+out = ranks("tponly", [("a", 0, 0), ("b", 0, 0)])
+check("no replicas at all -> NONE, not AGREE", out[-1].startswith("TELEMETRY_REPLICAS=NONE groups=0"), out)
+nan4 = ranks("n4", [("a", 0, float("nan"))] * 4)
+check("every replica NaN alike -> AGREE", nan4[-1] == "TELEMETRY_REPLICAS=AGREE groups=1", nan4)
+out = ranks("n1", one(0, float("nan")))
+check("one replica NaN -> DIVERGE names it", out[-1].startswith(want % ("param", "3", 0)), out)
+
 print("TELEMETRY_UNIT=%s %d %d" % ("FAIL" if FAILS else "PASS", N[0], len(FAILS)))
 sys.exit(1 if FAILS else 0)

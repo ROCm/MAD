@@ -17,6 +17,15 @@ the same call, from the same state, is further from float64 in A's configuration
   MODCHECK_RESULT=WRONG module=<m> result=<r> step=<t> rel=<..> x<..> intermittent=<k>/<n>   (no median WRONG)
   MODCHECK_NOTE ref_precision=higher ...    REF's errors are >= 100x below A's everywhere (REF in fp32, A in bf16 --
       the fp32 switch): REF's rounding is no yardstick, A is judged against its own results' median instead
+  MODCHECK_NONFINITE module=<m> result=<r> step=<t> origin=<o>      each result that is NaN / Inf in A and finite in REF
+  MODCHECK_RESULT=NONFINITE module=<m> result=<r> step=<t> origin=<here|math|input|unknown> nonfinite=<k> [wrong=<m>:<r>]
+      the first of them, before any WRONG (`wrong=`: what the finite results say, often its victim). First = the
+      earliest step, there the call that made it before one that received it, then forward order, then backward.
+      origin: here = the float64 recompute of the same call is finite, this module made it; math = the recompute is
+      non-finite too, from finite inputs; input = it came in with the call's inputs (made upstream, by a module that
+      was not checked); unknown = records from before 2026-12-24
+      A result non-finite in both arms at the same step (an fp16 step that is skipped) is no difference between them:
+      left out, counted as `nonfinite_both=<n>`
   MODCHECK_RESULT=CLEAN results=<n>        no result of A is further from float64 than REF's
   MODCHECK_RESULT=NO_OVERLAP               the arms checked different modules
 
@@ -25,6 +34,7 @@ No torch: runs on the login node.
 """
 import argparse
 import json
+import math
 import sys
 
 SPIKE = 2.5     # x the result's median over the window: clean modules stay <= 1.2 (2026-12-16/17 waves); a fault
@@ -36,13 +46,37 @@ def _med(v):
     return v[len(v) // 2] if v else 0.0
 
 
+def origin(r):
+    """A record's non-finite origin (nd_lockstep._origin), or None: finite. Older records have only rel: NaN there is a
+    non-finite result; inf may also be a zero reference, and stays a number."""
+    return r.get("nonfinite") or ("unknown" if isinstance(r["rel"], float) and math.isnan(r["rel"]) else None)
+
+
+def nonfinite(path):
+    """[(step, (module, result), origin)] in the order recorded; `ref` (only the recompute is non-finite) is not A's."""
+    with open(path) as f:
+        rs = [json.loads(x) for x in f if x.strip()]
+    return [(r.get("step"), (r["module"], r["result"]), origin(r)) for r in rs
+            if "rel" in r and not r.get("summary") and "error" not in r and origin(r) not in (None, "ref")]
+
+
+def first_nonfinite(nf):
+    """The producer: earliest step; made there before received; then as the step runs -- outputs in the order recorded,
+    gradients in the reverse (backward visits the last module first), optimizer updates last."""
+    def when(i):
+        t, (m, res), o = nf[i]
+        phase = 2 if m.startswith("optim:") else 0 if res == "out" else 1
+        return (t if t is not None else -1, {"here": 0, "math": 0}.get(o, 1), phase, -i if phase == 1 else i)
+    return nf[min(range(len(nf)), key=when)]
+
+
 def load_steps(path):
     out = {}
     with open(path) as f:
         for line in f:
             if line.strip():
                 r = json.loads(line)
-                if "rel" in r and not r.get("summary") and "error" not in r:
+                if "rel" in r and not r.get("summary") and "error" not in r and origin(r) is None:
                     out.setdefault((r["module"], r["result"]), []).append((r.get("step"), r["rel"]))
     return out
 
@@ -83,7 +117,7 @@ def load(path):
             key = (r["module"], r["result"])
             if r.get("summary"):
                 cons[key] = r.get("consistency")
-            else:
+            elif origin(r) is None:
                 rel.setdefault(key, []).append(r["rel"])
     return {k: _med(v) for k, v in rel.items()}, cons
 
@@ -97,6 +131,12 @@ def main(argv=None):
     a = p.parse_args(argv)
     ra, ca = load(a.a)
     rr, cr = load(a.ref)
+    na, nr = nonfinite(a.a), {(t, k) for t, k, _ in nonfinite(a.ref)}
+    both = [x for x in na if (x[0], x[1]) in nr]
+    na = [x for x in na if (x[0], x[1]) not in nr]
+    for t, k, o in na[:10]:
+        print("MODCHECK_NONFINITE module=%s result=%s step=%s origin=%s" % (k[0], k[1], t, o))
+    tail = " nonfinite_both=%d" % len(both) if both else ""
     keys = sorted(set(ra) & set(rr))
     base = dict(rr)
     # the precision test reads module results only: optimizer updates are float32 in either arm, and a wrong
@@ -122,7 +162,12 @@ def main(argv=None):
     sp = spikes(load_steps(a.a), load_steps(a.ref), a.floor) if keys else []
     for k, t, x, med, n, cnt in sp[:10]:
         print("MODCHECK_SPIKE module=%s result=%s step=%s rel=%.4g median=%.4g x%.2f" % (k[0], k[1], t, x, med, times(x, med)))
-    if not keys:
+    if na:
+        t, k, o = first_nonfinite(na)
+        w = worst[0] if worst else sp[0][0] if sp else None
+        print("MODCHECK_RESULT=NONFINITE module=%s result=%s step=%s origin=%s nonfinite=%d%s%s" % (
+            k[0], k[1], t, o, len(na), " wrong=%s:%s" % w if w else "", tail))
+    elif not keys and not both:
         print("MODCHECK_RESULT=NO_OVERLAP")
     elif not worst and sp:
         k, t, x, med, n, cnt = sp[0]
@@ -131,10 +176,10 @@ def main(argv=None):
     elif worst:
         k, ratio = worst
         c = ca.get(k)
-        print("MODCHECK_RESULT=WRONG module=%s result=%s rel=%.4g ratio=%.3g consistency=%s" % (
-            k[0], k[1], ra[k], ratio, "-" if c is None else "%.3f" % c))
+        print("MODCHECK_RESULT=WRONG module=%s result=%s rel=%.4g ratio=%.3g consistency=%s%s" % (
+            k[0], k[1], ra[k], ratio, "-" if c is None else "%.3f" % c, tail))
     else:
-        print("MODCHECK_RESULT=CLEAN results=%d" % len(keys))
+        print("MODCHECK_RESULT=CLEAN results=%d%s" % (len(keys), tail))
     return 0
 
 

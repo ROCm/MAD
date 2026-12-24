@@ -16,6 +16,9 @@
 #                                                            post-accumulate-grad hook: before any clipping)
 #   {"step": t, "kind": "param", "v": {param: [...]}}         each parameter, after optimizer.step
 #   {"step": t, "kind": "hparam", "h": {"g<i>.<key>": value}}   each param group's hyperparameters for the step
+#   {"step": t, "kind": "init", "v": {param: [...]}}          once, several ranks only: each parameter before the first
+#                                                            recorded update -- which ranks are replicas is read from
+#                                                            it (telemetry_compare.py --replicas), not from step 0's result
 # s_k = <x_sub, r_k>: x_sub = x at a fixed stride (<= 1M elements; l2_sub its norm), r_k K = ND_DIFF_TELEMETRY_K
 # (4) fixed random-sign vectors seeded from the tensor's name and shape -- the same in every run, so
 # sqrt(mean_k (s_k(A) - s_k(B))^2) / l2_sub estimates ||x_A - x_B|| / ||x|| between two runs without keeping a
@@ -50,7 +53,7 @@ _K = int(os.environ.get("ND_DIFF_TELEMETRY_K", "4"))
 _CAP = 1 << 20                       # elements projected per tensor (a fixed-stride subsample above it)
 _MIN = int(os.environ.get("ND_DIFF_TELEMETRY_MIN", "256"))   # smaller tensors (local shards) are not recorded
 _T = {"step": 0, "names": None, "mods": None, "acc": {}, "hooks": False, "opts": [], "file": None, "gacc": {},
-      "early": False, "hooked": set(), "announced": False, "stepped": 0, "pv": {}, "mopt": {}, "mseen": set(), "mpatched": False}
+      "early": False, "init": False, "hooked": set(), "announced": False, "stepped": 0, "pv": {}, "mopt": {}, "mseen": set(), "mpatched": False}
 
 
 def _say(msg):
@@ -436,6 +439,10 @@ def _pre(opt, args, kwargs):
                 if n not in g:
                     g[n] = _summ(torch, n, p.grad)
         _write(torch, "grad", g)
+        if not _T["init"]:
+            _T["init"] = True
+            if int(os.environ.get("WORLD_SIZE", "1") or 1) > 1:
+                _write(torch, "init", {_pname(p): _summ(torch, _pname(p), p) for p in _all_params()})
     _guard(nd_lockstep.check, torch, _T["step"], os.environ["ND_DIFF_OUT"])
 
 

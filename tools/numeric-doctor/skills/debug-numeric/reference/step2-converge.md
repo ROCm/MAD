@@ -147,6 +147,7 @@ layers and its own earlier steps (the rules: its docstring).
 | `FIRST ... phase=optim kind=param` | same gradients, different update: the optimizer (fused vs for-loop, eps, a master-weight cast) -- `grad_ratio=` on the line and phase `bwd` instead: the gradients were already off, under their floor, and Adam scaled the error up | the `optimizer` arm, then *Into the ladder* |
 | `GLOBAL step=<t> phase=<p> kind=<k>` | every tensor of that kind moves at once: a global setting (precision, a library everywhere, the optimizer on all parameters) | the switch the seeds wave named is the answer; report it |
 | `INTERMITTENT run=<A\|A2> step=<t> phase=<p> kind=<k> tensor=<n> rel=<..> agree=<..> x<j> spikes=<n>` | ONE of A's two runs jumps away from both others at step t while those two still agree (x`<j>` their agreement): a fault that fires in some runs and steps -- a race, a contention-dependent kernel. `TELEMETRY_SPIKE` lines list each. The run is off everywhere afterwards (its weights moved); the first tensor and phase are what counts | lockstep with `MODCHECK` on the module owning `<n>` (a weight's gradient: that module; `phase=fwd`: the module itself), and the contended replay (`step4-lockstep.md`). 2026-12-17: a fault that fired in one run of three, `x182` at step 2, where the rules below said `NONE_ABOVE` |
+| `NONFINITE step=<t> phase=<p> kind=<k> tensor=<n> runs=<..> tensors=<c>` | `<n>` is NaN / Inf in `<runs>` and finite in the others: the first such tensor in the order the step computed them, so the one nearest its producer. `runs=A` or `A2` alone: a fault that fires in some runs. `nonfinite_step=<t>` on another result: that one came first, the NaN later. `nonfinite_all=<c>`: tensors non-finite in every run (a skipped fp16 step, a placeholder gradient): not a difference | lockstep with `MODCHECK` on the module owning `<n>` (its `origin=` says made there or received); a NaN that recurs: the NaN ladder, `step4-run.md` |
 | `NONE_ABOVE` | no tensor leaves the noise within the horizon | the fault needs state (fp8 amax history, optimizer moments): a longer horizon, or `TELEMETRY=<N>` with a later start; or it is in data / config, not a kernel |
 
 **Several ranks** (`GPUS_PER_RUN=8`, `CMD` = the `torchrun` line): every rank records; the comparison runs rank by
@@ -156,9 +157,12 @@ rank (`TELEMETRY_RESULT[rank k]`), and each arm's own ranks are checked against 
 bit do not: a collective, an RNG, data or ordering fault on those ranks; FSDP shards, `@shard` (Megatron's
 distributed optimizer too: `<param>@shard`, `module.` stripped; pipeline stages reuse local layer indexes, so
 `decoder.layers.0` exists on every stage -- read names per rank, `topology.r<k>.json` says each rank's pp / tp / dp), are not compared
-across ranks). Ranks are grouped first (`TELEMETRY_GROUPS`): by equal first-step weights (data-parallel replicas),
-else -- tensor / pipeline parallel, nothing replicated -- by the same module and parameter set; data and replicas
-are checked within a group only. A kind with under 4 tensors (a pipeline stage's few parameters) that moves as a
+across ranks). Ranks are grouped first (`TELEMETRY_GROUPS`), by what holds before training: Megatron's topology files,
+else equal weights before the first update (the `init` record), else -- nothing replicated: FSDP, a distributed
+optimizer -- the same module and parameter set; data and replicas are checked within a group only. A group smaller than
+another with the same tensors is odd ranks, compared with the piece they are closest to: a rank off from the start is
+`DIVERGE`, `kind=init` when it was off before training (weights never broadcast, a seed per rank). `NONE groups=0`: no two
+ranks are replicas, nothing was compared -- not an `AGREE`. A kind with under 4 tensors (a pipeline stage's few parameters) that moves as a
 whole is reported `FIRST` with the tensors named, not `GLOBAL`. `COLLCHECK=1` adds the collective check (`step4-lockstep.md`). Validated 2026-12-16 on planted faults in an
 FSDP2 run of 8 ranks (data, a collective, a gradient on every replica): each localised; a clean pair `NONE_ABOVE`.
 

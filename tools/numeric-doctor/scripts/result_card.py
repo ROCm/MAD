@@ -225,7 +225,7 @@ def facts(A):
         # ladder's kernel.*.txt set it -- an Inductor / Triton / kernel-capsule card left it null, 2026-11-23)
         kern["arch"] = last(r"\bARCH=(gfx\w+)", led)
     verdict = native or proposed or repro.get("collective_verdict")
-    if not verdict and conv.get("modcheck", "").startswith("WRONG") and (conv.get("replay") or [""])[0].startswith("WRONG"):
+    if not verdict and conv.get("modcheck", "").startswith(("WRONG", "NONFINITE")) and (conv.get("replay") or [""])[0].startswith("WRONG"):
         # the convergence path has no NaN verdict: a module the float64 recompute shows wrong in A and not in REF,
         # replayed wrong without the model, is a kernel bug (the run writes MODEL_BUG instead when the module's own
         # arithmetic is the fault -- step4-lockstep.md)
@@ -270,8 +270,8 @@ def convergence(led):
         return None
     c = {"wave": first(r"\bCONVERGE_WAVE_RESULT=([A-Z_]+)"), "switch": first(r"\bCONVERGE_WAVE_RESULT=DIVERGE switch=([\w,]+)"),
          "metric": first(r"\bCONVERGE_RESULT=DIVERGE metric=(\w+)"),
-         "locate": g(r"\bTELEMETRY_RESULT=((?:FIRST|CLASS|GLOBAL)\b[^\n]*?phase=\w+(?: kind=\w+)?(?: group=\S+)?)"),
-         "modcheck": g(r"\bMODCHECK_RESULT=(WRONG module=\S+ result=\S+)"),
+         "locate": g(r"\bTELEMETRY_RESULT=((?:FIRST|CLASS|GLOBAL|NONFINITE)\b[^\n]*?phase=\w+(?: kind=\w+)?(?: group=\S+)?)"),
+         "modcheck": g(r"\bMODCHECK_RESULT=((?:WRONG|NONFINITE) module=\S+ result=\S+)"),
          "replay": [m.group(1) for l in led for m in [re.search(r"\bMODCHECK_REPLAY_RESULT=(\w+(?: bad=\S+)? worst=\S+(?: result=\S+)?)", l)] if m]}
     if c["switch"] in ("-", "NONE_SINGLE"):
         c["switch"] = None

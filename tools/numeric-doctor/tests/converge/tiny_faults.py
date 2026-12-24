@@ -28,6 +28,19 @@ class BiasedLinear(torch.nn.Linear):
         return y if y.dtype == torch.float64 else y + 0.05 * y.detach().abs().mean()
 
 
+class NaNLinear(torch.nn.Linear):
+    """A Linear whose output has one NaN, in float32 / 16-bit only: made by this call, not by the formula -- the module
+    check's float64 recompute is finite."""
+
+    def forward(self, x):
+        y = super().forward(x)
+        if y.dtype == torch.float64:
+            return y
+        bad = torch.zeros_like(y)
+        bad.view(-1)[3] = float("nan")
+        return y + bad
+
+
 class FlakyLinear(torch.nn.Linear):
     """A Linear whose output is wrong in one call out of `every` (a few elements x 100) -- an intermittent fault, a
     race's shape: a replay's median over iterations is clean, its count of bad iterations is not

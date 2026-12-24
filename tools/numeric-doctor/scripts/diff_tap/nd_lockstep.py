@@ -17,7 +17,8 @@
 # TransformerEngine's fp8 / fp4 autocast off; float32 for a module that refuses float64 -- TE's: `ref` on each
 # record; a recompute that fails writes an `error` record), and each
 # result -- out, grad_in<i>, grad.<param> (read by a post-accumulate-grad hook, before any clip_grad_norm_ the
-# script applies: in the optimizer's pre-hook the gradients are already clipped) -- is compared: rel = ||actual - ref|| / ||ref||, and the error vector
+# script applies: in the optimizer's pre-hook the gradients are already clipped) -- is compared: rel = ||actual - ref|| / ||ref||
+# (a result that is not finite also carries `nonfinite`: _origin below), and the error vector
 # (a fixed-stride subsample) is kept across the window: `consistency` = the mean pairwise cosine of a result's
 # errors over the window's steps. Rounding of a correct kernel is uncorrelated from step to step (~0); a kernel
 # that is wrong the same way every call repeats its error (-> 1). <out>/modcheck.jsonl, one record per step and
@@ -231,6 +232,23 @@ def install_modcheck(torch, mods):
                                                        window()[0], window()[1] - 1))
 
 
+def _finite(torch, xs):
+    return all(bool(torch.isfinite(_local(x)).all()) for x in xs if torch.is_tensor(x) and x.is_floating_point())
+
+
+def _origin(torch, v, ref, inputs):
+    """Where a non-finite result comes from; None when the result and its reference are finite. "here": the float64
+    recompute of the same call is finite -- this call made it; "math": the recompute is non-finite too, from finite
+    inputs (0/0, an overflow of the formula itself); "input": it came in with the call's inputs; "ref": only the
+    recompute is non-finite. `inputs` is called only when needed."""
+    fv, fr = _finite(torch, [v]), _finite(torch, [ref])
+    if fv:
+        return None if fr else "ref"
+    if fr:
+        return "here"
+    return "math" if _finite(torch, inputs()) else "input"
+
+
 def _det(x):
     return x.detach().clone() if hasattr(x, "detach") else x
 
@@ -333,9 +351,11 @@ def opt_post(torch, opt, out_dir):
             rel = e.norm().item() / den if den > 0 else (0.0 if e.norm().item() == 0 else float("inf"))
             name = "optim:" + snap["names"].get(id(p), "?")
             stride = max(1, -(-e.numel() // _CAP))
-            _L["errs"].setdefault((name, "update"), []).append(e[::stride].float().cpu())
-            recs.append({"step": snap["t"], "module": name, "result": "update", "rel": rel, "calls": 1,
-                         "ref": "fp64-forloop"})
+            nf = _origin(torch, d_act, d_ref, lambda: [p0, g0] + list(s0.values()))
+            if nf is None:
+                _L["errs"].setdefault((name, "update"), []).append(e[::stride].float().cpu())
+            recs.append(dict({"step": snap["t"], "module": name, "result": "update", "rel": rel, "calls": 1,
+                              "ref": "fp64-forloop"}, **({"nonfinite": nf} if nf else {})))
         _append(out_dir, recs)
     finally:
         BUSY[0] = False
@@ -373,11 +393,15 @@ def check(torch, t, out_dir):
             if k not in ref or v is None or ref[k] is None:
                 continue
             e = (v.double() - ref[k]).reshape(-1)
-            den = ref[k].norm().item()
-            rel = e.norm().item() / den if den > 0 else float("inf")
+            den, en = ref[k].norm().item(), e.norm().item()
+            rel = en / den if den > 0 else (0.0 if en == 0 else float("inf"))
             stride = max(1, -(-e.numel() // _CAP))
-            _L["errs"].setdefault((name, k), []).append(e[::stride].float().cpu())
-            recs.append({"step": t, "module": name, "result": k, "rel": rel, "calls": r["calls"], "ref": ref_dtype})
+            nf = _origin(torch, v, ref[k], lambda: list(r["inputs"]) + list(m.parameters())
+                         + ([] if k == "out" else list(r["grad_out"])))
+            if nf is None:                                    # a NaN has no direction: not in the consistency
+                _L["errs"].setdefault((name, k), []).append(e[::stride].float().cpu())
+            recs.append(dict({"step": t, "module": name, "result": k, "rel": rel, "calls": r["calls"], "ref": ref_dtype},
+                             **({"nonfinite": nf} if nf else {})))
         _append(out_dir, recs)
         if name not in _L["saved"]:
             _L["saved"].add(name)

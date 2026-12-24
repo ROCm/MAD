@@ -78,5 +78,47 @@ line = last("--a", write("exactA", E, {}), "--ref", write("exactR", {(M, "out"):
 check("rel 0 on all steps but one -> WRONG x inf", line.startswith("MODCHECK_RESULT=WRONG module=%s result=out" % M)
       and "xinf" in line, line)
 
+# ---- NaN / Inf: a result of its own, named at its first producer (2026-12-23 review: CLEAN, or the next module WRONG)
+NAN, INF, U, V, X = float("nan"), float("inf"), "layers.0.fc", "layers.1.fc", "layers.2.fc"
+
+
+def nfile(tag, recs):
+    """recs: (step, module, result, rel, nonfinite origin or None)."""
+    p = os.path.join(TMP, tag + ".jsonl")
+    with open(p, "w") as f:
+        for t, m, res, v, o in recs:
+            f.write(json.dumps(dict({"step": t, "module": m, "result": res, "rel": v, "calls": 1},
+                                    **({"nonfinite": o} if o else {}))) + "\n")
+    return p
+
+
+ok = [(t, m, r, 4e-3, None) for t in (1, 2, 3) for m in (U, V, X) for r in ("out", "grad_in0")]
+nref = nfile("nref", ok)
+
+
+def put(changes):
+    return [(t, m, r) + changes.get((t, m, r), (v, o)) for t, m, r, v, o in ok]
+
+
+line = last("--a", nfile("n1", put({(2, U, "out"): (NAN, "input"), (2, V, "out"): (INF, "here"), (2, X, "out"): (NAN, "input")})),
+            "--ref", nref)
+check("NaN in three modules at one step -> NONFINITE names the one whose call made it",
+      line.startswith("MODCHECK_RESULT=NONFINITE module=%s result=out step=2 origin=here nonfinite=3" % V), line)
+line = last("--a", nfile("n2", put({(2, U, "out"): (NAN, "here"), **{(t, V, "out"): (0.5, None) for t in (1, 2, 3)}})), "--ref", nref)
+check("a NaN and a WRONG module -> NONFINITE, the other on the line",
+      line.startswith("MODCHECK_RESULT=NONFINITE module=%s " % U) and "wrong=%s:out" % V in line, line)
+line = last("--a", nfile("n3", put({(3, m, "grad_in0"): (NAN, "here") for m in (U, V, X)})), "--ref", nref)
+check("NaN gradients: backward visits the last module first", "module=%s result=grad_in0 step=3" % X in line, line)
+same = {(1, m, "grad_in0"): (NAN, "input") for m in (U, V, X)}
+line = last("--a", nfile("n4", put(same)), "--ref", nfile("n4r", put(same)))
+check("non-finite in both arms at one step (a skipped fp16 step) -> CLEAN, counted",
+      line == "MODCHECK_RESULT=CLEAN results=6 nonfinite_both=3", line)
+line = last("--a", nfile("n5", put({**same, **{(t, V, "out"): (0.5, None) for t in (1, 2, 3)}})), "--ref", nfile("n5r", put(same)))
+check("... and it hides no fault", line.startswith("MODCHECK_RESULT=WRONG module=%s result=out" % V) and "nonfinite_both=3" in line, line)
+line = last("--a", nfile("n6", put({(2, U, "out"): (NAN, None)})), "--ref", nref)
+check("a record without the origin: NaN is still NONFINITE", "NONFINITE module=%s result=out step=2 origin=unknown" % U in line, line)
+line = last("--a", nfile("n7", put({(2, U, "out"): (NAN, "ref")})), "--ref", nref)
+check("only the float64 recompute is non-finite -> not A's fault", line.startswith("MODCHECK_RESULT=CLEAN"), line)
+
 print("MODCHECK_UNIT=%s %d %d" % ("FAIL" if FAILS else "PASS", N[0], len(FAILS)))
 sys.exit(1 if FAILS else 0)

@@ -474,7 +474,9 @@ if [ -s "$OUT/modcheck.txt" ]; then
   if [ "$nr" -le 1 ]; then sed -i 's/^\[r0\] //' "$OUT/modcheck.txt"; cat "$OUT/modcheck.txt"
   else
     grep -v '\] MODCHECK module=' "$OUT/modcheck.txt"
-    w=$(grep -m1 '\] MODCHECK_RESULT=WRONG' "$OUT/modcheck.txt")
+    # a rank whose own call made the NaN before one that received it
+    w=$(grep -m1 -E '\] MODCHECK_RESULT=NONFINITE .*origin=(here|math)' "$OUT/modcheck.txt" ||
+        grep -m1 '\] MODCHECK_RESULT=NONFINITE' "$OUT/modcheck.txt" || grep -m1 '\] MODCHECK_RESULT=WRONG' "$OUT/modcheck.txt")
     if [ -n "$w" ]; then echo "MODCHECK_RESULT=${w#*MODCHECK_RESULT=} rank=$(echo "$w" | sed 's/^\[\(r[0-9]*\)\].*/\1/') ranks=$nr"
     else echo "MODCHECK_RESULT=CLEAN ranks=$nr"; fi
   fi

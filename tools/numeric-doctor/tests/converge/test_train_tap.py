@@ -51,7 +51,8 @@ def child(case):
     model.add_module("layers", torch.nn.ModuleList())
     import tiny_faults
     for i in range(3):
-        cls = tiny_faults.BiasedLinear if (i == 1 and os.environ.get("ND_TEST_FAULT") == "mod") else torch.nn.Linear
+        cls = {"mod": tiny_faults.BiasedLinear, "nan": tiny_faults.NaNLinear}.get(
+            os.environ.get("ND_TEST_FAULT") if i == 1 else None, torch.nn.Linear)
         model.layers.append(torch.nn.ModuleDict({"fc": cls(32, 32)}))
     model.add_module("head", torch.nn.Linear(32, 1))
     model = model.to(dev)
@@ -218,6 +219,38 @@ def main():
                          os.path.join(tmp, "LREF", "modcheck_layers.1.fc.pt"), "--iters", "5"],
                         env=dict(os.environ, PYTHONPATH=HERE), capture_output=True, text=True)
     check("replay of the reference's capsule: CLEAN", "MODCHECK_REPLAY_RESULT=CLEAN" in rp.stdout, rp.stdout + rp.stderr)
+
+    # ---- a NaN one module makes: named there, not at the module that receives it (2026-12-23 review) -----------------
+    ln = dict(lk, ND_DIFF_MODCHECK=r"^layers\.[12]\.fc$", ND_DIFF_LOCKSTEP_DIR=os.path.join(tmp, "lockstep_nan"))
+    spawn("train", os.path.join(tmp, "NREF"), ND_DIFF_LOCKSTEP="save", **ln)
+    for tag in ("NA", "NA2"):
+        spawn("train", os.path.join(tmp, tag), ND_DIFF_LOCKSTEP="load", ND_TEST_FAULT="nan", **ln)
+    nrec = [json.loads(x) for x in open(os.path.join(tmp, "NA", "modcheck.jsonl"))]
+    got = {(r["module"], r["result"]): r.get("nonfinite") for r in nrec if r.get("step") == 1 and "rel" in r}
+    check("module check: a NaN output is `here` where the call made it, `input` in the next module",
+          got.get(("layers.1.fc", "out")) == "here" and got.get(("layers.2.fc", "out")) == "input", got)
+    r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "modcheck_compare.py"), "--a",
+                        os.path.join(tmp, "NA", "modcheck.jsonl"), "--ref", os.path.join(tmp, "NREF", "modcheck.jsonl")],
+                       capture_output=True, text=True)
+    last = (r.stdout.strip().splitlines() or [r.stderr])[-1]
+    check("... modcheck_compare: NONFINITE names the producer",
+          last.startswith("MODCHECK_RESULT=NONFINITE module=layers.1.fc result=out step=1 origin=here"), last)
+    r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "telemetry_compare.py"), "--lockstep", "--steps", "1-3"]
+                       + [x for k, d in (("--a", "NA"), ("--a2", "NA2"), ("--ref", "NREF"))
+                          for x in (k, os.path.join(tmp, d, "telemetry.jsonl"))], capture_output=True, text=True)
+    last = (r.stdout.strip().splitlines() or [r.stderr])[-1]
+    check("... telemetry_compare: NONFINITE phase=fwd at that module, though both A runs have it",
+          last.startswith("TELEMETRY_RESULT=NONFINITE step=1 phase=fwd kind=act tensor=layers.1.fc runs=A,A2"), last)
+
+    # ---- several ranks: the weights before the first update are recorded once; a single process records none ---------
+    spawn("train", os.path.join(tmp, "W2"), ND_DIFF_TELEMETRY="1", WORLD_SIZE="2", RANK="1")
+    wr = [json.loads(x) for x in open(os.path.join(tmp, "W2", "telemetry.r1.jsonl"))]
+    ini = [r for r in wr if r["kind"] == "init"]
+    p0 = next(r["v"] for r in wr if r["kind"] == "param")
+    check("several ranks: one init record, every parameter, before the first update",
+          len(ini) == 1 and ini[0]["step"] == 0 and set(ini[0]["v"]) == set(p0)
+          and any(ini[0]["v"][n] != p0[n] for n in p0), [r["kind"] for r in wr][:6])
+    check("one process: no init record", not any(r["kind"] == "init" for r in recs))
 
     # ---- the optimizer check: a wrong foreach update against the float64 for-loop reference ---------------
     lo = dict(lk, ND_DIFF_OPTCHECK="1", ND_DIFF_LOCKSTEP_DIR=os.path.join(tmp, "lockstep_opt"))

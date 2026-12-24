@@ -45,6 +45,12 @@ median of its earlier events (>= 3), so a tensor that is noisy by nature does no
       The FIRST / CLASS rules need both A runs off REF alike and never see it; this one is judged first. The odd
       run is off everywhere after its jump (its weights moved), so only a jump from agreement counts
       (`step4-lockstep.md`, the contention path)
+  TELEMETRY_RESULT=NONFINITE step=<t> phase=<p> kind=<k> tensor=<name> runs=<A|A2|A,A2|REF|..> tensors=<n> layers=<..>
+      a tensor is NaN / Inf in <runs> and finite in the others: the first one, in the order the step computed them
+      (activations and gradients are recorded as they are made), so the tensor nearest the producer; <n> = how many
+      at that event. One of A's two runs alone: a fault that fires in some runs. Judged before the rules above unless
+      they name an earlier event -- then that is the result, with `nonfinite_step=<t>`. A tensor non-finite in
+      EVERY run at an event (a skipped fp16 step) is no difference: left out there, counted as `nonfinite_all=<n>`
   TELEMETRY_RESULT=NONE_ABOVE events=<n>     no tensor leaves the noise: the bug is below the floors, or later
   TELEMETRY_RESULT=NO_OVERLAP               the runs share no logged event
 
@@ -57,6 +63,7 @@ No torch: runs on the login node.
 import argparse
 import json
 import math
+import os
 import re
 import sys
 
@@ -109,10 +116,11 @@ LAYER = re.compile(r"(?:^|\.)(?:layers|layer|h|blocks|block)\.(\d+)\.")
 
 HP = {}       # id(events) -> {step: {"g<i>.<key>": value}}: the optimizer's hyperparameters per step (kind hparam)
 DATA = {}     # id(events) -> {step: fingerprint of the step's batch} (kind data)
+INIT = {}     # id(events) -> (step, {param: record}) before the first recorded update (kind init; several ranks)
 
 
 def load(path):
-    ev, hp, dt = {}, {}, {}
+    ev, hp, dt, init = {}, {}, {}, None
     with open(path) as f:
         for line in f:
             line = line.strip()
@@ -125,26 +133,57 @@ def load(path):
             if r["kind"] == "data":
                 dt[r["step"]] = r["fp"]
                 continue
+            if r["kind"] == "init":
+                init = (r["step"], r["v"])
+                continue
             ev[(r["step"], r["kind"])] = r["v"]
     HP[id(ev)] = hp
     DATA[id(ev)] = dt
+    if init:
+        INIT[id(ev)] = init
     return ev
 
 
+def finite(x):
+    return all(math.isfinite(v) for v in x)
+
+
+def differs(x, y, tol):
+    """Two replicas' records of one tensor: apart by more than tol, or only one of them finite (NaN in both: alike)."""
+    if finite(x) != finite(y):
+        return True
+    return finite(x) and (rel(x, y) or 0.0) > tol
+
+
+def _topology(paths, ranks):
+    """{rank: its data-parallel group} from Megatron's topology[.r<k>].json beside the telemetry; None without it."""
+    d, out = os.path.dirname(paths[0]) or ".", {}
+    for r in ranks:
+        try:
+            with open(os.path.join(d, "topology.json" if r == 0 else "topology.r%d.json" % r)) as f:
+                out[r] = tuple(json.load(f)["dp_ranks"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+    return out
+
+
 def replicas(paths, tol=1e-6):
-    """One run's rank files. Replica groups are found from the data, not from torch.distributed: ranks whose
-    weights (not `@shard`) agree at their first common step are replicas of one model piece -- the data-parallel
-    group of a pipeline stage / a tensor-parallel slice -- and ranks of different stages or slices, whose same-named
-    tensors are other layers, are never compared (2026-12-17, Megatron PP2 x DP4: comparing every rank with rank 0
-    gave a false DIVERGE in every arm). Within a group: which ranks saw the same batch at every step (a
-    data-parallel group must not -- pipeline / tensor-parallel peers of different groups may), and the first step /
-    weight where its members stop agreeing (a collective, an RNG, a data or an ordering fault on some replicas).
-    Only weights are compared: gradients before the reduce differ by design. Ranks with nothing replicated (FSDP2)
-    form a group when they hold the same set of shards."""
-    import re as _re
+    """One run's rank files. Which ranks are replicas of one model piece -- the data-parallel group of a pipeline
+    stage / a tensor-parallel slice -- is read from what holds before training, never from a step's result: a rank
+    already off after the first update would be a group of its own, compared with nobody, and the run AGREE. In
+    this order: Megatron's topology files; equal weights before the first update (kind `init`); for recordings
+    without them, equal weights (not `@shard`) after it. Ranks of different stages or slices, whose same-named tensors
+    are other layers, are never compared (2026-12-17, Megatron PP2 x DP4: comparing every rank with rank 0 gave a
+    false DIVERGE in every arm). A parallel layout gives every piece the same number of replicas, so of the groups
+    that hold the same tensors a smaller one is the odd ranks of the piece it is closest to: joined to it and
+    compared. Within a group: which ranks saw the same batch at every step (a data-parallel group must not --
+    pipeline / tensor-parallel peers of different groups may), and the first step / weight where its members stop
+    agreeing (a collective, an RNG, a data or an ordering fault on some replicas) -- `kind=init`: before training (a
+    broadcast that did not reach them, a seed per rank). Only weights are compared: gradients before the reduce differ
+    by design. Ranks with nothing replicated (FSDP2) form a group when they hold the same set of shards."""
     runs = {}
     for p in paths:
-        m = _re.search(r"\.r(\d+)\.jsonl$", p)
+        m = re.search(r"\.r(\d+)\.jsonl$", p)
         runs[int(m.group(1)) if m else 0] = load(p)
     ranks = sorted(runs)
     out = []
@@ -154,33 +193,55 @@ def replicas(paths, tol=1e-6):
     def first_param(r):
         ps = sorted(t for t, k in runs[r] if k == "param")
         return runs[r][(ps[0], "param")] if ps else {}
-    fp = {r: first_param(r) for r in ranks}
+    init = {r: INIT.get(id(runs[r]), (0, {}))[1] for r in ranks}
+    known = all(init.values())
+    fp = init if known else {r: first_param(r) for r in ranks}
 
     def modules(r):
         acts = sorted(t for t, k in runs[r] if k == "act")
         return set(runs[r][(acts[0], "act")]) if acts else set()
     md = {r: modules(r) for r in ranks}
 
+    def common(r1, r2):
+        return [n for n in fp[r1] if not n.endswith("@shard") and n in fp[r2]]
+
     def same(r1, r2):
-        common = [n for n in fp[r1] if not n.endswith("@shard") and n in fp[r2]]
-        if common:
-            return all((rel(fp[r1][n], fp[r2][n]) or 0.0) <= tol for n in common)
+        c = common(r1, r2)
+        if c:
+            return not any(differs(fp[r1][n], fp[r2][n], tol) for n in c)
         # nothing replicated (FSDP2, Megatron's distributed optimizer: every weight a shard, and a distributed
         # optimizer's ranks even own different shards): the same modules run = the same model piece, one data-parallel
         # group; a pipeline stage runs other layers. Without activations: the same set of shards.
         if md[r1] or md[r2]:
             return md[r1] == md[r2]
         return bool(fp[r1]) and set(fp[r1]) == set(fp[r2])
-    groups = []
+    topo, groups = _topology(paths, ranks), []
     for r in ranks:
         for g in groups:
-            if same(g[0], r):
+            if topo[g[0]] == topo[r] if topo else same(g[0], r):
                 g.append(r)
                 break
         else:
             groups.append([r])
-    out.append("TELEMETRY_GROUPS %s  (replicas: equal weights at the first step)" % " | ".join(
-        ",".join(map(str, g)) for g in groups))
+
+    def alike(g, h):         # the same tensors: pieces of one model a layout replicates equally often
+        return set(fp[g[0]]) == set(fp[h[0]]) and md[g[0]] == md[h[0]] and bool(common(g[0], h[0]))
+
+    def distance(g, h):
+        c = common(g[0], h[0])
+        return sum(min(rel(fp[g[0]][n], fp[h[0]][n]) or 0.0, 2.0) for n in c) / len(c)
+    while not topo:
+        odd = [g for g in groups if any(len(h) > len(g) and alike(g, h) for h in groups)]
+        if not odd:
+            break
+        g = min(odd, key=len)
+        h = min((h for h in groups if h is not g and alike(g, h)), key=lambda h: (distance(g, h), -len(h)))
+        groups.remove(g)
+        big, small = (h, g) if len(h) >= len(g) else (g, h)
+        groups[groups.index(h)] = big + small                 # the majority's first rank stays the base
+    how = "Megatron's data-parallel groups" if topo else "equal weights before the first update" if known else \
+        "equal weights after the first recorded update"
+    out.append("TELEMETRY_GROUPS %s  (replicas: %s)" % (" | ".join(",".join(map(str, g)) for g in groups), how))
     shared_all, first = [], None
     for g in groups:
         if len(g) < 2:
@@ -189,30 +250,30 @@ def replicas(paths, tol=1e-6):
         by = {}
         for r in g:
             by.setdefault(tuple(DATA[id(runs[r])][t] for t in steps), []).append(r)
-        shared_all += [x for x in by.values() if len(x) > 1 and steps]
-        ref = runs[g[0]]
-        for e in events(*[runs[r] for r in g]):
-            if e[1] != "param":
-                continue
-            for n in ref[e]:
-                if n.endswith("@shard") or not all(n in runs[r][e] for r in g):
-                    continue
-                bad = [r for r in g[1:] if (rel(runs[r][e][n], ref[e][n]) or 0.0) > tol]
-                if bad:
-                    if first is None or e[0] < first[0][0]:
-                        first = (e, n, bad, g[0])
-                    break
-            if first and first[0][0] <= e[0]:
+        shared_all += [sorted(x) for x in by.values() if len(x) > 1 and steps]
+        evs = [((INIT[id(runs[g[0]])][0], "init"), init)] if known else []
+        evs += [(e, {r: runs[r][e] for r in g}) for e in events(*[runs[r] for r in g]) if e[1] == "param"]
+        for e, v in evs:
+            hit = next(((n, bad) for n in v[g[0]] if not n.endswith("@shard") and all(n in v[r] for r in g)
+                        for bad in [[r for r in g[1:] if differs(v[r][n], v[g[0]][n], tol)]] if bad), None)
+            if hit:
+                pos = (e[0], e[1] != "init")
+                if first is None or pos < first[0]:
+                    first = (pos, e, hit[0], sorted(hit[1]), g[0])
                 break
     out.append("TELEMETRY_DATA %s" % ("shared=" + ";".join(",".join(map(str, x)) for x in shared_all) +
                                       " (replicas of one group read the same batches)"
                                       if shared_all else "distinct within every replica group"))
+    compared = sum(len(g) > 1 for g in groups)
     if first:
-        (t, k), n, bad, base = first
-        out.append("TELEMETRY_REPLICAS=DIVERGE step=%d kind=%s tensor=%s ranks=%s (vs rank %d)" % (
-            t, k, n, ",".join(map(str, bad)), base))
+        _, (t, k), n, bad, base = first
+        out.append("TELEMETRY_REPLICAS=DIVERGE step=%d kind=%s tensor=%s ranks=%s (vs rank %d%s)" % (
+            t, k, n, ",".join(map(str, bad)), base, ", before the first update" if k == "init" else ""))
+    elif compared:
+        out.append("TELEMETRY_REPLICAS=AGREE groups=%d" % compared)
     else:
-        out.append("TELEMETRY_REPLICAS=AGREE groups=%d" % sum(len(g) > 1 for g in groups))
+        out.append("TELEMETRY_REPLICAS=NONE groups=0  (no two ranks are replicas: nothing was compared -- tensor- / "
+                   "pipeline-parallel pieces only, or weights never broadcast from one rank)")
     return out
 
 
@@ -271,6 +332,24 @@ def nrel(x, y):
     return abs(x[0] - y[0]) / max(abs(x[0]), abs(y[0]), 1e-30) if all(math.isfinite(v) for v in (x[0], y[0])) else float("inf")
 
 
+def nonfinite(a, a2, r):
+    """(the first event where a tensor is non-finite in some runs and finite in others -- (event, tensor, runs, how
+    many tensors there) or None --, the number of records non-finite in every run)."""
+    runs = [("A", a)] + ([("A2", a2)] if a2 is not None else []) + [("REF", r)]
+    first, everywhere = None, 0
+    for e in events(*[v for _, v in runs]):
+        hits = []
+        for n in a[e]:                                        # the order recorded
+            if all(n in v[e] for _, v in runs):
+                bad = [k for k, v in runs if not finite(v[e][n])]
+                everywhere += len(bad) == len(runs)
+                if bad and len(bad) < len(runs):
+                    hits.append((n, bad))
+        if hits and first is None:
+            first = (e, hits[0][0], hits[0][1], [n for n, _ in hits])
+    return first, everywhere
+
+
 def compare(a, a2, r, floor=None, x=X, m=M, pm=P, persist=PERSIST, h=H, gfloor=None, nfloor=None):
     floor = dict(FLOOR, **(floor or {}))
     nfloor = dict(NORM_FLOOR, **(nfloor or {}))
@@ -283,7 +362,12 @@ def compare(a, a2, r, floor=None, x=X, m=M, pm=P, persist=PERSIST, h=H, gfloor=N
         kind = e[1]
         names = set(a[e]) & set(r[e]) & (set(a2[e]) if a2 is not None else set(a[e]))
         ar = {n: rel(a[e][n], r[e][n]) for n in names}
-        ar = {n: v for n, v in ar.items() if v is not None}
+        # a non-finite tensor has no distance: nonfinite() judges it. Here it neither flags nor clears, and stays out of
+        # the thresholds (A and A2 both NaN made the run-to-run noise inf, and nothing was ever above it)
+        skip = {n for n in ar if not all(finite(v[e][n]) for v in (a, r) + ((a2,) if a2 is not None else ()))}
+        ar = {n: v for n, v in ar.items() if v is not None and n not in skip}
+        if skip and not ar:
+            continue
         aa = {n: rel(a[e][n], a2[e][n]) for n in ar} if a2 is not None else {}
         a2r = {n: rel(a2[e][n], r[e][n]) for n in ar} if a2 is not None else {}
         med = _median([v for v in ar.values() if math.isfinite(v)])
@@ -339,7 +423,7 @@ def compare(a, a2, r, floor=None, x=X, m=M, pm=P, persist=PERSIST, h=H, gfloor=N
             if pmed[g] > cthr and (a2 is None or _median([a2r.get(n) or 0.0 for n in ar if peer(n) == g]) > cthr):
                 classes[g] = pmed[g]
         rows.append((e, flagged, {"median": med, "threshold": kthr, "global": med > kthr, "n": len(ar), "rel": ar,
-                                  "classes": classes}))
+                                  "classes": classes, "skip": skip}))
     # persistence: flagged at the tensor's next PERSIST - 1 events of the same kind too -- an event too close to
     # the end to show that is not judged (2026-12-16 clean, seed 2: a lone flag at the last step)
     nxt = {}
@@ -348,7 +432,7 @@ def compare(a, a2, r, floor=None, x=X, m=M, pm=P, persist=PERSIST, h=H, gfloor=N
     for i, (e, fl, kl) in enumerate(rows):
         js = nxt[i]
         full = len(js) == persist - 1
-        keep = {n: v for n, v in fl.items() if full and all(n in rows[k][1] for k in js)}
+        keep = {n: v for n, v in fl.items() if full and all(n in rows[k][1] or n in rows[k][2]["skip"] for k in js)}
         if keep:
             res = {"result": "FIRST", "step": e[0], "kind": e[1], "phase": PHASE[e[1]], "flagged": keep,
                    "median": kl["median"], "events": len(rows)}
@@ -392,7 +476,7 @@ def intermittent(a, a2, r, jump=JUMP, smin=None):
     for e in events(a, a2, r):
         for n in sorted(set(a[e]) & set(a2[e]) & set(r[e])):
             aa, ar, a2r = rel(a[e][n], a2[e][n]), rel(a[e][n], r[e][n]), rel(a2[e][n], r[e][n])
-            if None in (aa, ar, a2r):
+            if None in (aa, ar, a2r) or not all(finite(v[e][n]) for v in (a, a2, r)):
                 continue
             for run, v, agree in (("A", min(aa, ar), a2r), ("A2", min(aa, a2r), ar)):
                 if v > max(smin.get(e[1], 0.0), jump * agree) and (run, e[0]) not in odd:
@@ -483,6 +567,9 @@ def main(argv=None):
     nfl = dict(LOCKSTEP_NORM_FLOOR) if args.lockstep else {}
     res = compare(a, a2, r, fl, args.x, args.m, args.p, args.persist, gfloor=gfl, nfloor=nfl)
     spikes = intermittent(a, a2, r) if a2 is not None else []
+    nf, everywhere = nonfinite(a, a2, r)
+    if nf and res["result"] == "NO_OVERLAP":                  # every shared tensor is non-finite somewhere
+        res = {"result": "NONE_ABOVE", "events": 0}
     for (t, k), run, n, v, ag in spikes[:args.top]:
         print("TELEMETRY_SPIKE run=%s step=%d phase=%s kind=%s tensor=%s rel=%.3g agree=%.3g" % (run, t, PHASE[k], k, n, v, ag))
     if spikes and (res["result"] in ("NONE_ABOVE", "NO_OVERLAP") or spikes[0][0][0] <= res.get("step", 1 << 30)):
@@ -513,6 +600,18 @@ def main(argv=None):
             line += " first=%s" % res["first_in_order"]
     else:
         line = "%s events=%d" % (res["result"], res["events"])
+    if nf:
+        (t, k), n, runs, names = nf
+        info = {"step": t, "kind": k, "phase": PHASE[k], "tensor": n, "runs": runs, "tensors": len(names)}
+        if res["result"] == "NONE_ABOVE" or (t, ORDER[k]) <= (res["step"], ORDER[res["kind"]]):
+            res = dict(info, result="NONFINITE", masked=res)
+            line = "NONFINITE step=%d phase=%s kind=%s tensor=%s runs=%s tensors=%d layers=%s" % (
+                t, PHASE[k], k, n, ",".join(runs), len(names), layers_of(names))
+        else:
+            res["nonfinite"] = info
+            line += " nonfinite_step=%d" % t
+    if everywhere:
+        line += " nonfinite_all=%d" % everywhere
     hd = hparam_diff(a, a2, r)
     if hd:
         t, d = hd
