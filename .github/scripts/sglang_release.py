@@ -16,6 +16,10 @@ gfx950-rocm1000 is 10.0, gfx950-rocm720 is 7.2) and its Python (the pythonX.Y of
 SGLang builds its image from commits, so there are no wheels to discover and none are recorded
 (scripts/common/rocm/rocm_sglang.py, docs/images.md). Reads only.
 """
+
+# Everything here is in the standard library, so the workflow installs only the pyyaml that
+# rocm_sglang needs to read compat/.
+
 import argparse
 import json
 import os
@@ -25,6 +29,9 @@ import urllib.request
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts", "common", "rocm"))
 import rocm_sglang  # noqa: E402
+
+# What identifies an SGLang ROCm image upstream: where its tags and its config are read, and the ROCm
+# variant and GPU families in the names of its tags. A new variant or family is added here.
 
 REPOSITORY = "lmsysorg/sglang"
 HUB_TAGS_URL = f"https://hub.docker.com/v2/repositories/{REPOSITORY}/tags"
@@ -65,6 +72,10 @@ def release_tags():
             key: the SGLang version (vX.Y.Z), str
             value: the GPU families that version has an image for (mi35x, mi30x), list of str
     """
+
+    # Only a tag that is exactly a version, the ROCm variant and a GPU family counts as a release, which
+    # leaves out release candidates, post releases and builds made for one model.
+
     families_by_version = {}
     tag_pattern = rf"(v\d+\.\d+\.\d+)-{ROCM_VARIANT}-({'|'.join(GPU_FAMILIES)})"
     page_url = f"{HUB_TAGS_URL}/?page_size=100&name={ROCM_VARIANT}-&ordering=last_updated"
@@ -122,6 +133,10 @@ def describe_image(image_tag):
         python_version: the Python of the image (X.Y), str
         gpu_names: the GPUs of GPU_ARCH_LIST (gfx950), list of str
     """
+
+    # SGLang publishes no wheel index to read a release from, so the variables its build leaves in the
+    # image are the only record of the ROCm release and the GPUs it was built for.
+
     config = image_config(image_tag)
     environment = dict(entry.split("=", 1) for entry in (config.get("config") or {}).get("Env") or [] if "=" in entry)
     rocm_match = re.search(r"-rocm(\d{3,})$", environment.get("GPU_ARCH", ""))
@@ -151,11 +166,19 @@ def main():
     Output parameters:
         exit_status: 0 when the release was read, int
     """
+
+    # The workflow passes --tag only when a person overrides the version; a scheduled run leaves it out and
+    # gets the latest release.
+
     argument_parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     argument_parser.add_argument("--matrix", default="compat/rocm.yaml")
     argument_parser.add_argument("--out", required=True)
     argument_parser.add_argument("--tag", default="", help="an SGLang version (v1.0.0; default: the latest stable one on Docker Hub)")
     arguments = argument_parser.parse_args()
+
+    # Settle on one version before anything else is read. A version asked for that has no image stops the
+    # run here, so a mistyped override is not reported as a release with nothing new.
+
     families_by_version = release_tags()
     if not families_by_version or (arguments.tag and arguments.tag not in families_by_version):
         sys.exit(f"sglang_release.py: no {REPOSITORY}:{arguments.tag or 'vX.Y.Z'}-{ROCM_VARIANT}-<{'|'.join(GPU_FAMILIES)}> on Docker Hub")
@@ -175,6 +198,9 @@ def main():
     if not new_families:
         return 0
 
+    # Each GPU family has its own image, and may be published later than the others, so each one is
+    # described by itself. The base is pinned by digest because a tag can be pushed again.
+
     image_lines = []
     for family in new_families:
         image_tag = f"{version}-{ROCM_VARIANT}-{family}"
@@ -183,6 +209,9 @@ def main():
             sys.exit(f"sglang_release.py: no digest for {REPOSITORY}:{image_tag}")
         rocm_release, python_version, gpu_names = describe_image(image_tag)
         image_lines.append(f"{FRAMEWORK}-{version.lstrip('v')}-{family} {REPOSITORY}:{image_tag}@{image_digest} {rocm_release} {python_version} {','.join(gpu_names)}")
+
+    # Hand the images to the next steps of the workflow: one line each in a file, for add-image, and their
+    # names as a step output.
 
     os.makedirs(arguments.out, exist_ok=True)
     images_path = os.path.join(arguments.out, "IMAGES")
