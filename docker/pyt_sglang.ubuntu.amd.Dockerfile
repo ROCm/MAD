@@ -31,7 +31,7 @@
 # gfx942 target, override BASE_DOCKER with the matching MI30X base, e.g.:
 #   --build-arg BASE_DOCKER=<lmsysorg/sglang mi30x image of the same SGLang version as the default>
 # Builds should select the base by the target runner arch (MI300X vs MI355X).
-ARG BASE_DOCKER=lmsysorg/sglang:v0.5.22-rocm10-mi35x
+ARG BASE_DOCKER=lmsysorg/sglang:v1.0.0-rocm10-mi35x
 
 FROM $BASE_DOCKER
 

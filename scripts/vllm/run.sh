@@ -33,6 +33,7 @@ fi
 MAD_MODEL_NAME=$(echo $MAD_MODEL_NAME | tr "/" "_")
 
 PROFILE=false
+WARMUP=true
 PERF_ARGS=""
 DCP_ARGS=""
 while [[ "$#" -gt 0 ]]; do
@@ -46,9 +47,10 @@ while [[ "$#" -gt 0 ]]; do
         --no-perf-merge) PERF_ARGS="$PERF_ARGS --no-perf-merge"; shift ;;
         --dcp) DCP_ARGS="--dcp $2"; shift ;;
         --profile) PROFILE=true ;;
+        --warmup) WARMUP=true ;;
+        --no-warmup) WARMUP=false ;;
         *)
             echo "Unknown parameter passed: $1" >&2
-            echo "Usage: run.sh --model_repo <repo> [--config <yaml>] [--benchmark <name>] [--output_csv <csv>] [--perf <yaml>] [--perf-output <yaml>] [--no-perf-merge] [--dcp <n>] [--profile]" >&2
             exit 1
             ;;
     esac
@@ -62,6 +64,8 @@ if [[ -z "$BENCHMARK" ]]; then
     # Infer benchmark from tag name if not explicitly set
     if [[ "$MAD_MODEL_NAME" == *"-accuracy"* ]]; then
         BENCHMARK=${BENCHMARK_ARG:-"accuracy"}
+    elif [[ "$MAD_MODEL_NAME" == *"agentic"* || "$MAD_MODEL_NAME" == *"agentx"* ]]; then
+        BENCHMARK=${BENCHMARK_ARG:-"agentic"}
     elif [[ "$MAD_MODEL_NAME" == *"-perf"* ]]; then
         BENCHMARK=${BENCHMARK_ARG:-"serving"}
     else
@@ -79,30 +83,56 @@ if [[ ! -z "$MAD_OUTPUT_CSV" ]]; then
     OUTPUT_CSV="$MAD_OUTPUT_CSV"
 fi
 
-# install lm-eval for accuracy testing
-pip install -qqq lm-eval[api] hf-transfer
+# install lm-eval for accuracy testing (ifeval/math extras; >=0.4.13: think_end_token on chat completions)
+pip install -qqq "lm-eval[api,ifeval,math]>=0.4.13" hf-transfer
 
 # install profiling dependencies only when needed
 if $PROFILE; then
-    TRACELENS_BRANCH=${TRACELENS_BRANCH:-"main"}
-    #pip install -qqq rocm-trace-lite-*.whl --find-links https://github.com/sunway513/rocm-trace-lite/releases/latest
-
-    # TODO: Convert to support centos later
     apt install libsqlite3-dev g++
-    git clone https://github.com/amathews-amd/rocm-trace-lite.git
+
+    git clone https://github.com/sunway513/rocm-trace-lite.git
     cd rocm-trace-lite
-    git checkout amathews-amd/sig_handle
-    sed -i 's/sys.exit(result.returncode if result is not None else 0)/sys.exit(getattr(result, "returncode", 0) if "result" in dir() else 0)/g' rocm_trace_lite/cmd_trace.py
-    sed -i 's/    _generate_perfetto(output, json_file)/    pass  # perfetto JSON export disabled: 300+ GB penalty on Kimi K2, unused (kernels read from the .db)/' rocm_trace_lite/cmd_trace.py
+    git checkout 0f8f6b6
+    sed -i 's/    _generate_perfetto(output, json_file)/    pass  # perfetto JSON export disabled: 300+ GB penalty, unused (kernels read from the .db)/' rocm_trace_lite/cmd_trace.py
     make -j
     make install
     pip install -e .
     cd ..
-    #pip install -qqq "git+https://github.com/amathews-amd/TraceLens.git@${TRACELENS_BRANCH}"
+
+    # Apply upstream HSA fix for vLLM >=0.30.0 (vllm-project/vllm#64752).
+    # The 'HSA_TOOLS_LIB' in src check below auto-skips once vLLM ships the fix.
+    python3 -c "
+from packaging.version import Version
+import vllm, sys
+ver = Version(vllm.__version__.split('+')[0].split('.dev')[0])
+if ver < Version('0.30.0'):
+    print(f'vLLM {vllm.__version__}: too old for HSA patch (needs >=0.30.0); skipping')
+    sys.exit(0)
+import vllm.env_override as m, inspect, os
+fn = getattr(m, '_maybe_promote_torch_symbols_for_rocm', None)
+if fn is None:
+    print(f'vLLM {vllm.__version__}: no RTLD_GLOBAL promotion function found; skipping HSA patch')
+    sys.exit(0)
+src = inspect.getsource(fn)
+if 'HSA_TOOLS_LIB' in src:
+    print('HSA_TOOLS_LIB guard already present')
+    sys.exit(0)
+p = os.path.abspath(inspect.getfile(m))
+t = open(p).read()
+old = 'if _get_torch_version_attr(\"hip\") is None:'
+new = old.rstrip(':') + ' or os.environ.get(\"HSA_TOOLS_LIB\"):'
+if old in t:
+    open(p,'w').write(t.replace(old, new, 1))
+    print(f'Patched: {p}')
+else:
+    print(f'WARNING: pattern not found in {p} — RTL trace will likely record zero kernels')
+    sys.exit(1)
+"
+
 fi
 
 # Run benchmark; use -u to make python prints unbuffered
-python3 -u run_vllm.py --config $CONFIG --model $MODEL --benchmark $BENCHMARK $($PROFILE && echo --profile) $DCP_ARGS $PERF_ARGS
+python3 -u run_vllm.py --config $CONFIG --model $MODEL --benchmark $BENCHMARK $($PROFILE && echo --profile) $($WARMUP && echo --warmup) $DCP_ARGS $PERF_ARGS
 
 # move the output csv to parent directory
 if [ -f "perf_${MODEL_NAME}.csv" ]; then                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      
