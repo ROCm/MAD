@@ -21,7 +21,12 @@
       "Bash(bash .claude/skills/mad-common/preflight.sh)",
       "Bash(bash .claude/skills/mad-common/mad-run.sh *)",
       "Bash(python3 .claude/skills/mad-common/kernel-tools.py *)",
+      "Bash(python3 .claude/skills/mad-common/debug-tools.py *)",
+      "Bash(bash .claude/skills/mad-common/gpu-monitor.sh *)",
+      "Bash(bash .claude/skills/mad-common/nd-session.sh *)",
       "Bash(python3 tools/validation/model_config_validator.py *)",
+      "Bash(mkdir -p .mad-debug/*)",
+      "Edit(.mad-debug/**)",
       "Read",
       "Grep",
       "Glob"

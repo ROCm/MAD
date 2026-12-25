@@ -1,0 +1,31 @@
+100%|██████████| 150/150 [00:06<00:00, 71.22it/s]
+100%|██████████| 150/150 [00:06<00:00, 24.62it/s]
+  eval_steps_per_second   =      32.92
+  perplexity              =    85.6191
+++ cat log.txt
+++ grep -Eo 'train_samples_per_second'\'':[^,]+'
+++ sed 's/train_samples_per_second'\'': //g'
+++ head -n 1
++ performance=''\''24.62'\'''
++ set +x
+performance: '24.62' samples_per_second
+Test Duration: 46.295825719833374 seconds
+test_duration: 46.30s
+│     1 │ ✅ Success │ huggingface_gpt2/pyt_huggingface_gpt2 │
+└───────┴────────────┴───────────────────────────────────────┘
+                     ⚡ Execution Results                     
+┏━━━━━━━┳━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Index ┃ Status     ┃ Model                                 ┃
+┡━━━━━━━╇━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│     1 │ ✅ Success │ huggingface_gpt2/pyt_huggingface_gpt2 │
+└───────┴────────────┴───────────────────────────────────────┘
+             📊 Performance Results (all 1 runs, 1 from current session)        
+┏━━━━━━┳━━━━┳━━━━┳━━━━┳━━━━┳━━━━┳━━━━┳━━━━┳━━━━┳━━━━┳━━━━┳━━━━┳━━━━━━━━━━┳━━━━┳━
+┃      ┃    ┃    ┃    ┃    ┃    ┃    ┃    ┃ G… ┃    ┃    ┃    ┃          ┃ D… ┃ 
+┃ Run  ┃ I… ┃ M… ┃ T… ┃ P… ┃ S… ┃ L… ┃ M… ┃ A… ┃ P… ┃ M… ┃ S… ┃ Duration ┃ N… ┃ 
+┡━━━━━━╇━━━━╇━━━━╇━━━━╇━━━━╇━━━━╇━━━━╇━━━━╇━━━━╇━━━━╇━━━━╇━━━━╇━━━━━━━━━━╇━━━━╇━
+│  ➤   │  0 │ h… │ 1… │ d… │ l… │ d… │    │ g… │ 2… │ s… │  … │   46.30s │ N… │ 
+│      │    │    │    │    │    │    │    │    │    │    │ S… │          │    │ 
+└──────┴────┴────┴────┴────┴────┴────┴────┴────┴────┴────┴────┴──────────┴────┴─
+Summary: 1 total runs, 1 successful, 0 failed
+🎉 Complete workflow finished successfully!

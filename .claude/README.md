@@ -104,12 +104,12 @@ and run only with `--execute`; `CLAUDE.md` describes the first two,
 
 ## Subagents
 
-`.claude/agents/*.md` is the source for the three subagents. Claude Code and
+`.claude/agents/*.md` is the source for the four subagents. Claude Code and
 Cursor read those files directly (Cursor also honors `readonly: true` on
 `mad-perf-analyst`). Codex only reads TOML from `.codex/agents/`, so
 `tools/agent_config/codex_agents.py` generates `mad_benchmark_runner.toml`,
-`mad_tuner.toml` and `mad_perf_analyst.toml` from them. After editing an agent,
-run `python3 tools/agent_config/codex_agents.py`; CI runs it with `--check`.
+`mad_tuner.toml`, `mad_perf_analyst.toml` and `mad_debug_runner.toml` from
+them. After editing an agent, run `python3 tools/agent_config/codex_agents.py`; CI runs it with `--check`.
 
 ## Claude Code, Cursor and Codex
 
