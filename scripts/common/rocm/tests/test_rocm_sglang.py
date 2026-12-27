@@ -28,7 +28,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 import rocm as rocm_module  # noqa: E402
 import rocm_sglang  # noqa: E402
 
-sys.path.insert(0, os.path.join(rocm_sglang.MAD, ".github", "scripts"))
+sys.path.insert(0, os.path.join(rocm_module.MAD, ".github", "scripts"))
 import sglang_release  # noqa: E402
 
 ROCM_RELEASE = "10.0"
@@ -85,9 +85,9 @@ def compat_with_sglang(root):
     Output parameters:
         matrix_path: the rocm.yaml of the copy (root/compat/rocm.yaml), str
     """
-    shutil.copytree(os.path.join(rocm_sglang.MAD, "compat"), os.path.join(root, "compat"))
+    shutil.copytree(os.path.join(rocm_module.MAD, "compat"), os.path.join(root, "compat"))
     os.makedirs(os.path.join(root, "docker"))
-    shutil.copy(os.path.join(rocm_sglang.MAD, rocm_sglang.DOCKERFILE), os.path.join(root, "docker"))
+    shutil.copy(os.path.join(rocm_module.MAD, rocm_sglang.DOCKERFILE), os.path.join(root, "docker"))
     os.makedirs(os.path.join(root, "scripts", "sglang"))
     pathlib.Path(root, "scripts", "sglang", "models.json").write_text(json.dumps([SGLANG_CARD]))
     with open(os.path.join(root, "compat", f"rocm-{ROCM_RELEASE}.yaml"), "a") as release_file:
@@ -103,7 +103,8 @@ class CompatWithSGLang(unittest.TestCase):
     compat/rocm.yaml and `matrix` what load_matrix reads from it."""
 
     def setUp(self):
-        """Overview: gives each test its own copy of compat/ with SGLang recorded, removed after the test.
+        """Overview: gives each test its own copy of compat/ with SGLang recorded, and SGLang's entry in
+        each table of rocm.py, both removed after the test.
 
         Input parameters:
             self: the test case, CompatWithSGLang
@@ -113,8 +114,12 @@ class CompatWithSGLang(unittest.TestCase):
         """
         self.root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.root)
+        for table, sglang_entry in rocm_sglang.TABLES:
+            table_with_sglang = mock.patch.dict(table, sglang_entry)
+            table_with_sglang.start()
+            self.addCleanup(table_with_sglang.stop)
         self.matrix_path = compat_with_sglang(self.root)
-        self.matrix = rocm_sglang.load_matrix(self.matrix_path)
+        self.matrix = rocm_module.load_matrix(self.matrix_path)
 
 
 class Selection(CompatWithSGLang):
@@ -130,14 +135,14 @@ class Selection(CompatWithSGLang):
         """
         for base, image_name in ((MI35X_BASE, MI35X_IMAGE), (MI35X_BASE.split("@")[0], MI35X_IMAGE), (MI30X_BASE, MI30X_IMAGE)):
             self.assertEqual(rocm_module.release_for(self.matrix, "sglang", base=base), ROCM_RELEASE, base)
-            selection = rocm_sglang.select(self.matrix, ROCM_RELEASE, "", base=base)
+            selection = rocm_module.select(self.matrix, "sglang", ROCM_RELEASE, "", base=base)
             self.assertEqual((selection["image"], selection["base"], selection["overridden"]), (image_name, base, []), base)
-            self.assertEqual(dict(rocm_sglang.variables(selection)), SGLANG_VALUES, base)
-        self.assertEqual(rocm_sglang.select(self.matrix, ROCM_RELEASE, "", image=MI30X_IMAGE)["base"], MI30X_BASE)   # IMAGE alone: its own base
+            self.assertEqual(dict(rocm_module.variables(selection)), SGLANG_VALUES, base)
+        self.assertEqual(rocm_module.select(self.matrix, "sglang", ROCM_RELEASE, "", image=MI30X_IMAGE)["base"], MI30X_BASE)   # IMAGE alone: its own base
         self.assertIsNone(rocm_module.release_for(self.matrix, "sglang", base="vllm/vllm-openai-rocm:v0.34.0"))     # a vLLM image is no SGLang image
         images = self.matrix["releases"][ROCM_RELEASE]["frameworks"]["sglang"]["images"]
-        self.assertEqual(rocm_sglang.supports([images[MI35X_IMAGE]]), ("3.12", ["gfx950"]))                         # what it says, no wheel read
-        self.assertEqual(rocm_sglang.supports([images[MI30X_IMAGE]]), ("3.12", ["gfx942"]))
+        self.assertEqual(rocm_module.supports([images[MI35X_IMAGE]]), ("3.12", ["gfx950"], None))                     # what it says, no wheel read
+        self.assertEqual(rocm_module.supports([images[MI30X_IMAGE]]), ("3.12", ["gfx942"], None))
 
     def test_verified_only_for_a_gpu_it_is_built_for(self):
         """Overview: no SGLang image is verified until `verified` has its entry; then a build of that
@@ -149,14 +154,14 @@ class Selection(CompatWithSGLang):
         Output parameters:
             none: a failed assertion raises AssertionError
         """
-        self.assertIsNone(rocm_sglang.select(self.matrix, ROCM_RELEASE, "gfx950", base=MI35X_BASE)["verified"])
+        self.assertIsNone(rocm_module.select(self.matrix, "sglang", ROCM_RELEASE, "gfx950", base=MI35X_BASE)["verified"])
         self.matrix["verified"].append({"rocm": ROCM_RELEASE, "framework": "sglang", "image": MI35X_IMAGE, "evidence": "a run"})
         for gpu_name, is_verified in (("gfx950", True), ("", True), ("gfx942", False)):
-            selection = rocm_sglang.select(self.matrix, ROCM_RELEASE, gpu_name, base=MI35X_BASE)
+            selection = rocm_module.select(self.matrix, "sglang", ROCM_RELEASE, gpu_name, base=MI35X_BASE)
             self.assertEqual(selection["verified"] is not None, is_verified, gpu_name)
-        self.assertEqual(rocm_sglang.select(self.matrix, ROCM_RELEASE, "gfx950", base=MI35X_BASE)["expect"], {"python": "3.12"})
-        self.assertIsNone(rocm_sglang.select(self.matrix, ROCM_RELEASE, "gfx942", base=MI30X_BASE)["verified"])    # the entry is another image's
-        self.assertIsNone(rocm_sglang.select(self.matrix, ROCM_RELEASE, "gfx950", base=MI35X_BASE, overrides={"TYPER": "typer==0.17.4"})["verified"])
+        self.assertEqual(rocm_module.select(self.matrix, "sglang", ROCM_RELEASE, "gfx950", base=MI35X_BASE)["expect"], {"python": "3.12"})
+        self.assertIsNone(rocm_module.select(self.matrix, "sglang", ROCM_RELEASE, "gfx942", base=MI30X_BASE)["verified"])    # the entry is another image's
+        self.assertIsNone(rocm_module.select(self.matrix, "sglang", ROCM_RELEASE, "gfx950", base=MI35X_BASE, overrides={"TYPER": "typer==0.17.4"})["verified"])
 
     def test_it_builds_only_on_its_own_base(self):
         """Overview: an SGLang image records no wheels, so IMAGE on a plain OS or on another SGLang
@@ -169,10 +174,10 @@ class Selection(CompatWithSGLang):
             none: a failed assertion raises AssertionError
         """
         for other_base in ("ubuntu:22.04", MI30X_BASE):
-            with self.assertRaisesRegex(rocm_sglang.RocmError, "builds only on its own base: pass BASE_DOCKER=" + re.escape(MI35X_BASE) + "$"):
-                rocm_sglang.select(self.matrix, ROCM_RELEASE, "gfx950", image=MI35X_IMAGE, base=other_base)
-        with self.assertRaisesRegex(rocm_sglang.RocmError, "holds no sglang.*" + re.escape(f"IMAGE=<{MI35X_IMAGE}|{MI30X_IMAGE}>")):
-            rocm_sglang.select(self.matrix, ROCM_RELEASE, "gfx950", base="ubuntu:22.04")
+            with self.assertRaisesRegex(rocm_module.RocmError, "builds only on its own base: pass BASE_DOCKER=" + re.escape(MI35X_BASE) + "$"):
+                rocm_module.select(self.matrix, "sglang", ROCM_RELEASE, "gfx950", image=MI35X_IMAGE, base=other_base)
+        with self.assertRaisesRegex(rocm_module.RocmError, "holds no sglang.*" + re.escape(f"IMAGE=<{MI35X_IMAGE}|{MI30X_IMAGE}>")):
+            rocm_module.select(self.matrix, "sglang", ROCM_RELEASE, "gfx950", base="ubuntu:22.04")
 
     def test_a_base_no_image_names_builds_as_it_ships(self):
         """Overview: an SGLang image that compat/ does not record (a newer release, a build for one
@@ -185,12 +190,12 @@ class Selection(CompatWithSGLang):
             none: a failed assertion raises AssertionError
         """
         newer_tag = NEWER_BASE.split("@")[0]
-        selection = rocm_sglang.select(self.matrix, ROCM_RELEASE, "gfx950", base=newer_tag, base_has_framework=True)
+        selection = rocm_module.select(self.matrix, "sglang", ROCM_RELEASE, "gfx950", base=newer_tag, base_has_framework=True)
         self.assertEqual((selection["base"], selection["image"], selection["verified"]), (newer_tag, None, None))
-        self.assertEqual(dict(rocm_sglang.variables(selection)), SGLANG_VALUES)
+        self.assertEqual(dict(rocm_module.variables(selection)), SGLANG_VALUES)
         self.assertIn("as it ships", rocm_module.status(selection))
         self.assertTrue(rocm_module.status(selection).startswith("NOT VERIFIED"))
-        self.assertEqual(rocm_sglang.select(self.matrix, ROCM_RELEASE, "", base=MI30X_BASE, base_has_framework=True)["image"], MI30X_IMAGE)   # a recorded base still picks its image
+        self.assertEqual(rocm_module.select(self.matrix, "sglang", ROCM_RELEASE, "", base=MI30X_BASE, base_has_framework=True)["image"], MI30X_IMAGE)   # a recorded base still picks its image
 
     def test_build_arguments_override(self):
         """Overview: TYPER, PYTORCH_FID and PILLOW each replace one component with a pip requirement, a
@@ -203,15 +208,15 @@ class Selection(CompatWithSGLang):
             none: a failed assertion raises AssertionError
         """
         wheel_url = "https://example.com/pytorch_fid-0.3.0-py3-none-any.whl"
-        selection = rocm_sglang.select(self.matrix, ROCM_RELEASE, "", base=MI35X_BASE, overrides={"TYPER": "typer==0.17.4", "PYTORCH_FID": wheel_url, "PILLOW": "none"})
-        selection_values = dict(rocm_sglang.variables(selection))
+        selection = rocm_module.select(self.matrix, "sglang", ROCM_RELEASE, "", base=MI35X_BASE, overrides={"TYPER": "typer==0.17.4", "PYTORCH_FID": wheel_url, "PILLOW": "none"})
+        selection_values = dict(rocm_module.variables(selection))
         self.assertEqual((selection_values["TYPER_REQUIREMENT"], selection_values["PYTORCH_FID_URL"], selection_values["PILLOW_BUILD"]), ("typer==0.17.4", wheel_url, "none"))
         self.assertEqual((selection_values["TYPER_PACKAGE"], selection_values["TYPER_VERSION"]), ("typer", "0.17.4"))
         self.assertNotIn("PILLOW_REQUIREMENT", selection_values)
         self.assertEqual(len(selection["overridden"]), 3)
         self.assertTrue(rocm_module.status(selection).startswith("NOT VERIFIED"))
-        selection = rocm_sglang.select(self.matrix, ROCM_RELEASE, "", base=MI35X_BASE, overrides={"TYPER": ""})
-        self.assertEqual((dict(rocm_sglang.variables(selection)), selection["overridden"]), (SGLANG_VALUES, []))
+        selection = rocm_module.select(self.matrix, "sglang", ROCM_RELEASE, "", base=MI35X_BASE, overrides={"TYPER": ""})
+        self.assertEqual((dict(rocm_module.variables(selection)), selection["overridden"]), (SGLANG_VALUES, []))
 
     def test_refusals(self):
         """Overview: a release or an image compat/ does not record, a build argument of another
@@ -232,11 +237,11 @@ class Selection(CompatWithSGLang):
         for select_arguments, reason in refused_cases:
             select_arguments = dict(select_arguments)
             rocm_release = select_arguments.pop("rocm", ROCM_RELEASE)
-            with self.subTest(reason=reason), self.assertRaisesRegex(rocm_sglang.RocmError, re.escape(reason)):
-                rocm_sglang.select(self.matrix, rocm_release, "", **select_arguments)
+            with self.subTest(reason=reason), self.assertRaisesRegex(rocm_module.RocmError, re.escape(reason)):
+                rocm_module.select(self.matrix, "sglang", rocm_release, "", **select_arguments)
         self.matrix["releases"][ROCM_RELEASE]["frameworks"]["sglang"]["components"]["typer"] = "0.0.0@nowhere"
-        with self.assertRaisesRegex(rocm_sglang.RocmError, "typer 0.0.0@nowhere: not a build in compat/rocm.yaml components"):
-            rocm_sglang.select(self.matrix, ROCM_RELEASE, "", base=MI35X_BASE)
+        with self.assertRaisesRegex(rocm_module.RocmError, "typer 0.0.0@nowhere is not a build in compat/rocm.yaml components"):
+            rocm_module.select(self.matrix, "sglang", ROCM_RELEASE, "", base=MI35X_BASE)
 
 
 class TheValues(CompatWithSGLang):
@@ -251,20 +256,22 @@ class TheValues(CompatWithSGLang):
             none: a failed assertion raises AssertionError
         """
         output_directory = os.path.join(self.root, "out")
-        environment_text = rocm_sglang.write(rocm_sglang.select(self.matrix, ROCM_RELEASE, "gfx950", base=MI35X_BASE), output_directory)
+        selection = rocm_module.select(self.matrix, "sglang", ROCM_RELEASE, "gfx950", base=MI35X_BASE)
+        rocm_module.write(selection, output_directory)
+        environment_text = rocm_module.env_text(selection)
         environment_file = os.path.join(output_directory, "rocm.env")
         self.assertEqual(pathlib.Path(environment_file).read_text(), environment_text)
         shell_result = subprocess.run(f'. {environment_file}; echo "$TYPER_REQUIREMENT|$PYTORCH_FID_REQUIREMENT|$PILLOW_REQUIREMENT"', shell=True, capture_output=True, text=True, check=True)
         self.assertEqual(shell_result.stdout.strip(), "typer>=0.17.0|pytorch-fid|pillow")
         self.assertIn(f"# sglang on ROCm 10.0 for gfx950, IMAGE={MI35X_IMAGE}\n# base {MI35X_BASE}\n# NOT VERIFIED", environment_text)
         self.assertEqual(pathlib.Path(output_directory, "pip-constraints.txt").read_text(), "")                 # the base's constraints stay
-        self.assertEqual(sorted(os.listdir(output_directory)), ["checks.sh", "pip-constraints.txt", "rocm.env", "verified.json"])   # no wheels: no wheels.html
+        self.assertEqual(sorted(os.listdir(output_directory)), ["checks.sh", "pip-constraints.txt", "rocm.env", "verified.json", "wheels.html"])
         self.assertEqual(subprocess.run(f"bash -n {os.path.join(output_directory, 'checks.sh')}", shell=True).returncode, 0)
         self.assertTrue(rocm_module.verify(output_directory).startswith("NOT VERIFIED"))
 
         # A build argument that pins one version constrains every later install to it.
 
-        rocm_sglang.write(rocm_sglang.select(self.matrix, ROCM_RELEASE, "", base=MI35X_BASE, overrides={"TYPER": "typer==0.17.4"}), output_directory)
+        rocm_module.write(rocm_module.select(self.matrix, "sglang", ROCM_RELEASE, "", base=MI35X_BASE, overrides={"TYPER": "typer==0.17.4"}), output_directory)
         self.assertEqual(pathlib.Path(output_directory, "pip-constraints.txt").read_text(), "typer==0.17.4\n")
 
     def test_verified_at_the_end_by_what_the_image_holds(self):
@@ -279,8 +286,8 @@ class TheValues(CompatWithSGLang):
         """
         output_directory = os.path.join(self.root, "out")
         self.matrix["verified"].append({"rocm": ROCM_RELEASE, "framework": "sglang", "image": MI35X_IMAGE, "evidence": "a run"})
-        selection = rocm_sglang.select(self.matrix, ROCM_RELEASE, "", base=MI35X_BASE.split("@")[0])               # by tag
-        rocm_sglang.write(selection, output_directory)
+        selection = rocm_module.select(self.matrix, "sglang", ROCM_RELEASE, "", base=MI35X_BASE.split("@")[0])               # by tag
+        rocm_module.write(selection, output_directory)
         self.assertTrue(rocm_module.status(selection).startswith("VERIFIED if the image holds its stack"))
         with mock.patch.object(rocm_module, "contents", return_value={"python": "3.12", "torch": "2.13.0"}):
             self.assertEqual(rocm_module.verify(output_directory), "VERIFIED: a run")
@@ -301,24 +308,40 @@ class ANewRelease(CompatWithSGLang):
         Output parameters:
             none: a failed assertion raises AssertionError
         """
-        release_path = rocm_sglang.add_image(self.matrix_path, ROCM_RELEASE, "sglang-1.0.0-mi35x", NEWER_BASE, "3.12", ["gfx950"])
+        release_path = rocm_module.add_image(self.matrix_path, ROCM_RELEASE, "sglang-1.0.0-mi35x", NEWER_BASE, "3.12", [], "sglang", ["gfx950"])
         self.assertEqual(os.path.basename(release_path), "rocm-10.0.yaml")
-        matrix = rocm_sglang.load_matrix(self.matrix_path)
+        matrix = rocm_module.load_matrix(self.matrix_path)
         framework_release = matrix["releases"][ROCM_RELEASE]["frameworks"]["sglang"]
         self.assertEqual(framework_release["images"]["sglang-1.0.0-mi35x"], {"base": NEWER_BASE, "python": "3.12", "gpus": ["gfx950"]})
         self.assertEqual(list(framework_release["images"]), [MI35X_IMAGE, MI30X_IMAGE, "sglang-1.0.0-mi35x"])
         self.assertEqual(framework_release["components"], SGLANG_COMPONENTS)
         del framework_release["images"]["sglang-1.0.0-mi35x"]
         self.assertEqual(matrix["releases"], self.matrix["releases"])                                              # every other image, of every framework, unchanged
-        matrix = rocm_sglang.load_matrix(self.matrix_path)
-        self.assertEqual(rocm_sglang.check(matrix, root=self.root), [])
-        selection = rocm_sglang.select(matrix, ROCM_RELEASE, "gfx950", base=NEWER_BASE)
-        self.assertEqual((selection["image"], selection["verified"], dict(rocm_sglang.variables(selection))), ("sglang-1.0.0-mi35x", None, SGLANG_VALUES))
+        matrix = rocm_module.load_matrix(self.matrix_path)
+        self.assertEqual(rocm_module.check(matrix, self.root, "sglang"), [])
+        selection = rocm_module.select(matrix, "sglang", ROCM_RELEASE, "gfx950", base=NEWER_BASE)
+        self.assertEqual((selection["image"], selection["verified"], dict(rocm_module.variables(selection))), ("sglang-1.0.0-mi35x", None, SGLANG_VALUES))
         for gpu_names, reason in (([], "is not a list of GPUs"), (["mi35x"], "is not a list of GPUs")):
-            with self.assertRaisesRegex(rocm_sglang.RocmError, reason):
-                rocm_sglang.add_image(self.matrix_path, ROCM_RELEASE, "sglang-1.0.0-mi30x", NEWER_BASE.replace("mi35x", "mi30x"), "3.12", gpu_names)
-        with self.assertRaisesRegex(rocm_sglang.RocmError, "release 10.0 already has sglang image sglang-1.0.0-mi35x"):
-            rocm_sglang.add_image(self.matrix_path, ROCM_RELEASE, "sglang-1.0.0-mi35x", NEWER_BASE, "3.12", ["gfx950"])
+            with self.assertRaisesRegex(rocm_module.RocmError, reason):
+                rocm_module.add_image(self.matrix_path, ROCM_RELEASE, "sglang-1.0.0-mi30x", NEWER_BASE.replace("mi35x", "mi30x"), "3.12", [], "sglang", gpu_names)
+        with self.assertRaisesRegex(rocm_module.RocmError, "release 10.0 already has sglang image sglang-1.0.0-mi35x"):
+            rocm_module.add_image(self.matrix_path, ROCM_RELEASE, "sglang-1.0.0-mi35x", NEWER_BASE, "3.12", [], "sglang", ["gfx950"])
+
+    def test_the_command_line_runs_rocm_py_for_sglang(self):
+        """Overview: `rocm_sglang.py add-image` runs the command of rocm.py with sglang as the framework:
+        it records the image by its GPUs, and asks for them when they are left out.
+
+        Input parameters:
+            self: the test case, ANewRelease
+
+        Output parameters:
+            none: a failed assertion raises AssertionError
+        """
+        command = f"{sys.executable} {rocm_sglang.__file__} add-image --matrix {self.matrix_path} --rocm 10.0 --name sglang-1.0.0-mi35x --base {NEWER_BASE} --python 3.12"
+        self.assertIn("--gpus", subprocess.run(command, shell=True, capture_output=True, text=True).stderr.splitlines()[-1])
+        subprocess.run(f"{command} --gpus gfx950", shell=True, capture_output=True, check=True)
+        images = rocm_module.load_matrix(self.matrix_path)["releases"][ROCM_RELEASE]["frameworks"]["sglang"]["images"]
+        self.assertEqual(images["sglang-1.0.0-mi35x"], {"base": NEWER_BASE, "python": "3.12", "gpus": ["gfx950"]})
 
     def test_a_release_on_a_new_rocm_goes_into_its_own_file(self):
         """Overview: an image built on a ROCm release that has no file yet gets that file, listed in
@@ -332,23 +355,23 @@ class ANewRelease(CompatWithSGLang):
             none: a failed assertion raises AssertionError
         """
         newer_base = "lmsysorg/sglang:v1.1.0-rocm10-mi35x@sha256:0"
-        release_path = rocm_sglang.add_image(self.matrix_path, "10.2", "sglang-1.1.0-mi35x", newer_base, "3.13", ["gfx950"])
+        release_path = rocm_module.add_image(self.matrix_path, "10.2", "sglang-1.1.0-mi35x", newer_base, "3.13", [], "sglang", ["gfx950"])
         self.assertEqual(os.path.basename(release_path), "rocm-10.2.yaml")                                         # its own file, listed in rocm.yaml
         self.assertIn('"10.2": rocm-10.2.yaml', pathlib.Path(self.matrix_path).read_text())
-        rocm_sglang.add_image(self.matrix_path, "10.2", "sglang-1.1.0-mi30x", newer_base.replace("mi35x", "mi30x"), "3.13", ["gfx942"])
-        matrix = rocm_sglang.load_matrix(self.matrix_path)
+        rocm_module.add_image(self.matrix_path, "10.2", "sglang-1.1.0-mi30x", newer_base.replace("mi35x", "mi30x"), "3.13", [], "sglang", ["gfx942"])
+        matrix = rocm_module.load_matrix(self.matrix_path)
         self.assertEqual(set(matrix["releases"]) - set(self.matrix["releases"]), {"10.2"})
         for rocm_release, release in self.matrix["releases"].items():                                              # the others unchanged
             self.assertEqual(matrix["releases"][rocm_release], release)
         self.assertEqual(matrix["releases"]["10.2"], {"bases": [], "frameworks": {"sglang": {"components": SGLANG_COMPONENTS, "images": {
             "sglang-1.1.0-mi35x": {"base": newer_base, "python": "3.13", "gpus": ["gfx950"]},
             "sglang-1.1.0-mi30x": {"base": newer_base.replace("mi35x", "mi30x"), "python": "3.13", "gpus": ["gfx942"]}}}}})
-        self.assertEqual(rocm_sglang.check(matrix, root=self.root), [])
+        self.assertEqual(rocm_module.check(matrix, self.root, "sglang"), [])
         self.assertEqual(rocm_module.release_for(matrix, "sglang", base=newer_base), "10.2")
         self.assertEqual(rocm_module.release_for(matrix, "sglang", base=MI35X_BASE), "10.0")
-        self.assertEqual(dict(rocm_sglang.variables(rocm_sglang.select(matrix, "10.2", "", base=newer_base))), SGLANG_VALUES)
-        with self.assertRaisesRegex(rocm_sglang.RocmError, "release 10.1 exists without sglang images: add them by hand"):
-            rocm_sglang.add_image(self.matrix_path, "10.1", "sglang-1.2.0-mi35x", "lmsysorg/sglang:v1.2.0-rocm10-mi35x@sha256:0", "3.13", ["gfx950"])
+        self.assertEqual(dict(rocm_module.variables(rocm_module.select(matrix, "sglang", "10.2", "", base=newer_base))), SGLANG_VALUES)
+        with self.assertRaisesRegex(rocm_module.RocmError, "release 10.1 exists without sglang images: add them by hand"):
+            rocm_module.add_image(self.matrix_path, "10.1", "sglang-1.2.0-mi35x", "lmsysorg/sglang:v1.2.0-rocm10-mi35x@sha256:0", "3.13", [], "sglang", ["gfx950"])
 
     def test_its_stack_read_from_the_image_gives_its_entry(self):
         """Overview: `rocm_sglang.py stack` in an image: the stack of an SGLang image is its Python, on
@@ -361,17 +384,17 @@ class ANewRelease(CompatWithSGLang):
             none: a failed assertion raises AssertionError
         """
         import yaml
-        self.assertEqual(rocm_sglang.stack_check(self.matrix, MI35X_IMAGE, held_python="3.12"), ("10.0", []))
-        self.assertEqual(rocm_sglang.stack_check(self.matrix, MI35X_IMAGE, base=MI35X_BASE.split("@")[0], held_python="3.12")[1], [])
-        self.assertEqual(rocm_sglang.stack_check(self.matrix, MI35X_IMAGE, base="ubuntu:22.04", held_python="3.12")[1],
-                         [f"built on ubuntu:22.04, not on its own base {MI35X_BASE} (an SGLang image builds only on its own base)"])
-        self.assertEqual(rocm_sglang.stack_check(self.matrix, MI30X_IMAGE, held_python="3.10")[1], ["python 3.10 (its stack: 3.12)"])
-        with self.assertRaisesRegex(rocm_sglang.RocmError, "no release in compat/rocm.yaml has sglang image sglang-9"):
-            rocm_sglang.stack_check(self.matrix, "sglang-9")
+        self.assertEqual(rocm_module.stack_check(self.matrix, "sglang", MI35X_IMAGE, held={"python": "3.12"}), ("10.0", []))
+        self.assertEqual(rocm_module.stack_check(self.matrix, "sglang", MI35X_IMAGE, base=MI35X_BASE.split("@")[0], held={"python": "3.12"})[1], [])
+        self.assertEqual(rocm_module.stack_check(self.matrix, "sglang", MI35X_IMAGE, base="ubuntu:22.04", held={"python": "3.12"})[1],
+                         ["built on ubuntu:22.04, which release 10.0 does not list (bases: none)"])
+        self.assertEqual(rocm_module.stack_check(self.matrix, "sglang", MI30X_IMAGE, held={"python": "3.10"})[1], ["python 3.10 (its stack: 3.12)"])
+        with self.assertRaisesRegex(rocm_module.RocmError, "no release in compat/rocm.yaml has sglang image sglang-9"):
+            rocm_module.stack_check(self.matrix, "sglang", "sglang-9")
         verified_entry = yaml.safe_load(rocm_module.verified_entry(ROCM_RELEASE, "sglang", MI35X_IMAGE, "a run"))[0]
         self.assertEqual(verified_entry, {"rocm": "10.0", "framework": "sglang", "image": MI35X_IMAGE, "evidence": "a run"})
         self.matrix["verified"].append(verified_entry)
-        self.assertEqual(rocm_sglang.check(self.matrix, root=self.root), [])
+        self.assertEqual(rocm_module.check(self.matrix, self.root, "sglang"), [])
 
 
 class TheWorkflowReadsTheRegistry(CompatWithSGLang):
@@ -410,10 +433,10 @@ class TheWorkflowReadsTheRegistry(CompatWithSGLang):
             none: a failed assertion raises AssertionError
         """
         output_directory = os.path.join(self.root, "release")
-        families_by_version = {"v1.0.0": ["mi35x", "mi30x"], "v0.5.22": ["mi35x", "mi30x"]}
+        image_tags = "v0.5.22-rocm10-mi35x v0.5.22-rocm10-mi30x v1.0.0-rocm10-mi35x v1.0.0-rocm10-mi30x v1.1.0rc1-rocm10-mi35x".split()
+        tags_page = json.dumps({"results": [{"name": image_tag, "digest": "sha256:0"} for image_tag in image_tags], "next": None})
         command_line = f"sglang_release.py --matrix {self.matrix_path} --out {output_directory}".split()
-        with mock.patch.object(sglang_release, "release_tags", return_value=families_by_version), \
-                mock.patch.object(sglang_release, "fetch_text", return_value='{"digest": "sha256:0"}'), \
+        with mock.patch.object(sglang_release, "get", return_value=tags_page), \
                 mock.patch.object(sglang_release, "describe_image", return_value=("10.0", "3.12", ["gfx950"])):
             printed = io.StringIO()
             with mock.patch.object(sys, "argv", command_line), contextlib.redirect_stdout(printed):
@@ -427,6 +450,8 @@ class TheWorkflowReadsTheRegistry(CompatWithSGLang):
             with mock.patch.object(sys, "argv", command_line + "--tag v0.5.22".split()), contextlib.redirect_stdout(printed):
                 self.assertEqual(sglang_release.main(), 0)
             self.assertEqual(printed.getvalue().splitlines(), ["tag=v0.5.22", "recorded=true"])
+            with mock.patch.object(sys, "argv", command_line + "--tag v9.9.9".split()), contextlib.redirect_stdout(printed), self.assertRaisesRegex(SystemExit, "on Docker Hub"):
+                sglang_release.main()
 
 
 class TheCheck(CompatWithSGLang):
@@ -442,7 +467,7 @@ class TheCheck(CompatWithSGLang):
             problems: what `check` reports, list of str
         """
         pathlib.Path(self.root, "scripts", "sglang", "models.json").write_text(json.dumps([dict(SGLANG_CARD, **card_fields)]))
-        return rocm_sglang.check(self.matrix, root=self.root)
+        return rocm_module.check(self.matrix, self.root, "sglang")
 
     def test_compat_with_sglang_agrees(self):
         """Overview: the Dockerfile, the card and compat/ with SGLang recorded agree; the images and the
@@ -454,7 +479,7 @@ class TheCheck(CompatWithSGLang):
         Output parameters:
             none: a failed assertion raises AssertionError
         """
-        self.assertEqual(rocm_sglang.check(self.matrix, root=self.root), [])
+        self.assertEqual(rocm_module.check(self.matrix, self.root, "sglang"), [])
         self.assertIn("vllm", self.matrix["releases"][ROCM_RELEASE]["frameworks"])
 
     def test_what_an_image_must_say(self):
@@ -469,17 +494,17 @@ class TheCheck(CompatWithSGLang):
         """
         sglang_wheel = {"package": "sglang", "version": "0.5.22", "ties": [], "url": "https://x/sglang-0.5.22-py3-none-any.whl"}
         image_cases = (({"gpus": "gfx950"}, "gpus 'gfx950' is not a list of GPUs"), ({"gpus": None}, "gpus None is not a list of GPUs"),
-                       ({"wheels": [sglang_wheel]}, "it records wheels, but an SGLang image is built from commits"),
+                       ({"wheels": [sglang_wheel]}, "sglang: no step of the sglang Dockerfile installs it"),
                        ({"base": "lmsysorg/sglang:latest"}, "base lmsysorg/sglang:latest is not pinned by digest"),
-                       ({"base": MI30X_BASE}, f"base {MI30X_BASE.split('@')[0]} is recorded twice"))
+                       ({"base": MI30X_BASE}, f"share the base {MI30X_BASE.split('@')[0]}"))
         for image_fields, reason in image_cases:
             matrix = copy.deepcopy(self.matrix)
             matrix["releases"][ROCM_RELEASE]["frameworks"]["sglang"]["images"][MI35X_IMAGE].update(image_fields)
             with self.subTest(reason=reason):
-                self.assertTrue(any(reason in problem for problem in rocm_sglang.check(matrix, root=self.root)))
+                self.assertTrue(any(reason in problem for problem in rocm_module.check(matrix, self.root, "sglang")))
         matrix = copy.deepcopy(self.matrix)
         matrix["releases"][ROCM_RELEASE]["frameworks"]["sglang"]["components"]["typer"] = "0.0.0@nowhere"
-        self.assertTrue(any("typer 0.0.0@nowhere is not a build" in problem for problem in rocm_sglang.check(matrix, root=self.root)))
+        self.assertTrue(any("typer 0.0.0@nowhere is not a build" in problem for problem in rocm_module.check(matrix, self.root, "sglang")))
 
     def test_one_entry_per_image(self):
         """Overview: a `verified` entry is the image and the evidence; a second entry for an image, a
@@ -492,14 +517,16 @@ class TheCheck(CompatWithSGLang):
             none: a failed assertion raises AssertionError
         """
         verified_entry = {"rocm": ROCM_RELEASE, "framework": "sglang", "image": MI35X_IMAGE, "evidence": "a run"}
-        entry_cases = (([verified_entry], 0), ([verified_entry, dict(verified_entry, evidence="another run")], 1), ([dict(verified_entry, gfx=["gfx950"])], 1),
-                       ([dict(verified_entry, image="sglang-9")], 1), ([dict(verified_entry, rocm="10.1")], 1))
-        for entries, problem_count in entry_cases:
+        entry_cases = (([verified_entry], []), ([verified_entry, dict(verified_entry, evidence="another run")], ["two entries; one, with every run in its evidence"]),
+                       ([dict(verified_entry, gfx=["gfx950"])], ["an entry has exactly evidence, framework, image, rocm"]),
+                       ([dict(verified_entry, image="sglang-9")], ["image 'sglang-9' is not one of release 10.0's sglang images"]),
+                       ([dict(verified_entry, rocm="10.1")], ["release 10.1 has no sglang defaults"]))
+        for entries, reasons in entry_cases:
             matrix = copy.deepcopy(self.matrix)
             matrix["verified"] += entries
-            problems = rocm_sglang.check(matrix, root=self.root)
-            self.assertEqual(len(problems), problem_count, problems)
-            self.assertTrue(all("one entry per image of its release, with exactly evidence, framework, image, rocm" in problem for problem in problems))
+            problems = rocm_module.check(matrix, self.root, "sglang")
+            self.assertEqual(len(problems), len(reasons), problems)
+            self.assertTrue(all(reason in problem for reason, problem in zip(reasons, problems)), problems)
 
     def test_a_card_gives_the_context_and_a_base_that_selects_a_stack(self):
         """Overview: a card that builds the SGLang Dockerfile needs "dockercontext": "."; its base may
@@ -518,7 +545,7 @@ class TheCheck(CompatWithSGLang):
         self.assertEqual(self.card_problems(docker_build_arg={"BASE_DOCKER": MI30X_BASE, "IMAGE": MI30X_IMAGE}), [])
         self.assertEqual(self.card_problems(docker_build_arg={"BASE_DOCKER": NEWER_BASE}), [])                    # as it ships
         problems = self.card_problems(docker_build_arg={"IMAGE": MI30X_IMAGE})                                    # on the default (mi35x) base
-        self.assertTrue(any("scripts/sglang/models.json: pyt_sglang_card: IMAGE=" in problem and "builds only on its own base" in problem for problem in problems), problems)
+        self.assertTrue(any("scripts/sglang/models.json: pyt_sglang_card (gfx942): IMAGE=" in problem and "builds only on its own base" in problem for problem in problems), problems)
         self.assertEqual(self.card_problems(dockerfile="../../docker/pyt_sglang", dockercontext=""), [])           # another Dockerfile's card
 
     def test_the_dockerfile_default_base_is_an_image_of_compat(self):
@@ -534,13 +561,13 @@ class TheCheck(CompatWithSGLang):
         dockerfile_path = pathlib.Path(self.root, rocm_sglang.DOCKERFILE)
         dockerfile_text = dockerfile_path.read_text()
         edit_cases = (("BASE_DOCKER=lmsysorg/sglang:v0.5.22-rocm10-mi35x@", "BASE_DOCKER=lmsysorg/sglang:v0.5.21-rocm10-mi35x@", "no release in compat/rocm.yaml has its default base"),
-                      ("mi35x@sha256:1", "mi35x@sha256:2", "has no image with exactly that base"),
+                      ("mi35x@sha256:1", "mi35x@sha256:2", "has no image with that base"),
                       ("ARG TYPER= PYTORCH_FID= PILLOW=", "ARG TYPER= PILLOW=", "no build argument PYTORCH_FID (for pytorch-fid)"))
         for old_text, new_text, reason in edit_cases:
             self.assertIn(old_text, dockerfile_text)
             dockerfile_path.write_text(dockerfile_text.replace(old_text, new_text, 1))
             with self.subTest(reason=reason):
-                self.assertTrue(any(reason in problem for problem in rocm_sglang.check(self.matrix, root=self.root)))
+                self.assertTrue(any(reason in problem for problem in rocm_module.check(self.matrix, self.root, "sglang")))
 
 
 class TheDockerfile(unittest.TestCase):
@@ -554,7 +581,7 @@ class TheDockerfile(unittest.TestCase):
         Output parameters:
             none: sets self.code
         """
-        dockerfile_lines = pathlib.Path(rocm_sglang.MAD, rocm_sglang.DOCKERFILE).read_text().splitlines(True)
+        dockerfile_lines = pathlib.Path(rocm_module.MAD, rocm_sglang.DOCKERFILE).read_text().splitlines(True)
         self.code = "".join(line for line in dockerfile_lines if line.strip() and not line.lstrip().startswith("#"))
 
     def test_it_names_no_model_and_pins_no_component(self):
