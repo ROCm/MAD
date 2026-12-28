@@ -74,5 +74,3 @@ verified:
 
   - {rocm: "10.0", framework: vllm, image: vllm-0.34,
      evidence: "release image: pyt_vllm_qwen3-8b through madengine (2026-12-08), its stack read from the image (2026-12-14); from its wheels on ubuntu:22.04: pyt_vllm_llama-3.1-8b_fp8 through madengine and the standalone commands (2026-12-09), rebuilt from every recorded file and Llama-3.1-8B-Instruct-FP8-KV through the standalone commands (2026-12-15); all on gfx942"}
-  - {rocm: "10.1", framework: vllm, image: vllm-0.35,
-     evidence: "release image: its stack read from the image, Llama-3.1-8B-Instruct-FP8-KV through the standalone commands (2026-12-11/14); on gfx942"}
