@@ -158,3 +158,47 @@ frameworks:
           - {package: amd-mori, version: f39fa765e897c95995957d0518908cc982a88fc2, ties: [], url: git+https://github.com/ROCm/mori.git@f39fa765e897c95995957d0518908cc982a88fc2}
           - {package: nixl-rocm, version: c28061f9782e099f975bcc79198b7b5a1a36cc40, ties: [], url: git+https://github.com/ai-dynamo/nixl.git@c28061f9782e099f975bcc79198b7b5a1a36cc40}
           - {package: sglang, version: baa9befa381511cd4d56f83980951e5a45fffc6d, ties: [], url: git+https://github.com/sgl-project/sglang.git@baa9befa381511cd4d56f83980951e5a45fffc6d}
+      sglang-1.0.0-mi35x:
+        base: lmsysorg/sglang:v1.0.0-rocm10-mi35x@sha256:d7a39c6a632637e2a058ee96125deda3bc2972596bb2639cc0d101f68f3b366e
+        python: "3.12"
+        gpus: [gfx950]
+        wheels:
+          - {package: rocm-sdk-core, version: 10.0.0, ties: [], url: https://stable.repo.amd.com/rocm/core/whl-next/rocm-sdk-core/rocm_sdk_core-10.0.0-py3-none-linux_x86_64.whl}
+          - {package: rocm-sdk-libraries, version: 10.0.0, ties: [], url: https://stable.repo.amd.com/rocm/core/whl-next/rocm-sdk-libraries/rocm_sdk_libraries-10.0.0-py3-none-linux_x86_64.whl}
+          - {package: rocm-sdk-devel, version: 10.0.0, ties: [], url: https://stable.repo.amd.com/rocm/core/whl-next/rocm-sdk-devel/rocm_sdk_devel-10.0.0-py3-none-linux_x86_64.whl}
+          - {package: rocm-sdk-device-gfx950, version: 10.0.0, ties: [], url: https://stable.repo.amd.com/rocm/core/whl-next/rocm-sdk-device-gfx950/rocm_sdk_device_gfx950-10.0.0-py3-none-linux_x86_64.whl}
+          - {package: torch, version: 2.11.0+rocm10.0.0, ties: [rocm-sdk-core, triton], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/torch/torch-2.11.0%2Brocm10.0.0-cp312-cp312-linux_x86_64.whl}
+          - {package: amd-torch-device-gfx950, version: 2.11.0+rocm10.0.0, ties: [rocm-sdk-core], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/amd-torch-device-gfx950/amd_torch_device_gfx950-2.11.0%2Brocm10.0.0-cp312-cp312-linux_x86_64.whl}
+          - {package: torchvision, version: 0.26.0+rocm10.0.0, ties: [rocm-sdk-core, torch], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/torchvision/torchvision-0.26.0%2Brocm10.0.0-cp312-cp312-linux_x86_64.whl}
+          - {package: amd-torchvision-device-gfx950, version: 0.26.0+rocm10.0.0, ties: [rocm-sdk-core], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/amd-torchvision-device-gfx950/amd_torchvision_device_gfx950-0.26.0%2Brocm10.0.0-cp312-cp312-linux_x86_64.whl}
+          - {package: torchaudio, version: 2.11.0+rocm10.0.0, ties: [torch], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/torchaudio/torchaudio-2.11.0%2Brocm10.0.0-cp312-cp312-linux_x86_64.whl}
+          - {package: triton, version: 3.8.0+git4cff872c.rocm10.0.0, ties: [rocm-sdk-core], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/triton/triton-3.8.0%2Bgit4cff872c.rocm10.0.0-cp312-cp312-linux_x86_64.whl}
+          - {package: amd-aiter, version: 0.1.29.dev156+g581579ab5.d20261201, ties: [amd-mori, rocm-sdk-core, torch], url: git+https://github.com/ROCm/aiter.git@581579ab51ca26ddd4a08a6aa6aa983a78aaf276}
+          - {package: mooncake, version: 748af1a53dba2d57c110de0e7feb5613ddb8835b, ties: [], url: git+https://github.com/kvcache-ai/Mooncake.git@748af1a53dba2d57c110de0e7feb5613ddb8835b}
+          - {package: tilelang, version: 0.1.7.post3+cuda.gita55a8230, ties: [rocm-sdk-core], url: git+https://github.com/tile-ai/tilelang.git@a55a82302bf7f3c5af635b5c9146f728185cc900}
+          - {package: fast-hadamard-transform, version: 1.0.4.post1, ties: [rocm-sdk-core, torch], url: git+https://github.com/jeffdaily/fast-hadamard-transform.git@46efb7d776d38638fc39f3c803eaee3dd7016bd1}
+          - {package: amd-mori, version: 1.2.4, ties: [rocm-sdk-core, torch], url: git+https://github.com/ROCm/mori.git@f39fa765e897c95995957d0518908cc982a88fc2}
+          - {package: nixl-rocm, version: c656976fcd6d3b10e34ecae01bfbc399b275f574, ties: [], url: git+https://github.com/ai-dynamo/nixl.git@c656976fcd6d3b10e34ecae01bfbc399b275f574}
+          - {package: sglang, version: 1.0.0, ties: [rocm-sdk-core, torch], url: git+https://github.com/sgl-project/sglang.git@168f85b3a1d85935da845cef2dd7fdd777329db1}
+      sglang-1.0.0-mi30x:
+        base: lmsysorg/sglang:v1.0.0-rocm10-mi30x@sha256:5269b8c95150ba884e3750b8a334864649de33d44c69140edffa2b8fc1c51a44
+        python: "3.12"
+        gpus: [gfx942]
+        wheels:
+          - {package: rocm-sdk-core, version: 10.0.0, ties: [], url: https://stable.repo.amd.com/rocm/core/whl-next/rocm-sdk-core/rocm_sdk_core-10.0.0-py3-none-linux_x86_64.whl}
+          - {package: rocm-sdk-libraries, version: 10.0.0, ties: [], url: https://stable.repo.amd.com/rocm/core/whl-next/rocm-sdk-libraries/rocm_sdk_libraries-10.0.0-py3-none-linux_x86_64.whl}
+          - {package: rocm-sdk-devel, version: 10.0.0, ties: [], url: https://stable.repo.amd.com/rocm/core/whl-next/rocm-sdk-devel/rocm_sdk_devel-10.0.0-py3-none-linux_x86_64.whl}
+          - {package: rocm-sdk-device-gfx942, version: 10.0.0, ties: [], url: https://stable.repo.amd.com/rocm/core/whl-next/rocm-sdk-device-gfx942/rocm_sdk_device_gfx942-10.0.0-py3-none-linux_x86_64.whl}
+          - {package: torch, version: 2.11.0+rocm10.0.0, ties: [rocm-sdk-core, triton], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/torch/torch-2.11.0%2Brocm10.0.0-cp312-cp312-linux_x86_64.whl}
+          - {package: amd-torch-device-gfx942, version: 2.11.0+rocm10.0.0, ties: [rocm-sdk-core], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/amd-torch-device-gfx942/amd_torch_device_gfx942-2.11.0%2Brocm10.0.0-cp312-cp312-linux_x86_64.whl}
+          - {package: torchvision, version: 0.26.0+rocm10.0.0, ties: [rocm-sdk-core, torch], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/torchvision/torchvision-0.26.0%2Brocm10.0.0-cp312-cp312-linux_x86_64.whl}
+          - {package: amd-torchvision-device-gfx942, version: 0.26.0+rocm10.0.0, ties: [rocm-sdk-core], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/amd-torchvision-device-gfx942/amd_torchvision_device_gfx942-0.26.0%2Brocm10.0.0-cp312-cp312-linux_x86_64.whl}
+          - {package: torchaudio, version: 2.11.0+rocm10.0.0, ties: [torch], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/torchaudio/torchaudio-2.11.0%2Brocm10.0.0-cp312-cp312-linux_x86_64.whl}
+          - {package: triton, version: 3.8.0+git4cff872c.rocm10.0.0, ties: [rocm-sdk-core], url: https://stable.repo.amd.com/rocm/pytorch/whl-next/triton/triton-3.8.0%2Bgit4cff872c.rocm10.0.0-cp312-cp312-linux_x86_64.whl}
+          - {package: amd-aiter, version: 0.1.29.dev156+g581579ab5.d20261201, ties: [amd-mori, rocm-sdk-core, torch], url: git+https://github.com/ROCm/aiter.git@581579ab51ca26ddd4a08a6aa6aa983a78aaf276}
+          - {package: mooncake, version: 748af1a53dba2d57c110de0e7feb5613ddb8835b, ties: [], url: git+https://github.com/kvcache-ai/Mooncake.git@748af1a53dba2d57c110de0e7feb5613ddb8835b}
+          - {package: tilelang, version: 0.1.7.post3+cuda.gita55a8230, ties: [rocm-sdk-core], url: git+https://github.com/tile-ai/tilelang.git@a55a82302bf7f3c5af635b5c9146f728185cc900}
+          - {package: fast-hadamard-transform, version: 1.0.4.post1, ties: [rocm-sdk-core, torch], url: git+https://github.com/jeffdaily/fast-hadamard-transform.git@46efb7d776d38638fc39f3c803eaee3dd7016bd1}
+          - {package: amd-mori, version: 1.2.4, ties: [rocm-sdk-core, torch], url: git+https://github.com/ROCm/mori.git@f39fa765e897c95995957d0518908cc982a88fc2}
+          - {package: nixl-rocm, version: c656976fcd6d3b10e34ecae01bfbc399b275f574, ties: [], url: git+https://github.com/ai-dynamo/nixl.git@c656976fcd6d3b10e34ecae01bfbc399b275f574}
+          - {package: sglang, version: 1.0.0, ties: [rocm-sdk-core, torch], url: git+https://github.com/sgl-project/sglang.git@168f85b3a1d85935da845cef2dd7fdd777329db1}
