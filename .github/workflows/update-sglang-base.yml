@@ -29,12 +29,39 @@ jobs:
         env:
           TAG_OVERRIDE: ${{ inputs.tag_override }}
         run: |
-          pip install -q pyyaml
+          pip install -q pyyaml packaging
           # The latest stable SGLang version (or the override), whether compat/ records its images (one
-          # per GPU family), and if not, for each one: its digest, the ROCm it is built on, its Python and
-          # its GPUs, read from Docker Hub and the image config without pulling the image. An SGLang image
-          # is built from commits, so there are no wheels to read, and no image to inspect.
+          # per GPU family), and if not, for each one: its digest, the ROCm it is built on, its Python, its
+          # GPUs and its wheels ({package, version, ties, url} each; git+<repo>@<commit> is the url of what
+          # it builds from source), read from Docker Hub and the image config without pulling the image.
           python3 .github/scripts/sglang_release.py --matrix compat/rocm.yaml --out "$RUNNER_TEMP/release" ${TAG_OVERRIDE:+--tag "$TAG_OVERRIDE"} | tee -a "$GITHUB_OUTPUT"
+
+      - name: Read the stack from the release image (its versions and ties)
+        if: steps.release.outputs.recorded == 'false'
+        env:
+          NEW_TAG: ${{ steps.release.outputs.tag }}
+          IMAGES: ${{ steps.release.outputs.images }}
+        run: |
+          # Room for the release images, pulled one at a time: the runner's preinstalled toolchains go.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          docker system prune -af > /dev/null
+          df -h /
+          # rocm_sglang.py inspect, run in each release image, reads what is installed: each package's
+          # version and its ties, and names the installed packages tied to the stack that the entries leave
+          # out. It needs the image in compat/: a scratch copy with the discovered entries.
+          cp -r compat "$RUNNER_TEMP/compat"
+          mkdir -p "$RUNNER_TEMP/inspected"
+          while read -r image_name image_base rocm_release python_version gpu_names wheels_path; do
+            python3 scripts/common/rocm/rocm_sglang.py add-image --matrix "$RUNNER_TEMP/compat/rocm.yaml" --rocm "$rocm_release" --name "$image_name" --base "$image_base" --python "$python_version" --gpus "$gpu_names" --wheels "$wheels_path"
+            docker pull -q "$image_base"
+            docker run --rm -v "$PWD":/mad -v "$RUNNER_TEMP/compat":/compat -w /mad --entrypoint python3 "$image_base" scripts/common/rocm/rocm_sglang.py inspect --matrix /compat/rocm.yaml --image "$image_name" \
+              > "$RUNNER_TEMP/inspected/$image_name.yaml" 2> "$RUNNER_TEMP/image-unrecorded.txt" < /dev/null || { cat "$RUNNER_TEMP/image-unrecorded.txt"; exit 1; }
+            cat "$RUNNER_TEMP/inspected/$image_name.yaml" "$RUNNER_TEMP/image-unrecorded.txt"
+            cat "$RUNNER_TEMP/image-unrecorded.txt" >> "$RUNNER_TEMP/unrecorded.txt"
+            docker rmi -f "$image_base" > /dev/null
+          done < "$IMAGES"
+          # The entries as the images hold them: their versions and their ties.
+          python3 .github/scripts/sglang_release.py --matrix compat/rocm.yaml --out "$RUNNER_TEMP/release" --tag "$NEW_TAG" --inspected "$RUNNER_TEMP/inspected" > /dev/null
 
       - name: Check for an open PR
         if: steps.release.outputs.recorded == 'false'
@@ -64,10 +91,12 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
           # Each new image under the ROCm release it is built on (compat/rocm-<rocm>.yaml; a new release file,
-          # referenced from compat/rocm.yaml, when it is the first on that ROCm): its base, its Python and its
-          # GPUs. The default base stays: it moves with the image's verified entry.
-          while read -r image_name image_base rocm_release python_version gpu_names; do
-            python3 scripts/common/rocm/rocm_sglang.py add-image --rocm "$rocm_release" --name "$image_name" --base "$image_base" --python "$python_version" --gpus "$gpu_names"
+          # referenced from compat/rocm.yaml, when it is the first on that ROCm): its base, its Python, its
+          # GPUs and its wheels. The default base stays: it moves with the image's verified entry.
+          while read -r image_name image_base rocm_release python_version gpu_names wheels_path; do
+            python3 scripts/common/rocm/rocm_sglang.py add-image --rocm "$rocm_release" --name "$image_name" --base "$image_base" --python "$python_version" --gpus "$gpu_names" --wheels "$wheels_path"
+            # Every file and commit of its wheels is there, and each wheel pins what is recorded.
+            python3 scripts/common/rocm/rocm_sglang.py links --image "$image_name"
             echo "- \`${image_name}\`: ${image_base} (ROCm ${rocm_release}, Python ${python_version}, ${gpu_names})" >> "$RUNNER_TEMP/pr-images.md"
           done < "$IMAGES"
           python3 scripts/common/rocm/rocm_sglang.py check
@@ -94,8 +123,15 @@ jobs:
 
           $(cat "$RUNNER_TEMP/pr-images.md")
 
-          An SGLang image is built from commits, so compat/ records its base (by digest), its Python and its
-          GPUs, and no wheels, checked by rocm_sglang.py check.
+          compat/ records each image's base (by digest), its Python, its GPUs and its wheels: the exact file of
+          each package it installs, and the repository and commit of each package it builds from source, at the
+          version and with the ties \`rocm_sglang.py inspect\` read in the image, checked by rocm_sglang.py links.
+
+          Installed in the images, tied to the stack, and not recorded (add one if the workloads need it):
+
+          \`\`\`
+          $(sed 's/^rocm.py inspect: //' "$RUNNER_TEMP/unrecorded.txt" | grep . || echo none)
+          \`\`\`
 
           Each builds now, NOT VERIFIED: \`--build-arg BASE_DOCKER=lmsysorg/sglang:${NEW_TAG}-rocm10-<mi35x|mi30x>\`
           (the build finds its release from the base). The default base does not move here.

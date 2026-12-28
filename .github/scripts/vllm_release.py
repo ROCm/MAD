@@ -361,7 +361,7 @@ def merge_inspected(wheels, path, python, indexes):
             missing.append(f"{w['package']} (not in the inspected image)")
             continue
         version = str(i["version"])
-        url = w["url"] if version == str(w["version"]) else find(w["package"], version, python, indexes)
+        url = w["url"] if version == str(w["version"]) or w["url"].startswith("git+") else find(w["package"], version, python, indexes)
         if not url:
             missing.append(f"{w['package']}=={version} (the image's version; no file on {', '.join(indexes)})")
             continue

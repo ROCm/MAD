@@ -4,8 +4,8 @@ what the build installs are the release's components, overlaid by the named imag
 arguments; the Dockerfile, the cards and the releases agree; and the Dockerfile spells out its commands,
 reads every value rocm_sglang.py writes, and names no model. No docker, no network.
 
-compat/ records no SGLang image yet, so each test reads a copy of compat/ in a temporary directory to
-which the SGLang entries are added (compat_with_sglang).
+Each test reads a copy of compat/ in a temporary directory, whose SGLang entries are replaced by the
+fixed ones below (compat_with_sglang), so a new SGLang release in compat/ changes no test.
 
   python3 -m unittest discover -s scripts/common/rocm/tests
 """
@@ -76,8 +76,8 @@ components:
 
 def compat_with_sglang(root):
     """Overview: makes, under `root`, the part of a MAD checkout that rocm_sglang.py reads, with SGLang
-    recorded in compat/: the release files of compat/ with SGLANG_RELEASE_TEXT added to release 10.0 and
-    SGLANG_COMPONENTS_TEXT added to rocm.yaml, the SGLang Dockerfile, and one card that builds it.
+    recorded in compat/: the release files of compat/ with SGLANG_RELEASE_TEXT as the SGLang of release
+    10.0 and SGLANG_COMPONENTS_TEXT in rocm.yaml, the SGLang Dockerfile, and one card that builds it.
 
     Input parameters:
         root: an empty temporary directory, str
@@ -90,12 +90,14 @@ def compat_with_sglang(root):
     shutil.copy(os.path.join(rocm_module.MAD, rocm_sglang.DOCKERFILE), os.path.join(root, "docker"))
     os.makedirs(os.path.join(root, "scripts", "sglang"))
     pathlib.Path(root, "scripts", "sglang", "models.json").write_text(json.dumps([SGLANG_CARD]))
-    with open(os.path.join(root, "compat", f"rocm-{ROCM_RELEASE}.yaml"), "a") as release_file:
-        release_file.write(SGLANG_RELEASE_TEXT)
-    matrix_path = os.path.join(root, "compat", "rocm.yaml")
-    with open(matrix_path, "a") as matrix_file:
-        matrix_file.write(SGLANG_COMPONENTS_TEXT)
-    return matrix_path
+
+    # SGLang's block is the last one of each file, so what compat/ records for it is cut off first.
+
+    release_path = pathlib.Path(root, "compat", f"rocm-{ROCM_RELEASE}.yaml")
+    release_path.write_text(release_path.read_text().split("  sglang:\n")[0] + SGLANG_RELEASE_TEXT)
+    matrix_path = pathlib.Path(root, "compat", "rocm.yaml")
+    matrix_path.write_text(matrix_path.read_text().split("\ncomponents:\n")[0] + SGLANG_COMPONENTS_TEXT)
+    return str(matrix_path)
 
 
 class CompatWithSGLang(unittest.TestCase):
@@ -370,8 +372,34 @@ class ANewRelease(CompatWithSGLang):
         self.assertEqual(rocm_module.release_for(matrix, "sglang", base=newer_base), "10.2")
         self.assertEqual(rocm_module.release_for(matrix, "sglang", base=MI35X_BASE), "10.0")
         self.assertEqual(dict(rocm_module.variables(rocm_module.select(matrix, "sglang", "10.2", "", base=newer_base))), SGLANG_VALUES)
-        with self.assertRaisesRegex(rocm_module.RocmError, "release 10.1 exists without sglang images: add them by hand"):
-            rocm_module.add_image(self.matrix_path, "10.1", "sglang-1.2.0-mi35x", "lmsysorg/sglang:v1.2.0-rocm10-mi35x@sha256:0", "3.13", [], "sglang", ["gfx950"])
+        rocm_module.add_image(self.matrix_path, "10.1", "sglang-1.2.0-mi35x", "lmsysorg/sglang:v1.2.0-rocm10-mi35x@sha256:0", "3.13", [], "sglang", ["gfx950"])
+        frameworks = rocm_module.load_matrix(self.matrix_path)["releases"]["10.1"]["frameworks"]                    # a release that had no SGLang
+        self.assertEqual(frameworks["vllm"], self.matrix["releases"]["10.1"]["frameworks"]["vllm"])
+        self.assertEqual((frameworks["sglang"]["components"], list(frameworks["sglang"]["images"])), (SGLANG_COMPONENTS, ["sglang-1.2.0-mi35x"]))
+
+    def test_its_wheels_are_recorded_and_not_installed(self):
+        """Overview: add_image records the files and the commits of an SGLang stack; the build installs
+        none of them, the end of the build compares the installed versions, and a package whose version
+        is its commit is not compared.
+
+        Input parameters:
+            self: the test case, ANewRelease
+
+        Output parameters:
+            none: a failed assertion raises AssertionError
+        """
+        commit = "e7d2453f25e5aaeea72a3a40b284ba453e026624"
+        wheels = [{"package": "rocm-sdk-core", "version": "10.0.0", "ties": [], "url": "https://x/rocm_sdk_core-10.0.0-py3-none-linux_x86_64.whl"},
+                  {"package": "amd-aiter", "version": "0.1.30", "ties": ["rocm-sdk-core"], "url": f"git+https://github.com/ROCm/aiter.git@{commit}"},
+                  {"package": "mooncake", "version": commit, "ties": [], "url": f"git+https://github.com/kvcache-ai/Mooncake.git@{commit}"}]
+        rocm_module.add_image(self.matrix_path, ROCM_RELEASE, "sglang-1.0.0-mi35x", NEWER_BASE, "3.12", wheels, "sglang", ["gfx950"])
+        matrix = rocm_module.load_matrix(self.matrix_path)
+        self.assertEqual(matrix["releases"][ROCM_RELEASE]["frameworks"]["sglang"]["images"]["sglang-1.0.0-mi35x"]["wheels"], wheels)
+        self.assertEqual(rocm_module.check(matrix, self.root, "sglang"), [])
+        self.assertEqual(dict(rocm_module.variables(rocm_module.select(matrix, "sglang", ROCM_RELEASE, "gfx950", base=NEWER_BASE))), SGLANG_VALUES)
+        self.assertEqual(rocm_module.stack(matrix, "sglang", ROCM_RELEASE, "sglang-1.0.0-mi35x"), {"rocm-sdk": "10.0.0", "amd-aiter": "0.1.30", "python": "3.12"})
+        short_commit = [dict(wheels[1], url="git+https://github.com/ROCm/aiter.git@e7d2453")]
+        self.assertIn("is not git+https://<repo>@<full commit>", rocm_module.image_ties(ROCM_RELEASE, {"python": "3.12", "gpus": ["gfx950"], "wheels": short_commit}, "sglang")[0])
 
     def test_its_stack_read_from_the_image_gives_its_entry(self):
         """Overview: `rocm_sglang.py stack` in an image: the stack of an SGLang image is its Python, on
@@ -437,15 +465,16 @@ class TheWorkflowReadsTheRegistry(CompatWithSGLang):
         tags_page = json.dumps({"results": [{"name": image_tag, "digest": "sha256:0"} for image_tag in image_tags], "next": None})
         command_line = f"sglang_release.py --matrix {self.matrix_path} --out {output_directory}".split()
         with mock.patch.object(sglang_release, "get", return_value=tags_page), \
-                mock.patch.object(sglang_release, "describe_image", return_value=("10.0", "3.12", ["gfx950"])):
+                mock.patch.object(sglang_release, "describe_image", return_value=("10.0", "3.12", ["gfx950"])), \
+                mock.patch.object(sglang_release, "discover_stack", return_value=[]):
             printed = io.StringIO()
             with mock.patch.object(sys, "argv", command_line), contextlib.redirect_stdout(printed):
                 self.assertEqual(sglang_release.main(), 0)
             images_path = os.path.join(output_directory, "IMAGES")
             self.assertEqual(printed.getvalue().splitlines(), ["tag=v1.0.0", "recorded=false", "names=sglang-1.0.0-mi35x, sglang-1.0.0-mi30x", f"images={images_path}"])
             self.assertEqual(pathlib.Path(images_path).read_text().splitlines(),
-                             ["sglang-1.0.0-mi35x lmsysorg/sglang:v1.0.0-rocm10-mi35x@sha256:0 10.0 3.12 gfx950",
-                              "sglang-1.0.0-mi30x lmsysorg/sglang:v1.0.0-rocm10-mi30x@sha256:0 10.0 3.12 gfx950"])
+                             ["sglang-1.0.0-mi35x lmsysorg/sglang:v1.0.0-rocm10-mi35x@sha256:0 10.0 3.12 gfx950 " + os.path.join(output_directory, "sglang-1.0.0-mi35x.yaml"),
+                              "sglang-1.0.0-mi30x lmsysorg/sglang:v1.0.0-rocm10-mi30x@sha256:0 10.0 3.12 gfx950 " + os.path.join(output_directory, "sglang-1.0.0-mi30x.yaml")])
             printed = io.StringIO()
             with mock.patch.object(sys, "argv", command_line + "--tag v0.5.22".split()), contextlib.redirect_stdout(printed):
                 self.assertEqual(sglang_release.main(), 0)
@@ -483,7 +512,7 @@ class TheCheck(CompatWithSGLang):
         self.assertIn("vllm", self.matrix["releases"][ROCM_RELEASE]["frameworks"])
 
     def test_what_an_image_must_say(self):
-        """Overview: the check reports an image whose `gpus` is no list of GPUs, that records wheels,
+        """Overview: the check reports an image whose `gpus` is no list of GPUs, that records another stack's wheel,
         whose base is not pinned by digest or is another image's, and a component that names no build.
 
         Input parameters:
@@ -492,9 +521,9 @@ class TheCheck(CompatWithSGLang):
         Output parameters:
             none: a failed assertion raises AssertionError
         """
-        sglang_wheel = {"package": "sglang", "version": "0.5.22", "ties": [], "url": "https://x/sglang-0.5.22-py3-none-any.whl"}
+        vllm_wheel = {"package": "vllm", "version": "0.34.0", "ties": [], "url": "https://x/vllm-0.34.0-py3-none-any.whl"}
         image_cases = (({"gpus": "gfx950"}, "gpus 'gfx950' is not a list of GPUs"), ({"gpus": None}, "gpus None is not a list of GPUs"),
-                       ({"wheels": [sglang_wheel]}, "sglang: no step of the sglang Dockerfile installs it"),
+                       ({"wheels": [vllm_wheel]}, "vllm: no step of the sglang Dockerfile installs it"),
                        ({"base": "lmsysorg/sglang:latest"}, "base lmsysorg/sglang:latest is not pinned by digest"),
                        ({"base": MI30X_BASE}, f"share the base {MI30X_BASE.split('@')[0]}"))
         for image_fields, reason in image_cases:

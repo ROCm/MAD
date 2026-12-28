@@ -38,6 +38,8 @@
 #           python: "3.12"                      # its Python
 #           wheels:                             # each foundational package, installed by its step:
 #             - {package: torch, version: 2.13.0+rocm10.0.0, ties: [rocm, triton], url: https://...whl}
+#             - {package: amd-aiter, version: 0.1.30, ties: [torch], url: git+https://...git@<full sha>}   # built from a commit
+#           gpus: [gfx950]                      # (SGLang) the GPUs it is built for; its wheels are a record, not installed
 #           components: {<component>: <build key>}   # a build that is no wheel (below)
 #           extends: <another image>            # (optional) its layers first
 #           pip_constraints: [...]              # pins for every pip install
@@ -74,3 +76,16 @@ verified:
 
   - {rocm: "10.0", framework: vllm, image: vllm-0.34,
      evidence: "release image: pyt_vllm_qwen3-8b through madengine (2026-12-08), its stack read from the image (2026-12-14); from its wheels on ubuntu:22.04: pyt_vllm_llama-3.1-8b_fp8 through madengine and the standalone commands (2026-12-09), rebuilt from every recorded file and Llama-3.1-8B-Instruct-FP8-KV through the standalone commands (2026-12-15); all on gfx942"}
+
+# What the SGLang build adds to every SGLang image, for the benchmark scripts.
+
+components:
+  typer:
+    min-0.17.0@pypi:
+      requirement: typer>=0.17.0
+  pytorch-fid:
+    latest@pypi:
+      requirement: pytorch-fid
+  pillow:
+    latest@pypi:
+      requirement: pillow

@@ -18,8 +18,9 @@ from its entries: its Python, the GPUs the ROCm SDK ships device libraries for (
 packages), and the ROCm release (the ROCm SDK's version). The stack is the image IMAGE names, else the one whose own base BASE_DOCKER is (a
 vLLM release image names its stack). Another stack's image as the base is refused (it would mix two
 stacks); any other base (a plain OS) gets the stack from its wheels. A framework whose image is built
-from commits (SGLang: rocm_sglang.py) has no wheels and an empty STEPS: its image says its `gpus`, and
-it builds only on its own base.
+from commits (SGLang: rocm_sglang.py) records its stack the same way, but nothing installs from it: its
+image says its `gpus`, and it builds only on its own base (BUILDS_ONLY_ON_OWN_BASE). The url of a
+package built from a commit is git+<repo>@<commit>.
 
 Which build of each component, highest first:
   1. a build argument (TORCH=, AITER=, VLLM=, ...): a build key from compat/rocm.yaml components,
@@ -114,6 +115,11 @@ STEPS = {
         "vllm": ("vllm",),
     },
 }
+
+# Whether the wheels of a framework's images are only a record of what its release image holds: no
+# Dockerfile step installs them, so an image builds on its own base and on no other.
+
+BUILDS_ONLY_ON_OWN_BASE = {"vllm": False}
 
 
 def step_of(framework, package):
@@ -491,8 +497,8 @@ def select(matrix, framework, rocm, gfx, base=None, overrides=None, image=None, 
                         + f"name the stack with IMAGE=<{'|'.join(images) or 'an image'}> (images: {names})")
     # The layers, lowest first: the release, its GPU block, the named image (after the images it
     # extends, each with its GPU block). A base as it ships has none, except the release's components
-    # when the framework records no wheels: they are what its build adds to every base.
-    shipped_layers = [] if STEPS[framework] else [{"components": fw.get("components") or {}}]
+    # when the framework builds only on its own base: they are what its build adds to every base.
+    shipped_layers = [{"components": fw.get("components") or {}}] if BUILDS_ONLY_ON_OWN_BASE[framework] else []
     layers = shipped_layers if shipped else [fw, fw.get(gfx) or {}]
     for _, layer in (named_image(fw, image, rocm, framework) if image else []):
         layers += [layer, layer.get(gfx) or {}]
@@ -511,8 +517,8 @@ def select(matrix, framework, rocm, gfx, base=None, overrides=None, image=None, 
     _, gpus, _ = supports(layers)
     for layer in layers:
         merged.update(layer.get("components") or {})
-        for comp, built in wheel_builds(layer, framework).items():
-            merged[comp] = built
+        if not BUILDS_ONLY_ON_OWN_BASE[framework]:
+            merged.update(wheel_builds(layer, framework))
 
     # Refuse anything the Dockerfile has no step for, since it would otherwise be silently missing
     # from the image.
@@ -577,8 +583,8 @@ def select(matrix, framework, rocm, gfx, base=None, overrides=None, image=None, 
     if shipped:
         notes.append(f"base {base} as it ships (no image of release {rocm} names it)")
     elif base and _name(base) != _name(want):
-        if not STEPS[framework]:
-            raise RocmError(f"IMAGE={image} is {want}, but BASE_DOCKER is {base}: {framework} images record no wheels, "
+        if BUILDS_ONLY_ON_OWN_BASE[framework]:
+            raise RocmError(f"IMAGE={image} is {want}, but BASE_DOCKER is {base}: no step installs the wheels of {framework} images, "
                             f"so it builds only on its own base: pass BASE_DOCKER={want}")
         # Another stack's image as the base would mix two stacks: refused. Any other base (a plain OS,
         # where the stack installs from its wheels; an image of one's own) builds, not verified until
@@ -662,11 +668,11 @@ def stack(matrix, framework, rocm, image):
     """
 
     # The result is compared with contents(), so it is limited to the components that can be read back
-    # from an installed environment.
+    # from an installed environment. A package whose version is its commit has no installed version.
 
     fw = defaults(matrix, framework, rocm)
     layers = [l for _, l in named_image(fw, image, rocm, framework)]
-    out = {comp: str(v) for l in layers for comp, (v, _) in wheel_builds(l, framework).items()}
+    out = {comp: str(v) for l in layers for comp, (v, e) in wheel_builds(l, framework).items() if not e["files"][0].endswith(f"@{v}")}
     py = supports(layers)[0]
     if py:
         out["python"] = py
@@ -888,7 +894,7 @@ def image_ties(rocm, layer, framework="vllm"):
     except RocmError as e:
         return [str(e)]
     gpus = layer.get("gpus")
-    if not STEPS[framework] and not (isinstance(gpus, list) and gpus and all(re.fullmatch(r"gfx[0-9a-z]+", str(gpu)) for gpu in gpus)):
+    if BUILDS_ONLY_ON_OWN_BASE[framework] and not (isinstance(gpus, list) and gpus and all(re.fullmatch(r"gfx[0-9a-z]+", str(gpu)) for gpu in gpus)):
         return [f"gpus {gpus!r} is not a list of GPUs ([gfx942], [gfx950], ...): {framework} images say the GPUs they are built for"]
 
     # Compare each entry with its own file name, which catches a version or url updated without the
@@ -903,7 +909,10 @@ def image_ties(rocm, layer, framework="vllm"):
         if w["package"] in seen:
             out.append(f"{w['package']} twice")
         seen.add(w["package"])
-        if not name.endswith((".whl", ".tar.gz")):
+        if str(w["url"]).startswith("git+"):
+            if not re.fullmatch(r"git\+https://\S+@[0-9a-f]{40}", str(w["url"])):
+                out.append(f"{w['package']}: {w['url']} is not git+https://<repo>@<full commit>")
+        elif not name.endswith((".whl", ".tar.gz")):
             out.append(f"{w['package']}: {name} is neither a wheel nor a source archive")
         elif version not in name:
             out.append(f"{w['package']}: {name} is not version {version}")
@@ -917,8 +926,9 @@ def image_ties(rocm, layer, framework="vllm"):
     # mixes two releases.
 
     ver = {w["package"]: str(w["version"]) for w in wheels}
-    if ver.get("rocm") and not ver["rocm"].startswith(rocm + "."):
-        out.append(f"the ROCm SDK is {ver['rocm']}, not release {rocm}")
+    sdk = ver.get("rocm") or ver.get("rocm-sdk-core")
+    if sdk and not sdk.startswith(rocm + "."):
+        out.append(f"the ROCm SDK is {sdk}, not release {rocm}")
     if ver.get("torch") and f"+rocm{rocm}." not in ver["torch"]:
         out.append(f"torch {ver['torch']} is not built for ROCm {rocm}")
     if ver.get("vllm") and "+rocm" in ver["vllm"] and not ver["vllm"].split("+rocm")[1].startswith(rocm.replace(".", "")):
@@ -1045,8 +1055,10 @@ def check(matrix, root=MAD, framework=None):
         """
 
         # A malformed entry is reported like any other problem, so it does not hide the rest of the
-        # report.
+        # report. Wheels that are only a record need no step (image_ties checks their entries).
 
+        if BUILDS_ONLY_ON_OWN_BASE[fw]:
+            return
         try:
             for comp, (label, entry) in wheel_builds(layer or {}, fw).items():
                 if comp not in COMPONENTS[fw]:
@@ -1295,7 +1307,8 @@ def _find(lines, path):
 
 def _ensure_release(path, rocm, framework):
     """The file of release `rocm` (compat/rocm-<rocm>.yaml), with an (empty) `images:` for `framework`:
-    a new release gets its file and its line in compat/rocm.yaml.
+    a new release gets its file and its line in compat/rocm.yaml, and a release without the framework
+    gets the framework's block.
 
     Input parameters:
         path - path of compat/rocm.yaml
@@ -1306,11 +1319,12 @@ def _ensure_release(path, rocm, framework):
         rel - path of the release file
     """
 
-    # An existing release is used as it is. One without this framework is left to a person, because
-    # its other defaults cannot be guessed.
+    # An existing release that has the framework is used as it is. A block without `images` is left to a
+    # person, because its other defaults cannot be guessed.
 
     rel = os.path.join(os.path.dirname(path), release_file(rocm))
-    if os.path.exists(rel):
+    release_exists = os.path.exists(rel)
+    if release_exists and framework in (_yaml(rel).get("frameworks") or {}):
         with open(rel) as f:
             lines = f.read().splitlines()
         try:
@@ -1319,18 +1333,30 @@ def _ensure_release(path, rocm, framework):
         except StopIteration:
             raise RocmError(f"release {rocm} exists without {framework} images: add them by hand") from None
 
-    # A new release needs both its own file and a line in the index; layout reports either one without
-    # the other. The components of the framework's latest release, when it has any, are carried over.
+    # The components of the framework's latest release, when it has any, are carried over.
 
     matrix = load_matrix(path)
     recorded = any(framework in ((release or {}).get("frameworks") or {}) for release in (matrix.get("releases") or {}).values())
     components = defaults(matrix, framework, latest_release(matrix, framework)).get("components") if recorded else None
     components_text = ", ".join(f"{component}: {build_key or 'null'}" for component, build_key in (components or {}).items())
+    framework_text = f"  {framework}:\n" + (f"    components: {{{components_text}}}\n" if components else "") + "    images:\n"
+    if release_exists:
+        with open(rel) as f:
+            lines = f.read().splitlines()
+        at = _block_end(lines, _find(lines, ["frameworks"]))
+        lines[at:at] = framework_text.splitlines()
+        with open(rel, "w") as f:
+            f.write("\n".join(lines) + "\n")
+        return rel
+
+    # A new release needs both its own file and a line in the index; layout reports either one without
+    # the other.
+
     with open(rel, "w") as f:
         f.write(f"# ROCm {rocm}: the plain OS bases its stacks are supported on, and the images of each framework\n"
                 "# built on it. Referenced from compat/rocm.yaml, which describes the format.\n\n"
                 "bases: []                          # the plain OS bases its stacks are supported on\n"
-                f"frameworks:\n  {framework}:\n" + (f"    components: {{{components_text}}}\n" if components else "") + "    images:\n")
+                "frameworks:\n" + framework_text)
     with open(path) as f:
         lines = f.read().splitlines()
     i = _find(lines, ["releases"])
@@ -1343,8 +1369,8 @@ def _ensure_release(path, rocm, framework):
 
 def add_image(path, rocm, name, base, python, wheels, framework="vllm", gpus=None):
     """A new named image of `framework` under release `rocm` (its file, added when new): its base (by
-    digest), its Python, and its wheels ({package, version, ties, url} each), or its GPUs when the
-    framework records no wheels. path: compat/rocm.yaml.
+    digest), its Python, its GPUs when it builds only on its own base, and its wheels ({package, version,
+    ties, url} each). path: compat/rocm.yaml.
 
     Input parameters:
         path - path of compat/rocm.yaml
@@ -1352,7 +1378,7 @@ def add_image(path, rocm, name, base, python, wheels, framework="vllm", gpus=Non
         name - name of the new image
         base - base image, pinned by digest
         python - Python of the image (X.Y)
-        wheels - list of {package, version, ties, url}, empty for a framework that records none
+        wheels - list of {package, version, ties, url}, may be empty when it builds only on its own base
         framework - framework of the image
         gpus - list of GPU names the image is built for, None when its wheels say them
 
@@ -1380,7 +1406,7 @@ def add_image(path, rocm, name, base, python, wheels, framework="vllm", gpus=Non
     i = _find(out, ["frameworks", framework, "images"])
     at = _block_end(out, i)
     pad = " " * (len(out[i]) - len(out[i].lstrip()) + 2)
-    built_for = [f"{pad}  gpus: [{', '.join(gpus)}]"] if gpus else [f"{pad}  wheels:"]
+    built_for = ([f"{pad}  gpus: [{', '.join(gpus)}]"] if gpus else []) + ([f"{pad}  wheels:"] if wheels or not gpus else [])
     out[at:at] = [f"{pad}{name}:", f"{pad}  base: {base}", f'{pad}  python: "{python}"'] + built_for + \
         [f"{pad}    - {wheel_line(w)}" for w in wheels]
     text = "\n".join(out) + "\n"
@@ -1422,10 +1448,14 @@ def _head(url):
         url - final url after redirects
     """
 
-    # Failures are returned and not raised, so one bad link does not end the check of the others.
+    # Failures are returned and not raised, so one bad link does not end the check of the others. A
+    # commit is looked up on the page its repository has for it.
 
     import urllib.error
     import urllib.request
+    if url.startswith("git+"):
+        repository, commit = url[len("git+"):].rsplit("@", 1)
+        return _head(f"{repository.removesuffix('.git')}/commit/{commit}")[0], url
     try:
         with urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=60) as r:
             return r.status, r.geturl()
@@ -1592,7 +1622,7 @@ def links(matrix, framework="vllm", image=None):
             # missing tie that the offline check cannot see.
 
             for w in wheels:
-                if w["package"] not in PINNERS:
+                if w["package"] not in PINNERS or w["url"].startswith("git+"):
                     continue
                 try:
                     pins = metadata_pins(_remote_metadata(w["url"]))
@@ -1692,6 +1722,7 @@ def inspect(matrix, framework, image):
     # Pair what compat/ records for the image with what is installed here; the rest of the function
     # compares the two.
 
+    import json
     from importlib import metadata
     rocm = release_for(matrix, framework, image=image)
     if not rocm:
@@ -1700,6 +1731,20 @@ def inspect(matrix, framework, image):
     recorded = {w["package"]: w for l in layers for w in l.get("wheels") or []}
     dists = {_norm(d.metadata["Name"]): d for d in metadata.distributions()}
     files = {n: [os.path.realpath(d.locate_file(f)) for f in d.files or []] for n, d in dists.items()}
+
+    # A package built in place lists only its metadata: its libraries are in the source tree that its
+    # direct_url.json names (pip install -e), or that holds its metadata (setup.py develop, or the .egg of
+    # setup.py install).
+
+    for n, d in dists.items():
+        origin = json.loads(d.read_text("direct_url.json") or "{}")
+        location = os.path.realpath(d.locate_file(""))
+        editable = (origin.get("dir_info") or {}).get("editable")
+        built_in_place = "-packages" not in location or location.endswith(".egg")
+        source_tree = origin["url"][len("file://"):] if editable else location if built_in_place else None
+        for directory, _, names in os.walk(source_tree) if source_tree else ():
+            files[n] += [os.path.join(directory, name) for name in names if ".so" in name or name.endswith(".py")]
+
     def component(package):
         """Overview: maps a package to the main package of its step, so that ties are expressed per
         component.
@@ -1767,9 +1812,15 @@ def inspect(matrix, framework, image):
     own = {component(p) for p in recorded}
     entries = {}
     for p, w in recorded.items():
-        if p not in dists:
+        from_commit = w["url"].startswith("git+")
+        spellings = [p] + ([_norm(d) for d in CONTENTS.get(step_of(framework, p), ())] if from_commit else [])
+        installed = next((d for d in spellings if d in dists), None)
+        if not installed and not from_commit:
             raise RocmError(f"{p}: recorded for {image}, but not installed here")
-        entries[p] = dict(w, version=dists[p].version, ties=sorted(tied(p) & own))
+
+        # A source build that installs no distribution (Mooncake's make install) keeps its commit.
+
+        entries[p] = dict(w, version=dists[installed].version, ties=sorted(tied(installed) & own - {component(p)})) if installed else w
 
     # A package tied to ROCm or torch can break when they change, so any that is not recorded is
     # reported.
@@ -1777,7 +1828,7 @@ def inspect(matrix, framework, image):
     extra = []
     for n in sorted(set(dists) - set(recorded)):
         t = tied(n)
-        if t & {"rocm", "torch"}:
+        if t & {STEPS[framework]["rocm-sdk"][0], "torch"}:
             extra.append((n, dists[n].version, sorted(t & own)))
     return entries, extra
 
@@ -1888,7 +1939,7 @@ def stack_check(matrix, framework, image, base=None, held=None, gfx=""):
     held = contents() if held is None else held
     diff = [f"{k} {held.get(k, 'missing')} (its stack: {want})"
             for k, want in stack(matrix, framework, rocm, image).items() if str(held.get(k)) != str(want)]
-    bases = (((matrix.get("releases") or {}).get(rocm) or {}).get("bases") or []) if STEPS[framework] else []
+    bases = (((matrix.get("releases") or {}).get(rocm) or {}).get("bases") or []) if not BUILDS_ONLY_ON_OWN_BASE[framework] else []
     if base and _name(base) not in _names(own_base(matrix, framework, rocm, image, gfx)) | {_name(b) for b in bases}:
         diff.append(f"built on {base}, which release {rocm} does not list (bases: {', '.join(bases) or 'none'})")
     return rocm, diff
@@ -1922,7 +1973,7 @@ def main(argv=None, framework=None):
     # can run against another copy.
 
     default_framework = framework or "vllm"
-    has_wheels = bool(STEPS[default_framework])
+    installs_wheels = not BUILDS_ONLY_ON_OWN_BASE[default_framework]
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("resolve")
@@ -1942,8 +1993,8 @@ def main(argv=None, framework=None):
     s.add_argument("--framework", default=default_framework, choices=sorted(COMPONENTS))
     for k in ("rocm", "name", "base", "python"):
         s.add_argument(f"--{k}", required=True)
-    s.add_argument("--wheels", required=has_wheels, help="a yaml list of its wheels: {package, version, ties, url} each")
-    s.add_argument("--gpus", required=not has_wheels, help="the GPUs of an image without wheels (gfx950, or gfx942,gfx950)")
+    s.add_argument("--wheels", required=installs_wheels, help="a yaml list of its wheels: {package, version, ties, url} each")
+    s.add_argument("--gpus", required=not installs_wheels, help="the GPUs of an image that builds only on its own base (gfx950, or gfx942,gfx950)")
     s = sub.add_parser("inspect", help="(a developer tool, in an image) each wheel's version and ties, and tied packages not recorded")
     s.add_argument("--matrix", default=MATRIX)
     s.add_argument("--framework", default=default_framework, choices=sorted(COMPONENTS))
