@@ -70,7 +70,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           # One standing PR from the fork's branch, updated by each run until it merges.
-          EXISTING=$(gh pr list --head "bmedishe:update_sglang_docker" --state open --json number --jq '.[0].number // empty')
+          EXISTING=$(gh pr list --head "ggankhuy:update_sglang_docker" --state open --json number --jq '.[0].number // empty')
           if [[ -n "$EXISTING" ]]; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
             echo "pr_number=$EXISTING" >> "$GITHUB_OUTPUT"
@@ -82,7 +82,7 @@ jobs:
       - name: Add the release to compat/ and push to the fork
         if: steps.release.outputs.recorded == 'false'
         env:
-          FORK_PAT: ${{ secrets.BMEDISHE_PAT }}
+          FORK_PAT: ${{ secrets.PAT_GG }}
           NEW_TAG: ${{ steps.release.outputs.tag }}
           NAMES: ${{ steps.release.outputs.names }}
           IMAGES: ${{ steps.release.outputs.images }}
@@ -103,9 +103,9 @@ jobs:
 
           git add compat/
           git commit -m "compat: add ${NAMES} (SGLang ${NEW_TAG})"
-          git remote add fork https://x-access-token:${FORK_PAT}@github.com/bmedishe/MAD.git
+          git remote add fork https://x-access-token:${FORK_PAT}@github.com/ggankhuy/MAD.git
           git push fork HEAD:update_sglang_docker --force
-          echo "Pushed ${NAMES} to bmedishe/MAD:update_sglang_docker"
+          echo "Pushed ${NAMES} to ggankhuy/MAD:update_sglang_docker"
 
       - name: Create or update the PR
         if: steps.release.outputs.recorded == 'false'
@@ -150,6 +150,6 @@ jobs:
             gh pr edit "$PR_NUMBER" --title "$TITLE" --body-file /tmp/pr-body.md
             echo "Updated PR #${PR_NUMBER}"
           else
-            gh pr create --head "bmedishe:update_sglang_docker" --base develop --title "$TITLE" --body-file /tmp/pr-body.md
+            gh pr create --head "ggankhuy:update_sglang_docker" --base develop --title "$TITLE" --body-file /tmp/pr-body.md
             echo "Created the PR for ${NAMES}"
           fi
