@@ -432,10 +432,12 @@ def main(argv=None):
                 n, rx = "loss", s
             res_pats.append((n, rx))
 
+    a_differs = False
     for x in args.same_seed:
         name, _, fs = x.partition("=")
         f1, _, f2 = fs.partition(",")
         t, r = same_seed(f1, f2, res_pats)
+        a_differs = a_differs or (name == "A" and t not in (None, "none"))
         print("CONVERGE_SAME_SEED arm=%s %s" % (name, "identical" if t is None else "no_curve" if t == "none"
                                                  else "differs step=%d rel=%.3g" % (t, r)))
     per = compare_arms(args.a, args.ref, args, res_pats)
@@ -446,6 +448,14 @@ def main(argv=None):
     for spec in args.arm:
         name, _, files = spec.partition("=")
         arms[name] = overall(compare_arms(files.split(","), args.ref, args, res_pats))
+        if arms[name]["verdict"] == "NOISE_TOO_HIGH" and not args.paired and not a_differs \
+                and len(files.split(",")) == len(args.ref) >= 3:
+            # seed i of the arm ran seed i of REF's batches: a fix that prints REF's own curve was NOISE_TOO_HIGH on
+            # the spread between seeds (2026-12-23, 3 runs). Only a paired SAME replaces the verdict.
+            both = overall(compare_arms(files.split(","), args.ref, argparse.Namespace(**dict(vars(args), paired=True)),
+                                        res_pats))
+            if both["verdict"] == "SAME":
+                arms[name] = both
         if ov["verdict"] == "DIVERGE":     # A against the arm: does flipping the switch move the curve REF's way?
             per_x = compare_arms(args.a, files.split(","), args, res_pats)
             vs_a[name] = per_x.get(ov["metric"], {"verdict": "NO_OVERLAP"})

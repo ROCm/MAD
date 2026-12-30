@@ -35,15 +35,23 @@ Hazards
                 a wait with a smaller count there would have retired it.  (E.g. a ds_read whose destination
                 a convert instruction reads past a relaxed lgkmcnt(N); a buffer_load whose register
                 addresses a later load past a vmcnt(N) one too high.)
+  H2 no wait    an instruction reads such a register and NO wait lies between the load and the read on the path
+                that falls straight through (conditional branches not taken: the way a loop is entered).  E.g.
+                a prologue's ds_read whose registers the first multiply of the loop reads, the loop's own wait
+                being at its bottom.  There is no wait to tighten: one has to be added.  Only reads within NEAR
+                instructions of the load are sites: healthy kernels skip the wait where the read comes 40-135
+                instructions later and the data has long landed (a note counts those).  A read
+                that only a TAKEN branch reaches is counted as unattributed: most such paths cannot happen.
   H3 outlier    among the waits in front of an s_barrier that leave the same number of global->LDS loads
                 in flight (one pipeline depth), the few that also leave register loads in flight while the
                 rest drain them.  Weaker evidence, listed apart.  (E.g. vmcnt(N+1) at one wait, vmcnt(N) at
                 its siblings.)
 
 Output: one line per site, then
-  WAITCNT_SCAN=<n sites> H1=<a> H3=<c> insns=<n> waits=<n> relaxed=<n> unattributed=<n>
+  WAITCNT_SCAN=<n sites> H1=<a> H2=<b> H3=<c> insns=<n> waits=<n> relaxed=<n> unattributed=<n>
   NAN_MUTATE_SUBSET_ADDRS="0x.. 0x.."           (H1 sites; H3 on its own line)
   NAN_MUTATE_SUBSET_ADDRS_H3="0x.."
+  MISSING_WAIT="0x.."                           (H2: the first reads; an s_nop just before one can hold the wait)
 and per site the tightest wait that retires every load it was charged with (`fix:`).
 """
 import argparse
@@ -57,6 +65,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 VM_CAP = 63         # gfx9 vmcnt field: 6 bits
 LGKM_CAP = 15       # gfx9 lgkmcnt field: 4 bits
+NEAR = 32           # instructions an idle LDS read needs to land (~128 cycles at ~4 per instruction)
 
 # --------------------------------------------------------------------------- #
 # listing
@@ -396,6 +405,22 @@ def dataflow(insns, max_rounds=200):
 # --------------------------------------------------------------------------- #
 # hazards
 # --------------------------------------------------------------------------- #
+def falls_through(insns, by_addr, load, reader):
+    """`load` is still outstanding, past no wait, when execution falls straight through to `reader`."""
+    st, i = _step({}, insns[load], insns), load + 1
+    for _ in range(len(insns)):
+        if i == reader:
+            return True
+        if i < 0 or i >= len(insns) or insns[i].mn in ("s_endpgm", "s_setpc_b64", "s_swappc_b64"):
+            return False
+        ins = insns[i]
+        st = _step(st, ins, insns)
+        if load not in st or st[load].waits:
+            return False
+        i = by_addr.get(branch_target(ins), -1) if ins.mn == "s_branch" else i + 1
+    return False
+
+
 def scan(insns):
     at, bl, succ = dataflow(insns)
     dest_of = {}
@@ -428,6 +453,15 @@ def scan(insns):
                     h1[w].append(rec)
             else:
                 h1_unattributed.append(rec)
+    # H2: no wait at all on the straight path; the registers must be read (a second load into them is not a read)
+    by_addr, h2, rest = {x.addr: x.i for x in insns}, collections.defaultdict(list), []
+    for x, k, hit in h1_unattributed:
+        read = hit & dests_and_reads(insns[x])[1]
+        if read and falls_through(insns, by_addr, k, x):
+            h2[x].append((k, frozenset(read)))
+        else:
+            rest.append((x, k, hit))
+    h1_unattributed = rest
     # H3: barrier waits grouped by the lds-dma loads they leave in flight; minority leaving register loads
     groups = collections.defaultdict(list)
     for x in insns:
@@ -453,7 +487,7 @@ def scan(insns):
             for m in keep:
                 h3[m[0]] = {"lds_in_flight": lds, "reg_loads_in_flight": m[1], "count": m[2],
                             "siblings": len(drain), "siblings_count": usual}
-    return {"h1": h1, "h1_unattributed": h1_unattributed, "h3": h3, "at": at}
+    return {"h1": h1, "h2": h2, "h1_unattributed": h1_unattributed, "h3": h3, "at": at}
 
 
 def report(insns, res, max_sites=50):
@@ -481,6 +515,29 @@ def report(insns, res, max_sites=50):
                       "n_loads": len(loads), "n_readers": len(readers),
                       "example": "0x%X %s touches %s" % (insns[first[0]].addr, insns[first[0]].text,
                                                          _fmt_regs(first[2]))})
+    # one missing wait leaves every read up to the next wait uncovered: one site per run of reads
+    first = start = None
+    far = 0
+    for x, recs in sorted(res["h2"].items()):
+        loads = {k for k, _ in recs}
+        if first is not None and not any(y.mn == "s_waitcnt" for y in insns[start:x]):
+            first["n_readers"] += 1
+            continue
+        gap = x - max(loads) - 1
+        if gap > NEAR:
+            far += 1
+            continue
+        nop = next((insns[j] for j in range(x - 1, max(x - 4, -1), -1) if insns[j].mn == "s_nop"), None)
+        vm = any(_counter(insns[k]) == "vm" for k in loads)
+        ds = any(_counter(insns[k]) != "vm" for k in loads)
+        start, first = x, {"addr": "0x%X" % insns[x].addr, "kind": "H2", "wait": "(none before this read)",
+                 "fix": "add " + " ".join(["vmcnt(0)"] * vm + ["lgkmcnt(0)"] * ds),
+                 "loads": ["0x%X %s" % (insns[k].addr, insns[k].text) for k in sorted(loads)[:4]],
+                 "n_loads": len(loads), "n_readers": 1,
+                 "example": "%s reads %s %d instruction(s) after the load%s" % (
+                     insns[x].text, _fmt_regs(set().union(*[g for _, g in recs])), gap,
+                                               "; the s_nop at 0x%X can hold the wait" % nop.addr if nop else "")}
+        sites.append(first)
     for w, info in sorted(res["h3"].items(), key=lambda kv: insns[kv[0]].addr):
         x = insns[w]
         sites.append({"addr": "0x%X" % x.addr, "kind": "H3", "wait": x.text,
@@ -495,6 +552,9 @@ def report(insns, res, max_sites=50):
                                                           s["example"]))
         for ld in s["loads"][:2]:
             lines.append("               load %s" % ld)
+    if far:
+        lines.append("note: %d read(s) with no wait since the load, but more than %d instructions after it: data normally there by "
+                     "then; suspects only under heavy LDS load" % (far, NEAR))
     if res["h1_unattributed"]:
         r, k, hit = res["h1_unattributed"][0]
         lines.append("note: %d read(s) of a load never covered by any wait on some path, e.g. 0x%X "
@@ -504,13 +564,16 @@ def report(insns, res, max_sites=50):
                         insns[k].addr, insns[k].text))
     n1 = len(res["h1"])
     n3 = len(res["h3"])
+    miss = [s["addr"] for s in sites if s["kind"] == "H2"]
     set12 = sorted({s["addr"] for s in sites if s["kind"] == "H1"}, key=lambda a: int(a, 16))
     set3 = sorted({s["addr"] for s in sites if s["kind"] == "H3"}, key=lambda a: int(a, 16))
-    lines.append("WAITCNT_SCAN=%d H1=%d H3=%d insns=%d waits=%d relaxed=%d unattributed=%d"
-                 % (len(set12) + len([a for a in set3 if a not in set12]), n1, n3, len(insns),
+    lines.append("WAITCNT_SCAN=%d H1=%d H2=%d H3=%d insns=%d waits=%d relaxed=%d unattributed=%d"
+                 % (len(set12) + len(miss) + len([a for a in set3 if a not in set12]), n1, len(miss), n3, len(insns),
                     len(waits), len(relaxed), len(res["h1_unattributed"])))
     lines.append('NAN_MUTATE_SUBSET_ADDRS="%s"' % " ".join(set12))
     lines.append('NAN_MUTATE_SUBSET_ADDRS_H3="%s"' % " ".join(set3))
+    if miss:
+        lines.append('MISSING_WAIT="%s"' % " ".join(miss))
     return lines, sites
 
 
@@ -534,7 +597,7 @@ def main(argv=None):
     print("\n".join(lines))
     if a.json:
         with open(a.json, "w") as f:
-            json.dump({"listing": a.listing, "sites": sites, "summary": lines[-3:]}, f, indent=1)
+            json.dump({"listing": a.listing, "sites": sites, "summary": [ln for ln in lines if re.match(r"[A-Z_0-9]+=", ln)]}, f, indent=1)
     return 0
 
 
@@ -597,6 +660,33 @@ def self_test():
     ins = parse_listing(_fx(["global_load_dword v1, v[10:11], off", "global_load_dword v1, v[12:13], off",
                              "s_waitcnt vmcnt(0)", "s_endpgm"]))
     check("in-order WAW: no H1", not scan(ins)["h1"])
+    # 6. a loop entered with no wait after the prologue's loads (the loop's own wait is at its bottom), past an early exit
+    body = ["ds_read_b128 v[0:3], v20", "ds_read_b128 v[4:7], v21", "s_cbranch_scc1 1038",   # 0x1000 0x1008 0x1010
+            "s_nop 0",                                         # 0x1014
+            "v_add_f32_e32 v8, v0, v4",                        # 0x1018  loop
+            "ds_read_b128 v[0:3], v20", "ds_read_b128 v[4:7], v21", "s_waitcnt lgkmcnt(0)", "s_cbranch_scc1 1018", "s_endpgm"]
+    ins = parse_listing(_fx(body))
+    out = report(ins, scan(ins))[0]
+    check("loop entry: one H2 at the first read, the s_nop named",
+          any(ln.startswith("H2  0x1018") and "0x1014 can hold" in ln for ln in out) and 'MISSING_WAIT="0x1018"' in out, out)
+    ins = parse_listing(_fx([b.replace("s_nop 0", "s_waitcnt lgkmcnt(0)") for b in body]))
+    check("loop entry with its wait: no H2", not scan(ins)["h2"], dict(scan(ins)["h2"]))
+    two = ["ds_read_b128 v[0:3], v20", "v_add_f32_e32 v8, v0, v1", "s_waitcnt lgkmcnt(0)", "ds_read_b128 v[4:7], v20",
+           "v_add_f32_e32 v8, v4, v5", "v_add_f32_e32 v9, v4, v5", "s_waitcnt lgkmcnt(0)", "s_endpgm"]
+    ins = parse_listing(_fx(two))
+    check("two missing waits: two sites", sum(ln.startswith("H2 ") for ln in report(ins, scan(ins))[0]) == 2)
+    slow = ["ds_read_b128 v[0:3], v20"] + ["v_mov_b32_e32 v9, v10"] * 40 + ["v_add_f32_e32 v8, v0, v1", "s_endpgm"]
+    out = report(parse_listing(_fx(slow)), scan(parse_listing(_fx(slow))))[0]
+    check("no wait, but 40 instructions later: a note, no site", not any(ln.startswith("H2 ") for ln in out)
+          and any("more than 32" in ln for ln in out), out)
+    # 7. the same read, reached only by a taken branch: counted, not a site
+    ins = parse_listing(_fx(["ds_read_b128 v[0:3], v20", "s_cbranch_scc1 1014", "s_waitcnt lgkmcnt(0)", "s_nop 0",   # 0x1000 08 0C 10
+                             "v_add_f32_e32 v8, v0, v1", "s_endpgm"]))                                             # 0x1014
+    r = scan(ins)
+    check("a taken branch only: unattributed, no H2", not r["h2"] and len(r["h1_unattributed"]) == 1, dict(r["h2"]))
+    # 8. two scalar loads into one register: overwritten, never read
+    ins = parse_listing(_fx(["s_load_dwordx2 s[4:5], s[0:1], 0x0", "s_load_dword s5, s[0:1], 0x8", "s_waitcnt lgkmcnt(0)", "s_endpgm"]))
+    check("a reloaded register: no H2", not scan(ins)["h2"])
     print("WAITCNT_SCAN_SELFTEST=%s %d" % ("PASS" if not fails else "FAIL", len(fails)))
     return 1 if fails else 0
 

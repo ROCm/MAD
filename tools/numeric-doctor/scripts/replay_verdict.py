@@ -286,8 +286,9 @@ def kernel(log):
     print('bench:          %s' % (bench or '(no 2-D GEMM geometry, or no solution index)'))
     scan = first(r'^(WAITCNT_SCAN=.+)$')
     if scan:                                         # waitcnt_scan.py, printed by --list-mutations
-        print('waitcnt scan:   %s  sites %s%s' % (
-            scan, first(r'^NAN_MUTATE_SUBSET_ADDRS="(.*)"$') or '-',
+        miss = first(r'^MISSING_WAIT="(.+)"$')
+        print('waitcnt scan:   %s  sites %s%s%s' % (
+            scan, first(r'^NAN_MUTATE_SUBSET_ADDRS="(.*)"$') or '-', '  NO WAIT before the read at ' + miss if miss else '',
             ('  H3 ' + first(r'^NAN_MUTATE_SUBSET_ADDRS_H3="(.*)"$')) if first(r'^NAN_MUTATE_SUBSET_ADDRS_H3="(.+)"$') else ''))
     # a grouped GEMM prints one plain-mm line per distinct group size (grouped_bench_cmds)
     rest = re.findall(r'^# (group rows \d+: .+)\n(hipblaslt-bench .+)$', text, re.M)

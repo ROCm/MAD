@@ -454,7 +454,10 @@ case $sub in
         jf=$(nd_jobs_dir)/$1.job; stp=$(sed -n 's/^step=//p' "$jf" 2>/dev/null)
         if [ $rc != 3 ] && [ -n "$stp" ] && [ -n "$log" ] && [ -f "$log" ] && ! grep -q '^ledgered=' "$jf" 2>/dev/null \
            && [ -f "${ND_ART_HOST:-/nonexistent}/ledger.md" ]; then
-          res=$(grep -E '^[A-Z][A-Z_]*_RESULT=' "$log" | tail -n 1)
+          # the last line of each kind; two different results of one kind (a stock and a fixed arm in one job): both,
+          # in order (2026-12-23: a stock WRONG then a patched CLEAN was ledgered as CLEAN alone, two runs)
+          res=$(grep -E '^[A-Z][A-Z_]*_RESULT=' "$log" | awk '{k=$1; if (!(k in s)) {o[++n]=k}; s[k]=$0; c=k; sub(/=.*/,"",c); t[k]=c}
+            END {split(o[n],x,"="); last=t[o[n]]; for (i=1;i<=n;i++) if (t[o[i]]==last) r=r (r?" ; then ":"") s[o[i]]; print r}')
           if [ -n "$res" ]; then
             for d in $ND_PYDIRS; do
               [ -f "$ND_REPO_HOST/$d/ledger.py" ] && { python3 "$ND_REPO_HOST/$d/ledger.py" "$ND_ART_HOST/ledger.md" note "$stp" \

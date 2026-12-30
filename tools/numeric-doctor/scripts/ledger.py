@@ -554,6 +554,8 @@ def warn_not_started(path, step, cmd):
     if not step.startswith('step') or step == 'step0':  # a job's own tag (capture_to_repro); step 0 has no visit
         return
     entries = lines(path)
+    if not any(t.split()[:1] == ['start'] for _, _, t in entries):
+        return      # the toolbox route writes no start / end lines (toolbox.md): nothing to be missing from
     starts = [i for i, (_, s_, t) in enumerate(entries) if s_ == step and t.split()[:1] == ['start']]
     ends = [i for i, (_, s_, t) in enumerate(entries) if s_ == step and t.split()[:1] == ['end']]
     # A note on a step that has run (a result read after its job closed the step, a resume note) has

@@ -18,7 +18,7 @@ two minutes: take the answer and move on.
    difference behind it if a tool (kernel diff, patch sweep, a source diff) or the known-issue search below reaches
    it within the budget; otherwise state the kernel and its conditions, and what is still open.
 3. **Known issues -- once, as soon as a library / compiler / kernel component is implicated** (when the web is available): one round of 2-3 web
-   calls on that component's tracker and source for the symptom (`<library> <arch> <op or kernel> wrong <condition>`;
+   calls (`scripts/known_fixes.py <component> --since <the image's version> --words <op, kernel type>` first: what upstream fixed since) on that component's tracker and source for the symptom (`<library> <arch> <op or kernel> wrong <condition>`;
    the issue tracker, then the source at the versions in play). A hit is a hypothesis: confirm it on your reproducer
    (the workaround or variable it names is a fix candidate and, for a compiled kernel, the fixing variant for the
    kernel diff), never take it on trust. Ledger the calls and what they gave.

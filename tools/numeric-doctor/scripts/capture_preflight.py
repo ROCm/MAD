@@ -654,7 +654,7 @@ def main():
             print("SIGNAL   the source prints: %s -- finite-signal candidates (wrong values, no NaN: "
                   "step4-explode.md)" % short(wrong, root=root))
     unseen = False      # an alternative not found in the source
-    for alt, _, lab, kind in alts:
+    for alt, regex, lab, kind in alts:
         tag = "  [%s]" % lab if lab else ""
         clean = matches_clean(alt)
         if clean:
@@ -663,7 +663,8 @@ def main():
             continue
         # a pattern with regex syntax (grep -o 'step: *[0-9]*', grep -E) is searched as one;
         # read literally it can never match the source
-        rx = bool(re.search(r"[\\\[\]*+?{}]", alt))
+        # (a given 'A is not finite|B is not finite' has no other syntax than its | : 2026-12-24)
+        rx = bool(re.search(r"[\\\[\]*+?{}]", alt)) or (regex and "|" in alt)
         def look(pat):
             # ^...$ anchor a log line; the source prints it from inside a print(f"...") -- also for an
             # otherwise literal pattern ('^Logits are not finite' read NOT RAISED ANYWHERE, 2026-11-27)

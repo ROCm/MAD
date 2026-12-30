@@ -387,6 +387,12 @@ def escalate(A, card):
         res = re.findall(r"VALIDATE_RESULT=(\w+)", read(led))
         if not os.path.exists(led):
             out.append(("CHECK", "no ledger.md: the as-shipped validation could not be checked"))
+        elif not res and not re.search(r"(?m)^\S+ \S+\s+(\S+\s+start\b|step\d+b?\[)", read(led)) \
+                and not blank(v.get("reproducer")) and not blank(v.get("model")):
+            # the toolbox route (no step visits, no per-group tags: the ladder writes both) validates with the run's own scripts and writes no such line
+            # (2026-12-23: a false ESCALATE on 6 of 6 such runs); both counts are what it owes
+            out.append(("CHECK", "no VALIDATE_RESULT line (the toolbox route): validated by the run's own scripts, "
+                                 "reproducer %s; model %s" % (str(v.get("reproducer"))[:80], str(v.get("model"))[:80])))
         elif not res:
             out.append(("ESCALATE", "no VALIDATE_RESULT in the ledger: the shipped fix was never run as shipped"))
         elif res[-1] != "PASS":

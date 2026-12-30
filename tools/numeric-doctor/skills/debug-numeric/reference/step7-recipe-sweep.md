@@ -175,14 +175,16 @@ kernel it dispatches is `--patch-kernel` (`AMD_LOG_LEVEL=3` names it; solution i
   `lgkmcnt0` row changed 14 -- confirmed; done silently, it would not have been.)
 
 * **Scan the kernel** -- the enumeration ends with `static wait-count scan` lines and
-  `WAITCNT_SCAN=<n> H1=.. H3=..`, `NAN_MUTATE_SUBSET_ADDRS="0x.."` (no GPU: on a listing,
+  `WAITCNT_SCAN=<n> H1=.. H2=.. H3=..`, `NAN_MUTATE_SUBSET_ADDRS="0x.."` (no GPU: on a listing,
   `python3 <REPO_ROOT>/scripts/waitcnt_scan.py <ARTIFACT_DIR>/asm/<NAME>.before.s`). H1 = a
   register a load may not have filled yet is read or overwritten past a relaxed wait; H3 = a
-  barrier wait that leaves register loads in flight where its sibling waits drain them. It
+  barrier wait that leaves register loads in flight where its sibling waits drain them; H2 =
+  a register is read with **no** wait since its load (`MISSING_WAIT="0x.."`, *No wait to mutate*). It
   ORDERS the sweep and proves nothing: a hazard can be real and never fire, the model of the
   counters can be wrong, and it sees wait counts guarding registers only (global->LDS loads,
   missing barriers, NaN constants, store slices stay the tiers'). Measured: on two faulty
-  kernels it listed exactly the causal waits; on 10 clean kernels 0 sites. Ledger the
+  kernels it listed exactly the causal waits; on 10 clean kernels 0 sites (H2: the causal spot of a
+  third; near-silent on thousands of others). Ledger the
   `WAITCNT_SCAN` line.
 
 ## Scan first: the set test (when `WAITCNT_SCAN` >= 1)
@@ -204,6 +206,12 @@ runs both halves). `<counter>` = `lgkmcnt` / `vmcnt` from the sites' waits; H3-o
 The scan's sites never ship on the scan's word: a powered `CLEAN` against a reproducing
 baseline is what step 8 starts from. With no hardware reproduction at all, the scan's sites
 go in the report as a **static finding, unconfirmed on hardware**.
+
+**No wait to mutate (H2 sites).** The subset test and the wait mutators only change waits that exist, so they come
+back `NAN` here whatever the cause: run this arm first. Put `s_waitcnt lgkmcnt(0)` (`vmcnt(0)` for a buffer load) before the
+read, against stock under the same load. An `s_nop` there (the `fix:` line names it) takes the wait's word at the same size;
+else move the instructions in between by one slot. Check that every way into that point passes the wait. Such a fault is often
+rare (one bad launch in thousands): size both arms by `power.py`, and run them in turn on every GPU.
 
 ## Every applicable mutation, weakest first
 

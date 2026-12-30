@@ -126,6 +126,20 @@ Model run: `<FULL_MODEL_RUN_SCRIPT>` `N ~ 3m/k` on, `N` off, from `<FULL_MODEL_R
 prints nothing) -- a dropped var reads clean. Report both counts (7/10 vs 0/10 concludes; 1/10 vs
 0/10: raise `N`) and the off arm's step time.
 
+**A second fault** (a NaN in an arm where the first fault's cause is absent -- the component off, or every affected
+call on its stock path --, or in a fixed arm): **record it, don't chase it** (2026-12-24: root-causing and fixing one
+inside the first fault's step 8 took $19 and 2 h more). It may as well be an incomplete root cause, so first:
+1. **Is it independent?** One job: does it also occur with the first fault's component off? Yes: a second fault. No: the
+   root cause is incomplete -- back to step 7, not this rule.
+2. **Its reproducer, bounded: 30 min or 3 jobs, whichever comes first.** A capture on the run it occurs in (first fault off;
+   `capture_to_repro.sh` in `<ARTIFACT_DIR>/second/`), or, for an op already seen in it, a loop of that op alone. None by then:
+   the run that shows it, with its command, node, seed and rate, is the record.
+3. **Stop there**: no root cause, no fix, no second step 7 (the user can ask for it). Ledger `SECOND_FAULT <op or ?> rate=<n/N steps>
+   independent=<evidence> repro=<path or none>`; the report names it beside the outcomes, and `result.json` holds it in `fix.untested`.
+   Interactive: offer to go on with it.
+Then finish the first fault: its model A/B counts only NaNs with the first fault's signature (op, step), the second fault's
+beside them -- never "fixed 0/N" for a model that still goes NaN; say which workarounds leave the second fault in place.
+
 **3. Validate on the step-6 reproducer, with the fix applied** (a torch.compile model or an Inductor
 override: `step8-compiled.md` *Torch.compile arms* first): an `nd submit` job (`--step
 'step8[<G>]'`) at its own load (same copies, co-tenant, `--contend`, `--restore-env`). Work files

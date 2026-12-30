@@ -10,7 +10,7 @@
 #   CMD='<the model, once, as nd run takes it: e.g. python3 $ND_REPO/examples/.../serve.py --seed 0>' \
 #   [FRAMEWORK=auto|vllm|sglang|torch] [ONLY=a,b] [DROP=a,b] [EXTRA=fp32] [SETS='VAR=VALUE ...'] \
 #   [GPUS_PER_RUN=1] [ARMS='A A2 REF ...'] [DTYPE=bfloat16] [TAP=gen,step|fwd] [FUNC=[module:]name] \
-#   [SEEDS=3 [PAIRED=1] [CURVES=tap|log] [LOGRE='loss=<regex>']] [REF_ARGS='--precision bf16' [REF_PLAIN=1]] \
+#   [SEEDS=3 [PAIRED=1] [CURVES=tap|log] [LOGRE='loss=<regex>']] [REF_ARGS='--precision bf16' [REF_PLAIN=1]] [REF_SETS='VAR=VALUE'] \
 #   [ARGS_ARMS='<name>=<args>;...'] [CMD_ARMS='<name>=<command>;...'] [ENV_ARMS='<name>=<VAR=V ...>;...'] \
 #   [ARM_TIMEOUT=<s, 1800: one run's limit -- a hung arm is stopped, the wave goes on>] \
 #     ND_ENV=<ARTIFACT_DIR>/env.sh scripts/nd submit --name diff --gpus 8 --exclusive -- diff_wave.sh
@@ -125,6 +125,11 @@ fi
 # REF's command; REF_PLAIN=1 drops the catalogue's switches from REF (REF = A + REF_ARGS, nothing else)
 if [ "${REF_PLAIN:-0}" = 1 ]; then
   for i in "${!ARMLINES[@]}"; do [ "${ARMLINES[$i]%%|*}" = REF ] && ARMLINES[$i]="REF|"; done
+fi
+# a reference that is an environment value (`config: VAR=VALUE`): REF = A + these variables, none of the catalogue's
+# switches. SETS adds a switch to the catalogue, so REF also changed SDPA, TF32 and compile (2026-12-23, two runs)
+if [ -n "${REF_SETS:-}" ]; then
+  for i in "${!ARMLINES[@]}"; do [ "${ARMLINES[$i]%%|*}" = REF ] && ARMLINES[$i]="REF|$REF_SETS"; done
 fi
 # a switch an arm sets must not be pinned in CMD: a command-line `VAR=value cmd` wins over the arm's environment,
 # and every arm would run the user's value (2026-12-16: NVTE_USE_CAST_TRANSPOSE_TRITON=1 in CMD -> REF and the flip

@@ -97,6 +97,9 @@ Re-running `result_card.py draft` refreshes the facts and keeps your answers.
     than the component; closed source). Or `NO_FIX` with the budget and candidates tried; or
     *skipped* and why (incl. "no root cause").
   Never let "reproducer done" read as "NaN fixed";
+* **a second fault** (`SECOND_FAULT` in the ledger, `step8-fix.md`): its own line after the three outcomes -- how often, why
+  it is independent, its reproducer or the run that shows it, that it is **not root-caused or fixed**, and that the model
+  can still go NaN with the fix applied;
 * the per-step time table;
 * **where the rate came from**: step 2 (with environment), or none -- step 2
   skipped, the step-4 controls were the only measurement; **and step 8's model A/B stock arm** when

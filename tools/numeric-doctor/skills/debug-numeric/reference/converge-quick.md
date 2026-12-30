@@ -11,7 +11,7 @@ no hypothesis left after step 3 (`step2-converge.md`: the statistical ladder). A
 ## 1. Set up (three calls)
 
 `<ARTIFACT_DIR>` = `<REPO_ROOT>/artifacts/<RUN_TAG>`; `LG="python3 <REPO_ROOT>/scripts/ledger.py <ARTIFACT_DIR>/ledger.md"`.
-One call: `$LG start step1`, then one `$LG note step1 ...` per fact -- `SKILL_COMMIT`, `RUN_SCRIPT`,
+One call: one `$LG note step1 ...` per fact (no start / end lines: `toolbox.md`) -- `SKILL_COMMIT`, `RUN_SCRIPT`,
 `REFERENCE`, `PRIORS=none`, and the defaults in one line: `settings (default): seeds wave k=3, steps 7-8 yes,
 default budgets`.
 
@@ -22,7 +22,7 @@ and its README once:
   model dir it mounts -> `$ND_ART/<dir>`; docker flags nd sets (`--device`, `--group-add`, `--ipc=host`,
   `--network=host`, `--shm-size`, `--security-opt`) are dropped, any other -> `DOCKER_ARGS`;
 * the **command** inside the container for the bad configuration (A) and, for a `config:` reference, what the
-  good one changes: an environment value (-> `SETS='VAR=VALUE'`) or script arguments (-> `REF_ARGS='...'` with
+  good one changes: an environment value (-> `REF_SETS='VAR=VALUE'`: REF = A + it, nothing else) or script arguments (-> `REF_ARGS='...'` with
   `REF_PLAIN=1`); paths as `$ND_REPO/...`, the seed as `--seed $ND_SEED` (`$ND_SEED1` if 0 is rejected);
 * its **preparation** (a model download, a warm-up): one job before the wave.
 * `<HORIZON>`: the run's own length (its default steps) unless the user's logs show an earlier gap.
@@ -37,7 +37,7 @@ nd submit --name prep --gpus 1 -- exec.sh -- '<preparation, if any>; python3 -m 
 Ledger the profile line, the unwrapped command, and the device line of `gpu_check` (`nd wait prep --max 240`).
 
 **Source suspects.** `SOURCE_SUSPECT <file>:<line> kind=... cond=<guard> | <line>` lists the lines of the run's
-own code that change numbers outside the libraries. Read each hit's function (a window, not the file). `$LG end step1`.
+own code that change numbers outside the libraries. Read each hit's function (a window, not the file).
 
 ## 2. Hypotheses first (no GPU)
 
@@ -83,7 +83,7 @@ call as the probe:
 
 ```bash
 CMD='<A command>' SEEDS=3 ARMS='A REF' GPUS_PER_RUN=<GPUs one run uses: 8 for a torchrun of 8> \
-  [SETS='VAR=VALUE'] [REF_ARGS='...' REF_PLAIN=1] [MIN_EFFECT='gnorm=<the reported gap / 2>' when it is under 10% gnorm / 1% loss] \
+  [REF_SETS='VAR=VALUE'] [REF_ARGS='...' REF_PLAIN=1] [MIN_EFFECT='gnorm=<the reported gap / 2>' when it is under 10% gnorm / 1% loss] \
   [ARGS_ARMS='<name>=<args>'] [CMD_ARMS='<name>=<command>'] [ENV_ARMS='<name>=<VAR=V ...>'] \
   [CURVES=log LOGRE='loss=<regex (step, value)>'] \
   ND_ENV=<ARTIFACT_DIR>/env.sh nd submit --name converge --gpus 8 --exclusive --step step2 --wait 200 -- diff_wave.sh
@@ -93,7 +93,7 @@ ND_ENV=<ARTIFACT_DIR>/env.sh nd wait probe converge --max 240     # repeat until
 
 `CURVES=log` when the trainer prints its loss but never calls `clip_grad_norm_` or a scalar `backward()` the tap
 sees (Megatron, a custom loop). Leave `PAIRED` unset (the wave re-judges a `NOISE_TOO_HIGH` itself). Ledger both
-result lines. `$LG end step2`.
+result lines.
 
 | result | the cause | next |
 |---|---|---|
@@ -130,7 +130,8 @@ python3 <REPO_ROOT>/scripts/converge_finish.py <ARTIFACT_DIR> --wave <wave dir> 
   --source <file.py:function> [--config key=value] [--env VAR=VALUE] \
   --component <model_code|model_config|data> --verdict <MODEL_WRONG_VALUE|none> --mechanism '<one line>' \
   --defence '<none | the guard and why it missed>' --fix-kind <source_patch|config_change> \
-  --change <file.py:function | key=value> [--alt <the flag / value that avoids it>] [--condition '<..>']
+  --change <file.py:function | key=value> [--alt <the flag / value that avoids it>] [--condition '<..>'] \
+  [--reproducer '<stock k/N -> fixed 0/N>' --repro-cmd '<command>']   # the smallest script that shows it
 # CONVERGE_FINISH=DONE card=OK escalate=no report=<ARTIFACT_DIR>/report.md
 ```
 

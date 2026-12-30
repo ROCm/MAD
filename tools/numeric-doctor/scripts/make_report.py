@@ -58,7 +58,7 @@ def attempt_facts(d):
     m = re.search(r'non-finite (\d+)/(\d+)', tot)
     copies = [l for l in s if re.match(r'\s+g\d+_k\d+\.', l)]
     gpus = len({re.match(r'\s+g(\d+)_', l).group(1) for l in copies})
-    c = re.search(r'/c(\d+)\.\d+\.([\w-]+)$', d.rstrip('/'))
+    c = re.search(r'/c(\d+)(?:det)?\.\d+\.([\w-]+)$', d.rstrip('/'))   # c1det: the deterministic probe
     res = next((l.split('=', 1)[1] for l in s if l.startswith('ATTEMPT_RESULT=')), '?')
     env = sorted({re.sub(r'^\s*\d+\s+env:\s*', '', l).strip() for l in s if 'env:' in l})
     stop = next((l for l in s if l.startswith('=== stopped early')), '')

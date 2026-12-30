@@ -53,9 +53,12 @@ race=$(SCEN=race wave env ARMS='A REF')
 refw=$(SCEN=race GOODIMG=1 wave env SEEDS=5 ARMS=REF REF_PLAIN=1 OUT=$T/art/diff/goodimg | tail -n 1)
 img=$(SCEN=race wave env SEEDS=5 ARMS=A REF_FROM=$T/art/diff/goodimg | grep '^CONVERGE_WAVE_RESULT=' | tail -n 1)
 opp=$(wave env PROBE='^nothing$' PROBE_OPS='aten\.mm' SEEDS=0 | grep '^OP_PROBE_RESULT=')
+# REF_SETS: REF gets that variable and none of the catalogue's switches (TF32 stays on, so REF drifts like A: no gap)
+rs=$(wave env ARMS='A REF' REF_SETS='MY_VAR=1' DETCHECK=0 | grep '^CONVERGE_WAVE_RESULT=')
 hung=$(wave env CURVES=log HANG_SEED=2 ARM_TIMEOUT=5 ARMS='A REF' DETCHECK=0)
 rm -rf "$T"
 fail=""
+case $rs in "CONVERGE_WAVE_RESULT=DIVERGE"*|"") fail="$fail ref_sets:${rs:-no line}" ;; esac
 case $opp in "OP_PROBE_RESULT=WRONG op=aten.mm "*) ;; *) fail="$fail op_probe_nan:${opp:-no line}" ;; esac
 printf '%s\n' "$hung" | grep -q '^CONVERGE_WAVE_SKIP run=A.s2 timed out' || fail="$fail hang:no-skip"
 case $(printf '%s\n' "$hung" | grep '^CONVERGE_WAVE_RESULT=' | tail -n 1) in

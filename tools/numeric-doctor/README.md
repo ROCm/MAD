@@ -199,8 +199,10 @@ findings in this directory that stay on purpose, so a later change does not "fix
   can already run code as the same user. The shim does name the mode of the files it creates (0644).
 * **`scripts/ledger.py` makes `/tmp/numeric-doctor-sessions` mode `1777` (bandit B103, CodeQL).** It is a
   shared drop box like `/tmp` (one small file per session, sticky bit) that an outside panel reads.
-* **`os.chmod(..., 0o777)` on a capture directory in `scripts/sglang_capture/sitecustomize.py`, and
-  `chmod 777` in the job scripts.** A container may run under another uid and must write there.
+* **`os.chmod(..., 0o777)` on a capture directory in `scripts/sglang_capture/sitecustomize.py` and
+  `scripts/nd_repro.py`, and `chmod 777` in the job scripts.** A container may run under another uid and
+  must write there.
+* **`urlopen` in `scripts/known_fixes.py` (bandit B310).** Its URLs always start with `https://api.github.com/`.
 * **`shell=True` for `--contend-with` in `scripts/replay_nan_op.py`.** The command is the user's own.
 * **The two example Dockerfiles end with a non-root `USER`.** `run.sh` and `nd` always pass `--user`
   (or `--userns=keep-id`), which overrides it.

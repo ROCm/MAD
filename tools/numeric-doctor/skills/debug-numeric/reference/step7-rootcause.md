@@ -59,6 +59,17 @@ session asks it and spawns a new fork resuming from `<LEDGER>` and the last `ite
    result**: read only its `ROOT_CAUSE.md` head (Where / Mechanism), add `open (prior: <path>)` to
    `hypotheses.md`, test its causal experiment first on *this* reproducer (rule 5: never carry its
    rates). Ledger `prior: <path>` or `prior: none`; the report says "re-confirmed from <path>" for a root cause that came from it -- a confirmation, not a discovery.
+   **Known fixes upstream** (`<NAN_ORIGIN>` = `system`, a library / compiler / framework kernel named; also with
+   `<PRIORS>` = none: it is not an earlier investigation). One call, before the first experiment is designed:
+   `python3 <REPO_ROOT>/scripts/known_fixes.py <component> --since <the image's version> --words <op, kernel
+   type, dtype>` -- what upstream fixed in that component after the version that ran, best match first. The version:
+   a commit or tag (`torch.version.git_version`, `triton.__version__`, `dpkg -l | grep -i hipblaslt`: `...-<commit>`), else the image's date.
+   Read the diff of at most 2 hits (`curl -sL https://github.com/<repo>/commit/<sha>.diff`). A hit whose code path and
+   condition fit this kernel, and that the image's source lacks: `open (upstream: <sha>)` in `hypotheses.md`, its change (or
+   the instruction it emits) is the first causal arm. It is a **hypothesis like any other**: every validity item below still
+   holds, and a hit that does not make the reproducer clean is excluded. Ledger `upstream: <sha> <title>` or `upstream: none`
+   (`KNOWN_FIXES=ERROR`: no network, go on). Confirmed: the report says "fixed upstream by <sha>, not in this image", and step 8's
+   real fix is that change, with the first release that has it if known. No hit says nothing: the bug may be open.
 6. `mkdir -p <ARTIFACT_DIR>/rootcause`; `$LG start step7[<G>]` -- time entry questions under the
    same tag (`$LG wait step7[<G>] start <question>`), never a bare `step7` visit around it (its `other` would hold the
    whole group loop and the step-9 table would count it twice; `ledger.py` subtracts nested visits,

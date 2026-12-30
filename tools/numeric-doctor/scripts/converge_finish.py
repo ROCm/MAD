@@ -9,7 +9,8 @@ ledger's step 3-9 lines -- no reproducer package, no fix harness, no NaN report.
       --mechanism '<one line: what the code computes and why that is wrong>' \\
       --defence '<none | the guard and why it did not apply>' \\
       --fix-kind <source_patch|config_change|library_env> --change <spelling> [--change ...] [--alt <spelling> ...] \\
-      [--condition '<necessary condition>' ...] [--evidence '<one more line: a direct check>' ...]
+      [--condition '<necessary condition>' ...] [--evidence '<one more line: a direct check>' ...] \\
+      [--reproducer '<stock k/N -> fixed 0/N>' --repro-cmd '<how to run the small script>']
 
 When: the wave's `CONVERGE_ARM <arm>` is SAME against REF and DIVERGEs from A -- the arm that disables the cause (a
 source suspect's flag or patched copy, `step1-converge.md`; a config value) closes the gap, so the wave is
@@ -62,6 +63,25 @@ def closes(arm_line, res):
         and bool(re.search(r"\bvs_a=DIVERGE%s(\s|$)" % re.escape(d.group(1)), arm_line))
 
 
+def flag_values(argv):
+    """`--alt --wgrad-dither-layers=` as `--alt=--wgrad-dither-layers=`: argparse takes a value that looks like a flag
+    for a missing argument (2026-12-23)."""
+    takes, own = ("--alt", "--change", "--config", "--condition", "--evidence"), None
+    own = {"--wave", "--arm", "--curve", "--source", "--config", "--env", "--component", "--verdict", "--mechanism",
+           "--defence", "--fix-kind", "--change", "--alt", "--condition", "--evidence", "--reproducer", "--repro-cmd"}
+    out, it = [], iter(argv)
+    for x in it:
+        if x in takes:
+            v = next(it, None)
+            if v is not None and v.startswith("-") and v.split("=")[0] not in own:
+                out.append("%s=%s" % (x, v))
+                continue
+            out += [x] if v is None else [x, v]
+        else:
+            out.append(x)
+    return out
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("art")
@@ -80,7 +100,9 @@ def main(argv=None):
     p.add_argument("--alt", action="append", default=[])
     p.add_argument("--condition", action="append", default=[])
     p.add_argument("--evidence", action="append", default=[])
-    a = p.parse_args(argv)
+    p.add_argument("--reproducer", help="the small script's counts, stock -> fixed (the card's validated.reproducer)")
+    p.add_argument("--repro-cmd", help="one command that runs it")
+    a = p.parse_args(flag_values(sys.argv[1:] if argv is None else argv))
     a.source, a.change, a.alt = [spell(x) for x in a.source], [spell(x) for x in a.change], [spell(x) for x in a.alt]
     if a.fix_kind != "source_patch" and a.change and all(re.match(r"[\w.-]+\.py:[\w.]+$", c) for c in a.change):
         # the change is an edit of the code: a source patch, whatever the flag that also avoids it (2026-12-17: a
@@ -103,6 +125,10 @@ def main(argv=None):
         print("CONVERGE_FINISH=REFUSED A is nondeterministic (%s): a random fault -- the full path" % same_seed)
         return 1
     evidence = [res, arm_line] + a.evidence
+    # say what the wave said: an arm may close the gap (not DIVERGE, and apart from A) without being proven equal
+    av = (re.search(r"\bverdict=(\w+)", arm_line) or [None, "?"])[1]
+    judged = "SAME as REF" if av == "SAME" else "%s against REF: the gap is closed, equality is not proven by these seeds" % av
+    timed = any(re.match(r"\S+ \S+\s+\S+\s+start\b", l) for l in open(led)) if os.path.isfile(led) else False
     sus = os.path.join(art, "source_suspects.json")
     where = ", ".join(a.source + a.config + a.env) or "-"
 
@@ -138,7 +164,7 @@ def main(argv=None):
     if a.alt:
         fx += ["", "Alternatives / workarounds:", ""] + ["- " + c for c in a.alt]
     fx += ["", "## Validation on the model", "", "    " + arm_line, "",
-           "The arm is A with the cause disabled, k seeds against REF: `SAME`, and still apart from A."]
+           "The arm is A with the cause disabled, k seeds: %s, and still apart from A." % judged]
     open(os.path.join(art, "fix", "README.md"), "w").write("\n".join(fx) + "\n")
 
     # the card: the draft's facts, then the answers
@@ -160,7 +186,7 @@ def main(argv=None):
                                        "sites": [], "env": a.env, "source": a.source, "config": a.config},
                           "conditions": a.condition}
     card["fix"] = {"status": "FIX", "kind": a.fix_kind, "changes": a.change, "extra": [], "alternatives": a.alt,
-                   "untested": [], "validated": {"reproducer": "-", "model": arm_line}}
+                   "untested": [], "validated": {"reproducer": a.reproducer or "-", "model": arm_line}}
     json.dump(card, open(cf, "w"), indent=1)
     chk = sh(os.path.join(HERE, "result_card.py"), "check", art)
     esc = sh(os.path.join(HERE, "result_card.py"), "escalate", art)
@@ -174,11 +200,13 @@ def main(argv=None):
            "", "## Root cause", "", "`ROOT_CAUSE.md`. Defence: %s" % a.defence, "",
            "## Fix", "", "%s: %s%s" % (a.fix_kind, ", ".join(a.change),
                                        ("; alternatives: " + ", ".join(a.alt)) if a.alt else ""),
-           "Validated on the model by the wave above (the arm is the fix, k seeds, SAME as REF).", "",
+           "Validated on the model by the wave above (the arm is the fix, k seeds, %s)." % judged, "",
+           "## Reproducer", "", ("%s%s" % (a.reproducer, "; run it: `%s`" % a.repro_cmd if a.repro_cmd else "")
+                                 if a.reproducer else "The seeds wave (k seeds per arm); no separate script."), "",
            "## Not done", "", ("No " if not locate else "") + "Locate" + (" ran (ledger) but no" if locate else ",") +
-           " lockstep, capture or reproducer package: the arm that disables the cause closes the gap, which is the "
+           " lockstep, capture or packed capsule: the arm that disables the cause closes the gap, which is the "
            "per-factor experiment. Steps 3-6 skipped (ledger).", "",
-           "## Time per step", "", table, "", "## Result card", "", "`result.json`: " + chk.splitlines()[-1] if chk else ""]
+           ] + (["## Time per step", "", table, ""] if timed else []) + ["## Result card", "", "`result.json`: " + chk.splitlines()[-1] if chk else ""]
     rp = os.path.join(art, "report.md")
     open(rp, "w").write("\n".join(rep) + "\n")
     sh(os.path.join(HERE, "ledger.py"), led, "end", "step9")

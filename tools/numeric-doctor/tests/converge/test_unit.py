@@ -132,6 +132,20 @@ line, _ = run("--a", *arm("nz_a", PA, "A", batch_sd=0.3, drift_sd=3e-3),
               "--ref", *arm("nz_r", PB, "R", batch_sd=0.3, drift_sd=3e-3))
 check("huge noise, unpaired -> NOISE_TOO_HIGH", verdict(line) == "NOISE_TOO_HIGH", line)
 
+# an arm that repeats REF seed by seed is SAME even where the spread between seeds hides it (2026-12-23); an arm on
+# other seeds stays unproven, and a nondeterministic A is never paired
+nz = dict(batch_sd=0.3, drift_sd=1e-4)
+bad, ref = arm("pj_a", PA, "A", bias=0.6, **nz), arm("pj_r", PA, "R", **nz)
+_, o = run("--a", *bad, "--ref", *ref, "--arm", "fix=" + ",".join(ref))
+al = next(l for l in o.splitlines() if l.startswith("CONVERGE_ARM name=fix"))
+check("an arm equal to REF on every seed -> SAME paired", "verdict=SAME" in al and " paired" in al, al)
+_, o = run("--a", *bad, "--ref", *ref, "--arm", "fix=" + ",".join(arm("pj_x", PB, "X", **nz)))
+al = next(l for l in o.splitlines() if l.startswith("CONVERGE_ARM name=fix"))
+check("an arm on other seeds, huge noise -> not SAME", "verdict=SAME" not in al, al)
+_, o = run("--same-seed", "A=%s,%s" % (bad[0], bad[1]), "--a", *bad, "--ref", *ref, "--arm", "fix=" + ",".join(ref))
+al = next(l for l in o.splitlines() if l.startswith("CONVERGE_ARM name=fix"))
+check("A differs on one seed: the arm is not paired", " paired" not in al, al)
+
 a = arm("nan_a", PA[:2], "A") + [write("nan_a_2", curve(2, "A", nan_at=400))]
 line, _ = run("--a", *a, "--ref", *arm("nan_r", PB, "R"))
 check("a run goes NaN -> NONFINITE at its step", verdict(line) == "NONFINITE" and field(line, "at") == "400", line)

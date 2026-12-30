@@ -1737,6 +1737,7 @@ class PatchTarget:
         import tempfile
         self.kernel = kernel
         self.workdir = workdir or tempfile.mkdtemp(prefix="kernel_patch_")
+        os.makedirs(self.workdir, exist_ok=True)
         self.libdir = rnan.find_library_dir(libdir)
         self.arch = arch or rnan.gpu_arch([_ArchShim(kernel)])
         self.finder = rnan.KernelFinder(self.libdir, self.arch, self.workdir)

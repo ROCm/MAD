@@ -14,12 +14,12 @@ ARGS = ["--arm", "flip_fix", "--source", "train.py:hook", "--component", "model_
         "MODEL_WRONG_VALUE", "--mechanism", "m", "--fix-kind", "source_patch", "--change", "train.py:hook"]
 
 
-def run(curve):
+def run(curve, extra=()):
     d = tempfile.mkdtemp()
     os.makedirs(os.path.join(d, "art", "diff", "1"))
     open(os.path.join(d, "art", "ledger.md"), "w").write("")
     open(os.path.join(d, "art", "diff", "1", "curve.txt"), "w").write(curve)
-    r = subprocess.run([sys.executable, S, os.path.join(d, "art"), "--wave", os.path.join(d, "art", "diff", "1")] + ARGS,
+    r = subprocess.run([sys.executable, S, os.path.join(d, "art"), "--wave", os.path.join(d, "art", "diff", "1")] + ARGS + list(extra),
                        capture_output=True, text=True)
     return d, (r.stdout + r.stderr).strip().splitlines()[-1]
 
@@ -44,6 +44,22 @@ for name, curve in (("not DIVERGE", OK.replace("CONVERGE_RESULT=DIVERGE", "CONVE
     _, last = run(curve)
     if not last.startswith("CONVERGE_FINISH=REFUSED"):
         fails.append("%s not refused: %s" % (name, last))
+# what the report and the card say (2026-12-23, seven runs corrected them by hand)
+d, last = run(OK.replace("verdict=SAME", "verdict=NOISE_TOO_HIGH"),
+              ["--alt", "--dither-layers=", "--reproducer", "stock 20/20 -> fixed 0/20", "--repro-cmd", "python3 r.py"])
+if not last.startswith("CONVERGE_FINISH=DONE card=OK escalate=no"):
+    fails.append("closed, not proven equal: " + last)
+else:
+    txt = open(os.path.join(d, "art", "report.md")).read() + open(os.path.join(d, "art", "fix", "README.md")).read()
+    c = json.load(open(os.path.join(d, "art", "result.json")))
+    if "SAME" in txt or "equality is not proven" not in txt:
+        fails.append("a NOISE_TOO_HIGH arm reported as SAME")
+    if c["fix"]["alternatives"] != ["--dither-layers="]:
+        fails.append("a flag as --alt's value: %s" % c["fix"]["alternatives"])
+    if c["fix"]["validated"]["reproducer"] != "stock 20/20 -> fixed 0/20" or "python3 r.py" not in txt:
+        fails.append("the reproducer's counts / command are not in the card / report")
+    if "## Time per step" in txt:
+        fails.append("an empty time table (no step visits in the ledger)")
 for f in fails:
     print("FAIL", f)
 print("CONVERGE_FINISH_UNIT=%s %d" % ("FAIL" if fails else "PASS", len(fails)))

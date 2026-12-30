@@ -714,7 +714,8 @@ class EscalateTest(unittest.TestCase):
     """result_card.py escalate: did root-causing and fixing stop short? Exit 1 = re-run steps 7-8 at a
     higher effort; the checks need no knowledge of the answer."""
 
-    def run_card(self, mutate=None, ledger: str = "VALIDATE_RESULT=PASS as shipped") -> subprocess.CompletedProcess:
+    def run_card(self, mutate=None, ledger: str = "VALIDATE_RESULT=PASS as shipped",
+                 raw_ledger: str = None) -> subprocess.CompletedProcess:
         """`ledger` is the step-8 line's text; None writes no ledger.md at all."""
         import json
 
@@ -723,7 +724,9 @@ class EscalateTest(unittest.TestCase):
             mutate(card)
         with tempfile.TemporaryDirectory() as d:
             Path(d, "result.json").write_text(json.dumps(card))
-            if ledger is not None:
+            if raw_ledger is not None:
+                Path(d, "ledger.md").write_text(raw_ledger)
+            elif ledger is not None:
                 Path(d, "ledger.md").write_text(f"2026-12-07 01:00:00  step8[G1]  {ledger}\n")
             return subprocess.run([sys.executable, str(ND / "scripts" / "result_card.py"), "escalate", d],
                                   capture_output=True, text=True)
@@ -752,6 +755,18 @@ class EscalateTest(unittest.TestCase):
         r = self.run_card(ledger="note nothing was validated")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("no VALIDATE_RESULT in the ledger", r.stdout)
+
+    def test_the_toolbox_route_validated_by_its_own_scripts_is_a_check(self) -> None:
+        """No step visits and no per-group tags in the ledger (toolbox.md): both counts are what it owes."""
+        line = "2026-12-23 01:00:00  fix  patched kernel right on 3 seeds\n"
+        r = self.run_card(raw_ledger=line)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("CHECK: no VALIDATE_RESULT line (the toolbox route)", r.stdout)
+        for gap in ("reproducer", "model"):
+            r = self.run_card(lambda c: c["fix"]["validated"].update({gap: "-"}), raw_ledger=line)
+            self.assertEqual(r.returncode, 1, gap + r.stdout + r.stderr)
+        r = self.run_card(raw_ledger="2026-12-23 01:00:00  step8  start\n" + line)      # the ladder
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
 
     def test_a_missing_ledger_is_a_check_not_an_escalation(self) -> None:
         r = self.run_card(ledger=None)
@@ -1381,6 +1396,129 @@ class ShimFileModeTest(unittest.TestCase):
             for f in (d / "shim.log", dumped[0]):
                 mode = f.stat().st_mode & 0o777
                 self.assertEqual(mode, 0o644, "%s is %o" % (f.name, mode))
+
+
+class KnownFixesTest(unittest.TestCase):
+    LOG = [["aaaaaaaaaa", "2026-01-05", "feat(lib): new scheduler\n\nspeeds up reductions"],
+           ["bbbbbbbbbb", "2026-01-04", "fix(lib): drain reads before the first multiply\n\nintermittent NaN in the mfma kernels"],
+           ["cccccccccc", "2026-01-03", "Fix tile offset in coalesceKernel"],
+           ["dddddddddd", "2026-01-02", "docs: financial info"]]
+
+    def run_it(self, *args, **k):
+        import contextlib
+        import io
+        m = load_script("known_fixes")
+        m.commits = k.get("commits", lambda *a: (self.LOG, False))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = m.main(list(args))
+        return rc, out.getvalue()
+
+    def test_ranks_fixes_and_leaves_the_rest_out(self) -> None:
+        rc, out = self.run_it("hipblaslt", "--since", "2026-01-01", "--words", "mfma,coalesce")
+        self.assertEqual(rc, 0)
+        self.assertEqual(re.findall(r"KNOWN_FIX (\w+)", out), ["b" * 10, "c" * 10])
+        self.assertIn("KNOWN_FIXES=2 scanned=4", out)
+
+    def test_no_network_is_one_line_not_a_crash(self) -> None:
+        def down(*a):
+            raise OSError("no route to host")
+        rc, out = self.run_it("aiter", "--since", "v1", commits=down)
+        self.assertEqual(rc, 2)
+        self.assertTrue(out.startswith("KNOWN_FIXES=ERROR"))
+
+
+class WaitScanTest(unittest.TestCase):
+    def test_self_test(self) -> None:
+        r = subprocess.run([sys.executable, str(ND / "scripts" / "waitcnt_scan.py"), "--self-test"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+
+class ReproCommandTest(unittest.TestCase):
+    """nd_repro.py: which cases it takes, and what it reads from a run script, a Dockerfile and a spec."""
+
+    RUN = "IMAGE=${IMAGE:-demo:v1}\nBASE=${BASE:-docker.io/org/img@sha256:" + "a" * 64 + "}\n"
+    SPEC = "# demo\n# Validated on a cluster\n0|cap||python3 m.py\n1|ctl||python3 m.py\n"
+
+    def setUp(self):
+        self.m = load_script("nd_repro")
+
+    def ladder(self, run="", src="", signal="Loss is not finite", procs=1, **k):
+        ok, why = self.m.route(self.RUN + run, src, signal, procs, **k)
+        self.assertEqual(ok, not why)
+        return why
+
+    def test_takes_one_process_per_gpu_with_a_nan_signal(self) -> None:
+        self.assertEqual(self.ladder("python3 m.py\n", "loss.backward()"), "")
+        self.assertEqual(self.ladder(spec=self.SPEC), "")
+        self.assertEqual(self.ladder(src="from vllm import LLM", spec=self.SPEC), "")
+
+    def test_leaves_every_other_case_to_the_ladder(self) -> None:
+        for want, kw in (
+                ("ranks", dict(run="torchrun --nproc_per_node 8 t.py")),
+                ("ranks", dict(run="python3 s.py --tp 2")),
+                ("wrong value", dict(signal="RESULT .*wrong=yes")),
+                ("magnitude", dict(signal="Loss is not finite|grad_norm: +([1-9][0-9]{2,}|nan|inf)")),
+                ("share a GPU", dict(procs=3)),
+                ("share a GPU", dict(run="TRIALS=${TRIALS:-3}")),
+                ("share a GPU", dict(src="mp.spawn(f, nprocs=4)")),
+                ("several trials per GPU", dict(spec=self.SPEC + "1|ctl||python3 m.py\n")),
+                ("several GPUs", dict(spec=self.SPEC.replace("0|cap", "all|cap"))),
+                ("Validated", dict(spec=self.SPEC.replace("Validated", "Draft"))),
+                ("torch.compile", dict(src="m = torch.compile(m)")),
+                ("engine without", dict(src="from vllm import LLM")),
+                ("framework", dict(framework="ASK")),
+                ("raised nowhere", dict(preflight="SIGNAL 'x' NOT RAISED ANYWHERE"))):
+            self.assertIn(want, self.ladder(**kw), kw)
+
+    def test_the_repo_examples_go_to_the_ladder(self) -> None:
+        run = (MANUAL_EXAMPLE / "run.sh").read_text()
+        self.assertFalse(self.m.route(run, "", "Loss is not finite", 1)[0])
+        d = ND / "examples" / "inference" / "deepseek_mla_decode_wrong"
+        self.assertFalse(self.m.route((d / "run.sh").read_text(), "", "RESULT .*wrong=yes", 1)[0])
+
+    def test_reads_image_and_environment(self) -> None:
+        self.assertEqual(self.m.image_of(self.RUN, None), "docker.io/org/img@sha256:" + "a" * 64)
+        self.assertEqual(self.m.run_env('docker run -e A=1 -e HOME=/tmp -e B="$x" img\nfor kv in USER="$(id)" C=W; do envs+=(-e "$kv"); done'),
+                         {"A": "1", "C": "W"})
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "Dockerfile"
+            f.write_text("ARG BASE=org/img:1\nFROM ${BASE}\nENV HOME=/tmp A=1 \\\n  B=2\nWORKDIR /opt/x\nCOPY m.py ./\n")
+            self.assertEqual(self.m.dockerfile(d), (False, "org/img:1", {"A": "1", "B": "2"}))
+            f.write_text("FROM org/img:1\nCOPY k.py /usr/lib/python3/k.py\n")
+            self.assertTrue(self.m.dockerfile(d)[0])
+
+    def test_spec_header_and_generated_spec(self) -> None:
+        h = self.m.header("#   WAIT_ARMS='ctl g' CAPTURE_ENV='A=1 B=2' \\\n#   IMAGE=<ref> DOCKER_AS_USER=0 nd submit\n0|cap||x\n")
+        self.assertEqual(h, {"WAIT_ARMS": "ctl g", "CAPTURE_ENV": "A=1 B=2", "DOCKER_AS_USER": "0"})
+        s = self.m.spec_lines(self.m.make_spec("python3 $ND_REPO/x/m.py --seed {seed}", "F=$ND_ART/{gpu}.csv", "x/m.py", "x/run.sh"))
+        self.assertEqual([ln[1] for ln in s], ["cap"] * 6 + ["ctl"] * 2)
+        self.assertEqual(s[3], ["3", "cap", "F=$ND_ART/3.csv", "python3 $ND_ART/model/m.py --seed 3"])
+        self.assertEqual(s[7][3], "python3 $ND_REPO/x/m.py --seed 7")
+        with self.assertRaises(ValueError):
+            self.m.make_spec("python3 m.py", "", "x/m.py", "x/run.sh")
+
+    def test_step7_reading(self) -> None:
+        r = self.m.reading
+        self.assertEqual(r("REPRODUCED G1 concurrency=1 ", "FP32_OVERFLOW?", "aten.div", "?")[:2], ("deterministic", "model"))
+        kind, origin, files = r("REPRODUCED G1 concurrency=4 ", "KERNEL_BUG", "aten.mm", "1234")
+        self.assertEqual((kind, origin), ("non-deterministic", "system"))
+        self.assertIn("step7-recipe-sweep.md", files)
+        self.assertIn("step7-case-gemm.md", files)
+        self.assertEqual(r("REPRODUCED G1 concurrency=1 ", "KERNEL_BUG_UNVERIFIED", "triton.k", "k")[2][0], "step5-replay-guardrail.md")
+        for f in files:
+            self.assertTrue((ND / "skills" / "debug-numeric" / "reference" / f).is_file(), f)
+
+    def test_the_node_check_leaves_out_the_capture_node(self) -> None:
+        self.assertEqual(self.m.capture_host("[2026-01-01 00:00:00] host=node-a tag=1 runtime=docker\nX host=node-b\n"), "node-a")
+
+    def test_preflight_checks_each_alternative_of_a_given_signal(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "m.py").write_text('print(f"Loss is not finite at {s}")\nprint("Norm is not finite")\n')
+            (Path(d) / "run.sh").write_text("python3 m.py\n")
+            out = subprocess.run([sys.executable, str(ND / "scripts" / "capture_preflight.py"), d + "/run.sh", "--source", d + "/m.py",
+                                  "--signal", "Loss is not finite|Norm is not finite"], capture_output=True, text=True).stdout
+        self.assertNotIn("NOT RAISED ANYWHERE", out)
 
 
 if __name__ == "__main__":

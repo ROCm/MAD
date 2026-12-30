@@ -54,6 +54,11 @@ alone. `<ARTIFACT_DIR>` = `<REPO_ROOT>/artifacts/<RUN_TAG>`. Read `converge-quic
 file only for the part toolbox.md points you to. The ladder's step bookkeeping does not apply there: no step
 start / done ledger lines and no per-step verdicts -- one ledger line per decision, as toolbox.md says.
 
+**A NaN / Inf in an unattended or delegated run whose request names `<RUN_SCRIPT>`** (one process per GPU): read
+`reference/repro-command.md` first, before `rules.md` and step 0. One command does steps 0-6 and prints what step 7
+needs; it answers `ROUTE=LADDER <why>` when the case is not its own, and then you start here at step 0. Any other case
+(an interactive session, a wrong finite value, a spike, several ranks) starts at step 0.
+
 **0. Resolve `<REPO_ROOT>` and run the gates -- ONE call, silently.** With `<SKILL_DIR>` = this file's directory, and `<RUN_SCRIPT>` if the request names it:
 
 ```bash
@@ -68,7 +73,7 @@ python3 "$R/scripts/gpu_check.py"                    # GPU gate: no torch needed
 python3 "$R/scripts/framework_check.py" <RUN_SCRIPT>  # PyTorch gate: only if <RUN_SCRIPT> is known
 ```
 
-In the same turn, read `<SKILL_DIR>/reference/rules.md` and `<SKILL_DIR>/reference/step1-ask.md` whole in one `cat` (rule 9); env.md gets its own call, in step 1.
+In the same turn, read `<SKILL_DIR>/reference/rules.md` and `<SKILL_DIR>/reference/step1-ask.md` whole, one call each (together they pass one call's output limit); env.md gets its own call, in step 1.
 (A convergence gap does not come here: *The ladder*'s first paragraph.)
 
 `REPO_ROOT` is the first match, verbatim. **`NONE` or a `MISSING` line: stop and ask**
