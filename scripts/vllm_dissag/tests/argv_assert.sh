@@ -285,7 +285,7 @@ print(sorted({(c["env_vars"]["MODEL_NAME"], c["env_vars"]["MODEL_WEIGHTS_NAME"])
               for c in json.load(open(sys.argv[1])) if "MODEL_WEIGHTS_NAME" in c.get("env_vars", {})}))
 PY
 )"
-_eq "$_CARDS_WN" "[('GLM-5.3-Flash-FP8-gfx942', 'GLM-5.3-Flash-FP8'), ('GLM-5.3-Flash-MXFP4-gfx942', 'GLM-5.3-Flash-MXFP4'), ('Kimi-K3.1-Pro-gfx942', 'Kimi-K3.1-Pro'), ('Kimi-K3.1-Pro-gfx942-dspark', 'Kimi-K3.1-Pro')]" "models.json: only the GLM-5.3 and Kimi-K3.1 gfx942 cards set MODEL_WEIGHTS_NAME"
+_eq "$_CARDS_WN" "[('GLM-5.3-FP8-gfx950', 'GLM-5.3-FP8'), ('GLM-5.3-FP8-gfx950-octavekv', 'GLM-5.3-FP8'), ('GLM-5.3-Flash-FP8-gfx942', 'GLM-5.3-Flash-FP8'), ('GLM-5.3-Flash-MXFP4-gfx942', 'GLM-5.3-Flash-MXFP4'), ('Kimi-K3.1-Pro-gfx942', 'Kimi-K3.1-Pro'), ('Kimi-K3.1-Pro-gfx942-dspark', 'Kimi-K3.1-Pro'), ('Kimi-K3.1-Pro-gfx950', 'Kimi-K3.1-Pro'), ('Kimi-K3.1-Pro-gfx950-octavekv', 'Kimi-K3.1-Pro'), ('MiniMax-M3-MXFP8-gfx950', 'MiniMax-M3-MXFP8'), ('MiniMax-M3-MXFP8-gfx950-octavekv', 'MiniMax-M3-MXFP8')]" "models.json: only the GLM-5.3 and Kimi-K3.1 gfx942 cards and the Octave KV gfx950 cards (stock/Octave pairs share one weights dir) set MODEL_WEIGHTS_NAME"
 _CARDS_MISS="$(python3 - "$DIR/models.json" <<'PY'
 import json, sys
 print(len([c for c in json.load(open(sys.argv[1]))

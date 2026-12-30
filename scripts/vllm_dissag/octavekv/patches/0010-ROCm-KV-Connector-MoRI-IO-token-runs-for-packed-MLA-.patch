@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ravgupta <ravgupta@amd.com>
+Date: Thu, 10 Dec 2026 15:07:45 -0800
+Subject: [PATCH 10/25] [ROCm][KV Connector] MoRI-IO: token runs for packed MLA
+ latent rows
+
+MoRI-IO transfers MLA layers as per-token runs when each token's latent is
+a fixed-size slot, and falls back to whole-block copies otherwise.
+octave3_mla sets state_content_bytes, which disabled runs, so a decode
+instance whose blocks hold a different token layout (e.g. context
+parallelism) could not receive it. Its rows are fixed-size per token, so
+it qualifies; other packed dtypes are unchanged.
+
+Validated with octave3_mla 1P1D over MoRI-IO WRITE on MI355X (GLM-5.3 and
+Kimi-K3.1, TP8 prefill -> TP8+DCP8 decode, with the DCP support later in
+this series): GSM8K 0.957 (Kimi-K3.1), and long multi-turn replays with
+no failed requests.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: ravgupta <ravgupta@amd.com>
+---
+ .../kv_transfer/kv_connector/v1/moriio/moriio_layout.py     | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/vllm/distributed/kv_transfer/kv_connector/v1/moriio/moriio_layout.py b/vllm/distributed/kv_transfer/kv_connector/v1/moriio/moriio_layout.py
+index b02e557e..83ea1fc9 100644
+--- a/vllm/distributed/kv_transfer/kv_connector/v1/moriio/moriio_layout.py
++++ b/vllm/distributed/kv_transfer/kv_connector/v1/moriio/moriio_layout.py
+@@ -544,7 +544,11 @@ def get_token_run_table(
+         type(spec) is not MLAAttentionSpec
+         or spec.tokens_per_state != 1
+         or spec.num_heads != 1
+-        or spec.state_content_bytes is not None
++        # octave3_mla rows are fixed-size per token, so they split into runs.
++        or (
++            spec.state_content_bytes is not None
++            and spec.cache_dtype_str != "octave3_mla"
++        )
+     ):
+         return None
+     geometry = get_layer_transfer_geometry(layer_name, kv_cache, layer_to_spec)

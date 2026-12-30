@@ -1,0 +1,419 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ravgupta <ravgupta@amd.com>
+Date: Thu, 10 Dec 2026 16:35:17 -0800
+Subject: [PATCH 24/25] [ROCm][Model] MiniMax-M3: Octave KV cache backend for
+ the sparse attention layers
+
+Select the Octave kernels for MiniMax-M3's sparse layers when kv_cache_dtype
+is an Octave dtype (octave_k3v3 / octave_k3v4). The fp8 MSA indexer cache and
+the three dense layers are unchanged; only the sparse layers' main K/V are
+stored packed.
+
+- sparse_attention_octave.py: backend wiring around ops/octave_sparse.py.
+- common/sparse_attention.py, amd/model.py: hooks that pick the Octave
+  backend and size the packed KV cache. It needs one KV head per rank
+  (tensor parallel size >= 4) and the fp8 MSA indexer, and says so at
+  startup otherwise.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: ravgupta <ravgupta@amd.com>
+---
+ vllm/models/minimax_m3/amd/model.py           | 116 +++++++++++-
+ .../minimax_m3/amd/sparse_attention_octave.py | 166 ++++++++++++++++++
+ .../minimax_m3/common/sparse_attention.py     |  25 +++
+ 3 files changed, 302 insertions(+), 5 deletions(-)
+ create mode 100644 vllm/models/minimax_m3/amd/sparse_attention_octave.py
+
+diff --git a/vllm/models/minimax_m3/amd/model.py b/vllm/models/minimax_m3/amd/model.py
+index 88905563..92174849 100644
+--- a/vllm/models/minimax_m3/amd/model.py
++++ b/vllm/models/minimax_m3/amd/model.py
+@@ -17,9 +17,10 @@ The MiniMax-M3-preview config selects a single set of branches:
+       "index" attention branch.
+ """
+ 
++import copy
+ from collections.abc import Iterable
+ from functools import partial
+-from typing import TYPE_CHECKING
++from typing import TYPE_CHECKING, Any
+ 
+ import torch
+ from torch import nn
+@@ -652,6 +653,13 @@ class MiniMaxM3Attention(nn.Module):
+         # rope scaling (e.g. YaRN) so long-context positions are covered.
+         self.rotary_emb = _build_rotary_emb(config, self.head_dim)
+ 
++        if (
++            cache_config is not None
++            and get_kv_quant_mode(cache_config.cache_dtype).is_octave
++        ):
++            # The few dense layers keep fp8; Octave packs the sparse layers.
++            cache_config = copy.copy(cache_config)
++            cache_config.cache_dtype = "fp8"
+         self.attn = Attention(
+             self.num_heads,
+             self.head_dim,
+@@ -845,6 +853,7 @@ class MiniMaxM3SparseAttention(nn.Module, AttentionLayerBase):
+         # One fused kernel inserts both caches, so NVFP4 K/V needs an NVFP4
+         # index cache.
+         self.use_nvfp4_kv = get_kv_quant_mode(self.kv_cache_dtype).is_nvfp4
++        self.use_octave_kv = get_kv_quant_mode(self.kv_cache_dtype).is_octave
+         self.akr_qkv_insert = akr_attn.qkv_on(self)
+         # Whether the attention can emit MXFP8 for o_proj; resolved on first use.
+         self._o_proj_mxfp8: bool | None = None
+@@ -878,7 +887,7 @@ class MiniMaxM3SparseAttention(nn.Module, AttentionLayerBase):
+             topk_blocks=config.index_topk_blocks,
+             sparse_block_size=config.index_block_size,
+         )
+-        self.use_aiter_sparse_pa = not self.use_nvfp4_kv and (
++        self.use_aiter_sparse_pa = not (self.use_nvfp4_kv or self.use_octave_kv) and (
+             minimax_m3_use_aiter_sparse_pa(
+                 self.num_kv_heads, emits_sparse_block_table=self.indexer_emits_table
+             )
+@@ -1086,6 +1095,75 @@ class MiniMaxM3SparseAttention(nn.Module, AttentionLayerBase):
+             return
+         minimax_m3_insert_index_cache(index_k, index_cache, index_slot_mapping)
+ 
++    def _norm_rope_octave_insert(
++        self,
++        qkv: torch.Tensor,
++        positions: torch.Tensor,
++        slot_mapping: torch.Tensor,
++        fwd_slot_mapping: dict[str, torch.Tensor],
++    ) -> tuple[
++        torch.Tensor, torch.Tensor | None, tuple[torch.Tensor, torch.Tensor] | None
++    ]:
++        """Norm + RoPE, fp8 index-K insert and Octave K/V store; returns q,
++        index-q and this step's exact rotated K/V."""
++        from vllm.models.minimax_m3.amd.ops.sparse_pa import (
++            minimax_m3_insert_index_cache,
++        )
++
++        num_tokens = qkv.shape[0]
++        q = qkv.new_empty((num_tokens, self.q_size))
++        index_q = None
++        args = (
++            qkv,
++            self.q_norm.weight,
++            self.k_norm.weight,
++            self.rotary_emb.cos_sin_cache,
++            positions,
++            self.num_heads,
++            self.num_kv_heads,
++            self.rotary_emb.rotary_dim,
++            self.q_norm.variance_epsilon,
++        )
++        if self.skip_index_topk:
++            ops.fused_minimax_m3_qknorm_rope_kv_insert(
++                *args,
++                num_index_heads=self.num_idx_heads,
++                q_out=q,
++                skip_index_branch=True,
++            )
++        else:
++            assert self.indexer is not None
++            index_q = qkv.new_empty(
++                (num_tokens, self.index_q_size), dtype=self.indexer.index_cache.dtype
++            )
++            ops.fused_minimax_m3_qknorm_rope_kv_insert(
++                *args,
++                self.index_q_norm.weight,
++                self.index_k_norm.weight,
++                self.num_idx_heads,
++                q_out=q,
++                index_q_out=index_q,
++                kv_cache_dtype="fp8",
++            )
++            index_k_start = self.q_size + 2 * self.kv_size + self.index_q_size
++            index_cache = self.indexer.index_cache.kv_cache
++            if index_cache.numel() > 0:
++                minimax_m3_insert_index_cache(
++                    qkv[:, index_k_start : index_k_start + self.idx_head_dim],
++                    index_cache,
++                    fwd_slot_mapping[self.indexer.index_cache.prefix],
++                )
++        k_start = self.q_size
++        v_start = k_start + self.kv_size
++        shape = (num_tokens, self.num_kv_heads, self.head_dim)
++        exact_kv = self.impl.store(  # ty: ignore[missing-union-attribute]
++            qkv[:, k_start:v_start].view(shape),
++            qkv[:, v_start : v_start + self.kv_size].view(shape),
++            self.kv_cache,
++            slot_mapping,
++        )
++        return q, index_q, exact_kv
++
+     def _norm_rope_nvfp4_insert(
+         self,
+         qkv: torch.Tensor,
+@@ -1221,6 +1299,16 @@ class MiniMaxM3SparseAttention(nn.Module, AttentionLayerBase):
+                 fwd_slot_mapping[self.indexer.index_cache.prefix],
+             )
+             return self._attend_nvfp4(q, index_q)
++        if self.use_octave_kv:
++            q, index_q, exact_kv = self._norm_rope_octave_insert(
++                qkv, positions, main_slot_mapping, fwd_slot_mapping
++            )
++            output = torch.empty_like(q)
++            # The exact K/V go in as arguments so that a replayed eager break
++            # reads this step's tensors.
++            exact_k, exact_v = exact_kv if exact_kv is not None else (None, None)
++            self._run_attention(q, index_q, output, exact_k=exact_k, exact_v=exact_v)
++            return output
+         q = qkv.new_empty((num_tokens, self.q_size))
+         key_cache = value_cache = page16_slot_mapping = None
+         k_scale = v_scale = None
+@@ -1451,6 +1539,8 @@ class MiniMaxM3SparseAttention(nn.Module, AttentionLayerBase):
+         quant_out: tuple[torch.Tensor, torch.Tensor, int] | None = None,
+         out_q: torch.Tensor | None = None,
+         out_scale: torch.Tensor | None = None,
++        exact_k: torch.Tensor | None = None,
++        exact_v: torch.Tensor | None = None,
+     ) -> torch.Tensor | None:
+         # Single eager break around both: their split-K kernels read per-request
+         # metadata and can't be captured into a cudagraph. The indexer writes its
+@@ -1527,7 +1617,10 @@ class MiniMaxM3SparseAttention(nn.Module, AttentionLayerBase):
+                 output,
+                 decode_sparse_table=decode_sparse_table,
+             )
+-        kw = {} if quant_out is None else {"quant_out": quant_out}  # the NVFP4 impl's
++        # quant_out is the NVFP4 impl's; exact_k / exact_v are the Octave impl's.
++        kw: dict[str, Any] = {} if quant_out is None else {"quant_out": quant_out}
++        if exact_k is not None:
++            kw.update(exact_k=exact_k, exact_v=exact_v)
+         return self.impl.forward(self, query, self.kv_cache, output, **kw)
+ 
+ 
+@@ -1823,8 +1916,21 @@ class MiniMaxM3Model(nn.Module, EagleModelMixin):
+                     indexer_kv_dtype=indexer_kv_dtype,
+                 )
+             )
+-            if impl_cls is not None and minimax_m3_use_aiter_sparse_pa(
+-                num_kv_heads, emits_sparse_block_table=True
++            # Octave K/V keeps the fp8 MSA indexer; its attend reads only the
++            # top-k, not the page table the indexer also emits.
++            use_octave_kv = get_kv_quant_mode(
++                vllm_config.cache_config.cache_dtype
++            ).is_octave
++            if use_octave_kv and impl_cls is None:
++                raise ValueError(
++                    "MiniMax M3 Octave KV cache needs the fp8 MSA indexer "
++                    "(--attention-config.indexer_kv_dtype fp8)"
++                )
++            if impl_cls is not None and (
++                use_octave_kv
++                or minimax_m3_use_aiter_sparse_pa(
++                    num_kv_heads, emits_sparse_block_table=True
++                )
+             ):
+                 # One row per (token, kv head): the table addresses the attend's
+                 # cache, not the index cache. Allocated here with the selection
+diff --git a/vllm/models/minimax_m3/amd/sparse_attention_octave.py b/vllm/models/minimax_m3/amd/sparse_attention_octave.py
+new file mode 100644
+index 00000000..c588c61e
+--- /dev/null
++++ b/vllm/models/minimax_m3/amd/sparse_attention_octave.py
+@@ -0,0 +1,166 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""MiniMax-M3 sparse attention over an Octave KV cache (ROCm)."""
++
++from dataclasses import replace
++from typing import ClassVar
++
++import torch
++
++from vllm.config.cache import CacheDType
++from vllm.forward_context import get_forward_context
++from vllm.models.minimax_m3.amd.sparse_attention_msa import (
++    MiniMaxM3SparseAiterPABackend,
++    MiniMaxM3SparseAiterPAMetadataBuilder,
++)
++from vllm.models.minimax_m3.common.sparse_attention import (
++    MiniMaxM3SparseImpl,
++    MiniMaxM3SparseMetadata,
++    minimax_m3_query_token_positions,
++)
++from vllm.v1.attention.backend import AttentionLayer, CommonAttentionMetadata
++from vllm.v1.attention.ops import rocm_octave
++from vllm.v1.kv_cache_interface import AttentionSpec
++
++OCTAVE_KV_DTYPES = ("octave_k3v3", "octave_k3v4")
++
++
++def _octave_format(cache_dtype: str, head_size: int) -> rocm_octave.OctaveFormat:
++    return rocm_octave.OctaveFormat.from_cache_dtype(
++        cache_dtype, head_size, rocm_octave.registered_rope_dim(head_size)
++    )
++
++
++class MiniMaxM3SparseRocmOctaveMetadataBuilder(MiniMaxM3SparseAiterPAMetadataBuilder):
++    """The page-16 table is only for the MSA indexer's top-k, whose emitted
++    attend table this backend does not read."""
++
++    @classmethod
++    def supports_varlen_decode(cls) -> bool:
++        return False
++
++    def build(
++        self,
++        common_prefix_len: int,
++        common_attn_metadata: CommonAttentionMetadata,
++        fast_build: bool = False,
++    ) -> MiniMaxM3SparseMetadata:
++        metadata = super().build(common_prefix_len, common_attn_metadata, fast_build)
++        p = metadata.prefill
++        if p is not None and p.query_req_id is None:
++            p.query_req_id, p.query_abs_pos = minimax_m3_query_token_positions(
++                p.cu_seqlens_q, p.context_lens, metadata.num_prefill_tokens
++            )
++        upper = common_attn_metadata.seq_lens_cpu_upper_bound
++        if p is not None and upper is not None:
++            # Size the prefill's dequantized pages by the prefill requests
++            # alone: the batch maximum can come from a long decode request.
++            nd = metadata.num_decodes
++            p.max_seq_len = int(upper[nd : nd + metadata.num_prefills].max())
++        return metadata
++
++
++class MiniMaxM3SparseRocmOctaveBackend(MiniMaxM3SparseAiterPABackend):
++    """MiniMax M3 block-sparse attend over packed Octave K/V slots."""
++
++    supported_kv_cache_dtypes: ClassVar[list[CacheDType]] = list(OCTAVE_KV_DTYPES)
++
++    @staticmethod
++    def get_builder_cls() -> type[MiniMaxM3SparseRocmOctaveMetadataBuilder]:
++        return MiniMaxM3SparseRocmOctaveMetadataBuilder
++
++    @staticmethod
++    def get_impl_cls() -> type["MiniMaxM3SparseRocmOctaveImpl"]:
++        return MiniMaxM3SparseRocmOctaveImpl
++
++    @classmethod
++    def customize_spec(cls, spec: AttentionSpec) -> AttentionSpec:
++        """One packed K+V slot per (token, KV head)."""
++        if spec.state_content_bytes is not None or not spec.kv_quant_mode.is_octave:
++            return spec
++        fmt = _octave_format(spec.kv_quant_mode.name.lower(), spec.head_size)
++        return replace(spec, state_content_bytes=fmt.slot_bytes)
++
++
++class MiniMaxM3SparseRocmOctaveImpl(MiniMaxM3SparseImpl):
++    def __init__(self, *args, **kwargs) -> None:
++        super().__init__(*args, **kwargs)
++        self.fmt = _octave_format(self.kv_cache_dtype, self.head_size)
++
++    def store(
++        self,
++        key: torch.Tensor,
++        value: torch.Tensor,
++        kv_cache: torch.Tensor,
++        slot_mapping: torch.Tensor,
++    ) -> tuple[torch.Tensor, torch.Tensor] | None:
++        """Packs K/V into the cache; returns this step's rotated K/V, exact,
++        which prefill uses for the step's own rows (None while the caches are
++        unbound)."""
++        from vllm.models.minimax_m3.amd.ops.octave_sparse import octave_store
++
++        if kv_cache.numel() == 0:
++            return None
++        n = slot_mapping.shape[0]
++        return octave_store(key[:n], value[:n], kv_cache, slot_mapping, self.fmt)
++
++    def forward(
++        self,
++        layer: AttentionLayer,
++        query: torch.Tensor,
++        kv_cache: torch.Tensor,
++        output: torch.Tensor,
++        exact_k: torch.Tensor | None = None,
++        exact_v: torch.Tensor | None = None,
++    ) -> torch.Tensor:
++        from vllm.models.minimax_m3.amd.ops.octave_sparse import (
++            octave_sparse_decode,
++            octave_sparse_prefill,
++        )
++
++        attn_metadata = get_forward_context().attn_metadata
++        if not isinstance(attn_metadata, dict):
++            return output  # profiling run; caches unbound
++        md = attn_metadata[layer.layer_name]  # ty: ignore[missing-attribute]
++        assert isinstance(md, MiniMaxM3SparseMetadata)
++        nd = md.num_decode_tokens
++        num_tokens = md.num_actual_tokens
++        topk = layer.topk_indices_buffer  # ty: ignore[missing-attribute]
++        assert topk is not None
++        q = query[:num_tokens].view(-1, self.num_heads, self.head_size)
++        out = output[:num_tokens].view(-1, self.num_heads, self.head_size)
++        if md.num_decodes > 0:
++            d = md.decode
++            assert d is not None
++            octave_sparse_decode(
++                q[:nd],
++                kv_cache,
++                topk[:, :nd, :],
++                d.block_table,
++                d.seq_lens,
++                self.num_kv_heads,
++                self.scale,
++                out[:nd],
++                d.decode_query_len,
++                self.fmt,
++            )
++        if md.num_prefills > 0:
++            p = md.prefill
++            assert p is not None
++            assert exact_k is not None and exact_v is not None
++            assert p.query_req_id is not None
++            octave_sparse_prefill(
++                q[nd:],
++                kv_cache,
++                topk[:, nd:num_tokens, :],
++                p.block_table,
++                p.query_req_id,
++                p.query_abs_pos,
++                p.max_seq_len,
++                self.num_kv_heads,
++                self.scale,
++                out[nd:],
++                self.fmt,
++                (exact_k[nd:num_tokens], exact_v[nd:num_tokens]),
++            )
++        return output
+diff --git a/vllm/models/minimax_m3/common/sparse_attention.py b/vllm/models/minimax_m3/common/sparse_attention.py
+index 4af6d33c..f985c47b 100644
+--- a/vllm/models/minimax_m3/common/sparse_attention.py
++++ b/vllm/models/minimax_m3/common/sparse_attention.py
+@@ -631,6 +631,31 @@ def select_main_backend_and_impl_cls(
+     NVFP4 is MSA-only. The MSA/FlashInfer modules are imported lazily to avoid
+     import errors on unsupported platforms.
+     """
++    if get_kv_quant_mode(kv_cache_dtype).is_octave:
++        if not current_platform.is_rocm():
++            raise ValueError("MiniMax M3 Octave KV cache needs ROCm")
++        if kv_cache_dtype not in ("octave_k3v3", "octave_k3v4"):
++            raise ValueError(
++                "MiniMax M3 supports the octave_k3v3 and octave_k3v4 KV cache "
++                f"dtypes, got {kv_cache_dtype}"
++            )
++        if num_kv_heads != 1:
++            raise ValueError(
++                "MiniMax M3 Octave KV cache needs one KV head per rank "
++                f"(tensor parallel size >= 4); got {num_kv_heads}"
++            )
++        from vllm.models.minimax_m3.amd.sparse_attention_octave import (
++            MiniMaxM3SparseRocmOctaveBackend,
++            MiniMaxM3SparseRocmOctaveImpl,
++        )
++
++        logger.info_once(
++            "MiniMax M3 sparse attention selected ROCm Octave (kv_cache_dtype=%s, "
++            "topk_blocks=%s)",
++            kv_cache_dtype,
++            topk_blocks,
++        )
++        return MiniMaxM3SparseRocmOctaveBackend, MiniMaxM3SparseRocmOctaveImpl
+     use_aiter_sparse_pa = minimax_m3_use_aiter_sparse_pa(
+         num_kv_heads, emits_sparse_block_table=emits_sparse_block_table
+     )

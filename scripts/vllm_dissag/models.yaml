@@ -571,3 +571,110 @@ Kimi-K3.1-Pro-gfx942-dspark:
   decode:
     tp: "--tensor-parallel-size 8 --max-num-seqs 128 --no-enable-prefix-caching"
     dp: ""
+
+# ============================ Octave KV (gfx950, MI355X) ============================
+# Stock vs Octave KV pairs for 1P1D over MoRIIO (CONNECTOR=moriio WIDE_EP=0), served by
+# docker/vllm_disagg_inference.octavekv.gfx950 (vLLM main + scripts/vllm_dissag/octavekv/patches).
+# Each pair differs ONLY in --kv-cache-dtype, so the arms compare KV formats on identical
+# serving configs. See octavekv/README.md for build, launch and results.
+#   GLM-5.3 / Kimi-K3.1: prefill TP8, decode TP8 + DCP8 (GLM: interleave 4), MoRIIO WRITE mode
+#     (READ mode refuses unequal DCP on the two legs). Stock fp8_ds_mla vs octave3_mla
+#     (3-bit rotated latent + fp8 rope, 276 B/token vs 656 B).
+#   MiniMax-M3: prefill TP8, decode TP8 (DCP is capped at tp // kv_heads = 2 for its 4 KV
+#     heads), MoRIIO WRITE mode,
+#     AMD-qualified sparse path (AITER sparse PA, shuffled HND KV, fp8 MSA indexer).
+#     Stock fp8 vs octave_k3v3 on the sparse layers (112 vs 256 B/token/KV-head).
+_octavekv_moriio_env: &octavekv_moriio_env
+  VLLM_ROCM_USE_AITER: "1"
+  VLLM_HTTP_TIMEOUT_KEEP_ALIVE: "120"
+  VLLM_ENGINE_READY_TIMEOUT_S: "3600"
+  VLLM_HANDSHAKE_TIMEOUT_MINS: "30"
+  VLLM_MORIIO_QP_PER_TRANSFER: "4"
+  VLLM_MORIIO_NUM_WORKERS: "4"
+  MORI_IO_CP_TIMEOUT_MS: "60000"
+  HSA_NO_SCRATCH_RECLAIM: "1"
+  AIPERF_HTTP_X_SESSION_ID_FROM_CORRELATION_ID: "true"
+  # Prefill runs without graphs, decode with full + piecewise graphs (the vLLM default the
+  # results were measured with); the connector expresses both via --compilation-config.
+  PREFILL_CUDAGRAPH_MODE: "NONE"
+  DECODE_CUDAGRAPH_MODE: "FULL_AND_PIECEWISE"
+
+_octavekv_mla_env: &octavekv_mla_env
+  <<: *octavekv_moriio_env
+  VLLM_ROCM_USE_AITER_MLA: "1"
+  VLLM_ROCM_USE_AITER_MOE: "1"
+  VLLM_ROCM_USE_AITER_RMSNORM: "1"
+  VLLM_ROCM_USE_AITER_FP8BMM: "0"
+  VLLM_SSM_CONV_STATE_LAYOUT: "DS"
+  GPU_MEMORY_UTILIZATION: "0.85"
+
+_octavekv_glm53_env: &octavekv_glm53_env
+  <<: *octavekv_mla_env
+  VLLM_USE_BREAKABLE_CUDAGRAPH: "1"
+  VLLM_SPARSE_INDEXER_MAX_LOGITS_MB: "4096"
+
+_octavekv_glm53_flags: &octavekv_glm53_flags
+  tp_flags: ""
+  prefill:
+    tp: "--tensor-parallel-size 8 --max-num-seqs 16 --max-num-batched-tokens 8192"
+    dp: ""
+  decode:
+    tp: "--tensor-parallel-size 8 --max-num-seqs 64 --max-num-batched-tokens 16384 --decode-context-parallel-size 8 --cp-kv-cache-interleave-size 4"
+    dp: ""
+
+GLM-5.3-FP8-gfx950:
+  env: *octavekv_glm53_env
+  base_flags: "--language-model-only --enable-expert-parallel --block-size 4 --dp-sync-interval 1 --sparse-indexer-topk-backend aiter --max-model-len 524288 --kv-cache-dtype fp8_ds_mla"
+  <<: *octavekv_glm53_flags
+
+GLM-5.3-FP8-gfx950-octavekv:
+  env: *octavekv_glm53_env
+  base_flags: "--language-model-only --enable-expert-parallel --block-size 4 --dp-sync-interval 1 --sparse-indexer-topk-backend aiter --max-model-len 524288 --kv-cache-dtype octave3_mla"
+  <<: *octavekv_glm53_flags
+
+_octavekv_kimi_flags: &octavekv_kimi_flags
+  tp_flags: ""
+  prefill:
+    tp: "--tensor-parallel-size 8 --max-num-seqs 16 --max-num-batched-tokens 8192"
+    dp: ""
+  decode:
+    tp: "--tensor-parallel-size 8 --max-num-seqs 64 --max-num-batched-tokens 16384 --decode-context-parallel-size 8 --gpu-memory-utilization 0.9"
+    dp: ""
+
+Kimi-K3.1-Pro-gfx950:
+  env: *octavekv_mla_env
+  base_flags: "--enable-expert-parallel --dp-sync-interval 1 --max-model-len 524288 --kv-cache-dtype fp8_ds_mla"
+  <<: *octavekv_kimi_flags
+
+Kimi-K3.1-Pro-gfx950-octavekv:
+  env: *octavekv_mla_env
+  base_flags: "--enable-expert-parallel --dp-sync-interval 1 --max-model-len 524288 --kv-cache-dtype octave3_mla"
+  <<: *octavekv_kimi_flags
+
+_octavekv_minimax_env: &octavekv_minimax_env
+  <<: *octavekv_moriio_env
+  VLLM_ROCM_USE_AITER_MOE: "1"
+  VLLM_ROCM_USE_AITER_RMSNORM: "1"
+  VLLM_ROCM_SHUFFLE_KV_CACHE_LAYOUT: "1"
+  VLLM_KV_CACHE_LAYOUT: "HND"
+  VLLM_USE_BREAKABLE_CUDAGRAPH: "0"
+  GPU_MEMORY_UTILIZATION: "0.85"
+
+_octavekv_minimax_flags: &octavekv_minimax_flags
+  tp_flags: ""
+  prefill:
+    tp: "--tensor-parallel-size 8 --max-num-seqs 16"
+    dp: ""
+  decode:
+    tp: "--tensor-parallel-size 8 --max-num-seqs 256"
+    dp: ""
+
+MiniMax-M3-MXFP8-gfx950:
+  env: *octavekv_minimax_env
+  base_flags: "--language-model-only --attention-backend TRITON_ATTN --block-size 128 --enable-expert-parallel --tokenizer-mode hf --generation-config vllm --reasoning-parser minimax_m3 --max-num-batched-tokens 16384 --attention_config.indexer_kv_dtype fp8 --max-model-len 262144 --kv-cache-dtype fp8"
+  <<: *octavekv_minimax_flags
+
+MiniMax-M3-MXFP8-gfx950-octavekv:
+  env: *octavekv_minimax_env
+  base_flags: "--language-model-only --attention-backend TRITON_ATTN --block-size 128 --enable-expert-parallel --tokenizer-mode hf --generation-config vllm --reasoning-parser minimax_m3 --max-num-batched-tokens 16384 --attention_config.indexer_kv_dtype fp8 --max-model-len 262144 --kv-cache-dtype octave_k3v3"
+  <<: *octavekv_minimax_flags

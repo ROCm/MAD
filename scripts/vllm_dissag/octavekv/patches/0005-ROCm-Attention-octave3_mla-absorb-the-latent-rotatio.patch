@@ -1,0 +1,112 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ravgupta <ravgupta@amd.com>
+Date: Thu, 10 Dec 2026 15:05:46 -0800
+Subject: [PATCH 05/25] [ROCm][Attention] octave3_mla: absorb the latent
+ rotation into W_UK / W_UV
+
+The octave3_mla cache holds the latent rotated by R, so every MLA layer ran
+q @ R before and out @ R^T after the sparse attention: two extra GEMM
+launches per layer and step (~10 us per layer at decode batch 1-16, GLM
+shape). The absorbed query is q_nope @ W_UK^T and the output goes through
+W_UV, both indexed by the latent dim, so fold R in at load time
+(W' = R^T W over the latent dim) and drop the runtime rotations.
+
+GLM-5.3-Flash single node DP8/EP8: GSM8K 0.9098 (was 0.9045), concurrent
+NIAH 78/80; the octave3_mla kernel and batch-invariance tests pass.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: ravgupta <ravgupta@amd.com>
+---
+ .../layers/attention/mla_attention.py           |  7 +++++++
+ .../backends/mla/rocm_aiter_mla_sparse.py       | 13 ++-----------
+ vllm/v1/attention/ops/octave_mla/__init__.py    | 17 ++++++++++++++---
+ 3 files changed, 23 insertions(+), 14 deletions(-)
+
+diff --git a/vllm/model_executor/layers/attention/mla_attention.py b/vllm/model_executor/layers/attention/mla_attention.py
+index e3b08180..d0034f96 100644
+--- a/vllm/model_executor/layers/attention/mla_attention.py
++++ b/vllm/model_executor/layers/attention/mla_attention.py
+@@ -1712,6 +1712,13 @@ class MLAAttention(nn.Module, AttentionLayerBase):
+             self.qk_nope_head_dim,
+             self.v_head_dim,
+         )
++        if self.kv_cache_dtype == "octave3_mla":
++            # The cache holds the latent rotated by R; absorbing R here
++            # (W' = R^T W over the latent dim) makes q and the attention
++            # output live in that space with no per-step rotation.
++            from vllm.v1.attention.ops.octave_mla import fold_rotation
++
++            W_UK, W_UV = fold_rotation(W_UK), fold_rotation(W_UV)
+ 
+         # If kv_b_proj_weight is unquantized, quantize it to mxfp4 if supported
+         if self.is_aiter_triton_fp4_bmm_enabled:
+diff --git a/vllm/v1/attention/backends/mla/rocm_aiter_mla_sparse.py b/vllm/v1/attention/backends/mla/rocm_aiter_mla_sparse.py
+index 64521450..e51727e4 100644
+--- a/vllm/v1/attention/backends/mla/rocm_aiter_mla_sparse.py
++++ b/vllm/v1/attention/backends/mla/rocm_aiter_mla_sparse.py
+@@ -59,7 +59,6 @@ from vllm.v1.attention.backends.utils import (
+ )
+ from vllm.v1.attention.ops.mxfp4_mla import row_bytes as mxfp4_row_bytes
+ from vllm.v1.attention.ops.mxfp4_mla.store import store_mxfp4_mla
+-from vllm.v1.attention.ops.octave_mla import rotation as octave3_rotation
+ from vllm.v1.attention.ops.octave_mla import row_bytes as octave3_row_bytes
+ from vllm.v1.attention.ops.octave_mla.store import store_octave3_mla
+ from vllm.v1.attention.ops.rocm_aiter_mla_sparse import (
+@@ -1729,14 +1728,8 @@ class ROCMAiterMLASparseImpl(SparseMLACommonImpl[ROCMAiterMLASparseMetadata]):
+                 kv_indptr = attn_metadata.paged_kv_indptr
+                 kv_indices = attn_metadata.paged_kv_indices
+             assert kv_indptr is not None
+-            # octave3_mla rows hold the rotated latent: attend in that space.
+-            rot = (
+-                octave3_rotation(self.kv_lora_rank, q.device, q.dtype)
+-                if self.kv_cache_dtype == "octave3_mla"
+-                else None
+-            )
+-            if rot is not None:
+-                q = q @ rot
++            # octave3_mla: q and the output are already in the cache's
++            # rotated latent space (R is absorbed into W_UK / W_UV).
+             decode_num_splits = (
+                 rocm_sparse_decode_bf16_num_splits(
+                     num_tokens,
+@@ -1807,8 +1800,6 @@ class ROCMAiterMLASparseImpl(SparseMLACommonImpl[ROCMAiterMLASparseMetadata]):
+                         ragged_indptr=kv_indptr[lo : hi + 1],
+                         kv_cache_dtype=part_dtype,
+                     )
+-            if rot is not None:
+-                output = output @ rot.T
+             output = AiterMLAHelper.get_mla_unpadded_o(self.num_heads, output)
+             return output, None
+ 
+diff --git a/vllm/v1/attention/ops/octave_mla/__init__.py b/vllm/v1/attention/ops/octave_mla/__init__.py
+index cb5688e7..a80200ec 100644
+--- a/vllm/v1/attention/ops/octave_mla/__init__.py
++++ b/vllm/v1/attention/ops/octave_mla/__init__.py
+@@ -5,9 +5,9 @@
+ The latent is rotated (random signs, then an orthonormal Walsh-Hadamard over the
+ whole latent), then each dim gets the nearest 3-bit Lloyd-Max code of N(0, 1)
+ and every 64 dims share one fp16 scale chosen so that x . x_hat = |x|^2.
+-Attention runs in the rotated space: the absorbed query is rotated the same
+-way and the output is rotated back, which is exact because the rotation is
+-orthogonal and V is the latent itself.
++Attention runs in the rotated space: the rotation is folded into W_UK and
++W_UV at load time, which is exact because the rotation is orthogonal and V is
++the latent itself.
+ 
+ Row (bytes), latent L: ROCM_OCTAVE's 3-bit packing (a 2-bit plane of L / 4
+ bytes, then a 1-bit plane of L / 8 bytes), then L / 64 fp16 scales.
+@@ -51,3 +51,14 @@ def rotation(
+     if key not in _ROT:
+         _ROT[key] = _rotation_cpu(n).to(device=device, dtype=dtype)
+     return _ROT[key]
++
++
++def fold_rotation(w: torch.Tensor) -> torch.Tensor:
++    """W' = R^T W over the leading (latent) dim of `w`.
++
++    The cache holds the latent rotated as y = c R, so y W' = c W: W_UK and
++    W_UV folded this way let q and the attention output live in the rotated
++    space with no per-step rotation.
++    """
++    r = rotation(w.shape[0], w.device).T
++    return (r @ w.float().flatten(1)).view(w.shape).to(w.dtype)

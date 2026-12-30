@@ -1,0 +1,238 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ravgupta <ravgupta@amd.com>
+Date: Thu, 10 Dec 2026 15:07:24 -0800
+Subject: [PATCH 06/25] [ROCm][Attention] octave3_mla: rope dims in the row
+ (512 + 64 heads)
+
+Extend the octave3_mla row to MLA heads with rope dims (GLM-5.3,
+Kimi-K3.1: 512-dim latent + 64 rope dims). The latent keeps its 3-bit
+rotated codes; the P rope dims are stored unrotated as fp8 e4m3 with one
+fp32 scale (amax / 448). row_bytes(576) == 276 vs 656 for fp8_ds_mla
+(2.38x tokens per byte); row_bytes(512) is unchanged (208).
+
+The store takes k_pe, and the BF16 row expansion returns latent + rope
+heads. load_octave3_rope reads a [rows, P] bf16 tile for the kernels.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: ravgupta <ravgupta@amd.com>
+---
+ vllm/v1/attention/ops/octave_mla/__init__.py | 28 ++++++++++---
+ vllm/v1/attention/ops/octave_mla/read.py     | 44 ++++++++++++++++----
+ vllm/v1/attention/ops/octave_mla/store.py    | 34 +++++++++++++--
+ 3 files changed, 89 insertions(+), 17 deletions(-)
+
+diff --git a/vllm/v1/attention/ops/octave_mla/__init__.py b/vllm/v1/attention/ops/octave_mla/__init__.py
+index a80200ec..e8719c2f 100644
+--- a/vllm/v1/attention/ops/octave_mla/__init__.py
++++ b/vllm/v1/attention/ops/octave_mla/__init__.py
+@@ -1,6 +1,6 @@
+ # SPDX-License-Identifier: Apache-2.0
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+-"""Row layout of the octave3_mla KV cache (3-bit Octave codes for a NoPE MLA latent).
++"""Row layout of the octave3_mla KV cache (3-bit Octave codes for an MLA latent).
+ 
+ The latent is rotated (random signs, then an orthonormal Walsh-Hadamard over the
+ whole latent), then each dim gets the nearest 3-bit Lloyd-Max code of N(0, 1)
+@@ -11,7 +11,9 @@ the latent itself.
+ 
+ Row (bytes), latent L: ROCM_OCTAVE's 3-bit packing (a 2-bit plane of L / 4
+ bytes, then a 1-bit plane of L / 8 bytes), then L / 64 fp16 scales.
+-`row_bytes(512) == 208`.
++A head of L + P dims (P < L rope dims, unrotated, e.g. GLM-5.3's 512 + 64)
++appends the P rope dims as fp8 e4m3 and one fp32 scale (amax / 448).
++`row_bytes(512) == 208`, `row_bytes(576) == 276`.
+ """
+ 
+ import functools
+@@ -23,14 +25,30 @@ SCALE_GROUP = 64
+ _SIGN_SEED = 0x5E17
+ 
+ 
+-def row_bytes(latent_dim: int) -> int:
+-    if latent_dim % SCALE_GROUP or latent_dim & (latent_dim - 1):
++ROPE_SCALE_BYTES = 4
++
++
++def split_head(head_size: int) -> tuple[int, int]:
++    """(latent, rope) dims of an MLA head: the latent is the power-of-two part."""
++    latent = 1 << (head_size.bit_length() - 1)
++    rope = head_size - latent
++    if latent < 128 or rope % 16:
+         raise ValueError(
+-            f"octave3_mla needs a power-of-two latent >= 64, got {latent_dim}"
++            f"octave3_mla needs a power-of-two latent >= 128 plus a multiple of 16 "
++            f"rope dims, got head size {head_size}"
+         )
++    return latent, rope
++
++
++def latent_bytes(latent_dim: int) -> int:
+     return 3 * latent_dim // 8 + 2 * latent_dim // SCALE_GROUP
+ 
+ 
++def row_bytes(head_size: int) -> int:
++    latent, rope = split_head(head_size)
++    return latent_bytes(latent) + (rope + ROPE_SCALE_BYTES if rope else 0)
++
++
+ @functools.cache
+ def _rotation_cpu(n: int) -> torch.Tensor:
+     g = torch.Generator().manual_seed(_SIGN_SEED)
+diff --git a/vllm/v1/attention/ops/octave_mla/read.py b/vllm/v1/attention/ops/octave_mla/read.py
+index e1178197..d7434663 100644
+--- a/vllm/v1/attention/ops/octave_mla/read.py
++++ b/vllm/v1/attention/ops/octave_mla/read.py
+@@ -83,6 +83,24 @@ def load_octave3_rows(
+     return tl.where(valid[:, None], val, 0.0)
+ 
+ 
++@triton.jit
++def load_octave3_rope(
++    cache_ptr, slots, valid, row_pitch, LATENT: tl.constexpr, ROPE: tl.constexpr
++):
++    """The fp8 rope dims of the gathered rows as a bf16 [BLOCK_K, ROPE] tile."""
++    base = (
++        cache_ptr
++        + slots[:, None].to(tl.int64) * row_pitch
++        + 3 * (LATENT // 8)
++        + 2 * (LATENT // 64)
++    )
++    m = valid[:, None]
++    pe = tl.load(base + tl.arange(0, ROPE)[None, :], mask=m, other=0)
++    s = tl.load((base + ROPE).to(tl.pointer_type(tl.float32)), mask=m, other=0.0)
++    pe = pe.to(tl.float8e4nv, bitcast=True).to(tl.float32) * s
++    return tl.where(m, pe, 0.0).to(tl.bfloat16)
++
++
+ @triton.jit
+ def _expand_octave3_kernel(
+     cache_ptr,
+@@ -92,6 +110,7 @@ def _expand_octave3_kernel(
+     row_pitch,
+     num_slots,
+     LATENT: tl.constexpr,
++    ROPE: tl.constexpr,
+     BLOCK_K: tl.constexpr,
+ ):
+     rows = tl.program_id(0) * BLOCK_K + tl.arange(0, BLOCK_K)
+@@ -101,17 +120,25 @@ def _expand_octave3_kernel(
+     tile = load_octave3_rows(
+         cache_ptr, tl.where(valid, slots, 0), valid, row_pitch, BLOCK_K, LATENT
+     )
+-    out = out_ptr + rows[:, None].to(tl.int64) * LATENT + tl.arange(0, LATENT)[None, :]
+-    tl.store(out, tile, mask=live[:, None])
+-
+-
+-def expand_octave3_rows(cache, slots, latent_dim: int):
+-    """BF16 latents (rotated space) of `slots` of a [rows, row_bytes] cache;
+-    out-of-range slots give zero rows."""
++    out = out_ptr + rows[:, None].to(tl.int64) * (LATENT + ROPE)
++    tl.store(out + tl.arange(0, LATENT)[None, :], tile, mask=live[:, None])
++    if ROPE > 0:
++        pe = load_octave3_rope(
++            cache_ptr, tl.where(valid, slots, 0), valid, row_pitch, LATENT, ROPE
++        )
++        tl.store(out + LATENT + tl.arange(0, ROPE)[None, :], pe, mask=live[:, None])
++
++
++def expand_octave3_rows(cache, slots, head_size: int):
++    """BF16 heads (latent in the rotated space, then the rope dims) of `slots`
++    of a [rows, row_bytes] cache; out-of-range slots give zero rows."""
+     import torch
+ 
++    from vllm.v1.attention.ops.octave_mla import split_head
++
++    latent_dim, rope_dim = split_head(head_size)
+     out = torch.empty(
+-        slots.shape[0], latent_dim, dtype=torch.bfloat16, device=cache.device
++        slots.shape[0], head_size, dtype=torch.bfloat16, device=cache.device
+     )
+     block_k = 32
+     _expand_octave3_kernel[(triton.cdiv(slots.shape[0], block_k),)](
+@@ -122,6 +149,7 @@ def expand_octave3_rows(cache, slots, latent_dim: int):
+         cache.stride(0),
+         cache.shape[0],
+         LATENT=latent_dim,
++        ROPE=rope_dim,
+         BLOCK_K=block_k,
+         num_warps=4,
+     )
+diff --git a/vllm/v1/attention/ops/octave_mla/store.py b/vllm/v1/attention/ops/octave_mla/store.py
+index 565183c9..0097937f 100644
+--- a/vllm/v1/attention/ops/octave_mla/store.py
++++ b/vllm/v1/attention/ops/octave_mla/store.py
+@@ -28,13 +28,16 @@ def lut3(code):
+ @triton.jit
+ def _octave3_mla_store_kernel(
+     kv_ptr,  # [num_tokens, LATENT] fp32, already rotated
++    pe_ptr,  # [num_tokens, ROPE] rope dims (unused when ROPE == 0)
+     slot_mapping_ptr,
+     cache_ptr,
+     kv_stride_token,
++    pe_stride_token,
+     num_slots,
+     block_size,
+     block_stride_rows,
+     LATENT: tl.constexpr,
++    ROPE: tl.constexpr,
+     GROUP: tl.constexpr,
+     ROW_BYTES: tl.constexpr,
+ ):
+@@ -82,30 +85,53 @@ def _octave3_mla_store_kernel(
+     tl.store(rp + LATENT // 16 + tl.arange(0, LATENT // 32), w1)
+     sp = (row + 3 * (LATENT // 8)).to(tl.pointer_type(tl.float16))
+     tl.store(sp + tl.arange(0, NG), scale.to(tl.float16))
++    if ROPE > 0:
++        pe_offs = token * pe_stride_token + tl.arange(0, ROPE)
++        pe = tl.load(pe_ptr + pe_offs).to(tl.float32)
++        pe_scale = tl.maximum(tl.max(tl.abs(pe), axis=0) / 448.0, 1e-30)
++        pe_row = row + 3 * (LATENT // 8) + 2 * NG
++        tl.store(
++            pe_row + tl.arange(0, ROPE),
++            (pe / pe_scale).to(tl.float8e4nv).to(tl.uint8, bitcast=True),
++        )
++        tl.store((pe_row + ROPE).to(tl.pointer_type(tl.float32)), pe_scale)
+ 
+ 
+ def store_octave3_mla(
+-    kv_c_normed: torch.Tensor, slot_mapping: torch.Tensor, cache: torch.Tensor
++    kv_c_normed: torch.Tensor,
++    slot_mapping: torch.Tensor,
++    cache: torch.Tensor,
++    k_pe: torch.Tensor | None = None,
+ ) -> None:
+-    """Rotate, quantize and write the latent into the paged uint8 cache
+-    (`[num_blocks, block_size, row_bytes]`, block stride may exceed a block)."""
++    """Rotate, quantize and write the latent (and fp8 rope dims, if any) into
++    the paged uint8 cache (`[num_blocks, block_size, row_bytes]`, block stride
++    may exceed a block)."""
+     num_tokens, latent = kv_c_normed.shape
+     if num_tokens == 0:
+         return
+-    pitch = row_bytes(latent)
++    rope = 0 if k_pe is None else k_pe.shape[-1]
++    if k_pe is None or rope == 0:
++        k_pe = None
++    else:
++        k_pe = k_pe.reshape(num_tokens, rope)
++        assert k_pe.stride(1) == 1
++    pitch = row_bytes(latent + rope)
+     num_blocks, block_size, width = cache.shape
+     assert width == pitch and cache.stride()[1:] == (pitch, 1)
+     assert cache.stride(0) % pitch == 0
+     kv_rot = kv_c_normed.float() @ rotation(latent, kv_c_normed.device)
+     _octave3_mla_store_kernel[(num_tokens,)](
+         kv_rot,
++        kv_rot if k_pe is None else k_pe,
+         slot_mapping,
+         cache,
+         kv_rot.stride(0),
++        0 if k_pe is None else k_pe.stride(0),
+         num_blocks * block_size,
+         block_size,
+         cache.stride(0) // pitch,
+         LATENT=latent,
++        ROPE=rope,
+         GROUP=SCALE_GROUP,
+         ROW_BYTES=pitch,
+         num_warps=4,

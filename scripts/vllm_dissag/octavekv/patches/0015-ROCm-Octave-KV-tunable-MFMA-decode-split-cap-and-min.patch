@@ -1,0 +1,205 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ravgupta <ravgupta@amd.com>
+Date: Thu, 10 Dec 2026 15:01:46 -0800
+Subject: [PATCH 15/25] [ROCm] Octave KV: tunable MFMA decode split cap and min
+ tokens per split
+
+Expose the MFMA decode split cap (VLLM_OCTAVE_MFMA_MAX_SPLITS, default 256)
+and the minimum tokens per split (VLLM_OCTAVE_MFMA_MIN_TPS), and skip
+loading the partials of splits that saw no tokens in the reduce.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: ravgupta <ravgupta@amd.com>
+---
+ csrc/attention/octave_attn.cu                 |  1 +
+ csrc/attention/octave_decode_mfma_cdna.cu     | 47 ++++++++++++++-----
+ csrc/attention/octave_decode_wmma_rdna3.cu    |  2 +-
+ vllm/envs.py                                  | 14 ++++++
+ .../v1/attention/backends/rocm_octave_attn.py | 10 +++-
+ 5 files changed, 58 insertions(+), 16 deletions(-)
+
+diff --git a/csrc/attention/octave_attn.cu b/csrc/attention/octave_attn.cu
+index e888a5ac..b1869684 100644
+--- a/csrc/attention/octave_attn.cu
++++ b/csrc/attention/octave_attn.cu
+@@ -20,6 +20,7 @@
+ // attention output is rotated back in the reduce kernel.
+ 
+ #include <cstdint>
++#include <cstdlib>
+ #include <optional>
+ #include <string>
+ 
+diff --git a/csrc/attention/octave_decode_mfma_cdna.cu b/csrc/attention/octave_decode_mfma_cdna.cu
+index 637fd5f1..572594f4 100644
+--- a/csrc/attention/octave_decode_mfma_cdna.cu
++++ b/csrc/attention/octave_decode_mfma_cdna.cu
+@@ -23,6 +23,8 @@
+ #include <torch/csrc/stable/tensor.h>
+ #include <torch/headeronly/core/ScalarType.h>
+ 
++#include <cstdlib>
++
+ #if defined(USE_ROCM)
+   #include <hip/hip_runtime.h>
+   #include <hip/hip_bf16.h>
+@@ -516,10 +518,10 @@ __global__ __launch_bounds__(64 * NW) void decode_mfma(
+   #endif  // OCTAVE_MFMA_STUB
+ }
+ 
+-// Split combine for gfx942: grid (num_q, num_q_heads), 16 waves. Thread t
+-// weighs split t; wave w sums splits w, w + 16, ... four at a time over
+-// dims 4 lane .. + 3; wave 0 adds the 16 partials and undoes the 256-dim V
+-// rotation in registers (two in-lane stages, six shuffle stages).
++// Split combine on gfx942 / gfx950: grid (num_q, num_q_heads), 16 waves. Thread
++// t weighs split t; wave w sums splits w, w + 16, ... four at a time over dims
++// 4 lane .. + 3; wave 0 adds the 16 partials and undoes the 256-dim V rotation
++// in registers (two in-lane stages, six shuffle stages).
+ template <typename OutT>
+ __global__ __launch_bounds__(1024) void reduce_mfma(
+     const float* __restrict__ mid_o, OutT* __restrict__ out,
+@@ -558,8 +560,9 @@ __global__ __launch_bounds__(1024) void reduce_mfma(
+     for (int u = 0; u < 4; ++u) {
+       const int s = s0 + 16 * u;
+       as[u] = s < num_splits ? sw[s] : 0.0f;
+-      x[u] = s < num_splits ? *(const float4*)(base + s * sms + 4 * lane)
+-                            : make_float4(0, 0, 0, 0);
++      // Dead splits (weight 0) are not read: short contexts leave most empty.
++      x[u] = as[u] != 0.0f ? *(const float4*)(base + s * sms + 4 * lane)
++                           : make_float4(0, 0, 0, 0);
+     }
+     #pragma unroll
+     for (int u = 0; u < 4; ++u) {
+@@ -612,7 +615,7 @@ __global__ __launch_bounds__(1024) void reduce_mfma(
+ 
+ }  // namespace octave_mfma
+ 
+-// Split combine on gfx942; false when the shape is not covered.
++// Split combine on gfx942 / gfx950; false when the shape is not covered.
+ bool octave_reduce_mfma(torch::stable::Tensor out, torch::stable::Tensor mid_o,
+                         torch::stable::Tensor v_signs, int num_splits,
+                         cudaStream_t stream) {
+@@ -637,8 +640,26 @@ bool octave_reduce_mfma(torch::stable::Tensor out, torch::stable::Tensor mid_o,
+   return true;
+ }
+ 
+-constexpr int kMfmaSplits = 256;
+-constexpr int kMfmaMinTps = 32;
++// Split cap (default 256). One long request on gfx950 (256 CUs) may need
++// more splits to keep two waves per SIMD; raise it with
++// VLLM_OCTAVE_MFMA_MAX_SPLITS (at most 1024).
++static int mfma_max_splits() {
++  static const int v = [] {
++    const char* e = std::getenv("VLLM_OCTAVE_MFMA_MAX_SPLITS");
++    const int n = e ? std::atoi(e) : 256;
++    return std::max(1, std::min(n, 1024));
++  }();
++  return v;
++}
++// Minimum tokens per split; larger values leave short contexts with fewer
++// live splits (fewer partials to write and reduce).
++static int mfma_min_tps() {
++  static const int v = [] {
++    const char* e = std::getenv("VLLM_OCTAVE_MFMA_MIN_TPS");
++    return std::max(16, e ? std::atoi(e) : 32);
++  }();
++  return v;
++}
+ constexpr int kMfmaNw = 4;
+ 
+ // Launches the MFMA decode when the shape is covered; returns the number of
+@@ -675,7 +696,7 @@ int octave_decode_mfma(torch::stable::Tensor query, torch::stable::Tensor cache,
+   static const int target_waves = 8 * get_device_prop()->multiProcessorCount;
+   const int groups = std::max(1, (num_q + QG - 1) / QG) * num_kv_heads * nrt;
+   const int ns =
+-      std::min<int>({kMfmaSplits, (int)num_kv_splits,
++      std::min<int>({mfma_max_splits(), (int)num_kv_splits,
+                      std::max(1, (target_waves + groups - 1) / groups)});
+   if (num_q == 0) return ns;
+   auto stream = get_current_cuda_stream(query.get_device_index());
+@@ -689,9 +710,9 @@ int octave_decode_mfma(torch::stable::Tensor query, torch::stable::Tensor cache,
+         q_to_klen.const_data_ptr<int>(), mid_o.mutable_data_ptr<float>(),      \
+         k_signs.const_data_ptr<int>(), (float)sm_scale, num_q, num_q_heads,    \
+         num_kv_heads, cache.size(2), block_table.size(1), block_table.size(0), \
+-        cache.size(0), ns, kMfmaMinTps, nrt, query.stride(0), query.stride(1), \
+-        cache.stride(0), cache.stride(1), cache.stride(2), mid_o.stride(0),    \
+-        mid_o.stride(1), mid_o.stride(2))
++        cache.size(0), ns, mfma_min_tps(), nrt, query.stride(0),               \
++        query.stride(1), cache.stride(0), cache.stride(1), cache.stride(2),    \
++        mid_o.stride(0), mid_o.stride(1), mid_o.stride(2))
+   #define SQM(B, KC, T)     \
+     do {                    \
+       if (QG == 4)          \
+diff --git a/csrc/attention/octave_decode_wmma_rdna3.cu b/csrc/attention/octave_decode_wmma_rdna3.cu
+index 6711603a..6882902a 100644
+--- a/csrc/attention/octave_decode_wmma_rdna3.cu
++++ b/csrc/attention/octave_decode_wmma_rdna3.cu
+@@ -625,7 +625,7 @@ int octave_decode_wmma(torch::stable::Tensor query, torch::stable::Tensor cache,
+                        const int* qpos, const int* wtags, int wmask,
+                        const int* stags, int smask, int64_t query_group) {
+   using namespace octave_wmma;
+-  // 0: gfx1100, gfx1150 or gfx1151 (this file), 1: gfx942
++  // 0: gfx1100, gfx1150 or gfx1151 (this file), 1: gfx942 or gfx950
+   // (octave_decode_mfma_cdna.cu, dense only).
+   static const int arch = [] {
+     const std::string name = get_device_prop()->gcnArchName;
+diff --git a/vllm/envs.py b/vllm/envs.py
+index fa87b198..70be731c 100644
+--- a/vllm/envs.py
++++ b/vllm/envs.py
+@@ -307,6 +307,8 @@ if TYPE_CHECKING:
+     VLLM_ENABLE_COHERE_API: bool = False
+     VLLM_HAS_FLASHINFER_CUBIN: bool = False
+     VLLM_ROCM_FP8_MFMA_PAGE_ATTN: bool = False
++    VLLM_OCTAVE_MFMA_MAX_SPLITS: int = 256
++    VLLM_OCTAVE_MFMA_MIN_TPS: int = 32
+     VLLM_ALLREDUCE_USE_SYMM_MEM: bool = True
+     VLLM_ALLREDUCE_USE_FLASHINFER: bool = True
+     VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC: bool = False
+@@ -1376,6 +1378,18 @@ environment_variables: dict[str, Callable[[], Any]] = {
+     "VLLM_RESIDUAL_SP_MIN_TOKENS": lambda: int(
+         os.getenv("VLLM_RESIDUAL_SP_MIN_TOKENS", "1024")
+     ),
++    # ROCM_OCTAVE MFMA decode (CDNA): maximum number of KV splits per query,
++    # clamped to [1, 1024]. Read by the kernel at first launch and by the
++    # backend to size its split buffers.
++    "VLLM_OCTAVE_MFMA_MAX_SPLITS": lambda: int(
++        os.getenv("VLLM_OCTAVE_MFMA_MAX_SPLITS", "256")
++    ),
++    # ROCM_OCTAVE MFMA decode (CDNA): minimum tokens per KV split (at least
++    # 16). Larger values give short contexts fewer splits to write and reduce.
++    # Read by the kernel at first launch.
++    "VLLM_OCTAVE_MFMA_MIN_TPS": lambda: int(
++        os.getenv("VLLM_OCTAVE_MFMA_MIN_TPS", "32")
++    ),
+     # Disable aiter ops unless specifically enabled.
+     # Acts as a parent switch to enable the rest of the other operations.
+     "VLLM_ROCM_USE_AITER": lambda: (
+diff --git a/vllm/v1/attention/backends/rocm_octave_attn.py b/vllm/v1/attention/backends/rocm_octave_attn.py
+index 282dbc28..b41b608b 100644
+--- a/vllm/v1/attention/backends/rocm_octave_attn.py
++++ b/vllm/v1/attention/backends/rocm_octave_attn.py
+@@ -20,6 +20,7 @@ from typing import ClassVar
+ 
+ import torch
+ 
++import vllm.envs as envs
+ from vllm.config import VllmConfig, get_current_vllm_config
+ from vllm.config.cache import CacheDType
+ from vllm.platforms import current_platform
+@@ -323,8 +324,13 @@ class RocmOctaveAttentionImpl(AttentionImpl):
+                 "ROCM_OCTAVE kernels need ROCm, head_size=256 and 64 rotary "
+                 f"dims; got head_size={head_size}, rotary dims={rope_dim}"
+             )
+-        # The MFMA decode takes up to 256 splits (octave_decode_mfma_cdna.cu).
+-        self._split_cap = 256 if _kernel_tier() == "mfma" else None
++        # The MFMA decode takes up to VLLM_OCTAVE_MFMA_MAX_SPLITS splits
++        # (default 256, at most 1024; octave_decode_mfma_cdna.cu).
++        self._split_cap = (
++            max(1, min(envs.VLLM_OCTAVE_MFMA_MAX_SPLITS, 1024))
++            if _kernel_tier() == "mfma"
++            else None
++        )
+ 
+         self.max_num_kv_splits = (
+             vllm_config.attention_config.tq_max_kv_splits_for_cuda_graph
