@@ -42,6 +42,7 @@ records the outputs (and runs check mode); the switches act in the server's proc
 | `DIVERGE switch=<s>` | A's outputs differ from the reference beyond max(dtype floor, 5 x A-vs-A2), and flipping `<s>` alone removes it | the signal: *Check mode* below, then step 4 with twins on the component `<s>` names |
 | `DIVERGE switch=NONE_SINGLE` | no single switch removes it: two switches together, or the reference itself | `ARMS` with two switches set together; or *Locate* |
 | `NONDETERMINISTIC` | A disagrees with A2: the configuration does not reproduce itself (inference: tokens differ between identical runs; training: one run's loss or grad norm is the odd one out at a step -- `ND_DIFF_SELF step=<t>`) | inference: *Check mode* against A2 (`ND_DIFF_REF=.../A2/outputs.jsonl ND_DIFF_SAME_CONFIG=1`) -- the requests that come out differently are hits. Training: the signal is the magnitude the `ND_DIFF_SELF` line names (`step4-explode.md`, `--signal-above loss=...` / grad norm) |
+| any verdict + `trend=<metric>:<step><+\|->` (training; an `ND_DIFF_TREND` line) | A and A2 drift together away from the reference from that step, slowly -- no jump, so not a `DIVERGE`. One run per configuration cannot tell a bias from run-to-run drift: a hint (clean runs raise it ~7 times in 100) | a convergence question: the seeds wave decides (`step2-converge.md`, `<HORIZON>` ~2 x the trend's step) |
 | `INPUTS_DIFFER` | the runs did not get the same prompts / batches | pin the inputs (seed, data order) and rerun |
 | `NO_OUTPUTS` | the tap saw nothing | read the arm's log: `TAP=fwd` or `FUNC=<function>` |
 
@@ -51,7 +52,8 @@ differing token counts as a near-tie while both runs' top-1 / top-2 margins are 
 one configuration drift apart by themselves after ~10 steps (backward atomics, amplified): a run counts as
 the odd one out only where its gaps to both others exceed 5 x the closest pair's, and the reference only on a
 **jump** (> 5 x its gap over the previous 5 steps) that persists 3 steps -- two correct implementations drift
-smoothly (~3x every few steps), a bug jumps (x70 at the torchcompile example's spike).
+smoothly (~3x every few steps), a bug jumps (x70 at the torchcompile example's spike). A slow bias drifts too: it
+shows only as a `trend=` hint, judged by seeds (`step2-converge.md`).
 
 ## Check mode: the signal for steps 2-5
 

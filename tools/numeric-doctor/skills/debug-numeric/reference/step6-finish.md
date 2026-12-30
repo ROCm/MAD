@@ -79,7 +79,7 @@ Every reproducing group packed: **announce the hand-over** -- always, as its own
 rule 12), with item 5's path/size/command. Classify `<NAN_KIND>` first (`step7-rootcause.md` *Entry*
 item 3) so the quoted budgets fit it. **Ledger it** in the same call as `$LG end step6[<G>]`
 (`$LG note step6[<G>] "HANDOVER announced: <tarball> -> step 7 (RC <RC_BUDGET>, FIX <FIX_BUDGET>)"`;
-the panel's reproducer card keys on it, SKILL.md rule 13). Step 7 must not have begun when the block
+the panel's reproducer card keys on it, rules.md rule 13). Step 7 must not have begun when the block
 appears: no `$LG start step7[<G>]`, `rootcause/` dir or experiment before it.
 
 **Interactive session: steps 7-8 run in a background fork, and the block ends the turn.** Text
@@ -95,7 +95,7 @@ repeated after step 7's first submit). In this order:
    `FIX=<id> <kind> <status>` line per fix shipped (recommended first), and the `rootcause/` and `fix/` paths."*
    The fork runs the loops exactly as the main session would; its tool output stays out of this context.
 2. Print the block (below) as the **last text of the turn -- no tool call after it** -- and end the turn.
-3. While it runs, a status question gets `ledger.py <LEDGER> status` (SKILL.md rule 13), and *stop*
+3. While it runs, a status question gets `ledger.py <LEDGER> status` (rules.md rule 13), and *stop*
    gets `TaskStop` on the fork plus `nd stop` of its jobs (the ledger's open `job=` lines), then step
    9. **`SINGLE_SESSION=1`**: the main session issues no commands while the fork runs (one SSH
    session) -- answer status from `status.json` with `Read`, not a shell.

@@ -46,8 +46,13 @@ k=0 n=0 errs=0 res=() kdiff=0
 pkern=$(grep -m1 -oE 'solution_index:? *[0-9]+' "$P/README.md" 2>/dev/null | grep -oE '[0-9]+$')
 for h in ${ND_HOSTS//,/ }; do
   n=$((n + 1)); f=$OUT/$h.log
-  line=$(grep -hoE '^(LADDER_RESULT|REPRO_RESULT|NATIVE_TOTAL)=.*' "$f" 2>/dev/null | tail -n 1)
+  line=$(grep -hoE '^(LADDER_RESULT|REPRO_RESULT|NATIVE_TOTAL|MODCHECK_REPLAY_RESULT)=.*' "$f" 2>/dev/null | tail -n 1)
   case $line in
+    # a module reproducer (step4-lockstep.md, modcheck_package.sh): WRONG = reproduced (2026-12-16: read as ERROR)
+    MODCHECK_REPLAY_RESULT=WRONG*) v=REPRODUCED ;;
+    MODCHECK_REPLAY_RESULT=CLEAN*) v=NOT_REPRODUCED ;;
+    # ERROR: the replay's contention (a package built with CONTEND=..., baked into its run.sh) never loaded the GPU
+    MODCHECK_REPLAY_RESULT=ERROR*) v=ERROR ;;
     NATIVE_TOTAL=*) h_=${line#NATIVE_TOTAL=}; n_=${h_#*/}; n_=${n_%% *}; h_=${h_%%/*}   # a native package: <hits>/<runs>
                     # copies that crashed or ran nothing make the total incomplete: not node evidence
                     if [[ $line == *" errors="* ]] || [ "${n_:-0}" = 0 ]; then v=ERROR
@@ -89,3 +94,6 @@ echo "NODES_REPRODUCED=$k/$n hosts=$(IFS=,; echo "${res[*]}")$tag"
 L=${ND_ART_HOST:-}/ledger.md
 [ -f "$L" ] && python3 "$ND_REPO_HOST/scripts/ledger.py" "$L" note "${ND_STEP:-step6}" \
   "NODES_REPRODUCED=$k/$n hosts=$(IFS=,; echo "${res[*]}")$tag job=${SLURM_JOB_ID:-local} package=$P" >/dev/null 2>&1
+# the verdict is the NODES_REPRODUCED line: without a ledger the `[ -f ] &&` above returned 1 and the job read
+# FAILED although every node reproduced (2026-12-17)
+exit 0

@@ -30,7 +30,9 @@ PUBLIC_PATTERNS = {
     "internal GitHub org": re.compile(r"github\.com[/:][\w.-]+-Internal\b", re.I),
     "Slurm partition": re.compile(r"(?:--partition[= ]|sbatch -p |srun -p )[a-z0-9]"),
     "Slurm node": re.compile(r"\s-w\s+[a-z0-9]+-[a-z0-9-]+"),
-    "Slurm job id": re.compile(r"\bjob \d{6,}\b|^\|\s*\d{6,}\s"),
+    "Slurm job id": re.compile(r"\b(?:jobs?|sbatch|probe(?: jobs?)?|job id)[ =:]+\d{6,}\b|^\|\s*\d{6,}\s"
+                               r"|[,;]\s*\d{6}\)|\(\d{6}(?:\s*,\s*\d{6})+\)"),
+    "cluster node": re.compile(r"(?<![\w.-])(?!x86-)[a-z]\d{2}-\d{2}(?![\w-])"),
 }
 
 
@@ -94,6 +96,25 @@ class ProfileTest(unittest.TestCase):
                 sched = re.search(r"(?m)^SCHED=(\w+)", (ND / "scripts" / "env" / "profiles" /
                                                         profile.name).read_text()).group(1)
                 self.assertIn(f"SCHED={sched} ", info.stdout, profile.name)
+
+    def test_nd_art_and_nd_repo_stay_literal_in_any_quoting(self) -> None:
+        lines = {"A1": "'AITER_JIT_DIR=$ND_ART/aiter_jit'", "A2": '"X=$ND_ART/x Y=${ND_REPO}/y"',
+                 "A3": "$ND_ART/plain", "A4": '"H=$ND_ART_HOST/h"'}
+        want = {"A1": "AITER_JIT_DIR=$ND_ART/aiter_jit", "A2": "X=$ND_ART/x Y=$ND_REPO/y",
+                "A3": "$ND_ART/plain", "A4": "H=/art/h"}
+        with tempfile.TemporaryDirectory() as d:
+            env = Path(d) / "p.env"
+            env.write_text("SCHED=local\nRUNTIME=native\nND_ART_HOST=/art\n"
+                           + "".join(f"{k}={v}\n" for k, v in lines.items()))
+            lib = ND / "scripts" / "env" / "lib.sh"
+            out = subprocess.run(["bash", "-uc", f'source "{lib}"; ND_ENV="{env}" nd_load_profile >/dev/null; '
+                                  'for k in A1 A2 A3 A4; do printf "%s=%s\\n" $k "${!k}"; done; '
+                                  'echo "ND_ART=${ND_ART-unset}"'],
+                                 capture_output=True, text=True, check=False)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        got = dict(line.split("=", 1) for line in out.stdout.splitlines())
+        self.assertEqual({k: got.get(k) for k in want}, want)
+        self.assertEqual(got.get("ND_ART"), "unset")
 
 
 class GpuSubsetTest(unittest.TestCase):
@@ -284,7 +305,7 @@ class ReplayCheckLabelTest(unittest.TestCase):
         fn = next((n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_verify_label"), None)
         self.assertIsNotNone(fn, "replay_nan_op.py has no _verify_label")
         ns: dict = {}
-        exec(compile(ast.Module([fn], []), str(self.SRC), "exec"), ns)
+        exec(compile(ast.Module([fn], []), str(self.SRC), "exec"), ns)  # nosec B102 # a function of this repo's source
         return ns["_verify_label"]
 
     def test_kinds_map_to_the_check_that_scored(self) -> None:
@@ -368,6 +389,21 @@ class PublicContentTest(unittest.TestCase):
                     if pattern.search(line):
                         hits.append(f"{path.relative_to(REPO)}:{lineno}: {label}: {line.strip()[:120]}")
         return hits
+
+    def test_the_patterns_catch_what_slipped_through_before(self) -> None:
+        # each sample once reached a shipped file (2026-12-18: a card's bare ids, a comment's node name)
+        caught = {"Slurm job id": ["jobs 188242 / 188243", "(sbatch 188094)", "probe 187724",
+                                   "the two-sided rule discards; 188116)", "(no hit in the window, 188184)",
+                                   "(187688, 187710, 187724)", "job 190852 run"],
+                  "cluster node": ["went on within seconds (2026-11-20, c15-18)."]}
+        for label, samples in caught.items():
+            for sample in samples:
+                self.assertTrue(PUBLIC_PATTERNS[label].search(sample), f"{label} misses {sample!r}")
+        for clean in ("replayed 0/186000.", "157/1000000 --clean 0/190000", "steps 1671, 39540, 183628 on",
+                      "gfx950", "MI16x16x1", "e4m3-e5m2", "2026-12-18", "fp8-e4m3", "manual_seed(1234567)",
+                      "ITERS (1000000), CAPSULE_MODE", "on x86-64 that truncation"):
+            for label, pattern in PUBLIC_PATTERNS.items():
+                self.assertFalse(pattern.search(clean), f"{label} flags {clean!r}")
 
     def test_no_internal_paths_tags_or_cluster_details(self) -> None:
         hits = self.scan(PUBLIC_PATTERNS)
@@ -478,6 +514,14 @@ class CompareVerdictTest(unittest.TestCase):
         row = self.bug_verdict_row("KERNEL_BUG", "NATIVE_KERNEL_BUG")
         self.assertEqual(row["verdict"], "DIFFERENT")
 
+    def test_verdict_family_is_opt_in_for_ab_scoring(self) -> None:
+        cr = load_script("compare_results")
+        self.assertEqual(cr.cmp_verdict("NATIVE_KERNEL_BUG", "KERNEL_BUG"), "DIFFERENT")
+        self.assertEqual(cr.cmp_verdict("NATIVE_KERNEL_BUG", "KERNEL_BUG", family=True), "REFINED")
+        self.assertEqual(cr.cmp_verdict("NATIVE_MATH", "FP32_OVERFLOW?", family=True), "REFINED")
+        self.assertEqual(cr.cmp_verdict("NATIVE_MATH", "KERNEL_BUG", family=True), "DIFFERENT")
+        self.assertEqual(cr.cmp_verdict(None, "KERNEL_BUG", family=True), "DIFFERENT")
+
     def test_identical_verdicts_are_the_same(self) -> None:
         row = self.bug_verdict_row("KERNEL_BUG", "KERNEL_BUG")
         self.assertEqual(row["verdict"], "SAME")
@@ -510,6 +554,53 @@ class CompareSpellingTest(unittest.TestCase):
     def test_another_kernel_is_still_different(self) -> None:
         self.assertEqual(self.cr.cmp_kernel("lib fusedreduce TwoShotReduce",
                                             "lib custom_ar cross_device_reduce_1stage"), "DIFFERENT")
+
+    def test_one_kernel_symbol_in_prose_is_the_same_kernel(self) -> None:
+        for a, b in (("torch triton_tem_fused_flex_attention_0", "triton_tem_fused_flex_attention_0"),
+                     ("bag_kernels _bag_max_kernel",
+                      "_bag_max_kernel (bag_kernels.py), compiled by Triton 3.9.0 for gfx950"),
+                     ("pytorch coalesceValuesKernel", "at::native::apply::coalesceValuesKernel (ROCm branch)")):
+            self.assertEqual(self.cr.cmp_kernel(a, b), "SAME", a)
+
+    def test_a_shared_file_or_short_name_is_not_one_kernel(self) -> None:
+        self.assertEqual(self.cr.cmp_kernel("_bag_max_kernel (Triton)", "_bag_sum_kernel in bag_kernels.py"),
+                         "DIFFERENT")
+        self.assertEqual(self.cr.cmp_kernel("aotriton flyc_attn_fwd", "AOTriton attn_fwd / bwd"), "DIFFERENT")
+
+    def test_a_kernel_in_another_spelling_makes_op_and_shape_notes(self) -> None:
+        run = {"bug": {"op": "aten.native_layer_norm", "geometry": "[100663296, 128] bf16",
+                       "kernel": {"name": "pytorch vectorized_layer_norm_kernel"}}}
+        card = {"kind": "expected", "bug": {"op": "aten::native_layer_norm (SpectralMLP.norm_in)",
+                                            "geometry": "M=100663296 N=128 bf16",
+                                            "kernel": {"name": "at::native::vectorized_layer_norm_kernel"}}}
+        _, levels, _ = self.cr.compare(run, card)
+        self.assertEqual(levels["bug"], "SAME")
+
+    def test_one_gemm_problem_in_two_spellings_is_the_same_shape(self) -> None:
+        self.assertEqual(self.cr.cmp_geometry("M896 N1280 K896 fp32 TN, compute c_xf32_r (TF32 emulation)",
+                                              "M896_N1280_K896_TN_lda896_ldb896_ldd896"), "SAME")
+        self.assertEqual(self.cr.cmp_geometry("M=896 N=1280 K=896 TN", "M896_N1280_K896_NT_lda896"), "DIFFERENT")
+        self.assertEqual(self.cr.cmp_geometry("M896 N1280 K1024", "M896_N1280_K896_TN"), "DIFFERENT")
+
+    def test_one_setting_labelled_library_env_or_config_change_is_one_fix(self) -> None:
+        row = "tunableop:ScaledGemmTunableOp_Float8_e5m2_Float8_e4m3fn_BFloat16_TN=Default"
+        card = {"kind": "expected", "fix": {"status": "WORKAROUND", "kind": "config_change", "changes": [row]}}
+        run = {"fix": {"status": "WORKAROUND", "kind": "library_env", "changes": [row]}}
+        self.assertEqual(self.cr.compare(run, card)[1]["fix"], "REFINED")
+        run["fix"].update(kind="source_patch", changes=["route.py:_scaled_mm"])
+        self.assertEqual(self.cr.compare(run, card)[1]["fix"], "DIFFERENT")
+
+    def test_an_alternative_named_with_a_shorter_path_is_the_alternative(self) -> None:
+        card = {"kind": "expected", "fix": {"status": "WORKAROUND", "kind": "compiler_override",
+                                            "changes": ["inductor:sqrt=libdevice.sqrt"],
+                                            "alternatives": ["triton/backends/amd/compiler.py:HIPBackend.make_llir"]}}
+        run = {"fix": {"status": "FIX", "kind": "source_patch", "changes": ["compiler.py:HIPBackend.make_llir"]}}
+        self.assertEqual(self.cr.compare(run, card)[1]["fix"], "REFINED")
+
+    def test_a_commented_change_is_the_same_change(self) -> None:
+        verdict, _ = self.cr.cmp_set(["train.py:Attention.forward"],
+                                     ["train.py:Attention.forward (varlen path: pad each row)"])
+        self.assertEqual(verdict, "SAME")
 
     def test_a_leading_underscore_on_a_function_name_is_spelling(self) -> None:
         verdict, _ = self.cr.cmp_set(["KernelWriter.py:KernelWriter._makeSubIterSchedule"],
@@ -969,9 +1060,10 @@ class ExampleSetTest(unittest.TestCase):
     def examples() -> list:
         return sorted(p.parent.relative_to(ND / "examples").as_posix() for p in (ND / "examples").glob("*/*/run.sh"))
 
-    def test_the_public_examples_are_the_upstream_pair(self) -> None:
+    def test_the_public_examples_are_the_upstream_pair_and_one_convergence_case(self) -> None:
         self.assertEqual(self.examples(), ["inference/deepseek_mla_decode_wrong",
-                                           "training/qwen3_moe_gradient_nan_nohint"])
+                                           "training/qwen3_moe_gradient_nan_nohint",
+                                           "training/rom_autoencoder_convergence"])
 
     def test_every_example_has_one_expected_card_and_a_row_in_its_index(self) -> None:
         names = {e.split("/")[1]: e.split("/")[0] for e in self.examples()}

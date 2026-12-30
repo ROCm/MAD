@@ -259,7 +259,22 @@ def tool(name, required=True):
         if not found:
             # pip ROCm SDK wheels without ROCM_PATH or the tools on PATH (the torchtitan image,
             # rocm-sdk-core 7.14: _rocm_sdk_core/lib/llvm/bin) -- 2026-11-21
-            for pat in ("/usr/local/lib/python3*/*-packages/_rocm_sdk_*/lib/llvm/bin/" + name,
+            # wherever the python environment lives (2026-12-17: rocm/pytorch 7.14.1 keeps it in /opt/venv, no
+            # /opt/rocm, no ROCM_PATH): ask the interpreter where the SDK package is
+            try:
+                import importlib.util
+                for mod in ("_rocm_sdk_core", "_rocm_sdk_devel"):
+                    spec = importlib.util.find_spec(mod)
+                    for loc in (spec.submodule_search_locations or []) if spec else []:
+                        cand = os.path.join(loc, "lib", "llvm", "bin", name)
+                        if not found and os.path.isfile(cand) and os.access(cand, os.X_OK):
+                            found = cand
+            except Exception:                            # noqa: BLE001
+                pass
+        if not found:
+            for pat in (os.path.join(sys.prefix, "lib", "python3*", "*-packages", "_rocm_sdk_*", "lib", "llvm", "bin", name),
+                        "/opt/*/lib/python3*/*-packages/_rocm_sdk_*/lib/llvm/bin/" + name,
+                        "/usr/local/lib/python3*/*-packages/_rocm_sdk_*/lib/llvm/bin/" + name,
                         "/usr/lib/python3*/*-packages/_rocm_sdk_*/lib/llvm/bin/" + name,
                         "/opt/rocm*/lib/llvm/bin/" + name):
                 hits = [h for h in sorted(glob.glob(pat)) if os.access(h, os.X_OK)]
@@ -409,7 +424,8 @@ def find_library_dir(explicit):
     # pip ROCm SDK wheels (vllm/vllm-openai-rocm v0.33, the torchtitan image): the library sits in
     # _rocm_sdk_libraries, and torch in /usr/local/lib/python3.x/{site,dist}-packages -- neither was
     # searched, so a Tensile target there failed "cannot prepare" (2026-11-20/21)
-    for pre in ("/usr/local/lib", "/usr/lib"):
+    # rocm/pytorch 7.14.1 keeps its python environment in /opt/venv (2026-12-17): the interpreter's own prefix
+    for pre in (os.path.join(sys.prefix, "lib"), "/usr/local/lib", "/usr/lib", "/opt/venv/lib"):
         for pk in ("site-packages", "dist-packages"):
             cands += sorted(glob.glob("%s/python3*/%s/_rocm_sdk_libraries*/lib/hipblaslt/library" % (pre, pk)))
             cands += sorted(glob.glob("%s/python3*/%s/torch/lib/hipblaslt/library" % (pre, pk)))

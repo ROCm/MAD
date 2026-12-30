@@ -48,6 +48,14 @@ JUMP = 5.0         # training: the reference is the odd run only where A's gap t
 JUMP_WINDOW = 5
 K = 5.0            # x the A-vs-A2 gap (the twin check's median rule: twins.py, op_nan_capture TWIN_MEDIAN_X)
 STEP_RUN = 3       # a training gap counts once it stays above the threshold this many consecutive steps
+# training, a slow drift (no jump): A and A2 on the same side of the reference on >= TREND_FRAC of the steps of a
+# span to the end of >= TREND_MIN steps and >= half the steps, their gap to it >= TREND_X x their gap to each other
+# and >= TREND_FLOOR (log space; bit-identical A and A2 otherwise flag any reference offset) -- medians over the
+# span. A hint, never a DIVERGE: one run per configuration cannot tell a bias from run-to-run drift (three
+# exchangeable random walks put the reference far outside the other two now and then, at every scale). Simulated
+# (tests/diff, 100 trials, 2026-12-16): three runs of one configuration -> a hint in 7; a 15% drift -> 86 (drift
+# 1e-3 / step) or 37 (3e-3); 5% -> 38 / 9. The seeds wave decides (scripts/curve_compare.py, step2-converge.md)
+TREND_FRAC, TREND_MIN, TREND_X, TREND_FLOOR = 0.9, 20, 4.0, 1e-3
 
 
 def load(path):
@@ -188,6 +196,36 @@ def odd_one_out(ra, ra2, rr, floors, k=K):
                     cls, det = c, {"what": m, "odd": odd[0], "gap": gap, "threshold": thr, "values": v}
         out[t] = (cls, det)
     return out
+
+
+def trend(ra, ra2, rr, metric):
+    """A slow, same-sign drift of A's configuration away from the reference (see TREND_*). -> None or
+    {"metric", "from": first step of the span, "direction": "+"|"-" (A above / below ref), "frac", "ratio"}."""
+    rows = []
+    for t in sorted(i for kind, i in ra if kind == "step"):
+        v = [x.get(("step", t), {}).get(metric) for x in (ra, ra2, rr)]
+        if any(x is None or not _finite(x) for x in v):
+            continue
+        tf = math.log if all(x > 0 for x in v) else (lambda x: x)
+        a, b, r = (tf(x) for x in v)
+        rows.append((t, a - r, b - r, abs(a - b)))
+    best = None
+    for k in range(len(rows) - max(TREND_MIN, (len(rows) + 1) // 2) + 1):   # the earliest start that qualifies
+        span = rows[k:]
+        for sign in (1, -1):
+            same = [x for x in span if x[1] * sign > 0 and x[2] * sign > 0]
+            frac = len(same) / len(span)
+            if frac < TREND_FRAC:
+                continue
+            far = sorted(min(abs(x[1]), abs(x[2])) for x in span)[len(span) // 2]
+            near = sorted(x[3] for x in span)[len(span) // 2]
+            if far >= TREND_X * near and far >= TREND_FLOOR:
+                best = {"metric": metric, "from": span[0][0], "direction": "+" if sign > 0 else "-",
+                        "frac": frac, "ratio": far / near if near else float("inf"), "steps": len(span)}
+                break
+        if best:
+            break
+    return best
 
 
 def judge_fwd(a, r, thr):
@@ -432,6 +470,13 @@ def main(argv=None):
         res["a_vs_ref"]["diverge"] = [list(k_) for k_ in s["bad"]]
         if first and first[0] == "step":
             res["a_vs_ref"]["first"] = {"key": list(first), "detail": ooo[first[1]][1]}
+        trends = [x for x in (trend(ra, ra2, rr, m) for m in ("loss", "gnorm")) if x]
+        if trends:
+            tr = min(trends, key=lambda x: (x["from"], x["metric"] != "loss"))
+            res["trend"] = tr
+            print("ND_DIFF_TREND metric=%s from=%d direction=%s frac=%.2f ratio=%.3g steps=%d  (a slow drift of A's "
+                  "configuration from the reference: a hint, judged by a seeds wave -- step2-converge.md)"
+                  % (tr["metric"], tr["from"], tr["direction"], tr["frac"], tr["ratio"], tr["steps"]))
         for t in selfs[:5]:
             d_ = ooo[t][1]
             print("ND_DIFF_SELF step=%d odd=%s what=%s values=%s gap=%.4g threshold=%.4g"
@@ -478,6 +523,8 @@ def main(argv=None):
     if verdict == "NONDETERMINISTIC":
         b = nondet["bad"][0]
         extra = " a_vs_a2=%d/%d first_self=%s:%s" % (len(nondet["bad"]), nondet["n"], b[0], b[1])
+    if res.get("trend"):
+        extra += " trend=%s:%d%s" % (res["trend"]["metric"], res["trend"]["from"], res["trend"]["direction"])
     if s["unmargined"]:
         extra += " unmargined=%d" % s["unmargined"]
         res["a_vs_ref"]["unmargined"] = s["unmargined"]

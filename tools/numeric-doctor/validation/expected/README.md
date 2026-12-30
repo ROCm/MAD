@@ -51,3 +51,14 @@ valid fix among several and the choice varies between runs of the same example, 
 level alone needs reading before it is called a regression: open the run's `fix/` and see whether it validated.
 
 A card edit is always proposed to the user and never applied by a validation run.
+
+`rom_autoencoder_convergence.json` (2026-12-16) is a **convergence** card: no NaN, a run that converges worse than
+the same script in the previous image. It carries a `convergence` block -- the seeds wave's verdict and switch
+(`step2-converge.md`), *Locate*'s result and the module check's (`step4-lockstep.md`) -- of which `switch` is
+judged with the bug (a run naming another switch compares DIFFERENT) and the rest are notes. The fault is a real,
+open upstream bug in a closed library kernel that fires only under concurrent GPU work; the card's evidence is the
+example's own investigation and tool-level validation. Several kernels and several layers of the same fault are
+accepted (`kernel_alternatives`, `source_alternatives`), and the shippable workarounds are `fix.alternatives`.
+A run's kernel that matches one of `root_cause.location.kernel_alternatives` compares REFINED (bug and location);
+its op and geometry are then notes -- the call through which the run met that kernel. A `convergence.switch`
+that is not a catalogue switch (`scripts/configs.py`) is the run's own seeds-wave arm: a note, not a verdict.

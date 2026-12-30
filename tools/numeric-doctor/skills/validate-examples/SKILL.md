@@ -165,7 +165,7 @@ card updates and defects to fix -- applying either is a separate request.
 Read `$X/validate_examples_ledger.md`. Per row: `DONE` -> keep. `RUNNING` -> open `artifacts/<RUN_TAG>/`:
 `report.md` with 0 TODO and `result.json` checking OK = it finished (judge it, step 4); else launch a new
 agent with the step-2 prompt plus `RESUME: the investigation artifacts/<RUN_TAG> exists -- read its
-ledger.md first (SKILL.md rule 4), continue from the last open step, never restart it`. `PENDING` -> launch.
+ledger.md first (debug-numeric reference/rules.md rule 4), continue from the last open step, never restart it`. `PENDING` -> launch.
 Ledger `resumed <date>` in the header.
 
 ## Blindness (say it in the outcome)
@@ -181,7 +181,7 @@ Ledger `resumed <date>` in the header.
   (2026-12-01: "QR clamp gfx942-only" was one run's defence); check it before launching;
 * **earlier run outputs inside an example dir** (`out/`, `*_<jobid>.out`, `logs/`; gitignored, still
   mounted): `git -C <REPO_ROOT> status --short --ignored examples/` before launching, and move what it
-  lists out of the repo (e.g. `/apps/<user>/nan-doctor-archive/`);
+  lists out of the repo (to a directory the copy does not mount);
 * **the skill's own text**: a worked example in a reference file can be an example's answer (2026-12-01:
   four examples' sites, buffers and fixes were quoted in step7/step9 files). Before launching, grep
   `skills/ scripts/` for each card's `root_cause.location` sites / source functions and `fix.changes`;

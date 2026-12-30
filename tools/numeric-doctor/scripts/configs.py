@@ -9,7 +9,7 @@ through a different implementation (debug-numeric, `step2-diff.md`).
 
 Every switch is environment-only (no model edit): a stack's own variable, or one that scripts/diff_tap's
 sitecustomize turns into an engine argument / a torch setting (ND_VLLM_*, ND_SGLANG_*, ND_DIFF_TF32,
-ND_DIFF_SDPA). The REFERENCE configuration is the user's with every switch on its conservative side; an arm
+ND_DIFF_SDPA, ND_DIFF_AUTOCAST, ND_DIFF_OPTIM, ND_DIFF_DETERMINISTIC, ND_DIFF_TE_FP8). The REFERENCE configuration is the user's with every switch on its conservative side; an arm
 flip_<s> is the user's with switch s alone flipped -- the arm that AGREEs with the reference while the user's
 configuration DIVERGEs names the switch (output_diff.py ND_DIFF_SWITCH). `extra` switches (fp32) are never in
 the default reference: they change too much at once and cost memory; --extra adds them.
@@ -49,16 +49,32 @@ SWITCHES = [
     ("tf32", "torch", {"ND_DIFF_TF32": "0", "HIPBLASLT_ALLOW_TF32": "0"}, "TF32 GEMMs / convolutions -> fp32", False),
     ("blas", "torch", {"TORCH_BLAS_PREFER_HIPBLASLT": "0"}, "hipBLASLt -> rocBLAS", False),
     ("sdpa", "torch", {"ND_DIFF_SDPA": "math"}, "flash / mem-efficient attention -> the math SDPA", False),
+    # training (convergence mode, step2-converge.md): extras -- each is inert where the run does not use its
+    # component and would cost a seeds arm for nothing; `--extra train` adds the set, or name them one by one
+    ("fp32", "torch", {"ND_DIFF_AUTOCAST": "0"}, "autocast off: the autocast region runs in the weights' dtype", True),
+    ("optimizer", "torch", {"ND_DIFF_OPTIM": "forloop"}, "fused / foreach Adam(W), SGD, ... -> the for-loop "
+     "implementation", True),
+    ("deterministic", "torch", {"ND_DIFF_DETERMINISTIC": "1", "CUBLAS_WORKSPACE_CONFIG": ":4096:8"},
+     "torch.use_deterministic_algorithms(True): atomics-free kernels where torch has them", True),
+    ("te_fp8", "torch", {"ND_DIFF_TE_FP8": "0"}, "TransformerEngine fp8 / MX autocast -> off (TE's bf16 path)", True),
+    ("te_triton", "torch", {"NVTE_USE_CAST_TRANSPOSE_TRITON": "0"}, "TE (ROCm) Triton cast-transpose -> native",
+     True),
+    ("fa_bwd_asm", "torch", {"FLASH_ATTENTION_CK_BWD_ASM": "0"}, "flash-attention CK backward's aiter asm kernels "
+     "-> CK", True),
+    ("nccl_proto", "torch", {"NCCL_PROTO": "Simple"}, "RCCL LL / LL128 protocols -> Simple (multi-rank only)", True),
 ]
+# `--extra train`: the training extras but fp32 (it changes too much at once and costs memory)
+GROUPS = {"train": ("optimizer", "deterministic", "te_fp8", "te_triton", "fa_bwd_asm", "nccl_proto")}
 FRAMEWORKS = ("vllm", "sglang", "torch")
 
 
 def switches(framework, extra=(), drop=(), only=()):
+    extra = tuple(x for e in extra for x in GROUPS.get(e, (e,)))
     out = []
     for name, fw, env, what, is_extra in SWITCHES:
         if fw != framework or name in drop or (only and name not in only):
             continue
-        if is_extra and name not in extra:
+        if is_extra and name not in extra and name not in only:
             continue
         out.append((name, env, what))
     return out
@@ -123,7 +139,8 @@ def main(argv=None):
     d.add_argument("--root", default=os.environ.get("ND_REPO_HOST") or os.environ.get("NUMERIC_DOCTOR_ROOT"))
     a = sub.add_parser("arms")
     a.add_argument("--framework", required=True, choices=FRAMEWORKS)
-    a.add_argument("--extra", default="", help="comma list of extra switches to add (fp32)")
+    a.add_argument("--extra", default="", help="comma list of extra switches to add (fp32; train = %s)"
+                   % ",".join(GROUPS["train"]))
     a.add_argument("--drop", default="", help="comma list of switches to leave out")
     a.add_argument("--only", default="", help="comma list: only these switches")
     a.add_argument("--set", action="append", default=[], metavar="VAR=VALUE",

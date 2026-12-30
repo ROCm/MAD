@@ -7,6 +7,7 @@ Last line: DIFF_UNIT=PASS|FAIL <n checks> <n failed>.
 """
 import io
 import json
+import math
 import os
 import sys
 import tempfile
@@ -199,6 +200,29 @@ line, out = run("--a", write("SA", steps_a, "float32"), "--a2", write("SA2", ste
                 "--ref", write("SR", steps_r, "float32"))
 check("training: loss 10% off from step 12 -> DIVERGE first=step:12", verdict(line) == "DIVERGE" and
       "first=step:12" in line, line)
+def walk(seed, n=200, bias=0.0, sd=1e-3):
+    """A training loss with batch noise shared by every run (same data) and a per-run drift (a random walk)."""
+    import random
+    data, own, w, out = random.Random(0), random.Random(seed), 0.0, []
+    for i in range(n):
+        w += own.gauss(0.0, sd)
+        out.append({"kind": "step", "i": i, "loss": (2.0 + math.exp(-i / 50.0)) * math.exp(data.gauss(0, 0.02) + w)
+                    * (1.0 + bias * i / n)})
+    return out
+
+
+line, out = run("--a", write("TA", walk(1, bias=0.15)), "--a2", write("TA2", walk(2, bias=0.15)),
+                "--ref", write("TR", walk(3)))
+check("training: A and A2 drift 15% from the reference, no jump -> ND_DIFF_TREND, not DIVERGE",
+      "ND_DIFF_TREND metric=loss" in out and "direction=+" in out and verdict(line) != "DIVERGE"
+      and " trend=loss:" in line, line)
+fp = 0
+for k in range(100):
+    line, out = run("--a", write("TCa", walk(10 + 3 * k)), "--a2", write("TCa2", walk(11 + 3 * k)),
+                    "--ref", write("TCr", walk(12 + 3 * k)))
+    fp += "ND_DIFF_TREND" in out
+check("training: three runs of one configuration -> a trend in <= 12 of 100 (a hint: seeds decide)", fp <= 12, fp)
+
 gn = os.path.join(TMP, "gn.jsonl")
 with open(gn, "w") as f:
     f.write(json.dumps({"kind": "step", "i": 0, "loss": 1.0}) + "\n")

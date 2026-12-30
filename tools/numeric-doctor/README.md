@@ -106,8 +106,10 @@ Tell Numeric Doctor which job to debug. For the bundled Qwen3 MoE training examp
 > debug tools/numeric-doctor/examples/training/qwen3_moe_gradient_nan_nohint with numeric doctor
 ```
 
-For a wrong-value case with no NaN, try `tools/numeric-doctor/examples/inference/deepseek_mla_decode_wrong` instead. For your
-own model, name the script that runs it: `> debug path/to/run.sh with numeric doctor`.
+For a wrong-value case with no NaN, try `tools/numeric-doctor/examples/inference/deepseek_mla_decode_wrong` instead; for a
+training run that converges worse than a reference (no NaN; one gfx950 GPU, two public PyTorch images),
+`tools/numeric-doctor/examples/training/rom_autoencoder_convergence`. For your own model, name the script that runs it:
+`> debug path/to/run.sh with numeric doctor`.
 
 Numeric Doctor then works toward the three outputs. Everything the session writes goes under
 `tools/numeric-doctor/artifacts/<date>-<tag>/` (for example

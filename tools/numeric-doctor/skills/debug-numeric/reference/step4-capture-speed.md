@@ -14,7 +14,7 @@ dominates**. Measure before cutting:
    reachable.
 5. **Timing changes can change the race** (threads raised the 1st NaN's rate):
    compare same-wave controls with `<FULL_MODEL_RATE>`; if moved, ledger the new rate
-   and setting (SKILL.md rule 5).
+   and setting (rules.md rule 5).
 
 Bigger levers, each A/B'd against the full model: a smaller capture model (fewer/
 smaller embedding tables if the failing ops don't use them); several capsules per
