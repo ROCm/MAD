@@ -66,6 +66,15 @@ jobs:
           python3 .github/scripts/vllm_release.py --matrix compat/rocm.yaml --out "$RUNNER_TEMP/release" \
             --tag "$NEW_TAG" --inspected "$RUNNER_TEMP/inspected.yaml" > /dev/null
 
+      - name: Resolve the fork owner from the PAT
+        if: steps.release.outputs.recorded == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.PAT_GG }}
+        run: |
+          # The user the PAT logs in as owns the fork the branch is pushed to.
+          FORK_OWNER=$(gh api user --jq .login)
+          echo "FORK_OWNER=$FORK_OWNER" >> "$GITHUB_ENV"
+
       - name: Check for an open PR
         if: steps.release.outputs.recorded == 'false'
         id: existing_pr
@@ -73,7 +82,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           # One standing PR from the fork's branch, updated by each run until it merges.
-          EXISTING=$(gh pr list --head "ggankhuy:update_vllm_docker" --state open --json number --jq '.[0].number // empty')
+          EXISTING=$(gh pr list --head update_vllm_docker --state open --json number,headRepositoryOwner --jq '[.[] | select(.headRepositoryOwner.login == env.FORK_OWNER)][0].number // empty')
           if [[ -n "$EXISTING" ]]; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
             echo "pr_number=$EXISTING" >> "$GITHUB_OUTPUT"
@@ -106,9 +115,9 @@ jobs:
 
           git add compat/
           git commit -m "compat: add ${NAME} (vLLM ${NEW_TAG}, ROCm ${ROCM}, Python ${PYTHON})"
-          git remote add fork https://x-access-token:${FORK_PAT}@github.com/ggankhuy/MAD.git
+          git remote add fork https://x-access-token:${FORK_PAT}@github.com/${FORK_OWNER}/MAD.git
           git push fork HEAD:update_vllm_docker --force
-          echo "Pushed ${NAME} to ggankhuy/MAD:update_vllm_docker"
+          echo "Pushed ${NAME} to ${FORK_OWNER}/MAD:update_vllm_docker"
 
       - name: Create or update the PR
         if: steps.release.outputs.recorded == 'false'
@@ -154,6 +163,6 @@ jobs:
             gh pr edit "$PR_NUMBER" --title "$TITLE" --body-file /tmp/pr-body.md
             echo "Updated PR #${PR_NUMBER}"
           else
-            gh pr create --head "ggankhuy:update_vllm_docker" --base develop --title "$TITLE" --body-file /tmp/pr-body.md
+            gh pr create --head "${FORK_OWNER}:update_vllm_docker" --base develop --title "$TITLE" --body-file /tmp/pr-body.md
             echo "Created the PR for ${NAME}"
           fi

@@ -74,6 +74,7 @@ releases:
 # entry; a later run adds to its evidence.
 verified:
 
+  - {rocm: "10.0", framework: sglang, image: sglang-0.5.22-mi35x}
   - {rocm: "10.0", framework: vllm, image: vllm-0.34,
      evidence: "release image: pyt_vllm_qwen3-8b through madengine (2026-12-08), its stack read from the image (2026-12-14); from its wheels on ubuntu:22.04: pyt_vllm_llama-3.1-8b_fp8 through madengine and the standalone commands (2026-12-09), rebuilt from every recorded file and Llama-3.1-8B-Instruct-FP8-KV through the standalone commands (2026-12-15); all on gfx942"}
 
