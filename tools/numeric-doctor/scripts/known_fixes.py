@@ -39,7 +39,7 @@ def get(url):
     h = {"Accept": "application/vnd.github+json", "User-Agent": "numeric-doctor"}
     if os.environ.get("GITHUB_TOKEN"):
         h["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
-    with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=40) as r:
+    with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=40) as r:  # nosec B310 # always https://api.github.com/
         return json.load(r)
 
 

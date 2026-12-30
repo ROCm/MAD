@@ -386,8 +386,8 @@ def start(a):
     user = a.docker_as_user if a.docker_as_user is not None else h.get("DOCKER_AS_USER")
     for x in ("capsules", "asm", "model", "capsules_graph", "capsules_inductor"):
         os.makedirs(os.path.join(art, x), exist_ok=True)
-        os.chmod(os.path.join(art, x), 0o777)
-    os.chmod(art, 0o777)
+        os.chmod(os.path.join(art, x), 0o777)  # nosec B103 # a container uid writes here; every job script does the same
+    os.chmod(art, 0o777)  # nosec B103 # as above
     r = Run(art)
     rel = os.path.relpath(src_f, REPO)
     text = spec or make_spec(a.cmd, a.trial_env, rel, os.path.relpath(run_f, REPO))
