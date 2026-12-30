@@ -2,7 +2,7 @@
 """Same result? Compare two debug-numeric result cards (result_card.py) -- two runs of one example,
 or one example under two versions of the skill.
 
-    python3 scripts/compare_results.py <ART_A | A/result.json> <ART_B | B/result.json> [--json]
+    python3 scripts/compare_results.py <ART_A | A/result.json> <ART_B | B/result.json> [--json] [--verdict-family]
 
 Three judged levels, each SAME / REFINED / DIFFERENT, and the overall result is the worst of them:
   bug         verdict, op, problem shape, kernel (solution index, or the kernel name when there is none)
@@ -33,8 +33,19 @@ def load(p):
 
 
 def norm(s):
-    """One spelling per thing: hex sites, VAR=VALUE / key=value with numeric values as numbers."""
+    """One spelling per thing: hex sites, VAR=VALUE / key=value with numeric values as numbers, a command-line
+    `--flag value` / `--flag=value` as `flag=value` (`-` and `_` one character: 2026-12-17, `--lr-schedule manual` on a
+    card and `lr_schedule=manual` in a run were the same setting)."""
     s = str(s).strip()
+    # a `file:function` site with a trailing parenthetical: the parenthetical is commentary (2026-12-21:
+    # `train.py:Attention.forward (varlen path: pad ...)` on a card, `train.py:Attention.forward` in a run)
+    s = re.sub(r"^([^\s:=@]+\.\w+:[\w.:]+)\s+\(.*\)$", r"\1", s)
+    m = re.match(r"^--?([A-Za-z][\w-]*)(?:[ =]+(\S.*))?$", s)
+    if m:
+        s = "%s=%s" % (m.group(1), m.group(2) if m.group(2) is not None else "1")
+    m = re.match(r"^([a-z][\w-]*)=(.*)$", s)
+    if m and "-" in m.group(1):
+        s = "%s=%s" % (m.group(1).replace("-", "_"), m.group(2))
     m = re.match(r"^([^\s=@:]+\.\w+):(\S+)$", s)
     if m and "::" in m.group(2):
         # C++ `Class::function` and the card spelling `Class.function` are one function (2026-11-27:
@@ -85,6 +96,19 @@ def _fn(qual):
     `KernelWriter.makeSubIterSchedule` are one function written two ways (2026-12-07-3: a run's root cause
     scored DIFFERENT on the dropped underscore alone)."""
     return ".".join(x.lstrip("_") for x in qual.split("."))
+
+
+def unify_env(a, b):
+    """An env entry written as the bare variable (`TORCH_BLAS_PREFER_HIPBLASLT`: the condition is the variable's
+    setting, whatever value) matches the other side's `VAR=VALUE` for that variable (2026-12-17: a card's bare name
+    against a run's `=1` scored DIFFERENT)."""
+    a, b = list(a or []), list(b or [])
+    for x, y in ((a, b), (b, a)):
+        full = {str(v).split("=", 1)[0]: v for v in y if isinstance(v, str) and "=" in v}
+        for i, v in enumerate(x):
+            if isinstance(v, str) and "=" not in v and v in full:
+                x[i] = full[v]
+    return a, b
 
 
 def unify_paths(a, b):
@@ -154,6 +178,38 @@ def cmp_kernel(a, b):
     ca, cb = core(a), core(b)
     if ca and cb and (ca <= cb or cb <= ca) and min(len(ca), len(cb)) >= 2:
         return "SAME"
+    # one kernel symbol both name -- `snake_case` or `camelCase`, 12+ characters, not a file -- whatever prose
+    # surrounds it: "torch triton_tem_fused_flex_attention_0" == "triton_tem_fused_flex_attention_0",
+    # "bag_kernels _bag_max_kernel" == "_bag_max_kernel (bag_kernels.py), compiled by Triton 3.9.0 for gfx950",
+    # "pytorch coalesceValuesKernel" == "at::native::apply::coalesceValuesKernel" (2026-12-21: held-out convergence
+    # cards in prose scored 1-6% strict while 73-80% of the runs named the right kernel)
+    def symbols(s):
+        s = re.sub(r"\s+via\s+\S+.*$", "", str(s or ""))
+        prev = None
+        while prev != s:
+            prev, s = s, re.sub(r"\([^()]*\)|<[^<>]*>", " ", s)
+        return {w.lstrip("_") for w in re.findall(r"[A-Za-z_][A-Za-z0-9_]*(?![A-Za-z0-9_]*\.\w)", s)
+                if len(w.lstrip("_")) >= 12 and ("_" in w.strip("_") or re.search(r"[a-z][A-Z]", w))}
+    if symbols(a) & symbols(b):
+        return "SAME"
+    return "DIFFERENT"
+
+
+def cmp_geometry(a, b):
+    """cmp_scalar, except that one GEMM problem written two ways is the same shape: M, N and K equal and, when both
+    name it, the same transpose code (2026-12-21: `M896 N1280 K896 fp32 TN, ...` in a run against the card's key
+    `M896_N1280_K896_TN_lda896_ldb896_ldd896`)."""
+    if cmp_scalar(a, b) == "SAME":
+        return "SAME"
+
+    def dims(s):
+        s = str(s or "")
+        d = {m.group(1): m.group(2) for m in re.finditer(r"(?<![A-Za-z])([MNK])\s*[=:_]?\s*(\d+)(?!\d)", s)}
+        t = re.search(r"(?<![A-Za-z])(NN|NT|TN|TT)(?![A-Za-z])", s)
+        return d, t.group(1) if t else None
+    (da, ta), (db, tb) = dims(a), dims(b)
+    if len(da) == 3 and da == db and (not ta or not tb or ta == tb):
+        return "SAME"
     return "DIFFERENT"
 
 
@@ -165,7 +221,45 @@ def kernel_id(k):
     return ("solution %s" % k["solution_index"]) if k.get("solution_index") else k.get("name")
 
 
-def compare(A, B):
+def kernel_alt(A, B, kb, ka):
+    """The run's kernel matches one of the expected card's root_cause.location.kernel_alternatives (a list of sets
+    or names): one fault met in several kernels -- REFINED, like location.source_alternatives."""
+    for card, run_k in ((A, kb), (B, ka)):
+        if card.get("kind") != "expected" or not run_k:
+            continue
+        for alt in ((card.get("root_cause") or {}).get("location") or {}).get("kernel_alternatives") or []:
+            for name in (alt if isinstance(alt, list) else [alt]):
+                if cmp_kernel(name, run_k) == "SAME":
+                    return True
+    return False
+
+
+def catalogue_switches():
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import configs
+        return {s[0] for s in configs.SWITCHES}
+    except Exception:
+        return set()
+
+
+# --verdict-family (A/B scoring across reproducer paths only): one class of finding, reached by another path,
+# is REFINED, not DIFFERENT. The default keeps the verdicts apart (CompareVerdictTest: a NATIVE_KERNEL_BUG where a
+# card says KERNEL_BUG is a stale card or a regression to explain); an A/B of a skill variant whose reproducer comes
+# from a native script or the run's own test asks only whether it found the same kind of fault (2026-12-23).
+VERDICT_FAMILY = {v: "kernel" for v in ("KERNEL_BUG", "KERNEL_BUG_UNVERIFIED", "NATIVE_KERNEL_BUG", "NATIVE_UNVERIFIED",
+                                        "COLLECTIVE_FAULT")}
+VERDICT_FAMILY.update({v: "numerics" for v in ("FP32_OVERFLOW?", "NATIVE_MATH", "NATIVE_FP32_OVERFLOW")})
+
+
+def cmp_verdict(a, b, family=False):
+    v = cmp_scalar(a, b)
+    if v == "DIFFERENT" and family and a in VERDICT_FAMILY and VERDICT_FAMILY.get(a) == VERDICT_FAMILY.get(b):
+        return "REFINED"
+    return v
+
+
+def compare(A, B, verdict_family=False):
     rows = []      # (level, field, verdict, a, b, note)
     exp_a, exp_b = A.get("kind") == "expected", B.get("kind") == "expected"
 
@@ -180,23 +274,52 @@ def compare(A, B):
 
     ba, bb = A.get("bug", {}), B.get("bug", {})
     ka, kb = kernel_id(ba.get("kernel")), kernel_id(bb.get("kernel"))
+    kv = cmp_kernel(ka, kb)
+    if kv == "DIFFERENT" and kernel_alt(A, B, kb, ka):
+        kv = "REFINED"
     for k in ("verdict", "op", "geometry"):
-        if k == "op" and ka and ka == kb:
-            # the same kernel reached through another op (aten.mm / aten.addmm, 2026-11-20): the
-            # kernel is the bug's identity, the op only how this run's capture met it
+        # the same kernel reached through another op (aten.mm / aten.addmm, 2026-11-20): the kernel is the
+        # bug's identity, the op only how this run's capture met it. A kernel the card accepts as an
+        # alternative (one fault in several GEMMs) also carries its own shape: op and geometry are notes
+        # (also one kernel under two spellings: a card naming it in prose writes its op and shape in prose too,
+        # 2026-12-21)
+        via = (k == "op" and ka and ka == kb) or (k in ("op", "geometry") and kv == "REFINED") or (
+            k in ("op", "geometry") and kv == "SAME" and ka and kb and ka != kb)
+        if via:
             if ba.get(k) != bb.get(k):
-                row("notes", "bug.op", "-", ba.get(k), bb.get(k), "same kernel %s: the op is the call path" % ka)
+                row("notes", "bug." + k, "-", ba.get(k), bb.get(k), "kernel %s: the %s is the call path" % (kb, k))
             continue
-        row("bug", k, cmp_scalar(ba.get(k), bb.get(k)), ba.get(k), bb.get(k))
-    row("bug", "kernel", cmp_kernel(ka, kb), ka, kb)
+        judge = {"geometry": cmp_geometry, "verdict": lambda a, b: cmp_verdict(a, b, verdict_family)}.get(k, cmp_scalar)
+        row("bug", k, judge(ba.get(k), bb.get(k)), ba.get(k), bb.get(k))
+    row("bug", "kernel", kv, ka, kb, "the expected card's kernel alternative" if kv == "REFINED" else "")
+    va, vb = A.get("convergence") or {}, B.get("convergence") or {}
+    if va or vb:
+        # a convergence investigation: the switch the seeds wave named is judged like the kernel; where it was
+        # located and what the module check said are notes. A switch outside the catalogue is the run's own arm
+        # (the toolbox names its arms freely, 2026-12-18): a note, not a verdict
+        sa, sb = va.get("switch"), vb.get("switch")
+        own = [x for x in (sa, sb) if x and not set(str(x).split(",")) <= catalogue_switches()]
+        if sa != sb and own:
+            row("notes", "convergence.switch", "-", sa, sb, "the run's own arm (not a catalogue switch)")
+        else:
+            row("bug", "convergence.switch", cmp_scalar(sa, sb), sa, sb)
+        for k in ("wave", "metric", "locate", "modcheck"):
+            if va.get(k) != vb.get(k):
+                row("notes", "convergence." + k, "-", str(va.get(k))[:70], str(vb.get(k))[:70])
 
     ra, rb = A.get("root_cause", {}), B.get("root_cause", {})
     for k in ("status", "component"):
         row("root_cause", k, cmp_scalar(ra.get(k), rb.get(k)), ra.get(k), rb.get(k))
     la, lb = ra.get("location", {}), rb.get("location", {})
-    row("root_cause", "location.kernel", cmp_kernel(la.get("kernel"), lb.get("kernel")), la.get("kernel"), lb.get("kernel"))
+    lk = cmp_kernel(la.get("kernel"), lb.get("kernel"))
+    if lk == "DIFFERENT" and kernel_alt(A, B, lb.get("kernel"), la.get("kernel")):
+        lk = "REFINED"
+    row("root_cause", "location.kernel", lk, la.get("kernel"), lb.get("kernel"))
     for k in ("sites", "env", "source", "config"):
         if la.get(k) or lb.get(k):
+            if k == "env":
+                la, lb = dict(la), dict(lb)
+                la["env"], lb["env"] = unify_env(la.get("env"), lb.get("env"))
             v, note = cmp_set(la.get(k), lb.get(k))
             if v == "DIFFERENT":
                 # An expected card can accept other spellings of the faulty code's location under
@@ -228,7 +351,9 @@ def compare(A, B):
         # to 0 vs the card's one-count change at the same site).
         for card, run in ((A, fb), (B, fa)):
             alts = nset((card.get("fix") or {}).get("alternatives"))
-            got = nset(run.get("changes"))
+            # a path written shorter or longer than the card's is the same site (unify_paths; 2026-12-23: a run's
+            # `compiler.py:HIPBackend.make_llir` against the card's `triton/backends/amd/compiler.py:...`)
+            got = unify_paths(alts, nset(run.get("changes")))
             if card.get("kind") == "expected" and got and got <= alts:
                 v, note = "REFINED", "the run's change(s) are the expected card's alternative(s): %s" % (
                     " ".join(sorted(got))[:150])
@@ -238,6 +363,12 @@ def compare(A, B):
         # recommends a workaround, an env check where it edits a tuned file): its status / kind differ
         # by nature -- REFINED with it, not DIFFERENT (2026-12-01 blind round)
         if sv == "DIFFERENT" and note.startswith("the run's change(s) are the expected card's alternative"):
+            sv = "REFINED"
+        # one setting, two labels: step9-report.md does not say whether a library's settings file (a TunableOp results
+        # row) or variable is `library_env` or `config_change`, and runs pick either -- with the same changes, the
+        # label is not judged (2026-12-22: 6 of 8 dit_fp8 failures shipped the card's change labelled library_env)
+        if (k == "kind" and sv == "DIFFERENT" and v != "DIFFERENT"
+                and {fa.get(k), fb.get(k)} == {"library_env", "config_change"}):
             sv = "REFINED"
         row("fix", k, sv, fa.get(k), fb.get(k))
     row("fix", "changes", v, " ".join(sorted(nset(fa.get("changes"))))[:60],
@@ -288,9 +419,11 @@ def main():
     ap.add_argument("a")
     ap.add_argument("b")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--verdict-family", action="store_true",
+                    help="A/B scoring: a verdict of the same class (kernel / numerics) reached another way is REFINED")
     x = ap.parse_args()
     (A, pa), (B, pb) = load(x.a), load(x.b)
-    rows, levels, overall = compare(A, B)
+    rows, levels, overall = compare(A, B, x.verdict_family)
     if x.json:
         print(json.dumps({"a": pa, "b": pb, "levels": levels, "overall": overall,
                           "rows": [dict(zip(("level", "field", "verdict", "a", "b", "note"), r)) for r in rows]},

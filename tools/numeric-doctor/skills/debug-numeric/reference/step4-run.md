@@ -84,7 +84,7 @@ run, `<NODES>` > 1: submitted with `--nodes <NODES>`, the job first runs the nod
   mode refuses it). A sequential-attempt launcher (`attempt-NN/run.log`, `attempts.tsv`): read by
   `wave_summary.py <wave dir>`; `capture_digest.py` on a log with no `[op-nan]` lines follows the run
   dir the log names.
-* Read the wave with `wave_summary.py --capsules <CAPSULE_DIR>` (SKILL.md rule 9).
+* Read the wave with `wave_summary.py --capsules <CAPSULE_DIR>` (rules.md rule 9).
 
 **Run 4 -> 5a -> 5b(G1) -> step-6 verification as one job** (default, every runtime):
 
@@ -121,7 +121,7 @@ timing, **including `end step4`** and its own `step5a` / `step5b[G]` / `step6[G]
 them again (a second `end` counts twice) -- and writes `<ARTIFACT_DIR>/capture.submit` (knobs
 verbatim), `<ARTIFACT_DIR>/capsule_info.<G>.txt` (`capsule_info.py` of the top group, replayable or
 not: read it, don't run `capsule_info.py`) and `<ARTIFACT_DIR>/next_groups.sh` (one GROUP-only submit
-line per further replayable group, `GROUP=G<i>`, skips wave and 5a). Wait once (SKILL.md rule 9),
+line per further replayable group, `GROUP=G<i>`, skips wave and 5a). Wait once (rules.md rule 9),
 read its last line `CAPTURE_TO_REPRO_RESULT=...` and the files it names, then `step5-read.md`.
 Reading its result is `$LG start step5` AFTER it ended; before any further job, `$LG end step5` and
 start that job's step (`step5b[G]`, ...) -- `$LG table` warns on overlapping visits. A later step-4
@@ -145,7 +145,7 @@ before its first hit; the package's `run.sh` keeps it.
   `__torch_dispatch__` traceback is success -- don't "fix" it); an `except Exception` loop swallows
   it, exits 0, may print the model's own `SUCCESS` (the message contains "nan"). World size > 1:
   `sync_stop()` tears all ranks down the step after.
-* **Why a capsule (or none):** `capture_digest.py <run log or run dir>` (SKILL.md rule 9) -- op,
+* **Why a capsule (or none):** `capture_digest.py <run log or run dir>` (rules.md rule 9) -- op,
   dirty operands, chain, `settle`, census in ~40 lines; a clean run shows only MASKED sites.
 * **"No NaN" does not mean the trial ran**: the handler swallows a step-0 OOM; check `Error at step`
   first. No capsule + "no NaN" = no NaN, hook suppression, or died at once -- only the log tells.

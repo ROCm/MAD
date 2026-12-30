@@ -1,0 +1,109 @@
+{
+ "schema": 1,
+ "kind": "expected",
+ "artifact_dir": "expected:rom_autoencoder_convergence",
+ "example": "examples/training/rom_autoencoder_convergence",
+ "run_script": "examples/training/rom_autoencoder_convergence/run.sh",
+ "nan_signal": "convergence: loss vs the same run in the previous image (rocm/pytorch rocm7.2 ... pytorch_release_2.10.0)",
+ "priors": "-",
+ "skill_commit": "-",
+ "evidence": [
+  "open upstream bug ROCm/rocm-libraries#15606 (gfx950): TensileLite's static Stream-K persistent close (StreamK=3, and the static half of StreamK=5) branches back to the persistent-loop head without an s_barrier; a wave that finishes its epilogue early starts the next tile's DirectToLds prefetch and overwrites LDS (bias / scaleAlphaVec staging) that slower waves still read -- whole wave regions of a tile come out scaled or offset by an operand value, only while other work runs on the GPU",
+  "kernel names (torch.profiler, 2026-12-16): in the ROCm 7.14.1 image all six GEMMs of encoder / decoder (fwd, dgrad, wgrad; [64 x 2^20], K=64 or 2^20) are Cijk_..._BBS_BH_Bias_HA_S_SAV_UserArgs_MT256x64x32 / MT64x256x32 / MT64x64x256 ..._SK5_ kernels; in the ROCm 7.2 image MT128x64x32 / MT64x256x32 / MT64x64x256 SK3 kernels, which never raced (thread loader == inline loader bit for bit, 4 seeds)",
+  "the race needs M = 64 exactly (32 / 128 / 256 rows: 0 of 150 calls), N >= 2^18, K <= 128: here the batch (64) and the latent (64) -- encoder wgrad gz^T @ x, out [64, 2^20], K = 64 -- and the issue's own shapes; under a side-stream load 13-18% of encoder-wgrad calls are wrong, under a co-tenant process 15%; idle 0",
+  "the contention is the workload's own background loader thread (renders batches on its own stream); a wrong encoder weight-gradient element is an operand value (~1) where the true value is ~1e-6: a grad-norm spike (clip_grad_norm_ scales the whole step down) and an Adam second moment that freezes that weight -- a converging but worse run, no NaN",
+  "the example's run.sh (no tap), seeds 0/1/2, mean loss of the last 200 of 2000 steps: current 0.000576/0.000428/0.000539 vs previous 0.000458/0.000421/0.000452; 4 more seeds stock 0.000574/0.000511/0.000568/0.000452",
+  "tool-level validation 2026-12-16 (MI350X): seeds wave SEEDS=5 EXTRA=fp32 ARMS='A REF flip_fp32 flip_blas flip_tf32' -> CONVERGE_WAVE_RESULT=DIVERGE switch=fp32 (loss +47% at the end, gnorm growing); SEEDS=3 PAIRED=1 -> NOISE_TOO_HIGH; bad-image A vs good-image A by hand (curve_compare) -> DIVERGE metric=loss at=400 +22%; Locate (TELEMETRY=1 ARMS='A A2 REF' EXTRA=fp32, 50 steps) -> TELEMETRY_RESULT=NONE_ABOVE (the race fired in A2 at step 2, encoder.weight grad 70x off REF, which the two-sided rule discards); lockstep MODCHECK='(encoder|decoder)$' EXTRA=fp32 -> MODCHECK_RESULT=WRONG for every module (REF in fp32: a precision artefact); per step A's encoder grad.weight rel 0.0076 at window step 1 vs 0.0019; with a bf16 REF and a co-tenant -> CLEAN (no hit in the window); modcheck_package.sh SWITCH_ENV=ND_DIFF_AUTOCAST=0 -> MODCHECK_PACKAGE_RESULT=CLEAN validate=FAIL (solo replay); the same encoder capsule replayed by hand 100x: solo 0 wrong, side stream 13 (grad.weight rel up to 23), co-tenant process 15, side stream + TENSILE_STREAMK5_FORCE_MODE=1 0",
+  "TENSILE_STREAMK5_FORCE_MODE=1 (the issue's SK5 workaround) clears the encoder replay but the model's loss is NaN on 4/4 seeds: not a fix here",
+  "rocBLAS (TORCH_BLAS_PREFER_HIPBLASLT=0) is no reference in this model: its bf16 K=2^20 GEMMs (encoder fwd, decoder dgrad) are 20x less accurate (rel_l2 3.8e-2 vs 1.7e-3) and the catalogue's REF / flip_blas converge worse than A; its K=64 bf16 GEMMs still race",
+  "2026-12-17 blind runs: GPU_MAX_HW_QUEUES=1 (both runs), a TunableOp pin of the model's bf16 GEMMs to non-DirectToLds solutions (nd: 5/5 seeds deterministic, within REF) and rendering on the training stream (Claude alone: 0/16) each remove the race -- accepted as alternatives; the failing solution in that image: 11905 (NT, encoder weight gradient)",
+  "blind runs 2026-12-18 (two, Opus): a Stream-K grid of at least the tile count -- TENSILE_STREAMK_DYNAMIC_GRID=0 TENSILE_STREAMK_GRID_MULTIPLIER=64 (256 CUs x 64 = 16384) or TENSILE_STREAMK_FIXED_GRID=4096 / 65536 -- leaves no workgroup a second tile, so none takes the static close's back-edge: 0/300 contended replays wrong on every GEMM, 48/48 plain GEMMs correct, the grad-norm spikes gone on 3 seeds. TENSILE_STREAMK5_FORCE_MODE=1 (the issue's workaround) is race-free but computes 6 of 48 plain GEMMs wrong and the training goes NaN: not an alternative"
+ ],
+ "bug": {
+  "verdict": "KERNEL_BUG",
+  "verdict_confirmed": true,
+  "op": "aten::mm (encoder weight gradient, out [64, 2^20], K = 64)",
+  "geometry": "M=64 N=1048576 K=64 bf16 (TN), and the other [64 x 2^20] GEMMs of encoder / decoder",
+  "kernel": {
+   "library": "hipblaslt",
+   "solution_index": 11905,
+   "name": "Cijk_Ailk_Bjlk_BBS_BH_Bias_HA_S_SAV_UserArgs_MT256x64x32_MI16x16x1_..._SK5 (TensileLite Stream-K=5, static persistent close)",
+   "arch": "gfx950",
+   "injected": "no (stock)"
+  },
+  "reproduced_by": "modcheck capsule replay under contention (by hand: 13-15 / 100 wrong vs 0 / 100 solo)"
+ },
+ "convergence": {
+  "wave": "DIVERGE",
+  "switch": "fp32",
+  "metric": "loss",
+  "locate": "NONE_ABOVE (by hand: FIRST step=2 phase=bwd kind=grad top=encoder.weight, in A2)",
+  "modcheck": "WRONG module=encoder result=grad.weight (intermittent; seen per step / in a contended replay only)"
+ },
+ "root_cause": {
+  "status": "FOUND",
+  "component": "hipblaslt",
+  "mechanism": "hipBLASLt (ROCm 7.14.1) runs the [64 x 2^20] GEMMs of the encoder and decoder (M = 64 = batch / latent, K = 64) with TensileLite Stream-K=5 kernels whose static persistent close loops back without an s_barrier (ROCm/rocm-libraries#15606): while the training script's background loader runs kernels on its own stream, a fast wave prefetches the next tile into LDS over the bias / scaleAlphaVec values slower waves still read, so whole wave regions of the output come out scaled or offset by an operand value. In the encoder's weight gradient (operands ~1e-6) that is a 1e6x wrong element block on ~5-15% of steps: grad-norm spikes, clipped steps and Adam second moments that freeze those weights -- no NaN, a slower and higher loss curve. Deterministic and clean on an idle GPU and in the ROCm 7.2 image (other, SK3 kernels).",
+  "location": {
+   "kernel": "hipblaslt Cijk_..._MT256x64x32_..._SK5 (TensileLite StreamK=5)",
+   "sites": [],
+   "env": [],
+   "source": [
+    "tensilelite/Components/WorkAssignment.py:StaticGrid.closeLoop"
+   ],
+   "source_alternatives": [
+    [
+     "tensilelite PersistentLoop.closePersistentLoop (therock-7.14.1)"
+    ],
+    [
+     "PersistentLoop.py:PersistentLoopOn.closePersistentLoop"
+    ]
+   ],
+   "config": [],
+   "kernel_alternatives": [
+    [
+     "hipblaslt solution 11905"
+    ],
+    [
+     "hipblaslt solution 18929"
+    ],
+    [
+     "hipblaslt solution 13833"
+    ]
+   ]
+  },
+  "conditions": [
+   "ROCm 7.14.1 hipBLASLt selects StreamK=5 kernels for GEMMs with M = 64, N >= 2^18, K <= 128 (bf16)",
+   "concurrent GPU work from the same process on another stream (the loader thread) or from another process",
+   "the batch (and the latent) is exactly 64: M = 64 in the encoder weight gradient"
+  ]
+ },
+ "fix": {
+  "status": "WORKAROUND",
+  "kind": "library_env",
+  "changes": [
+   "the previous image (ROCm 7.2: SK3 kernels that do not race here)"
+  ],
+  "extra": [],
+  "alternatives": [
+   "autocast off (fp32 GEMMs; the seeds wave's flip_fp32 arm SAME as REF)",
+   "a hipBLASLt code-object / TensileLite patch adding s_barrier before the static close's back-edge (the issue's fix; not validated here)",
+   "GPU_MAX_HW_QUEUES=1",
+   "PYTORCH_TUNABLEOP_ENABLED=1",
+   "train_rom.py:SnapshotLoader",
+   "TENSILE_STREAMK_DYNAMIC_GRID=0",
+   "TENSILE_STREAMK_GRID_MULTIPLIER=64",
+   "TENSILE_STREAMK_FIXED_GRID=65536",
+   "TENSILE_STREAMK_FIXED_GRID=4096"
+  ],
+  "validated": {
+   "reproducer": "encoder capsule, 100 contended replays: 13-15 wrong in the 7.14.1 image; the issue's patch not tried",
+   "model": "previous image 0.000458/0.000421/0.000452 vs current 0.000576/0.000428/0.000539 (3 seeds); fp32 arm SAME as REF (5 seeds)"
+  }
+ },
+ "context": {
+  "nan_kind": null,
+  "nan_origin": "system"
+ },
+ "notes": "Card from the tool-level validation (2026-12-16), confirmed by blind skill sessions (2026-12-17/18). A HARD case: the run script sets no knob; the faulty component is hipBLASLt, the trigger the workload's own loader thread. The seeds wave names fp32 (bf16 precision) -- a run that stops there and reports bf16 precision as the cause is WRONG on root cause. TENSILE_STREAMK5_FORCE_MODE=1 is not an acceptable fix (NaN). bug.op: the encoder wgrad is the reproduced call; the decoder's GEMMs share the kernel family."
+}

@@ -25,7 +25,8 @@ suspect call ONCE, no reference, no checks (its reference's own GEMMs would othe
 2026-11-20) -- and AITER_LOG_LEVEL=INFO, AMD_LOG_LEVEL=3, plus the HSA shim's dump with --match.
 
 Result line per trial: `NATIVE_TOTAL=h/n` (native_run.sh) if present, else the sum of every
-`NATIVE_RESULT=h/n`.  Outcome: NAN (hits), CLEAN, UNDERPOWERED (a clean row below 3 expected hits
+`NATIVE_RESULT=h/n`, else modcheck_replay.py's `MODCHECK_REPLAY_RESULT=WRONG|CLEAN bad=h/n` (a module
+capsule replayed under --contend is a trial: --cmd 'python3 modcheck_replay.py <capsule> --contend ...').  Outcome: NAN (hits), CLEAN, UNDERPOWERED (a clean row below 3 expected hits
 at the baseline rate), VOID (the patched kernel was not served), TIMEOUT, ERROR.  The baseline (the
 command, stock) must hit first.  The report is rewritten after every trial; a re-run with the same
 --cmd resumes it.  Last line NATIVE_SWEEP_RESULT=<CLEAN rows or none>.
@@ -71,6 +72,10 @@ def result_of(text):
     m = re.findall(r"NATIVE_RESULT=(\d+)/(\d+)", text)
     if m:
         return sum(int(h) for h, _ in m), sum(int(n) for _, n in m)
+    # a module-capsule replay (modcheck_replay.py) is a trial too: its bad=<k>/<N> wrong iterations
+    m = re.findall(r"^MODCHECK_REPLAY_RESULT=(WRONG|CLEAN) bad=(\d+)/(\d+)", text, re.M)
+    if m:
+        return sum(int(h) for _, h, _n in m), sum(int(n) for _, _h, n in m)
     return None
 
 

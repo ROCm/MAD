@@ -63,7 +63,7 @@ raw artifacts, then:
    it does not decide. Ledger `KEEP <n>: <one line>` / `STRIKE <n>: <why>`.
 2. Add a proposal the rules missed when the attempts show one (ledger `KEEP +: ...`).
 3. Fill the gaps below from `<LEDGER>` and digests -- never a model log whole
-   (SKILL.md rule 9):
+   (rules.md rule 9):
 
 * `<FULL_MODEL_RATE>`: the rate to beat;
 * the NaN step and where the model's own check saw it (`wave_summary.py`);
@@ -201,7 +201,7 @@ Two directions -- pick by N1:
 
 ## N4. Run it under the capture's load
 
-Contention travels with every rate (SKILL.md rule 6): a solo `0/N` means nothing.
+Contention travels with every rate (rules.md rule 6): a solo `0/N` means nothing.
 `scripts/native_run.sh` starts `COPIES` copies of the candidate per GPU
 (default 3 = capture's processes per GPU + 1; `HIP_VISIBLE_DEVICES=<g>`, `--copy`,
 `--gpu`) on every GPU (`RANKS=k`: per group of k GPUs, each copy one `torchrun`), plus `COTENANT` once per GPU when 5c/5d or the handoff's

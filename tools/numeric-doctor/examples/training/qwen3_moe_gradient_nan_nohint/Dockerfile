@@ -9,7 +9,7 @@ ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 # The second pip install is torchtitan's (commit ecae62f15) dependencies.
 RUN pip install "torch==2.14.0+rocm7.14" "rocm[device-all,libraries]==7.14.0" \
         --index-url https://download.pytorch.org/whl/rocm7.14 --extra-index-url https://pypi.org/simple && \
-    pip install "torchdata>=0.8.0" "datasets>=3.6.0,<4.8.0" "tokenizers>=0.15.0" safetensors "tyro>=1.0.5" \
+    pip install "torchdata>=0.8.0" "datasets>=3.6.0,<4.8.0" "tokenizers>=0.15.0,<1" safetensors "tyro>=1.0.5" \
         tensorboard einops pillow numpy "spmd_types==0.2.1" && \
     pip freeze > /opt/pip-freeze.txt
 
