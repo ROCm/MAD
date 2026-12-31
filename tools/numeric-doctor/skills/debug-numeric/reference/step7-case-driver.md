@@ -85,8 +85,10 @@ cat /sys/kernel/security/lockdown /sys/module/module/parameters/sig_enforce
   (`python3 -c "b=open('bad.bin','rb').read(64); print(' '.join('0x%02x'%x for x in b))" > bad.hex;
   /opt/rocm/llvm/bin/llvm-mc --disassemble -triple=amdgcn-amd-amdhsa -mcpu=<gfx> bad.hex`); a buffer of your
   own (stamp every buffer with a tag -- owner and counter -- before you free or reuse it: the tag dates it).
-* **Origin:** `python3 <REPO_ROOT>/scripts/page_search.py bad.bin /opt/rocm/lib <site-packages> <data dir>`
-  (`PAGE <i> in <file>`; no match is not proof of anything, see its help).
+* **Origin:** `python3 <REPO_ROOT>/scripts/page_search.py --host-address <host address of bad.bin's first byte>
+  bad.bin /opt/rocm/lib <site-packages> <data dir>` (`PAGE <i> in <file>`; it cuts pages at the host page
+  boundaries and reports the head and tail bytes it did not search and every file it could not read; `--unaligned`
+  also finds copies at any file offset, slowly; no match is not proof of anything, see its help).
 * Ledger: `<geometry>, <content>, <owner if found>` -> one line in `hypotheses.md`.
 
 ## 2. A copy reproducer, its rate, and the strength gate
@@ -111,8 +113,9 @@ ledger the versions it ran with.
   **burst period**: section 4 needs it.
 * **Valid** when: no load gives 0; the known workaround gives 0; the bad pages look like the model's.
 * **Strength gate (before step 7).** Count in the independent unit of section 4 (when hits come in bursts, a
-  burst is one event). With control rate `r` per unit, `power.py <r>` gives the units an arm needs for about 30
-  expected events; convert to minutes per arm at the reproducer's pace, control time included (an arm next to
+  burst is one event). With control rate `r` per unit, `power.py <r> --floor 1` gives the units an arm needs for
+  about 30 expected events (without `--floor 1` it never asks for fewer than 1000, a floor for per-run rates);
+  convert to minutes per arm at the reproducer's pace, control time included (an arm next to
   a control, 4, costs no extra time). If one arm needs more than about 12 minutes: first raise the rate -- more of the measured trigger, more
   copy processes, longer copies of the hitting size, the model's allocator -- for at most ~15 minutes, measuring
   the rate after each change. Still too weak: plan only the two most informative arms (4), or use the model as
@@ -225,7 +228,7 @@ that it really left user space unchanged.
   trial, wave) and give the counts at that unit next to the per-copy counts. A per-copy p-value with clustered
   hits overstates: e.g. 120 of 300k copies vs 0 of 300k (p ~ 1e-36 per copy) can be 3 of 6 process slots vs
   0 of 6 (p = 0.18).
-* each arm sized by `power.py <control rate>`; a 0 is CLEAN only if `power.py <control> --clean <arm>`
+* each arm sized by `power.py <control rate> --floor 1`; a 0 is CLEAN only if `power.py <control> --clean <arm>`
   says `POWER=CLEAN` (at the arm's own trigger); a null result without power is "not tested", not "clean";
 * a difference: `python3 <REPO_ROOT>/scripts/ab_stats.py <arm> <control>` (arm first): two-sided Fisher p < 0.05
   at the independent unit, and the sign written beforehand; several arms against one control: p x the number
@@ -245,7 +248,8 @@ that it really left user space unchanged.
 * **vmstat** every few seconds, on the same clock as the bad copies.
 * **kprobes** (root; tracefs `/sys/kernel/tracing`). Probe the driver functions on the path of 3 and pair
   each entry with its return:
-  * a function without a symbol (`grep ' <function>\s' /proc/kallsyms`) is inlined: probe its caller;
+  * a function without a symbol (`grep -E ' <function>(\s|$)' /proc/kallsyms` prints nothing) is inlined: probe
+    its caller;
   * x86-64 arguments are `%di, %si, %dx, %cx, %r8, %r9`; a field is `+<offset>(%si)` -- offsets of core
     kernel structs from the host's headers (`/lib/modules/$(uname -r)/build/include/linux/...`), of driver
     structs from the driver source of the exact version (out-of-tree modules usually have no BTF);
@@ -253,15 +257,20 @@ that it really left user space unchanged.
   T=/sys/kernel/tracing
   cleanup(){ echo 0 > $T/tracing_on; echo 0 > $T/events/nd/enable; echo '-:nd/f' >> $T/kprobe_events; echo '-:nd/f_ret' >> $T/kprobe_events; }
   trap cleanup EXIT
-  echo mono > $T/trace_clock
+  echo mono > $T/trace_clock; echo > $T/trace                               # empty buffer, loss counters 0
   echo 'p:nd/f <function> arg1=%di:x64 arg2=%si:x64' >> $T/kprobe_events
   echo 'r128:nd/f_ret <function> ret=$retval:s32' >> $T/kprobe_events     # r128: 128 calls in flight
   echo 1 > $T/events/nd/enable; echo 1 > $T/tracing_on
   cat $T/trace_pipe > <node-local disk>/trace.txt &                         # not NFS: a stream can stall
   # ... the reproducer ...
   echo 0 > $T/tracing_on; cat $T/kprobe_profile                              # hits and MISSED per probe
+  grep -E 'overrun|dropped' $T/per_cpu/cpu*/stats | grep -v ': 0$'          # events lost in the ring buffer
+  grep -c 'LOST' <node-local disk>/trace.txt                                 # gaps marked in the stream
   ```
-  * **0 missed events**, or the trace cannot show that something did not happen;
+  * **nothing lost**: 0 missed per probe in `kprobe_profile` (probes that did not run), 0 `overrun` and
+    `dropped events` in every `per_cpu/cpu*/stats` and no `CPU:<n> [LOST ... EVENTS]` line in the trace (events
+    the ring buffer lost before `trace_pipe` read them). Else raise `$T/buffer_size_kb` (per CPU) or probe fewer
+    functions, and repeat: with a gap the trace cannot show that something did not happen;
   * pair entry/return by task (the `pid` of each line) and order; arguments only on the entry;
   * match the reproducer's `MISMATCH` timestamps (trace clock `mono`) and host addresses;
   * **window test with a control:** for each bad copy, does the suspect event overlap it? Repeat with the
