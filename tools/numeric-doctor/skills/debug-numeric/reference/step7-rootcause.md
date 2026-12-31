@@ -118,6 +118,9 @@ from the others. Read the case files whose condition holds:
 * **Model / numerics NaN** (`<NAN_ORIGIN>` = `model`): `step7-case-model.md`.
 * **A convergence gap** (`step1-converge.md`: no NaN; the evidence is the seeds wave, *Locate* and lockstep's
   module / optimizer checks): `step7-case-convergence.md` -- it routes a WRONG module to the kernel cases above.
+* **A fault below user space** (the data is wrong before any GPU kernel computes on it, for example a copy whose
+  result differs from its finite source): `step7-case-driver.md` (30k: read it alone, whole, with the Read
+  tool -- rules.md rule 9). Track (b) does not apply.
 
 Then, per hypothesis (a `system` NaN), e.g.:
 
