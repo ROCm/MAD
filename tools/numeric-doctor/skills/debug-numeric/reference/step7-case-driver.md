@@ -338,7 +338,24 @@ An arm proves a **branch**: "with this switch the fault goes away". A mechanism 
   | site | ... | ... | ... | source file:line, version |
   | mechanism | ... | ... | prediction test, counts | source reading |
 
-  Fill only what you have; an empty "proven by" is a valid, honest answer.
+  Fill only what you have; an empty "proven by" is an honest answer. Whether the result is a valid
+  `<ROOT_CAUSE>` follows from the next item, not from the table.
+* **Validity (`step7-rootcause.md` *Decide*) on this page.** Every item holds as written there, read as
+  follows; one item is relaxed, with or without root:
+  * *where*: the component and the branch an arm switches, and the site in the source of the version that ran;
+    *mechanism*: the sequence of events read there; *trigger*: the counter of 2 that moves with the hits,
+    reproduced; *consistent* with every ledger fact; *why it was not prevented*: from the same source;
+  * *causal evidence* (**relaxed**): a powered arm of 4 that makes the reproducer clean (`POWER=CLEAN` at the
+    arm's own trigger) while its control in the same run still fails is the intervention, clean and undone, for
+    the **branch**. The **mechanism** needs to be *supported* (a powered prediction test, above), not proven:
+    the direct intervention on it, a patched module, needs root and is step 8's experiment.
+
+  So a *supported* mechanism is a valid `<ROOT_CAUSE>` and step 8 starts; `ROOT_CAUSE.md` and the report keep
+  the labels of the table. In step 8 a patched module that removes the fault proves the mechanism; one that does
+  not refutes it: back to step 7 while `<RC_BUDGET>` lasts, else `NO_ROOT_CAUSE`. A mechanism that is only
+  *inferred*, *not supported* or *not tested* is a hypothesis: `NO_ROOT_CAUSE`, step 8 does not start, and
+  `ROOT_CAUSE.md` keeps the table (the proven branch, the open mechanism) and the arm that removed the fault, for
+  step 9 to report as a workaround.
 
 ## 8. Proving the fix (step 8)
 
@@ -353,7 +370,9 @@ An in-tree driver shares helper modules (`ttm`, `gpu_sched`, `drm_buddy`, ...) w
 swap only `amdgpu.ko` when only it changes. Test the copy reproducer and the model, both copy directions
 if the fault is symmetric (device-to-host only under the safety rules), a soak, and `dmesg` for hangs and
 lock warnings; the statistics of 4. Report what was not run (e.g. lockdep needs `CONFIG_PROVE_LOCKING`:
-`grep PROVE_LOCKING /boot/config-$(uname -r)`). No root: step 8 ships the patch labelled not run-tested.
+`grep PROVE_LOCKING /boot/config-$(uname -r)`). No root: step 8 ships the patch as the real fix labelled
+`not validated here -- please try` (`step8-fix.md`), with these steps as its `BUILD.md`, beside the workarounds
+it validates (e.g. the switch of the arm that removed the fault); the mechanism stays *supported*.
 
 ## Wrong turns
 
