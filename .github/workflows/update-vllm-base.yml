@@ -32,7 +32,7 @@ jobs:
           pip install -q pyyaml packaging
           # The latest stable tag (or the override), whether compat/rocm.yaml records it, and if not:
           # its digest, the ROCm it is built on, its Python, and its wheels ({package, version, ties, url} each).
-          python3 .github/scripts/vllm_release.py --matrix compat/rocm.yaml --out "$RUNNER_TEMP/release" \
+          python3 .github/scripts/framework_release.py --framework vllm --matrix compat/rocm.yaml --out "$RUNNER_TEMP/release" \
             ${TAG_OVERRIDE:+--tag "$TAG_OVERRIDE"} | tee -a "$GITHUB_OUTPUT"
 
       - name: Read the stack from the release image (its versions and ties)
@@ -63,7 +63,7 @@ jobs:
           cat "$RUNNER_TEMP/inspected.yaml" "$RUNNER_TEMP/unrecorded.txt"
           # The entries as the image holds them: its versions (a different one than discovered gets that
           # version's file) and its ties; the urls stay exact files.
-          python3 .github/scripts/vllm_release.py --matrix compat/rocm.yaml --out "$RUNNER_TEMP/release" \
+          python3 .github/scripts/framework_release.py --framework vllm --matrix compat/rocm.yaml --out "$RUNNER_TEMP/release" \
             --tag "$NEW_TAG" --inspected "$RUNNER_TEMP/inspected.yaml" > /dev/null
 
       - name: Resolve the fork owner from the PAT

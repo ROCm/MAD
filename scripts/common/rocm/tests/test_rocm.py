@@ -263,12 +263,12 @@ def before_0_35():
 
 class TheWorkflowReadsTheImage(TempDir):
     """The update workflow's entries: urls discovered upstream, versions and ties as rocm.py inspect reads
-    them in the release image (.github/scripts/vllm_release.py --inspected)."""
+    them in the release image (.github/scripts/framework_release.py --inspected)."""
 
     def test_the_images_versions_and_ties_win(self):
         try:
             sys.path.insert(0, os.path.join(R.MAD, ".github", "scripts"))
-            import vllm_release as V
+            import framework_release as V
         except ImportError as e:                                              # packaging: the workflow installs it
             self.skipTest(str(e))
         img = M["releases"][REL]["frameworks"]["vllm"]["images"]["vllm-0.34"]

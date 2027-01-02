@@ -34,7 +34,7 @@ jobs:
           # per GPU family), and if not, for each one: its digest, the ROCm it is built on, its Python, its
           # GPUs and its wheels ({package, version, ties, url} each; git+<repo>@<commit> is the url of what
           # it builds from source), read from Docker Hub and the image config without pulling the image.
-          python3 .github/scripts/sglang_release.py --matrix compat/rocm.yaml --out "$RUNNER_TEMP/release" ${TAG_OVERRIDE:+--tag "$TAG_OVERRIDE"} | tee -a "$GITHUB_OUTPUT"
+          python3 .github/scripts/framework_release.py --framework sglang --matrix compat/rocm.yaml --out "$RUNNER_TEMP/release" ${TAG_OVERRIDE:+--tag "$TAG_OVERRIDE"} | tee -a "$GITHUB_OUTPUT"
 
       - name: Read the stack from the release image (its versions and ties)
         if: steps.release.outputs.recorded == 'false'
@@ -61,7 +61,7 @@ jobs:
             docker rmi -f "$image_base" > /dev/null
           done < "$IMAGES"
           # The entries as the images hold them: their versions and their ties.
-          python3 .github/scripts/sglang_release.py --matrix compat/rocm.yaml --out "$RUNNER_TEMP/release" --tag "$NEW_TAG" --inspected "$RUNNER_TEMP/inspected" > /dev/null
+          python3 .github/scripts/framework_release.py --framework sglang --matrix compat/rocm.yaml --out "$RUNNER_TEMP/release" --tag "$NEW_TAG" --inspected "$RUNNER_TEMP/inspected" > /dev/null
 
       - name: Resolve the fork owner from the PAT
         if: steps.release.outputs.recorded == 'false'

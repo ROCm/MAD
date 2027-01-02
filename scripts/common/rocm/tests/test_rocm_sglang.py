@@ -1,4 +1,4 @@
-"""Offline checks for scripts/common/rocm/rocm_sglang.py, .github/scripts/sglang_release.py and
+"""Offline checks for scripts/common/rocm/rocm_sglang.py, .github/scripts/framework_release.py and
 docker/sglang.ubuntu.amd.Dockerfile: the SGLang equivalent of test_rocm.py. The base picks the image;
 what the build installs are the release's components, overlaid by the named image, overlaid by build
 arguments; the Dockerfile, the cards and the releases agree; and the Dockerfile spells out its commands,
@@ -29,7 +29,7 @@ import rocm as rocm_module  # noqa: E402
 import rocm_sglang  # noqa: E402
 
 sys.path.insert(0, os.path.join(rocm_module.MAD, ".github", "scripts"))
-import sglang_release  # noqa: E402
+import framework_release  # noqa: E402
 
 ROCM_RELEASE = "10.0"
 MI35X_IMAGE = "sglang-0.5.22-mi35x"
@@ -427,7 +427,7 @@ class ANewRelease(CompatWithSGLang):
 
 class TheWorkflowReadsTheRegistry(CompatWithSGLang):
     """The update workflow's entries: each image's digest from Docker Hub, and its ROCm release, its
-    Python and its GPUs from its image config (.github/scripts/sglang_release.py), without pulling it."""
+    Python and its GPUs from its image config (.github/scripts/framework_release.py), without pulling it."""
 
     def test_the_image_config_says_its_rocm_its_python_and_its_gpus(self):
         """Overview: describe_image reads the ROCm release from GPU_ARCH, the GPUs from GPU_ARCH_LIST
@@ -441,13 +441,13 @@ class TheWorkflowReadsTheRegistry(CompatWithSGLang):
             none: a failed assertion raises AssertionError
         """
         environment = ["PATH=/opt/venv/bin:/usr/bin", "ROCM_PATH=/opt/venv/lib/python3.12/site-packages/_rocm_sdk_devel", "GPU_ARCH=gfx950-rocm1000", "GPU_ARCH_LIST=gfx950"]
-        with mock.patch.object(sglang_release, "image_config", return_value={"config": {"Env": environment}}):
-            self.assertEqual(sglang_release.describe_image("v0.5.22-rocm10-mi35x"), ("10.0", "3.12", ["gfx950"]))
+        with mock.patch.object(framework_release, "image_config", return_value={"config": {"Env": environment}}):
+            self.assertEqual(framework_release.describe_image("sglang", "v0.5.22-rocm10-mi35x"), ("10.0", "3.12", ["gfx950"]))
         build_history = [{"created_by": "ARG PYTHON_VERSION=3.10"}, {"created_by": "RUN pip install sglang"}]
-        with mock.patch.object(sglang_release, "image_config", return_value={"config": {"Env": ["GPU_ARCH=gfx950-rocm720", "GPU_ARCH_LIST=gfx942;gfx950"]}, "history": build_history}):
-            self.assertEqual(sglang_release.describe_image("muse-spark-open"), ("7.2", "3.10", ["gfx942", "gfx950"]))
-        with mock.patch.object(sglang_release, "image_config", return_value={"config": {"Env": environment[:2]}}), self.assertRaisesRegex(SystemExit, "it needs a person"):
-            sglang_release.describe_image("v0.5.22-rocm10-mi35x")
+        with mock.patch.object(framework_release, "image_config", return_value={"config": {"Env": ["GPU_ARCH=gfx950-rocm720", "GPU_ARCH_LIST=gfx942;gfx950"]}, "history": build_history}):
+            self.assertEqual(framework_release.describe_image("sglang", "muse-spark-open"), ("7.2", "3.10", ["gfx942", "gfx950"]))
+        with mock.patch.object(framework_release, "image_config", return_value={"config": {"Env": environment[:2]}}), self.assertRaisesRegex(SystemExit, "it needs a person"):
+            framework_release.describe_image("sglang", "v0.5.22-rocm10-mi35x")
 
     def test_the_images_compat_does_not_record_are_listed(self):
         """Overview: the script prints the latest version, whether compat/ records its images, and the
@@ -463,13 +463,13 @@ class TheWorkflowReadsTheRegistry(CompatWithSGLang):
         output_directory = os.path.join(self.root, "release")
         image_tags = "v0.5.22-rocm10-mi35x v0.5.22-rocm10-mi30x v1.0.0-rocm10-mi35x v1.0.0-rocm10-mi30x v1.1.0rc1-rocm10-mi35x".split()
         tags_page = json.dumps({"results": [{"name": image_tag, "digest": "sha256:0"} for image_tag in image_tags], "next": None})
-        command_line = f"sglang_release.py --matrix {self.matrix_path} --out {output_directory}".split()
-        with mock.patch.object(sglang_release, "get", return_value=tags_page), \
-                mock.patch.object(sglang_release, "describe_image", return_value=("10.0", "3.12", ["gfx950"])), \
-                mock.patch.object(sglang_release, "discover_stack", return_value=[]):
+        command_line = f"framework_release.py --framework sglang --matrix {self.matrix_path} --out {output_directory}".split()
+        with mock.patch.object(framework_release, "get", return_value=tags_page), \
+                mock.patch.object(framework_release, "describe_image", return_value=("10.0", "3.12", ["gfx950"])), \
+                mock.patch.object(framework_release, "discover_stack", return_value=[]):
             printed = io.StringIO()
             with mock.patch.object(sys, "argv", command_line), contextlib.redirect_stdout(printed):
-                self.assertEqual(sglang_release.main(), 0)
+                self.assertEqual(framework_release.main(), 0)
             images_path = os.path.join(output_directory, "IMAGES")
             self.assertEqual(printed.getvalue().splitlines(), ["tag=v1.0.0", "recorded=false", "names=sglang-1.0.0-mi35x, sglang-1.0.0-mi30x", f"images={images_path}"])
             self.assertEqual(pathlib.Path(images_path).read_text().splitlines(),
@@ -477,10 +477,10 @@ class TheWorkflowReadsTheRegistry(CompatWithSGLang):
                               "sglang-1.0.0-mi30x lmsysorg/sglang:v1.0.0-rocm10-mi30x@sha256:0 10.0 3.12 gfx950 " + os.path.join(output_directory, "sglang-1.0.0-mi30x.yaml")])
             printed = io.StringIO()
             with mock.patch.object(sys, "argv", command_line + "--tag v0.5.22".split()), contextlib.redirect_stdout(printed):
-                self.assertEqual(sglang_release.main(), 0)
+                self.assertEqual(framework_release.main(), 0)
             self.assertEqual(printed.getvalue().splitlines(), ["tag=v0.5.22", "recorded=true"])
             with mock.patch.object(sys, "argv", command_line + "--tag v9.9.9".split()), contextlib.redirect_stdout(printed), self.assertRaisesRegex(SystemExit, "on Docker Hub"):
-                sglang_release.main()
+                framework_release.main()
 
 
 class TheCheck(CompatWithSGLang):

@@ -58,7 +58,7 @@ jobs:
           # each image: its digest, the ROCm it is built on, its Python, its GPUs (sglang) and its wheels
           # ({package, version, ties, url} each), read from upstream without pulling the image.
 
-          python3 ".github/scripts/${FRAMEWORK}_release.py" --matrix compat/rocm.yaml --out "$RUNNER_TEMP/release" ${TAG_OVERRIDE:+--tag "$TAG_OVERRIDE"} > "$RUNNER_TEMP/release.txt"
+          python3 .github/scripts/framework_release.py --framework "$FRAMEWORK" --matrix compat/rocm.yaml --out "$RUNNER_TEMP/release" ${TAG_OVERRIDE:+--tag "$TAG_OVERRIDE"} > "$RUNNER_TEMP/release.txt"
           tee -a "$GITHUB_OUTPUT" < "$RUNNER_TEMP/release.txt"
 
       - name: Read the stack from the release image (its versions and ties)
@@ -96,12 +96,12 @@ jobs:
             docker rmi -f "$image_base" > /dev/null
           done < "$RUNNER_TEMP/images.txt"
 
-          # The entries as the images hold them: their versions and their ties. vllm_release.py takes the
-          # file of its one image, sglang_release.py the directory with a file per image.
+          # The entries as the images hold them: their versions and their ties. framework_release.py
+          # takes the file of the one vllm image, or the directory with a file per sglang image.
 
           inspected_path="$RUNNER_TEMP/inspected"
           if [[ "$FRAMEWORK" == "vllm" ]]; then inspected_path="$inspected_path/$NAMES.yaml" ; fi
-          python3 ".github/scripts/${FRAMEWORK}_release.py" --matrix compat/rocm.yaml --out "$RUNNER_TEMP/release" --tag "$NEW_TAG" --inspected "$inspected_path" > /dev/null
+          python3 .github/scripts/framework_release.py --framework "$FRAMEWORK" --matrix compat/rocm.yaml --out "$RUNNER_TEMP/release" --tag "$NEW_TAG" --inspected "$inspected_path" > /dev/null
 
       - name: Resolve the fork owner from the PAT
         if: steps.release.outputs.recorded == 'false'

@@ -184,7 +184,7 @@ evidence instead.
 
 `.github/workflows/update-vllm-base.yml` opens a PR when vLLM publishes a newer ROCm release image
 (it pushes the change to a fork's branch, `update_vllm_docker`, and keeps one PR from it up to date).
-It reads what the release is made of from upstream (`.github/scripts/vllm_release.py`): the image's
+It reads what the release is made of from upstream (`.github/scripts/framework_release.py --framework vllm`): the image's
 digest, the ROCm it is built on (the folder of vLLM's wheel index: `rocm101` is 10.1), its Python, and
 an entry for every package of its stack: each component `rocm.py` has a step for, reached from vLLM's
 wheel through their requirements (vLLM requires torch, AITER, TileLang, ...; AITER FlyDSL; TileLang
