@@ -1,0 +1,27 @@
+name: MAD GitHub App installation token (tibdex)
+description: Generate an installation access token via tibdex/github-app-token (kept separate so openssl composite graph stays policy-clean)
+inputs:
+  app_id:
+    description: GitHub App ID
+    required: true
+  private_key:
+    description: GitHub App private key (PEM)
+    required: true
+  revoke:
+    description: If true (default), tibdex revokes the installation token when the job ends.
+    required: false
+    default: "true"
+outputs:
+  token:
+    description: Installation access token for API/git
+    value: ${{ steps.app-token.outputs.token }}
+runs:
+  using: composite
+  steps:
+    - name: Generate GitHub App token
+      id: app-token
+      uses: tibdex/github-app-token@v2
+      with:
+        app_id: ${{ inputs.app_id }}
+        private_key: ${{ inputs.private_key }}
+        revoke: ${{ inputs.revoke }}

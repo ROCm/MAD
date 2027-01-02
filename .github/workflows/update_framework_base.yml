@@ -1,0 +1,200 @@
+name: Update Framework Base Image
+
+on:
+  schedule:
+    - cron: '23 9 * * 1-5'  # vllm, weekdays ~9:23am UTC
+    - cron: '41 9 * * 1-5'  # sglang, weekdays ~9:41am UTC
+  workflow_dispatch:
+    inputs:
+      framework:
+        description: 'Framework whose base image is updated.'
+        required: true
+        default: vllm
+        type: choice
+        options: [vllm, sglang]
+      tag_override:
+        description: 'Force a specific version (e.g. v0.35.0 for vllm, v1.0.0 for sglang). Leave empty to auto-detect latest.'
+        required: false
+        type: string
+
+# The workflow's own token only reads and opens the PR; the branch is pushed to a fork with its PAT.
+
+permissions:
+  contents: read
+  pull-requests: write
+
+# A scheduled run has no inputs, so its cron line says which framework it is for.
+
+env:
+  FRAMEWORK: ${{ inputs.framework || (github.event.schedule == '41 9 * * 1-5' && 'sglang') || 'vllm' }}
+
+jobs:
+  check-and-update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false   # the fork's PAT, not this token, pushes the branch
+
+      - name: Select the scripts of the framework
+        run: |
+          case "$FRAMEWORK" in
+            vllm) framework_label="vLLM" ; rocm_script="scripts/common/rocm/rocm.py" ;;
+            sglang) framework_label="SGLang" ; rocm_script="scripts/common/rocm/rocm_sglang.py" ;;
+            *) echo "::error::framework must be vllm or sglang, got: $FRAMEWORK" ; exit 1 ;;
+          esac
+          echo "FRAMEWORK_LABEL=$framework_label" >> "$GITHUB_ENV"
+          echo "ROCM_SCRIPT=$rocm_script" >> "$GITHUB_ENV"
+
+      - name: What the ${{ env.FRAMEWORK_LABEL }} release is made of (upstream)
+        id: release
+        env:
+          TAG_OVERRIDE: ${{ inputs.tag_override }}
+        run: |
+          pip install -q pyyaml packaging
+
+          # The latest stable version (or the override), whether compat/ records its images, and if not, for
+          # each image: its digest, the ROCm it is built on, its Python, its GPUs (sglang) and its wheels
+          # ({package, version, ties, url} each), read from upstream without pulling the image.
+
+          python3 .github/scripts/framework_release.py --framework "$FRAMEWORK" --matrix compat/rocm.yaml --out "$RUNNER_TEMP/release" ${TAG_OVERRIDE:+--tag "$TAG_OVERRIDE"} > "$RUNNER_TEMP/release.txt"
+          tee -a "$GITHUB_OUTPUT" < "$RUNNER_TEMP/release.txt"
+
+      - name: Read the stack from the release image (its versions and ties)
+        if: steps.release.outputs.recorded == 'false'
+        env:
+          NEW_TAG: ${{ steps.release.outputs.tag }}
+          NAMES: ${{ steps.release.outputs.names || steps.release.outputs.name }}
+          SGLANG_IMAGES: ${{ steps.release.outputs.images }}
+          VLLM_IMAGE: ${{ format('{0}|{1}|{2}|{3}||{4}', steps.release.outputs.name, steps.release.outputs.base, steps.release.outputs.rocm, steps.release.outputs.python, steps.release.outputs.wheels) }}
+        run: |
+          # One line per image for both frameworks: name|base|rocm|python|gpus|wheels file. The gpus of a
+          # vllm image are empty, because its wheels say them; "|" keeps that empty field in its place.
+
+          if [[ "$FRAMEWORK" == "sglang" ]]; then tr ' ' '|' < "$SGLANG_IMAGES" ; else echo "$VLLM_IMAGE" ; fi > "$RUNNER_TEMP/images.txt"
+
+          # Room for the release images, pulled one at a time: the runner's preinstalled toolchains go.
+
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          docker system prune -af > /dev/null
+          df -h /
+
+          # inspect, run in each release image, reads what is installed: each package's version and its ties,
+          # and names the installed packages tied to the stack that the entries leave out. It needs the image
+          # in compat/: a scratch copy with the discovered entries.
+
+          cp -r compat "$RUNNER_TEMP/compat"
+          mkdir -p "$RUNNER_TEMP/inspected"
+          while IFS='|' read -r image_name image_base rocm_release python_version gpu_names wheels_path; do
+            python3 "$ROCM_SCRIPT" add-image --matrix "$RUNNER_TEMP/compat/rocm.yaml" --rocm "$rocm_release" --name "$image_name" --base "$image_base" --python "$python_version" --gpus "$gpu_names" --wheels "$wheels_path"
+            docker pull -q "$image_base"
+            docker run --rm -v "$PWD":/mad -v "$RUNNER_TEMP/compat":/compat -w /mad --entrypoint python3 "$image_base" "$ROCM_SCRIPT" inspect --matrix /compat/rocm.yaml --image "$image_name" \
+              > "$RUNNER_TEMP/inspected/$image_name.yaml" 2> "$RUNNER_TEMP/image-unrecorded.txt" < /dev/null || { cat "$RUNNER_TEMP/image-unrecorded.txt"; exit 1; }
+            cat "$RUNNER_TEMP/inspected/$image_name.yaml" "$RUNNER_TEMP/image-unrecorded.txt"
+            cat "$RUNNER_TEMP/image-unrecorded.txt" >> "$RUNNER_TEMP/unrecorded.txt"
+            docker rmi -f "$image_base" > /dev/null
+          done < "$RUNNER_TEMP/images.txt"
+
+          # The entries as the images hold them: their versions and their ties. framework_release.py
+          # takes the file of the one vllm image, or the directory with a file per sglang image.
+
+          inspected_path="$RUNNER_TEMP/inspected"
+          if [[ "$FRAMEWORK" == "vllm" ]]; then inspected_path="$inspected_path/$NAMES.yaml" ; fi
+          python3 .github/scripts/framework_release.py --framework "$FRAMEWORK" --matrix compat/rocm.yaml --out "$RUNNER_TEMP/release" --tag "$NEW_TAG" --inspected "$inspected_path" > /dev/null
+
+      - name: Resolve the fork owner from the PAT
+        if: steps.release.outputs.recorded == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.PAT_GG }}
+        run: |
+          # The user the PAT logs in as owns the fork the branch is pushed to.
+
+          fork_owner=$(gh api user --jq .login)
+          echo "FORK_OWNER=$fork_owner" >> "$GITHUB_ENV"
+
+      - name: Add the release to compat/ and push to the fork
+        if: steps.release.outputs.recorded == 'false'
+        env:
+          FORK_PAT: ${{ secrets.PAT_GG }}
+          NEW_TAG: ${{ steps.release.outputs.tag }}
+          NAMES: ${{ steps.release.outputs.names || steps.release.outputs.name }}
+          ROCM: ${{ steps.release.outputs.rocm }}
+          PYTHON: ${{ steps.release.outputs.python }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          # Each new image under the ROCm release it is built on (compat/rocm-<rocm>.yaml; a new release file,
+          # referenced from compat/rocm.yaml, when it is the first on that ROCm). links checks that every file
+          # and commit of its wheels is there. The default base stays: it moves with the image's verified entry.
+
+          while IFS='|' read -r image_name image_base rocm_release python_version gpu_names wheels_path; do
+            python3 "$ROCM_SCRIPT" add-image --rocm "$rocm_release" --name "$image_name" --base "$image_base" --python "$python_version" --gpus "$gpu_names" --wheels "$wheels_path"
+            python3 "$ROCM_SCRIPT" links --image "$image_name"
+          done < "$RUNNER_TEMP/images.txt"
+          python3 "$ROCM_SCRIPT" check
+
+          # Only vllm has one ROCm and one Python per release, so only its commit message names them.
+
+          git add compat/
+          git commit -m "compat: add ${NAMES} (${FRAMEWORK_LABEL} ${NEW_TAG}${ROCM:+, ROCm $ROCM}${PYTHON:+, Python $PYTHON})"
+          git remote add fork "https://x-access-token:${FORK_PAT}@github.com/${FORK_OWNER}/MAD.git"
+          git push fork "HEAD:update_${FRAMEWORK}_docker" --force
+          echo "Pushed ${NAMES} to ${FORK_OWNER}/MAD:update_${FRAMEWORK}_docker"
+
+      - name: Create or update the PR
+        if: steps.release.outputs.recorded == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEW_TAG: ${{ steps.release.outputs.tag }}
+          NAMES: ${{ steps.release.outputs.names || steps.release.outputs.name }}
+          ROCM: ${{ steps.release.outputs.rocm }}
+        run: |
+          # What the PR says about each image: its entry, and the command that checks its stack.
+
+          image_entries="" ; stack_commands=""
+          while IFS='|' read -r image_name image_base rocm_release python_version gpu_names wheels_path; do
+            image_entries+="- \`${image_name}\`: ${image_base} (ROCm ${rocm_release}, Python ${python_version}${gpu_names:+, $gpu_names}), built with \`--build-arg BASE_DOCKER=${image_base%@*}\`"$'\n'
+            stack_commands+="      - \`docker run --rm -v \"\$PWD\":/mad -w /mad --entrypoint python3 ${image_base%@*} ${ROCM_SCRIPT} stack --image ${image_name} --evidence \"<what ran, on which GPU>\"\`"$'\n'
+          done < "$RUNNER_TEMP/images.txt"
+
+          cat > "$RUNNER_TEMP/pr-body.md" <<PREOF
+          ## Summary
+
+          A new stable ${FRAMEWORK_LABEL} ROCm release on Docker Hub, added to compat/:
+
+          ${image_entries}
+          compat/ records each image's base (by digest), its Python, its GPUs when its wheels do not say them, and
+          its wheels: the exact file of each package it installs, or the repository and commit of a package built
+          from source, at the version and with the ties \`${ROCM_SCRIPT##*/} inspect\` read in the image, checked by
+          ${ROCM_SCRIPT##*/} links.
+
+          Installed in the release, tied to the stack, and not recorded (add one if the workloads need it):
+
+          \`\`\`
+          $(sed 's/^rocm.py inspect: //' "$RUNNER_TEMP/unrecorded.txt" | grep . || echo none)
+          \`\`\`
+
+          Each image builds now, NOT VERIFIED (the build finds its release from the base). The default base does
+          not move here.
+
+          ### To verify it
+
+          - [ ] Run the ${FRAMEWORK_LABEL} workloads on it (madengine, against the current default)
+          - [ ] Check its stack (no GPU, no madengine): from the MAD root, each command prints a verified entry
+          ${stack_commands}
+          - [ ] Then, if it should be the default, move docker/${FRAMEWORK}.ubuntu.amd.Dockerfile's BASE_DOCKER
+          PREOF
+
+          # One standing PR from the fork's branch, updated by each run until it merges.
+
+          pr_title="compat: add ${NAMES} (${FRAMEWORK_LABEL} ${NEW_TAG}${ROCM:+, ROCm $ROCM})"
+          existing_pr_number=$(gh pr list --head "update_${FRAMEWORK}_docker" --state open --json number,headRepositoryOwner --jq '[.[] | select(.headRepositoryOwner.login == env.FORK_OWNER)][0].number // empty')
+          if [[ -n "$existing_pr_number" ]]; then
+            gh pr edit "$existing_pr_number" --title "$pr_title" --body-file "$RUNNER_TEMP/pr-body.md"
+            echo "Updated PR #${existing_pr_number}"
+          else
+            gh pr create --head "${FORK_OWNER}:update_${FRAMEWORK}_docker" --base develop --title "$pr_title" --body-file "$RUNNER_TEMP/pr-body.md"
+            echo "Created the PR for ${NAMES}"
+          fi

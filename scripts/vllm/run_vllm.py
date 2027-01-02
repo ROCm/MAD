@@ -741,12 +741,9 @@ def run_serving(model, config):
     server = subprocess.Popen(server_cmd, shell=True)
 
     try:
-        # wait for server to start; timeout after 30 minutes
-        status = subprocess.run(
-            "timeout 5400 bash -c 'until curl -s http://localhost:8000/v1/models; do sleep 30; done' || exit 1",
-            shell=True
-        )
-        if status.returncode != 0:
+        # wait for the server to start (up to 90 minutes), or stop as soon as it exits: a server that
+        # dies while loading must not hold the GPU until the timeout
+        if not _wait_for_server(server, timeout=5400):
             print("Server failed to start")
             return [config]
         else:
